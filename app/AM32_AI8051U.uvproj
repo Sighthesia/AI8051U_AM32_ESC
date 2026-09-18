@@ -349,6 +349,16 @@
               <FileType>1</FileType>
               <FilePath>.\Src\kiss_telemetry.c</FilePath>
             </File>
+            <File>
+              <FileName>esc_protocol.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\esc_protocol.c</FilePath>
+            </File>
+            <File>
+              <FileName>esc_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\esc_control.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
