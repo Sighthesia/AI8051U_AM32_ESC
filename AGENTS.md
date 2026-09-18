@@ -20,7 +20,7 @@ AI8051U AM32 ESC firmware port using Keil C251/uVision MCS-251.
 Use the installed uVision executable through Wine. The project target is `AM32`:
 
 ```bash
-export WINEPREFIX=/tmp/opencode/c251-wine
+export WINEPREFIX=~/.local/share/c251-wine
 wine "$WINEPREFIX/drive_c/users/$USER/AppData/Local/Keil_v5/UV4/UV4.exe" -b ~/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/app/AM32_AI8051U.uvproj -t AM32 -o /tmp/uv4-am32-build.log
 ```
 
