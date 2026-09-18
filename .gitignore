@@ -1,0 +1,29 @@
+# Local indexes and tool state
+.codegraph/
+
+# Reference copies are kept locally but are not part of the active target
+docs/ref/
+
+# Keil/uVision generated output and user session files
+app/Objects/
+app/Listings/
+app/**/*.OBJ
+app/**/*.obj
+app/**/*.LST
+app/**/*.lst
+app/**/*.M51
+app/**/*.m51
+app/**/*.HEX
+app/**/*.hex
+app/**/*.crf
+app/**/*.CRF
+app/**/*.lnp
+app/**/*.build_log.htm
+app/**/uvgui.*
+app/**/uvopt.*
+app/docs/
+
+# Other project build output and IDE state
+project/mdk/out_file/
+project/mdk/*.uvgui.*
+project/mdk/*.uvopt
