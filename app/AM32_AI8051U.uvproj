@@ -359,6 +359,11 @@
               <FileType>1</FileType>
               <FilePath>.\Src\esc_control.c</FilePath>
             </File>
+            <File>
+              <FileName>speed_debug.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\speed_debug.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -408,6 +413,16 @@
               <FileName>uart.c</FileName>
               <FileType>1</FileType>
               <FilePath>.\Mcu\8051u\Src\uart.c</FilePath>
+            </File>
+            <File>
+              <FileName>debug_uart.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\debug_uart.c</FilePath>
+            </File>
+            <File>
+              <FileName>debug_uart_vector.asm</FileName>
+              <FileType>2</FileType>
+              <FilePath>.\Mcu\8051u\Src\debug_uart_vector.asm</FilePath>
             </File>
             <File>
               <FileName>ushot.c</FileName>

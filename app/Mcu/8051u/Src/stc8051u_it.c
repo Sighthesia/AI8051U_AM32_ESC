@@ -12,6 +12,7 @@
 #include "phaseouts.h"
 #include "commutate.h"
 #include "peripherals.h"
+#include "debug_uart.h"
 
 uint8_t ic_interrupt_counter = 0;
 
@@ -50,4 +51,8 @@ void IC_IRQHandler(void)
 	PWMB->SR1 &= ~0x04;
 }
 
+void DEBUG_UART_IRQHandler(void) INTERRUPT(31)
+{
+	DEBUG_UART_ISR();
+}
 

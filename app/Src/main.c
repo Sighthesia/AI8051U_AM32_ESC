@@ -11,6 +11,7 @@
 #include "kiss_telemetry.h"
 #include "functions.h"
 #include "adc.h"
+#include "speed_debug.h"
 
 #include "stdio.h"
 #include "string.h"
@@ -349,6 +350,7 @@ void main(void)
 	checkDeviceInfo();
 
 	initCorePeripherals();
+	speed_debug_init();
 
 	// enableCorePeripherals();
 
@@ -507,6 +509,7 @@ void main(void)
 		}
 
 		RELOAD_WATCHDOG_COUNTER();
+		speed_debug_poll();
 
 		if (eepromBuffer.eeppack.variable_pwm) {
 			pwm_arr = map(commutation_interval,96,200,PWM_MAX_ARR / 2,PWM_MAX_ARR);

@@ -11,6 +11,7 @@
 #include "adc.h"
 #include "ushot.h"
 #include "servo.h"
+#include "debug_uart.h"
 
 void initCorePeripherals(void) {
 
@@ -250,13 +251,7 @@ void TMR4_Init(void) {
 }
 
 void TMR11_Init(void) {
-	//非自动重装载模式
-	T11CR &= 0xf3;			//选择时钟源 (系统时钟SYSclk)
-	T11PS = 0xFF;				//设置定时器时钟预分频 ( 注意:并非所有系列都有此寄存器,详情请查看数据手册 )
-	T11CR &= 0xEF;			//定时器时钟12T模式
-	TMR11_SET(0);
-	T11CR |= 0x80;			//定时器11开始计时
-	T11CR &= 0xfd;			//禁止定时器中断
+	debug_uart_init();
 }
 
 void EXIT3_Init(void) {

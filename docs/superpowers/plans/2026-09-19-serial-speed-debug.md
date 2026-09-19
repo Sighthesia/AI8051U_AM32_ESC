@@ -4,7 +4,7 @@
 
 **Goal:** 在保留现有 UART1 ESC 控制链路的前提下，通过网表 `P3.0/RXD`、`P3.1/TXD` 提供 `115200 8N1` 的电机速度调试通信。
 
-**Architecture:** 使用 Timer1 驱动软件 UART 的固定采样时序。Timer4 的 20 kHz 电机循环和 Timer0 的换相定时器保持不变。软件 UART 中断只负责收发单字节和缓存字节，主循环模块负责行协议解析、速度文本格式化和周期输出调度。
+**Architecture:** 使用 Timer11 驱动软件 UART 的固定采样时序。Timer1 的换相间隔计时、Timer4 的 20 kHz 电机循环和 Timer0 的换相定时器保持不变。软件 UART 中断只负责收发单字节和缓存字节，主循环模块负责行协议解析、速度文本格式化和周期输出调度。
 
 **Tech Stack:** Keil C251/uVision MCS-251、STC8051U 寄存器、现有 AM32 C 工程。
 
@@ -15,7 +15,7 @@
 - 通信参数固定为 `115200 8N1`，ASCII 行结束符为 `CRLF`。
 - 支持命令 `RPM?`、`START`、`STOP`，周期输出间隔约 100 ms。
 - 使用现有 `e_rpm * 10` 作为实际 RPM 输出，停机输出 `RPM=0`。
-- 不占用 Timer4 20 kHz 中断、Timer0 换相定时器或 UART1 中断。
+- 不占用 Timer1 换相间隔计时、Timer4 20 kHz 中断、Timer0 换相定时器或 UART1 中断。
 - 生成的 `app/Objects/`、`app/Listings/` 文件不提交。
 
 ---
@@ -44,9 +44,9 @@ Use a start-bit detector on `P30`, sample at the middle of each bit, validate th
 
 Use a bounded transmit queue and transmit one start bit, eight data bits, and one stop bit. `debug_uart_write_byte()` only enqueues data and returns immediately when the queue is full. Keep the TX line high while idle.
 
-- [ ] **Step 4: Add Timer1 vector wrapper**
+- [ ] **Step 4: Add Timer11 vector wrapper**
 
-Expose the Timer1 ISR wrapper in `stc8051u_it.c` using `TMR1_VECTOR`, clear/reload Timer1, and call `debug_uart_isr()`. Change `TMR1_Init()` only to configure the software UART timing source and enable `ET1`; do not change Timer0/Timer4 setup.
+Expose the Timer11 ISR wrapper in `stc8051u_it.c` through the application interrupt-vector proxy required by C251, reload Timer11, and call `DEBUG_UART_ISR()`. Change `TMR11_Init()` only to configure the software UART timing source and enable the Timer11 interrupt; do not change Timer0/Timer1/Timer4 setup.
 
 - [ ] **Step 5: Register the new source in Keil**
 
