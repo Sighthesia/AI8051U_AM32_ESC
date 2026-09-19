@@ -89,19 +89,26 @@ void GPIO_Init(void) {
 
 void CMP_Init(void)
 {
-	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_PP);
-	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_FAST);
 	gpio_mode_set(P4,GPIO_ModePin_4 | GPIO_ModePin_5 | GPIO_ModePin_6,GPIO_Mode_AIN);
 	gpio_mode_set(P5,GPIO_ModePin_1 | GPIO_ModePin_0 ,GPIO_Mode_AIN);
+
+	// Comparator output P4.1 enabled for commutation indication (scope/LED):
+	// push-pull + fast output for clean edges, keep digital input/ST enabled
+	// so the same pin feeds the P4.1 edge interrupt for zero-cross detection.
+	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_PP);
+	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_FAST);
+	P4_ST_ENABLE(GPIO_ModePin_1);
+	P4_DIGIT_IN_ENABLE(GPIO_ModePin_1);
 
 	CMPCR1 = 0;
 	NIE = PIE = 0;
 	CMPEN = CMPOE = 1;
 	CMPCR2 = 41;			//improtant
 	DISFLT = 0;
+	INVCMPO = 0;			// non-inverted output for commutation indication
     // CMPCR2 &= ~(DISFLT);
 
-	CMPO_S = 1;
+	CMPO_S = 1;				// route comparator output to P4.1
 	P4INTE |= 0x02;
 	P4IM1 =  0x00;
 	P4IM0 =  0x00;
