@@ -17,12 +17,14 @@ AI8051U AM32 ESC firmware port using Keil C251/uVision MCS-251.
 
 ## Build
 
-Use the installed uVision executable through Wine. The project target is `AM32`:
+Use the C251 console frontend `uVision.com` through Wine. The project target is `AM32`:
 
 ```bash
 export WINEPREFIX=~/.local/share/c251-wine
-wine "$WINEPREFIX/drive_c/users/$USER/AppData/Local/Keil_v5/UV4/UV4.exe" -b ~/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/app/AM32_AI8051U.uvproj -t AM32 -o /tmp/uv4-am32-build.log
+wine "$WINEPREFIX/drive_c/users/$USER/AppData/Local/Keil_v5/UV4/uVision.com" -b ~/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/app/AM32_AI8051U.uvproj -t AM32 -o /tmp/uv4-am32-build.log
 ```
+
+The Wine prefix must use the registered C251 toolchain (`VERSION=5.60`) in `Keil_v5/TOOLS.INI`. This prefix is dedicated to the AM32 target, so disable the `[ARMADS]` section and remove ARM/ARMCLANG compiler registration entries. Otherwise uVision may show `Registered ARM Compiler ignored` or `Version needs to be 5 or higher`; those messages are unrelated to the C251 target.
 
 Expected outputs:
 
@@ -30,7 +32,7 @@ Expected outputs:
 - `app/Objects/AM32_AI8051U`
 - `app/Listings/AM32_AI8051U.map`
 
-The verified build result is `0 Error(s), 49 Warning(s)`. The current warnings are Keil overlay warnings plus unreachable-code warnings caused by `ESC_POWER_STAGE_ENABLE` being `0` in `app/Inc/targets.h`.
+The verified build result is `0 Error(s), 43 Warning(s)`. The current warnings are Keil overlay warnings plus existing peripheral warnings; warning count can vary with incremental rebuild state.
 
 ## Change Rules
 
