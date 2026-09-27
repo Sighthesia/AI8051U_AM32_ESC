@@ -1,47 +1,21 @@
 diff --git a/stcgal/protocols.py b/stcgal/protocols.py
 --- a/stcgal/protocols.py
 +++ b/stcgal/protocols.py
-@@ -1706,8 +1706,24 @@
-         programming baudrate. Complicated by the fact that programming
-         can also use the external clock."""
- 
-+        # STCGAL_SKIP_CALIBRATE: 某些较新的 BSL（实测 AI8051U-34K64 的
-+        # 7.4.14U）不回应 stc8 家族的校准挑战包，握手后直接 pulse timeout。
-+        # 上游 doc/reverse-engineering/stc8-protocol.txt 记录该家族的
-+        # 擦除/编程命令「apparently unchanged」，且 program_flash() 不依赖任何
-+        # 校准产物，所以可以整体跳过校准、保持握手波特率慢速烧录。
-+        # 代价：BSL 用出厂默认频率跑（无 IRC 校准），烧录慢但不影响功能。
-+        # 放在 handshake() 而非各协议的 calibrate()，是为了同时覆盖
-+        # Stc8Protocol / Stc8dProtocol / Stc8gProtocol 三种挑战包格式。
-+        if os.environ.get("STCGAL_SKIP_CALIBRATE"):
-+            self.trim_value = (self.freq_count_24, 0x40)
-+            self.trim_divider = 1
-+            self.trim_frequency = int(float(
-+                os.environ.get("STCGAL_TRIM_HZ", 24e6)))
-+            print("calibration skipped by STCGAL_SKIP_CALIBRATE; "
-+                  "staying at %d baud, trim=%d Hz"
-+                  % (self.baud_handshake, self.trim_frequency))
-         # external clock needs special handling
--        if self.external_clock:
-+        elif self.external_clock:
-             self.switch_baud_ext()
-         else:
-             self.calibrate()
-@@ -1813,6 +1829,17 @@
-         print("Setting options: ", end="")
-         sys.stdout.flush()
- 
-+        # STCGAL_SKIP_OPTIONS: 完全不写类保险丝。
-+        # 默认行为会把 IRC 校准值写进 option flash（build_options 会用
-+        # trim_value / trim_frequency / trim_divider），而 stcgal 缺省按
-+        # 24 MHz 预调值写。对 IRC 为 48 MHz 的 AI8051U 是错的：固件启动后
-+        # 时钟会差接近一倍，波控时序全部失准。
-+        # 不写则保持出厂状态，由固件 configSystemClock() 自己配置时钟。
-+        if os.environ.get("STCGAL_SKIP_OPTIONS"):
-+            print("options not written (STCGAL_SKIP_OPTIONS); "
-+                  "chip keeps its factory option flash")
-+            return
-+
-         packet = bytes([0x04, 0x00, 0x00])
-         if self.bsl_version >= 0x72:
-             packet += bytes([0x5a, 0xa5])
+@@ -1715,7 +1715,16 @@
+         # 放在 handshake() 而非各协议的 calibrate()，是为了同时覆盖
+         # Stc8Protocol / Stc8dProtocol / Stc8gProtocol 三种挑战包格式。
+         if os.environ.get("STCGAL_SKIP_CALIBRATE"):
+-            self.trim_value = (self.freq_count_24, 0x40)
++            # 注意：这里不能写 self.freq_count_24。
++            # 那个属性只在 Stc15Protocol.initialize_status 里赋值，而 stc8d
++            # 解析到的是 Stc8Protocol.initialize_status，后者从不设它
++            # （上游 Stc8dProtocol.build_options 不用它，所以平时踩不到）。
++            # 一旦引用就 AttributeError，在碰到芯片之前就崩掉 —— 表现为
++            # 慢速烧录「完全没反应」，很容易误判成接线或握手问题。
++            # 此处的 trim_value 只被 build_options() 使用，而那要经过
++            # program_options()；配合 STCGAL_SKIP_OPTIONS 根本不会走到，
++            # 放占位值即可。
++            self.trim_value = (0, 0)
+             self.trim_divider = 1
+             self.trim_frequency = int(float(
+                 os.environ.get("STCGAL_TRIM_HZ", 24e6)))
