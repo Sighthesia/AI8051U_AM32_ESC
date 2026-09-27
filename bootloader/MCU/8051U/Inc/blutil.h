@@ -11,13 +11,10 @@
 #define __BLUTIL_H
 
 /*
-  34k ram
- */
-#define RAM_BASE 0x0000
-#define RAM_SIZE 34*1024
-
-/*
-  use 64k of flash  (AI8051U-34K64)
+  目标 AI8051U-34K64：64KB flash / 34KB RAM
+  flash 尺寸用 BOARD_FLASH_SIZE 表达（决定 EEPROM 偏移与 deviceInfo 里的
+  flash size code）；RAM 只在跳转校验里用得到，本移植不校验 RAM 范围，
+  所以不定义 RAM_BASE / RAM_SIZE。
  */
 #define BOARD_FLASH_SIZE 64
 
@@ -99,6 +96,7 @@ static uint16_t bl_timer_us(void)
         ;                      \
     IRCBAND &= ~(3 << 6);      \
     IRCBAND |= (2 << 6);       \
+    DMAIR = 0x3F;              \
     HSCLKDIV = 0x00;           \
     EA = 1;                    \
 }
@@ -119,13 +117,25 @@ static void bl_board_init(void)
     gpio_clear(P3, P35);
     gpio_mode_set(P3, GPIO_ModePin_5, GPIO_Mode_Out_PP);
     gpio_mode_set(P3, GPIO_ModePin_3, GPIO_Mode_IPU);
-    gpio_mode_set(P0, GPIO_ModePin_LOW, GPIO_Mode_IN_FLOATING);
+    /* P0.0-P0.5 是三相 PWM 六路，必须全高阻（0x3F，不是 GPIO_ModePin_LOW 的 0x0F） */
+    gpio_mode_set(P0, 0x3F, GPIO_Mode_IN_FLOATING);
 }
 
 /*
   return true if the MCU booted under a software reset
  */
 #define bl_was_software_reset() (RSTFLAG & 0x04)
+
+/*
+  跳转前收尾：关中断 + 停微秒计时器。
+  上游 Mcu/f421/Inc/blutil.h:137-152 的 jump_to_application() 就是这么做的；
+  固件的 TMR3_Init() 会重新配置 T3，但先把状态交干净。
+ */
+static void bl_prepare_for_jump(void)
+{
+    __disable_irq();
+    bl_timer_disable();
+}
 
 /*
   jump from the bootloader to the application code

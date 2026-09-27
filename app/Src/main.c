@@ -1584,27 +1584,42 @@ static void checkDeviceInfo(void)
 #define DEVINFO_MAGIC1 0x5925e3da
 #define DEVINFO_MAGIC2 0x4eb863d9
 
+/* 字节序互换：devinfo 页按 ARM 小端布局写入，C251 读出来是大端 */
+#define SWAP32(v) ((uint32_t)(((v) >> 24) | (((v) >> 8) & 0xFF00UL) | \
+                              (((v) << 8) & 0xFF0000UL) | ((v) << 24)))
+
     const struct devinfo {
         uint32_t magic1;
         uint32_t magic2;
         const uint8_t deviceInfo[9];
-    } *devinfo = (struct devinfo *)(0x1000 - 32);
-    if (devinfo->magic1 != DEVINFO_MAGIC1 ||
-        devinfo->magic2 != DEVINFO_MAGIC2) {
+    } *devinfo = (struct devinfo *) (0x1000 - 32);
+
+    /*
+      Bootloader 侧的 devinfo 页是「显式小端字节数组」，为的是让 flash 里的
+      内容与上游 ARM bootloader 产出的 blob 逐字节一致（Esc Configurator
+      按小端解析）。但本工程用 C251（大端）去读同一块 flash，magic 必然
+      对不上。这里同时接受两种字节序；都读不到就保持编译期常量
+      EEPROM_START_ADD，功能完全正常。
+    */
+    if ((devinfo->magic1 != DEVINFO_MAGIC1 || devinfo->magic2 != DEVINFO_MAGIC2) &&
+        (devinfo->magic1 != SWAP32(DEVINFO_MAGIC1) || devinfo->magic2 != SWAP32(DEVINFO_MAGIC2))) {
         // bootloader does not support this feature, nothing to do
         return;
     }
     // change eeprom_address based on the code in the bootloaders device info
     switch (devinfo->deviceInfo[4]) {
-        case 0x1f:
-            eeprom_address = 0x08007c00;
+        case 0x1f:  // 32KB
+            eeprom_address = 0xFF7C00;
             break;
-        case 0x35:
-            eeprom_address = 0x0800f800;
+        case 0x35:  // 64KB —— AI8051U-34K64
+            eeprom_address = 0xFFF800;
             break;
-        case 0x2b:
-            eeprom_address = 0x0801f800;
+        case 0x2b:  // 128KB
+            eeprom_address = 0xFF1F800;
             break;
+        default:
+            // 未知的 flash size code：保留编译期常量，别乱改地址
+            return;
     }
 #endif
 

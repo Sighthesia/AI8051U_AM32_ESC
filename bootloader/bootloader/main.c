@@ -84,6 +84,12 @@ static uint16_t invalid_command;
 #define PIN_CODE (PORT_LETTER << 4 | PIN_NUMBER)
 
 /*
+  固件名存放位置：非 CAN 固件直接放在 eeprom 区之前。
+  （定义在 devinfo 之前，devinfo 的 filename_start 要用它）
+ */
+#define FILE_NAME_ADD		(EEPROM_START_ADD - 32)
+
+/*
   currently only support 32, 64 or 128 k flash
  */
 #if BOARD_FLASH_SIZE == 32
@@ -125,52 +131,56 @@ static uint16_t invalid_command;
 #define DEVINFO_MAGIC2 0x4eb863d9
 
 /*
-  布局说明（对齐到 GCC 侧 __attribute__((packed)) 的结果）：
-    0   magic1   (4)
-    4   magic2   (4)
-    8   deviceInfo[9]   '4','7','1', pin code, flash size code, 0x06, 0x06, protocol version, 0x30
+  devinfo 页布局 —— 必须与上游 ARM/GCC 的 `__attribute__((packed))` 逐字节等价：
+    0   magic1            (4)  小端
+    4   magic2            (4)  小端
+    8   deviceInfo[9]     '4','7','1', pin code, flash size code, 0x06, 0x06,
+                           protocol version, 0x30
     17  length
     18  address_shift
-    19  pad      ← 显式补位，让后面的 uint16_t 落在偶地址上（等价于 packed）
-    20  firmware_start
-    22  filename_start
-    24  eeprom_start
-    26  tune_start
-  合计 DEVINFO_LENGTH 字节。
-  固件侧 app/Src/main.c 的 checkDeviceInfo() 会读 magic1/magic2 与 deviceInfo[4]。
-  （C251 在静态初始化里不接受 sizeof，这里显式写死并与上面的注释保持一致）
- */
-#define DEVINFO_LENGTH 28
-static const struct {
-	uint32_t magic1;
-	uint32_t magic2;
-	uint8_t deviceInfo[9];
-	uint8_t length;
-	uint8_t address_shift;
-	uint8_t devinfo_pad;
-	uint16_t firmware_start;
-	uint16_t filename_start;
-	uint16_t eeprom_start;
-	uint16_t tune_start;
-} devinfo _at_ (MCU_FLASH_START + FIRMWARE_RELATIVE_START - 32) = {
-	{DEVINFO_MAGIC1},
-	{DEVINFO_MAGIC2},
-	{'4', '7', '1', PIN_CODE, FLASH_SIZE_CODE, 0x06, 0x06, BOOTLOADER_PROTOCOL_VERSION, 0x30},
-	DEVINFO_LENGTH,
-	ADDRESS_SHIFT,
-	0,
-	(uint16_t)(FIRMWARE_RELATIVE_START >> ADDRESS_SHIFT),	// firmware_start
-	(uint16_t)((EEPROM_START_ADD - 32) >> ADDRESS_SHIFT),	// filename_start
-	(uint16_t)(EEPROM_START_ADD >> ADDRESS_SHIFT),		// eeprom_start
-	(uint16_t)((EEPROM_START_ADD + 48U) >> ADDRESS_SHIFT)	// tune_start
+    19  firmware_start    (2)  小端 ← 注意是奇地址！
+    21  filename_start    (2)  小端
+    23  eeprom_start      (2)  小端
+    25  tune_start        (2)  小端
+  合计 27 字节。
+
+  为什么用 uint8_t 数组手写字节、而不是结构体：
+   1) packed 布局里 firmware_start 等落在奇地址（19/21/23/25）。C251 的结构体
+      成员按自然对齐，会自动补位到偶地址，于是即使加显式 pad 也只会得到
+      28 字节 + 偶地址 —— 与上游不等价，v3 客户端按小端解析会全部读错。
+   2) C251 是 MSB-first 存放多字节量，而客户端是按 ARM 的小端 blob 解析的。
+      直接把字节显式写成小端，才能让这块 flash 的内容与上游 bootloader
+      产出的完全一致。
+
+  代价：固件侧 app/Src/main.c 的 checkDeviceInfo() 用 C251 编译器读这四个
+  magic，会因字节序不符而提前 return。已让固件侧同时接受两种字节序。
+*/
+#define DEVINFO_LENGTH 27
+#define DEVINFO_ADDRESS (MCU_FLASH_START + FIRMWARE_RELATIVE_START - 32)
+#define DEVINFO_DEVICEINFO_OFFSET 8
+#define DEVINFO_DEVICEINFO_LENGTH 9
+
+/* 展开成小端字节序列 */
+#define LE8(v)		((uint8_t)((v) & 0xFF))
+#define LE16(v)		LE8((v)), LE8(((v) >> 8) & 0xFF)
+#define LE32(v)		LE16((v) & 0xFFFF), LE16(((v) >> 16) & 0xFFFF)
+
+static const uint8_t devinfo[DEVINFO_LENGTH] _at_ (DEVINFO_ADDRESS) = {
+	LE32(DEVINFO_MAGIC1),											/* magic1 */
+	LE32(DEVINFO_MAGIC2),											/* magic2 */
+	'4', '7', '1', PIN_CODE, FLASH_SIZE_CODE, 0x06, 0x06,
+	BOOTLOADER_PROTOCOL_VERSION, 0x30,								/* deviceInfo[9] */
+	DEVINFO_LENGTH,													/* length */
+	ADDRESS_SHIFT,													/* address_shift */
+	LE16((uint32_t)(FIRMWARE_RELATIVE_START >> ADDRESS_SHIFT)),	/* firmware_start */
+	LE16((uint32_t)(FILE_NAME_ADD >> ADDRESS_SHIFT)),				/* filename_start */
+	LE16((uint32_t)(EEPROM_START_ADD >> ADDRESS_SHIFT)),			/* eeprom_start */
+	LE16((uint32_t)((EEPROM_START_ADD + 48U) >> ADDRESS_SHIFT))	/* tune_start */
 };
 
 typedef void (*pFunction)(void);
 
 #define APPLICATION_ADDRESS		(uint32_t)(MCU_FLASH_START + FIRMWARE_RELATIVE_START)
-
-/* 固件名存放位置：非 CAN 固件直接放在 eeprom 区之前 */
-#define FILE_NAME_ADD		(EEPROM_START_ADD - 32)
 
 /* magic address for EEPROM region */
 #define ADDRESS_MAGIC_EEPROM		0x20
@@ -268,14 +278,18 @@ static void jump(void)
 #ifndef DISABLE_APP_HEADER_CHECKS
 	/*
 	  C251 应用的第一条指令是 LJMP：opcode 0x02。
-	  固件工程把 0xFF0003-0xFF1003 设为 RESERVED MEMORY，
-	  所以固件镜像重定位到 0xFF1000 后，这三个字节就是它的启动 LJMP。
 
-	  只校验 opcode，不去反推 LJMP 的跳转目标：C251 的 LJMP 操作数是
+	  注意：固件工程（app/AM32_AI8051U.uvproj）的 IROM 从 0xFF0000 起，
+	  把 0xFF0003-0xFF1003 设为 RESERVED MEMORY，启动 LJMP 链在 0xFF0000、
+	  正文从 0xFF1004 起。也就是说固件镜像本身是按 0xFF0000 链接的，
+	  必须由刷写流程（见 README「刷写流程」第 4 步）把 hex 首条记录地址
+	  从 0000 改成 1000 之后，才会落到 FIRMWARE_RELATIVE_START 上。
+	  若漏掉这一步，这里读到的是擦除态 0xFF，jump() 会拒绝跳转 ——
+	  这是有意的「失败要响」而不是「静默跑飞」。
+
+	  只校验 opcode，不反推 LJMP 的跳转目标：C251 的 LJMP 操作数是
 	  16 位段内地址，在 >64KB 的 flash 映射（0xFF0000 起）下语义与
 	  8051 原生的 16 位 CODE 空间并不等价，推错一次就直接挡住启动。
-	  真正的有效性由「应用头 + EEPROM 首字节 0x01 + 上面的 opcode」
-	  三重条件保证。
 	 */
 	app = (const unsigned char far *)(MCU_FLASH_START + FIRMWARE_RELATIVE_START);
 	if (app[0] != 0x02) {
@@ -284,6 +298,7 @@ static void jump(void)
 	}
 #endif
 	bl_led_off();
+	bl_prepare_for_jump();
 	jump_to_application();
 #endif
 }
@@ -370,7 +385,8 @@ static void send_BAD_CRC_ACK(void)
 
 static void sendDeviceInfo(void)
 {
-	sendString(devinfo.deviceInfo, sizeof(devinfo.deviceInfo));
+	/* 只发 9 字节 deviceInfo 签名，magic 与后面的字段留给 magic 0x23 按需读取 */
+	sendString((uint8_t *)&devinfo[DEVINFO_DEVICEINFO_OFFSET], DEVINFO_DEVICEINFO_LENGTH);
 	initialized = true;
 	mark_serial_active();
 }
