@@ -59,7 +59,7 @@
           <BeforeCompile>
             <RunUserProg1>0</RunUserProg1>
             <RunUserProg2>0</RunUserProg2>
-            <UserProg1Name>INTVECTOR(0x1000)</UserProg1Name>
+            <UserProg1Name>INTVECTOR(0x0000)</UserProg1Name>
             <UserProg2Name>0xFF0003-0xFF1003</UserProg2Name>
             <UserProg1Dos16Mode>0</UserProg1Dos16Mode>
             <UserProg2Dos16Mode>0</UserProg2Dos16Mode>
@@ -269,7 +269,7 @@
             <SizSpd>1</SizSpd>
             <AcaOpt>0</AcaOpt>
             <VariousControls>
-              <MiscControls>INTVECTOR(0x1000)</MiscControls>
+              <MiscControls>INTVECTOR(0x0000)</MiscControls>
               <Define></Define>
               <Undefine></Undefine>
               <IncludePath>.\Inc;.\Mcu\8051u\Inc</IncludePath>

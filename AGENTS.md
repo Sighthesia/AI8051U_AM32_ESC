@@ -32,7 +32,36 @@ Expected outputs:
 - `app/Objects/AM32_AI8051U`
 - `app/Listings/AM32_AI8051U.map`
 
-The verified build result is `0 Error(s), 43 Warning(s)`. The current warnings are Keil overlay warnings plus existing peripheral warnings; warning count can vary with incremental rebuild state.
+Build result: `0 Error(s), 63 Warning(s)` incremental, `0 Error(s), 120 Warning(s)`
+after a full rebuild. The two numbers differ because Keil only relinks and
+re-reports on `-b`; `-r` re-runs the compiler and surfaces 57 more. 52 are
+compile-time, the rest are linker `L16` uncalled-segment notices. Treat **120 as
+the clean-rebuild baseline**, not 63.
+
+Five `L30: MEMORY SPACE OVERLAP` warnings are expected, see Interrupt vectors
+below. Do not try to silence them.
+
+## Interrupt vectors
+
+`INTVECTOR(0x0000)` in the uvproj, so vector *n* sits at program base + 8n + 3.
+That matches the vendor header's own annotations (`INT0_VECTOR 0 //0003H`,
+`UART1_VECTOR 4 //0023H`, `DMA_ADC_VECTOR 48 //0183H` — each equals 8n+3).
+
+This used to be `INTVECTOR(0x1000)`, which is only correct when a bootloader
+occupies `0x0000-0x0FFF` and relocates the vector base before jumping. With the
+bootloader retired and STC-ISP flashing the app at `0xFF0000`, nothing performs
+that relocation, so every interrupt would have jumped 0x1000 bytes off target.
+
+The `L30` overlap notices come from the linker treating each vector as an 8-byte
+slot while the `LJMP` uses only 3. Verified: the tail of every slot is `0xFF` and
+no code is placed inside any slot, so the vectors themselves are intact. Verify
+with the check described in `app/Mcu/8051u/Src/interrupt_vectors.asm` before
+changing any C251 option, adding or removing a vector, or editing `INTVECTOR`.
+
+Vectors above 31 cannot be written by C251 (`error C168`), so they are reached
+through hand-written `LJMP` trampolines in
+`app/Mcu/8051u/Src/interrupt_vectors.asm`, with the ISR body hung off a legal
+vector via the `CMP_IRQHandler` macro. Their target addresses are hardcoded.
 
 ## Flashing (deprecated path, kept as last resort)
 
