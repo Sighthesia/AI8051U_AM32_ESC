@@ -12,7 +12,10 @@
 
 typedef void(phaseFUNC_t)(void);
 
-extern phaseFUNC_t* comStep[6];
+/* AM32 2.21 把换相表收进 comStep(newStep) 函数（G071 平台），
+   AI8051U 移植保留「函数指针数组 + 调用入口」两种用法 */
+extern phaseFUNC_t* comStepTable[6];
+extern void comStep(int newStep);
 
 extern void phaseAB(void);
 extern void phaseCB(void);

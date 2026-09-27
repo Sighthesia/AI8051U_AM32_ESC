@@ -1,9 +1,12 @@
 #include "main.h"
+#include "common.h"
+#include "dshot.h"
 #include "input.h"
 #include "commutate.h"
 #include "phaseouts.h"
 #include "eeprom.h"
 #include "peripherals.h"
+#include "targets.h"
 #include "esc_protocol.h"
 #include "esc_control.h"
 
@@ -71,8 +74,9 @@ void esc_control_init(void)
     milliseconds = lease_ms = 0;
     lease_active = divider = emergency = 0;
     tx_busy = tx_index = 0;
+    /* 纯串口控制：无 DShot / PWM 输入，固定走模拟量(舵机)标定路径 */
     servoPwm = 0;
-    ushot = 0;
+    dshot = 0;
     inputSet = 1;
     stop_motor();
     ready = 1;
@@ -106,6 +110,9 @@ unsigned char esc_control_tick(void)
     }
     return 1;
 }
+
+/* 2.21 把 setInput() 收进了 main.c，这里显式声明以匹配其原型 */
+void setInput(void);
 
 void esc_control_poll(void)
 {
@@ -164,7 +171,7 @@ void esc_control_poll(void)
         stop_motor();
     } else {
         armed = 1;
-        newinput = control.throttle ? (int16_t)(control.throttle + 47) : 0;
+        newinput = control.throttle ? (uint16_t)(control.throttle + 47) : 0;
         PWMA_ENO = 0x3F;
         DRIVER_ENABLE_PIN = 1;
     }

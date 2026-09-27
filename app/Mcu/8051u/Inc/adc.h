@@ -10,8 +10,6 @@
 #define ADC_DMA_IRQHandler(val)				ADC_DMA_ISR(val) INTERRUPT(DMA_ADC_VECTOR)
 
 extern uint16_t xdata adc_dma_buffer[];
-extern uint16_t ADC_raw_volts;
-extern uint16_t ADC_raw_current;
 
 extern void ADC_Init(void);
 extern void ADC_DMA_Callback(void);

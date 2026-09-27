@@ -41,7 +41,5 @@ extern void TMR1_Init(void);
 extern void TMR3_Init(void);
 extern void TMR4_Init(void);
 extern void TMR11_Init(void);
-extern void EXIT3_Init(void);
-
 
 #endif /* INC_PERIPHERALS_H_ */

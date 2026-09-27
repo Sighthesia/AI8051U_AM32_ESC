@@ -1,8 +1,14 @@
 /*
  * eeprom.h
  *
- *  Created on: 2024年12月2日
- *      Author: 17263
+ * AM32 2.21 EEPROM v4 布局 + AI8051U flash 访问接口
+ *
+ * 布局蓝本：docs/ref/AM32/Inc/eeprom.h @ v2.21
+ * 移植蓝本：docs/ref/Icey7122_AM32_AI8051U (AM32 2.18 port)
+ *
+ * 注意：C251（C90）不支持 union 里的匿名 struct 成员，因此 2.21 上游的
+ * `eepromBuffer.<field>` 写法在本移植里等价写成 `eepromBuffer.eeppack.<field>`
+ * （沿用 2.18 移植的命名），字段与 2.21 完全一致。
  */
 
 #ifndef INC_EEPROM_H_
@@ -11,16 +17,21 @@
 #include "mcu.h"
 #include "targets.h"
 
-#define		IAP_STANDBY()	IAP_CMD = 0		
-#define		IAP_READ()		IAP_CMD = 1		
-#define		IAP_WRITE()		IAP_CMD = 2		
-#define		IAP_ERASE()		IAP_CMD = 3		
+#define		IAP_STANDBY()	IAP_CMD = 0
+#define		IAP_READ()		IAP_CMD = 1
+#define		IAP_WRITE()		IAP_CMD = 2
+#define		IAP_ERASE()		IAP_CMD = 3
 
 #define	IAP_ENABLE()		IAPEN = 1
 #define	IAP_DISABLE()		IAP_CONTR = 0; IAP_CMD = 0; IAP_TRIG = 0; IAP_ADDRH = 0xFF; IAP_ADDRL = 0xFF
 
 enum inputType {
-	AUTO_IN, DSHOT_IN, SERVO_IN, SERIAL_IN,EDTARM_IN
+	AUTO_IN = 0,
+	DSHOT_IN = 1,
+	SERVO_IN = 2,
+	SERIAL_IN = 3,
+	EDTARM_IN = 4,
+	DRONECAN_IN = 5,
 };
 
 typedef union EEprom_u {
@@ -28,11 +39,20 @@ typedef union EEprom_u {
         uint8_t reserved_0; //0
         uint8_t eeprom_version; //1
         uint8_t reserved_1; //2
-        struct {        
+        struct {
             uint8_t major; //3
             uint8_t minor; //4
         } version;
-        char firmware_name[12]; //5-16
+        uint8_t max_ramp;    //5 0.1% per ms to 25% per ms
+        uint8_t minimum_duty_cycle; //6  0.2% to 51 percent
+        uint8_t disable_stick_calibration; //7
+        uint8_t absolute_voltage_cutoff;  //8  voltage level 1 to 100 in 0.5v increments
+        uint8_t current_P; //9  0-255
+        uint8_t current_I; //10 0-255
+        uint8_t current_D; //11 0-255
+        uint8_t active_brake_power; //12  1-5 percent duty cycle
+        uint8_t brake_on_zero_throttle; //13 brake behavior when throttle is 0 but motor is still rotating
+        char reserved_eeprom_3[3]; //14-16
         uint8_t dir_reversed; // 17
         uint8_t bi_direction; // 18
         uint8_t use_sine_start; // 19
@@ -44,7 +64,7 @@ typedef union EEprom_u {
         uint8_t startup_power; // 25
         uint8_t motor_kv; // 26
         uint8_t motor_poles; // 27
-        uint8_t brake_on_stop; // 28
+        uint8_t brake_on_stop; // 28  brake behavior after rotation has stopped
         uint8_t stall_protection; // 29
         uint8_t beep_volume; // 30
         uint8_t telemetry_on_interval; // 31
@@ -80,46 +100,12 @@ typedef union EEprom_u {
             uint8_t term_enable; // 183
             uint8_t reserved[8]; // 184-191
         } can;
-    }eeppack;
+    } eeppack;
     uint8_t buffer[192];
 } EEprom_t;
 
-extern uint32_t eeprom_address;
-extern EEprom_t eepromBuffer;
-
-
-extern bool LOW_VOLTAGE_CUTOFF; // 低电压保护
-extern bool USE_HALL_SENSOR; // 有感模式
-extern bool use_current_limit; // 电流限制
-extern bool low_rpm_throttle_limit;
-
-extern uint8_t dead_time_override; // 死区时间
-extern uint8_t eeprom_layout_version;
-
-extern uint16_t PWM_MAX_ARR;
-extern uint16_t pwm_arr;
-extern uint16_t stall_protect_minimum_duty;
-extern uint16_t motor_kv;
-extern uint16_t low_cell_volt_cutoff; // 低电压保护电压
-extern uint16_t throttle_max_at_low_rpm;
-extern uint16_t throttle_max_at_high_rpm;
-extern uint16_t low_rpm_level; // 低转速等级，单位千转每分钟
-extern uint16_t high_rpm_level; // 高转速等级
-extern uint16_t reverse_speed_threshold;
-
-extern int32_t min_startup_duty;
-extern int32_t startup_max_duty_cycle;
-extern int32_t minimum_duty_cycle;
-extern int32_t duty_cycle_maximum;
-
-extern int16_t servo_low_threshold; // 舵机低阈值
-extern int16_t servo_high_threshold; // 舵机高阈值
-extern int16_t servo_neutral; // 舵机中性
-extern uint8_t servo_dead_band; // 舵机死区
-
+/* ---- AI8051U flash 访问（IAP 直写） ---- */
 bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add);
 void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len);
-void loadEEpromSettings(void);
-void saveEEpromSettings(void);
 
 #endif /* INC_EEPROM_H_ */

@@ -1,41 +1,38 @@
 /*
  * peripherals.c
  *
- *  Created on: 2024年12月2日
- *      Author: 17263
+ * AI8051U 外设初始化。蓝本：docs/ref/Icey7122_AM32_AI8051U (AM32 2.18 C251 移植)
+ *
+ * 2.21 移植变化：网表无 DShot/PWM 输入引脚，PWMB 输入捕获与 EXIT3
+ * (DShot 回读) 均不再使能；控制串口固定为 UART1 重映射到 P1.6/P1.7。
  */
 #include "peripherals.h"
-#include "kiss_telemetry.h"
 #include "targets.h"
 #include "functions.h"
 #include "adc.h"
-#include "ushot.h"
-#include "servo.h"
+#include "uart.h"
 #include "debug_uart.h"
 
 void initCorePeripherals(void) {
 
-//	initAfterJump();
 	configSystemClock();
 
 	GPIO_Init();
 	CMP_Init();
-	UART1_Init();
 
 	PWMA_Init();
 	TMR0_Init();
 	TMR1_Init();
 	TMR3_Init();
 	TMR4_Init();
-	TMR11_Init();
+	TMR11_Init();			// 速度调试台（P3.0 RX / P3.1 TX，软件位）
+	/* PWMB 输入捕获通道在本目标上不使用（网表无 DShot/PWM 输入引脚） */
 	PWMB_IER = 0;
 	PWMB_CR1 = 0;
-	EX3 = 0;
 	ADC_Init();
 
-#ifdef USE_SERIAL_TELEMETRY
-	telem_UART_Init();
-#endif
+	/* 控制串口：广播协议专用，esc_control.c 负责收发 */
+	UART1_Init();
 }
 
 void initAfterJump(void) {

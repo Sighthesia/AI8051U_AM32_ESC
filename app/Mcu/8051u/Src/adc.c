@@ -3,8 +3,6 @@
 #include "functions.h"
 
 uint16_t xdata adc_dma_buffer[ADC_CHANNEL_NUM * (ADC_TRANS_NUM + 2)] = {0};
-uint16_t ADC_raw_volts;
-uint16_t ADC_raw_current;
 
 void ADC_Init(void) {
 

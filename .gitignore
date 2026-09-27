@@ -27,3 +27,12 @@ app/docs/
 project/mdk/out_file/
 project/mdk/*.uvgui.*
 project/mdk/*.uvopt
+
+# Bootloader project build output
+bootloader/Objects/
+bootloader/Listings/
+bootloader/**/*.obj
+bootloader/**/*.lst
+bootloader/**/*.hex
+bootloader/**/uvopt*
+bootloader/**/uvgui*

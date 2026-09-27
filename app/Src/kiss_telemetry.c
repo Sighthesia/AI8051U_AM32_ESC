@@ -1,69 +1,34 @@
+/*
+ * kiss_telemetry.c
+ *
+ * 蓝本：docs/ref/AM32/Src/kiss_telemetry.c @ v2.21
+ *
+ * 本移植的控制串口（P1.6 RX / P1.7 TX）已被 esc_control.c 的广播协议占用，
+ * 另一对硬件串口引脚（P3.0/P3.1）被 speed_debug 调试台占用，因此
+ * AM32 的 KISS 串口遥测在本目标上不可用（targets.h 未定义 USE_SERIAL_TELEMETRY）。
+ * 这里只保留 2.21 签名的报文构造函数，供日后换用其它通道时直接启用。
+ */
 #include "kiss_telemetry.h"
 
-uint8_t xdata aTxBuffer[20] = {0};
+uint8_t xdata aTxBuffer[49] = { 0 };
+uint8_t nbDataToTransmit = sizeof(aTxBuffer);
 
-void telem_UART_Init(void)
+void makeInfoPacket(void)
 {
-    gpio_mode_set(P3,GPIO_ModePin_1,GPIO_Mode_Out_PP);
-
-	DMA_UR1T_CFG = 0x81; 	//启用UR1T_DMA中断 数据优先级1,最低中断优先级
-	DMA_UR1T_CR = 0x80;
-
-	DMA_UR1T_AMTH = (uint16_t)(sizeof(aTxBuffer) - 1) >> 8;
-	DMA_UR1T_AMT = (uint16_t)(sizeof(aTxBuffer) - 1);	//设置DMA传输数据长度20个字节
-
-	DMA_UR1T_TXAH = (uint16_t)aTxBuffer >> 8;
-	DMA_UR1T_TXAL = (uint16_t)aTxBuffer & 0xFF;	//设置DMA传输数据地址
-
-	DMA_UR1_ITVH = 0x00;
-	DMA_UR1_ITVL = 0x00;	//设置DMA传输速度
-
-    aTxBuffer[16] = 0x00;
-    aTxBuffer[17] = 0x00;
-    aTxBuffer[18] = 0x80;
-    aTxBuffer[19] = 0x7F;
 }
 
-void send_telem_DMA(void)
+void makeTelemPackage(int8_t temp, uint16_t voltage, uint16_t current, uint16_t consumption, uint16_t e_rpm)
 {
-	DMA_UR1T_CR = 0xC0;	//启动UR1T_DMA传输
-}
+	kiss_telem_pkt_t *telem_pkt = (kiss_telem_pkt_t *) aTxBuffer;
 
-void makeTelemPackage(float temp, float voltage, float current, float consumption, float e_rpm)
-{
-    register uint8_t *p = aTxBuffer;
-    register union_float_t value;
-    value.Flt = voltage;
-    p[0] = value.u8[3];
-    p[1] = value.u8[2];
-    p[2] = value.u8[1];
-    p[3] = value.u8[0];
-
-    value.Flt = current;
-    p[4] = value.u8[3];
-    p[5] = value.u8[2];
-    p[6] = value.u8[1];
-    p[7] = value.u8[0];
-
-    value.Flt = consumption;
-    p[8] =  value.u8[3];
-    p[9] =  value.u8[2];
-    p[10] = value.u8[1];
-    p[11] = value.u8[0];
-
-    value.Flt = e_rpm;
-    p[12] = value.u8[3];
-    p[13] = value.u8[2];
-    p[14] = value.u8[1];
-    p[15] = value.u8[0];
-
-
-    // aTxBuffer[4] = (consumption >> 8) & 0xFF; // consumption
-    // aTxBuffer[5] = consumption & 0xFF; //  in mah
-
-    // aTxBuffer[6] = (e_rpm >> 8) & 0xFF; //
-    // aTxBuffer[7] = e_rpm & 0xFF; // eRpM *100
-
-    // aTxBuffer[8] = temp; // temperature
-    // aTxBuffer[9] = get_crc8(aTxBuffer, 9);
+	telem_pkt->temperature = temp;
+	telem_pkt->voltage_h = (uint8_t)(voltage >> 8);
+	telem_pkt->voltage_l = (uint8_t)voltage;
+	telem_pkt->current_h = (uint8_t)(current >> 8);
+	telem_pkt->current_l = (uint8_t)current;
+	telem_pkt->consumption_h = (uint8_t)(consumption >> 8);
+	telem_pkt->consumption_l = (uint8_t)consumption;
+	telem_pkt->erpm_h = (uint8_t)(e_rpm >> 8);
+	telem_pkt->erpm_l = (uint8_t)e_rpm;
+	telem_pkt->crc = get_crc8(aTxBuffer, 9);
 }

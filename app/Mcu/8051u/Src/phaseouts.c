@@ -10,7 +10,12 @@
 #include "eeprom.h"
 #include "commutate.h"
 
-phaseFUNC_t* comStep[6] = {phaseAB,phaseCB,phaseCA,phaseBA,phaseBC,phaseAC};
+phaseFUNC_t* comStepTable[6] = {phaseAB,phaseCB,phaseCA,phaseBA,phaseBC,phaseAC};
+
+void comStep(int newStep)
+{
+	(*comStepTable[newStep])();
+}
 
 ///////////////////////////////////////////////PHASE STEP////////////////////////////////////////////////////
 void phaseAB(void)

@@ -2,48 +2,23 @@
 #define INPUT_H
 
 #include "mcu.h"
-#include "servo.h"
-#include "ushot.h"
+#include "common.h"
 
-typedef void(receiveFUNC_t)(void);
-
-extern bool servoPwm;
-extern bool ushot;
-extern bool inputSet; // 输入设置
-extern bool brushed_direction_set;
-extern bool return_to_center;
-extern uint8_t play_tone_flag;
-
-extern uint16_t ic_timer_prescaler;
-extern uint8_t buffersize;
-extern uint16_t xdata dma_buffer[64];
-extern uint16_t smallestnumber;
-extern uint16_t average_signal_pulse;
-extern uint16_t zero_input_count;
-
-extern int16_t newinput;
-extern int16_t adjusted_input;
-extern int16_t input;
-extern int32_t input_override;
-
-extern int32_t duty_cycle;
-extern int32_t duty_cycle_setpoint;
-extern int32_t adjusted_duty_cycle;
-extern int32_t last_duty_cycle;
-extern int32_t prop_brake_duty_cycle;
-extern uint8_t max_duty_cycle_change;
-
-extern receiveFUNC_t *receiveDmaBuffer;
-
-extern void transfercomplete(void);
-extern void setInput(void);
-extern void detectInput(void);
+/* MCU 层输入接口。
+   本移植为「纯串口控制」：网表（docs/Netlist_五寸六旋翼_双路BLDC电调_2026-09-14.tel）
+   上 U1/U5 两颗 AI8051U 的引脚已全部分配完毕，没有任何 DShot / PPM / PWM
+   输入捕获引脚，因此这些接口全部退化为空实现（实现在 input.c）。
+   节流值唯一来源是控制串口，由 app/Src/esc_control.c 写入 newinput。 */
+extern void receiveDshotDma(void);
+extern void sendDshotDma(void);
+extern void computeDshotDMA(void);
+extern void receiveDmaBuffer(void);
 extern void resetInputCaptureTimer(void);
-#define getInputPinState()  (INPUT_PIN)
 extern void setInputPolarityRising(void);
-#define setInputPullDown()  gpio_mode_set(INPUT_PIN_PORT, INPUT_MODE_PIN, GPIO_Mode_IPD)
-#define setInputPullUp()  gpio_mode_set(INPUT_PIN_PORT, INPUT_MODE_PIN, GPIO_Mode_IPU)
 extern void enableHalfTransferInt(void);
-#define setInputPullNone()  gpio_mode_set(INPUT_PIN_PORT, INPUT_MODE_PIN, GPIO_Mode_IN_FLOATING)
+extern void setInputPullUp(void);
+extern void setInputPullDown(void);
+extern void setInputPullNone(void);
+extern char getInputPinState(void);
 
-#endif // !INPUT_H
+#endif /* INPUT_H */

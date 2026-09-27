@@ -18,30 +18,7 @@ int32_t map(int32_t x, int32_t in_min, int32_t in_max, int32_t out_min, int32_t 
     return (x - in_min) * (out_max - out_min) / (in_max - in_min) + out_min;
 }
 
-float doPidCalculations(struct fastPID *pidnow, int actual, int target) {
-
-    pidnow->error = actual - target;
-    pidnow->integral = pidnow->integral + pidnow->error * pidnow->Ki;
-    if (pidnow->integral > pidnow->integral_limit) {
-        pidnow->integral = pidnow->integral_limit;
-    }
-    if (pidnow->integral < -pidnow->integral_limit) {
-        pidnow->integral = -pidnow->integral_limit;
-    }
-
-    pidnow->derivative = pidnow->Kd * (pidnow->error - pidnow->last_error);
-    pidnow->last_error = pidnow->error;
-
-    pidnow->pid_output = pidnow->error * pidnow->Kp + pidnow->integral + pidnow->derivative;
-
-    if (pidnow->pid_output > pidnow->output_limit) {
-        pidnow->pid_output = pidnow->output_limit;
-    }
-    if (pidnow->pid_output < -pidnow->output_limit) {
-        pidnow->pid_output = -pidnow->output_limit;
-    }
-    return pidnow->pid_output;
-}
+/* doPidCalculations() —— 2.21 起由 main.c 定义 */
 
 uint32_t getAbsDif(int16_t number1, int16_t number2){
 	int16_t result = number1 - number2;
@@ -52,14 +29,8 @@ uint32_t getAbsDif(int16_t number1, int16_t number2){
 }
 
 /*
-  get current value of UTILITY_TIMER timer as 16bit microseconds
- */
-static uint16_t get_timer_us16(void) {
-
-}
-
-/*
   delay by microseconds, max 65535
+  AI8051U 上用 T3 单次计数实现，不占用主循环定时器
  */
 void delayMicros(uint32_t micros) {
 	T3R = 0;

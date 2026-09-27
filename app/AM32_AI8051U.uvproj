@@ -329,17 +329,22 @@
               <FileType>1</FileType>
               <FilePath>.\Src\functions.c</FilePath>
             </File>
-            <File>
+                    <File>
+            <FileName>dshot.c</FileName>
+            <FileType>1</FileType>
+            <FilePath>.\Src\dshot.c</FilePath>
+        </File>
+        <File>
+            <FileName>signal.c</FileName>
+            <FileType>1</FileType>
+            <FilePath>.\Src\signal.c</FilePath>
+        </File>
+<File>
               <FileName>main.c</FileName>
               <FileType>1</FileType>
               <FilePath>.\Src\main.c</FilePath>
             </File>
-            <File>
-              <FileName>servo.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>.\Src\servo.c</FilePath>
-            </File>
-            <File>
+    <File>
               <FileName>sounds.c</FileName>
               <FileType>1</FileType>
               <FilePath>.\Src\sounds.c</FilePath>
@@ -424,12 +429,7 @@
               <FileType>2</FileType>
               <FilePath>.\Mcu\8051u\Src\debug_uart_vector.asm</FilePath>
             </File>
-            <File>
-              <FileName>ushot.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>.\Src\ushot.c</FilePath>
-            </File>
-          </Files>
+    </Files>
         </Group>
         <Group>
           <GroupName>Lib</GroupName>

@@ -1,29 +1,27 @@
 /*
  * stc8051u_it.c
  *
- *  Created on: 2024年12月1日
- *      Author: 17263
+ * 中断服务例程。蓝本：docs/ref/Icey7122_AM32_AI8051U (AM32 2.18 C251 移植)
+ *
+ * 2.21 移植变化：网表无 DShot/PWM 输入引脚，原先的 PWMB 输入捕获中断
+ * (IC_IRQHandler) 与 DShot 回读输出 (EXIT_IRQHandler) 全部移除。
  */
-#include "input.h"
 #include "main.h"
 #include "stc8051u_it.h"
-#include "adc.h"
 #include "functions.h"
 #include "phaseouts.h"
 #include "commutate.h"
 #include "peripherals.h"
 #include "debug_uart.h"
 
-uint8_t ic_interrupt_counter = 0;
-
 void CMP_IRQHandler(void)
 {
 	interruptRoutine();
-	P4INTF = 0x00;		
+	P4INTF = 0x00;
 }
 
 void TWENTY_KHZ_IRQHandler(void)
-{	
+{
 	tenKhzRoutine();
 }
 
@@ -32,27 +30,7 @@ void COM_TIMER_IRQHandler(void)
 	PeriodElapsedCallback();
 }
 
-void IC_IRQHandler(void)
-{
-	register PWM_TypeDef *PWMB = PWMB_ADDRESS;
-	register union_int32_t *buffer = (union_int32_t *)dma_buffer + ic_interrupt_counter;
-
-    buffer->u8[0] = PWMB->CCR1H;
-    buffer->u8[1] = PWMB->CCR1L;
-	buffer->u8[2] = PWMB->CCR2H;
-	buffer->u8[3] = PWMB->CCR2L;
-	ic_interrupt_counter++;
-	
-	if (ic_interrupt_counter == buffersize >> 1) {
-		transfercomplete();
-		ic_interrupt_counter = 0;
-		INT3IF = 1;
-    }
-	PWMB->SR1 &= ~0x04;
-}
-
 void DEBUG_UART_IRQHandler(void) INTERRUPT(31)
 {
 	DEBUG_UART_ISR();
 }
-
