@@ -49,35 +49,57 @@ else
 fi
 
 # ---------- 2. 打补丁 ----------
-# 补丁 1：AI8051U 型号查表。必需，否则握手成功后因 flash 容量查不到而直接崩。
-if grep -q "AI8051U-34K64" "$SRC/stcgal/models.py" 2>/dev/null; then
-	say "补丁 1 已应用过，跳过"
-else
-	say "应用补丁 1：AI8051U-34K64 型号查表（2 行数据）"
-	( cd "$SRC" && patch -p1 --quiet <"$PATCH" ) \
-		|| die "补丁 1 应用失败（上游 models.py 结构可能已变）。请检查 $PATCH"
-fi
+#
+# 正确识别「已应用过」，不能用 grep 某个标记来判断：补丁 1 同时改
+# models.py 和 protocols.py，只看 models.py 里的标记，一旦 protocols.py
+# 那半边丢了（比如中途有人 git stash 过），就会整包跳过，留下一个
+# 半应用的源码树。
+#
+# 症状很有迷惑性：-P stc8d 能正常烧（显式指定协议，跳过型号查表），
+# 而 -P auto 报 "cannot detect protocol"（型号映射缺失，查不到协议）。
+# 本项目就踩过一次，验证脚本还因为抄了自己的映射表而一路报 OK。
+#
+# 正确做法是让 patch 自己判断：正向能干净应用就应用；
+# 反向能干净应用说明已经打过；两者都不行说明上下文变了，必须报错。
+apply_patch() {
+	local label="$1" pfile="$2"
+	if ( cd "$SRC" && patch -p1 --dry-run --forward --quiet <"$pfile" ) >/dev/null 2>&1; then
+		say "应用$label"
+		( cd "$SRC" && patch -p1 --quiet <"$pfile" ) \
+			|| die "$label 应用失败"
+	elif ( cd "$SRC" && patch -p1 --dry-run --reverse --quiet <"$pfile" ) >/dev/null 2>&1; then
+		say "$label 已应用过，跳过"
+	else
+		die "$label 既不能干净应用、也不能反向应用 —— 上游源码结构可能已变，
+       或者工作副本处于半应用状态。请手工检查：
+       git -C $SRC status --short
+       git -C $SRC checkout -- ."
+	fi
+}
+
+# 补丁 1：AI8051U 型号查表（models.py 加型号条目 + protocols.py 加协议映射）。
+# 必需，否则握手成功后因 flash 容量查不到而直接崩。
+apply_patch "补丁 1：AI8051U-34K64 型号查表（models.py + protocols.py）" "$PATCH"
 
 # 补丁 2：只在握手后的校准/写保险丝环节加运行时开关，默认全部关闭，
 # 不改变 stcgal 原有行为。用法见 tools/flash-bootloader.sh 的说明。
 #   STCGAL_SKIP_CALIBRATE=1  跳过 IRC 校准，保持握手波特率慢速烧录
 #   STCGAL_SKIP_OPTIONS=1     完全不写类保险丝
 #   STCGAL_TRIM_HZ=<hz>       写类保险丝时用的 IRC 校准频率（默认 24e6）
-if grep -q "STCGAL_SKIP_CALIBRATE" "$SRC/stcgal/protocols.py" 2>/dev/null; then
-	say "补丁 2 已应用过，跳过"
-else
-	say "应用补丁 2：跳过校准 / 跳过类保险丝 的运行时开关（默认关闭）"
-	( cd "$SRC" && patch -p1 --quiet <"$PATCH2" ) \
-		|| die "补丁 2 应用失败（上游 protocols.py 结构可能已变）。请检查 $PATCH2"
-fi
+apply_patch "补丁 2：跳过校准 / 跳过类保险丝 的运行时开关（默认关闭）" "$PATCH2"
 
 # ---------- 3. 装进 venv ----------
+# 必须先卸载再装：pip 对「版本号没变」的本地源码包会直接跳过重装，
+# 于是源码改了、venv 里还是旧的，而且退出码是 0，die 根本不会触发。
+# 本项目被这个坑过：补丁明明打上了，venv 里的 protocols.py 却没有映射，
+# 症状是 -P stc8d 能烧而 -P auto 报 cannot detect protocol。
 say "安装到 venv $VENV"
 python3 -m venv "$VENV"
 "$VENV/bin/pip" install --quiet --upgrade pip >/dev/null
+"$VENV/bin/pip" uninstall -y --quiet stcgal >/dev/null 2>&1 || true
 "$VENV/bin/pip" install --quiet "$SRC" || die "pip install 失败"
 
-# ---------- 4. 验证 ----------
+# ---------- 4. 验证（直接 import 已安装模块，不用手抄的表） ----------
 say "验证"
 "$VENV/bin/python" - "$VENV" <<'PY'
 import sys
@@ -94,21 +116,27 @@ assert m.code == 65536, m
 print("  模型条目    : %s  magic=0x%04X  code=%d B  eeprom=%d  calibrate=%s"
       % (m.name, m.magic, m.code, m.eeprom, m.calibrate))
 
-# 复现 StcAutoProtocol 的查表逻辑，确认能选到 stc8d
-db = [("stc89", r"STC(89|90)(C|LE)\d"), ("stc12a", r"STC12(C|LE)\d052"),
-      ("stc12b", r"STC12(C|LE)(52|56)"), ("stc12", r"(STC|IAP)(10|11|12)\D"),
-      ("stc15a", r"(STC|IAP)15[FL][012]0\d(E|EA|)$"), ("stc15", r"(STC|IAP|IRC)15\D"),
-      ("stc8g", r"STC8H1K\d\d$"), ("stc8g", r"STC8G"), ("stc8d", r"STC8H"),
-      ("stc8d", r"STC32"), ("stc8d", r"STC8A8K\d\dD\d"), ("stc8", r"STC8\D"),
-      ("stc8d", r"AI8051U-34K64$")]
-sel = None
-for name, pat in db:
-    if re.match(pat, m.name):
-        sel = name
-        break
-if sel != 'stc8d':
-    sys.exit("  !! 协议选择到了 %r，应为 stc8d" % (sel,))
-print("  协议选择    : %s  （与 STC32 系列同协议）" % sel)
+# 关键：要【调用真实的 initialize_model】，而不是解析它的源码，更不能抄一份映射表。
+# 之前这个脚本在验证代码里手抄了映射表，源码树里 protocols.py 的映射丢了
+# 它也照样报 OK；改成 inspect.getsource 后又因为 getsource 只返回 38 行、
+# 正则只解出 4 条而误报。两条路都验证不了真实行为。
+# 直接喂一个 magic=0x78B4 的合成状态包，走一遍真实的查表逻辑。
+proto = StcAutoProtocol.__new__(StcAutoProtocol)
+pkt = bytearray(64)
+pkt[20], pkt[21] = 0x78, 0xB4          # 状态包里 magic 所在的位置
+proto.status_packet = bytes(pkt)
+try:
+    proto.initialize_model()
+except Exception as ex:
+    sys.exit("  !! 真实 initialize_model 失败: %r" % (ex,))
+if proto.model.name != 'AI8051U-34K64':
+    sys.exit("  !! 真实查表把 magic 0x78B4 解析成 %r" % proto.model.name)
+if proto.protocol_name != 'stc8d':
+    sys.exit("  !! 真实查表选到协议 %r，应为 stc8d\n"
+             "     症状：-P stc8d 能烧（显式指定、跳过查表），\n"
+             "           -P auto 报 cannot detect protocol。" % (proto.protocol_name,))
+print("  协议映射    : %s -> %s  （真实 initialize_model 端到端验证）"
+      % (proto.model.name, proto.protocol_name))
 print("  pyserial    : ok")
 
 # 补丁 2 的三个开关必须真的在 MRO 里被 stc8d 命中，否则等于没打

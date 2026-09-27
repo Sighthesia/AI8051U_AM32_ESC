@@ -48,17 +48,23 @@
 #
 # 用法:
 #   tools/setup-stcgal.sh                          # 首次：装好带 AI8051U 支持的 stcgal
-#   tools/flash-bootloader.sh                      # 用默认端口自动探测
+#   tools/flash-bootloader.sh                      # 用默认端口，stc8d 协议
 #   tools/flash-bootloader.sh /dev/ttyACM1         # 指定端口
-#   tools/flash-bootloader.sh /dev/ttyACM0 -P stc8d  # 握手失败时指定协议
+#   PROTO=stc8g tools/flash-bootloader.sh          # 换协议变体
 #   TRIM_KHZ=48000 tools/flash-bootloader.sh       # 改校准目标频率
+#
+# 协议默认 stc8d 而不是 auto：AI8051U-34K64 的型号映射到 stc8d 是对的
+# （tools/flash-bootloader-sweep.sh 实测通过），但 auto 探测在实测中会走到
+# 「cannot detect protocol」—— 状态包到了、型号却没匹配上，原因未查明。
+# 显式指定跳过这一层不确定性。
 #
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HEX="${BOOTLOADER_HEX:-$REPO/bootloader/Objects/AM32_Bootloader_AI8051U.hex}"
 PORT=""
-PROTO="auto"
+# 注意用 :- 让环境变量能生效；写成 PROTO="auto" 会把 PROTO=xxx 覆盖掉
+PROTO="${PROTO:-stc8d}"
 # 校准目标：AI8051U 内部 IRC 频率，单位 kHz（stcgal 的 -t 就是 kHz）
 TRIM_KHZ="${TRIM_KHZ:-48000}"
 
