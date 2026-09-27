@@ -187,7 +187,6 @@
 #ifdef MCU_8051U
 
 #define CPU_FREQUENCY_MHZ 			40
-#define APPLICATION_ADDRESS 		(uint32_t)0xFF1000
 #define EEPROM_START_ADD 			(uint32_t)0xFFF800
 #define PWM_CLOCK_MHZ 				CPU_FREQUENCY_MHZ
 

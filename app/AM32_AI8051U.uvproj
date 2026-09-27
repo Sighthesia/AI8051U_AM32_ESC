@@ -330,11 +330,6 @@
               <FilePath>.\Src\functions.c</FilePath>
             </File>
                     <File>
-            <FileName>dshot.c</FileName>
-            <FileType>1</FileType>
-            <FilePath>.\Src\dshot.c</FilePath>
-        </File>
-        <File>
             <FileName>signal.c</FileName>
             <FileType>1</FileType>
             <FilePath>.\Src\signal.c</FilePath>

@@ -15,7 +15,6 @@
  */
 #include "signal.h"
 #include "common.h"
-#include "dshot.h"
 
 /* 无输入捕获通道：这些入口保留是为了满足 main.c 的编译契约 */
 void computeMSInput(void) {}

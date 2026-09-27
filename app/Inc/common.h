@@ -32,8 +32,6 @@ extern char dshot;
 extern volatile char servoPwm;
 extern volatile char armed;
 extern char crawler_mode;
-extern volatile char dshot_telemetry;
-extern uint8_t last_dshot_command;
 extern uint16_t zero_input_count;
 extern uint16_t signaltimeout;
 extern uint16_t battery_voltage;
@@ -68,10 +66,7 @@ extern int16_t Speed_pid_output;
 extern volatile int16_t degrees_celsius;
 extern volatile uint8_t temp_comp_pwm;
 extern volatile uint32_t average_interval;
-extern char EDT_ARM_ENABLE;
-extern char EDT_ARMED;
 extern uint8_t buffersize;
-extern volatile uint8_t compute_dshot_flag;
 
 /* ---- 占空比 / 刹车 ---- */
 extern uint16_t prop_brake_duty_cycle;

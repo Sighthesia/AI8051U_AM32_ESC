@@ -236,7 +236,6 @@ an settings option)
 #include "input.h"
 #include "common.h"
 #include "commutate.h"
-#include "dshot.h"
 #include "eeprom.h"
 #include "functions.h"
 #include "peripherals.h"
@@ -305,7 +304,6 @@ uint32_t start_process = 0;
 uint16_t one_khz_loop_counter = 0;
 uint16_t target_e_com_time_high;
 uint16_t target_e_com_time_low;
-volatile uint8_t compute_dshot_flag = 0;
 uint8_t crsf_input_channel = 1;
 uint8_t crsf_output_PWM_channel = 2;
 uint8_t telemetry_interval_ms = 30;
@@ -445,9 +443,6 @@ volatile char send_telemetry = 0;
 char telemetry_done = 0;
 char prop_brake_active = 0;
 
-volatile char dshot_telemetry = 0;
-
-uint8_t last_dshot_command = 0;
 char old_routine = 1;
 uint16_t adjusted_input = 0;
 
@@ -749,11 +744,9 @@ void loadEEpromSettings()
             case AUTO_IN:
                 dshot = 0;
                 servoPwm = 0;
-                EDT_ARMED = 1;
                 break;
             case DSHOT_IN:
                 dshot = 1;
-                EDT_ARMED = 1;
                 break;
             case SERVO_IN:
                 servoPwm = 1;
@@ -761,15 +754,12 @@ void loadEEpromSettings()
             case SERIAL_IN:
                 break;
             case EDTARM_IN:
-                EDT_ARM_ENABLE = 1;
-                EDT_ARMED = 0;
                 dshot = 1;
                 break;
             };
         } else {
             dshot = 0;
             servoPwm = 0;
-            EDT_ARMED = 1;
         }
         
         if(eepromBuffer.eeppack.max_ramp < 10){
@@ -1461,24 +1451,6 @@ void tenKhzRoutine()
 #endif
 }
 
-void processDshot()
-{
-    if (compute_dshot_flag == 1) {
-        computeDshotDMA();
-        compute_dshot_flag = 0;
-    }
-    if (compute_dshot_flag == 2) {
-      if(e_com_time > 65535){    // beyond dshot range
-        make_dshot_package(65535);
-      }else{
-        make_dshot_package(e_com_time);
-      }
-        compute_dshot_flag = 0;
-        return;
-    }
-    setInput();
-}
-
 void advanceincrement()
 {
     if (!forward) {
@@ -1584,90 +1556,16 @@ void runBrushedLoop()
 #endif
 
 
-/*
-  check device info from the bootloader, confirming pin code and eeprom location
- */
-static void checkDeviceInfo(void)
-{
-#ifdef MCU_SITL
-    // no bootloader device info page in SITL
-    return;
-#endif
-#ifdef NXP
-    uint32_t pflashBlockBase  = 0U;
-    uint32_t pflashTotalSize  = 0U;
-    uint32_t pflashSectorSize = 0U;
-
-    //Get flash properties
-    FLASH_API->flash_get_property(&s_flashDriver, kFLASH_PropertyPflashBlockBaseAddr, &pflashBlockBase);
-    FLASH_API->flash_get_property(&s_flashDriver, kFLASH_PropertyPflashSectorSize, &pflashSectorSize);
-    FLASH_API->flash_get_property(&s_flashDriver, kFLASH_PropertyPflashTotalSize, &pflashTotalSize);
-#else
-#define DEVINFO_MAGIC1 0x5925e3da
-#define DEVINFO_MAGIC2 0x4eb863d9
-
-/* 字节序互换：devinfo 页按 ARM 小端布局写入，C251 读出来是大端 */
-#define SWAP32(v) ((uint32_t)(((v) >> 24) | (((v) >> 8) & 0xFF00UL) | \
-                              (((v) << 8) & 0xFF0000UL) | ((v) << 24)))
-
-    /*
-      devinfo 页在 APPLICATION_ADDRESS - 32 = 0xFF0FE0。
-      不再用裸指针去 cast：0x0FE0 这种小地址在 C251 泛型指针里到底落在
-      哪个存储区并不明确（早期版本因此永远读不到 magic，静默走 return）。
-      改用已在固件里验证可用的 read_flash_bin() 显式从 flash 读。
-    */
-    struct {
-        uint32_t magic1;
-        uint32_t magic2;
-        const uint8_t deviceInfo[9];
-    } devinfo;
-    read_flash_bin((uint8_t *) &devinfo, APPLICATION_ADDRESS - 32, sizeof(devinfo));
-
-    /*
-      Bootloader 侧的 devinfo 页是「显式小端字节数组」，为的是让 flash 里的
-      内容与上游 ARM bootloader 产出的 blob 逐字节一致（Esc Configurator
-      按小端解析）。但本工程用 C251（大端）去读同一块 flash，magic 必然
-      对不上。这里同时接受两种字节序；都读不到就保持编译期常量
-      EEPROM_START_ADD，功能完全正常。
-    */
-    if ((devinfo.magic1 != DEVINFO_MAGIC1 || devinfo.magic2 != DEVINFO_MAGIC2) &&
-        (devinfo.magic1 != SWAP32(DEVINFO_MAGIC1) || devinfo.magic2 != SWAP32(DEVINFO_MAGIC2))) {
-        // bootloader does not support this feature, nothing to do
-        return;
-    }
-    // change eeprom_address based on the code in the bootloaders device info
-    switch (devinfo.deviceInfo[4]) {
-        case 0x1f:  // 32KB
-            eeprom_address = 0xFF7C00;
-            break;
-        case 0x35:  // 64KB —— AI8051U-34K64
-            eeprom_address = 0xFFF800;
-            break;
-        case 0x2b:  // 128KB
-            eeprom_address = 0xFF1F800;
-            break;
-        default:
-            // 未知的 flash size code：保留编译期常量，别乱改地址
-            return;
-    }
-#endif
-
-    // TODO: check pin code and reboot to bootloader if incorrect
-
-}
-
 int main(void)
 {
 
 #ifdef NXP
     initCorePeripherals();
-    checkDeviceInfo();
     loadEEpromSettings();
     enableCorePeripherals();
     initAfterJump();
 #else
     initAfterJump();
-    checkDeviceInfo();
     initCorePeripherals();
     loadEEpromSettings();
 #endif
@@ -1801,19 +1699,6 @@ e_com_time = ((commutation_intervals[0] + commutation_intervals[1] + commutation
         setInput();
 #endif
 
-#ifdef NEED_INPUT_READY
- #ifdef MCU_F031
-    if (input_ready) {
-    setInput(); 
-    input_ready = 0;
-    }
-#else
-    if (input_ready) {
-     processDshot();
-     input_ready = 0;
-     }
-#endif
-#endif
 if(zero_crosses < 5){
     if(eepromBuffer.eeppack.bi_direction){
      min_bemf_counts_up = TARGET_MIN_BEMF_COUNTS + 1;

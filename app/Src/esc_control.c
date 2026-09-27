@@ -1,6 +1,5 @@
 #include "main.h"
 #include "common.h"
-#include "dshot.h"
 #include "input.h"
 #include "commutate.h"
 #include "phaseouts.h"
