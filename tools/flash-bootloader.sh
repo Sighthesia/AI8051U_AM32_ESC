@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# flash-bootloader.sh —— 用 stcflash 经串口 ISP 烧录 AM32 Bootloader 到 AI8051U-34K64
+# flash-bootloader.sh —— 用 stcgal 经串口 ISP 烧录 AM32 Bootloader 到 AI8051U-34K64
 #
 # 前提（都不是本脚本能替你做的物理动作）：
 #   1. Horco CMSIS-DAP 的 UART 口 TX  -> 板上 U4.3 (P3.0, RXD_1)
@@ -9,10 +9,11 @@
 #   2. 串线上串 ~1k 电阻，避免 MCU 从 RX/TX 反向供电（FAQ Q5）
 #   3. 板上没有自动断电电路，也没有复位按键 -> 必须手动断电上电
 #
-# 关键：STC 的 BSL 只在上电复位时激活。stcflash 会一直循环发同步字节
+# 关键：STC 的 BSL 只在上电复位时激活。stcgal 会一直循环发同步字节
 #       等芯片应答（无超时），所以先启动本脚本、再断电上电即可。
 #
 # 用法:
+#   tools/setup-stcgal.sh                          # 首次：装好带 AI8051U 支持的 stcgal
 #   tools/flash-bootloader.sh                      # 用默认端口自动探测
 #   tools/flash-bootloader.sh /dev/ttyACM1         # 指定端口
 #   tools/flash-bootloader.sh /dev/ttyACM0 -P stc8d  # 握手失败时指定协议
@@ -21,15 +22,21 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HEX="${BOOTLOADER_HEX:-$REPO/bootloader/Objects/AM32_Bootloader_AI8051U.hex}"
-STCFLASH="${STCFLASH:-stcflash}"
 PORT=""
 PROTO="auto"
+
+# 工具优先级：环境变量 > tools/setup-stcgal.sh 装的 venv > PATH 上的 stcgal
+if [ -z "${STCGAL:-}" ]; then
+	for cand in "$HOME/.local/share/stcgal-venv/bin/stcgal" "$(command -v stcgal 2>/dev/null || true)"; do
+		[ -n "$cand" ] && [ -x "$cand" ] && { STCGAL="$cand"; break; }
+	done
+fi
 
 while [ $# -gt 0 ]; do
 	case "$1" in
 		-P) PROTO="$2"; shift 2 ;;
 		-p) PORT="$2"; shift 2 ;;
-		-h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+		-h|--help) sed -n '2,22p' "$0"; exit 0 ;;
 		*) PORT="$1"; shift ;;
 	esac
 done
@@ -38,9 +45,17 @@ say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m!!\033[0m %s\n' "$*" >&2; exit 1; }
 
 # ---------- 1. 工具 ----------
-command -v "$STCFLASH" >/dev/null 2>&1 || die "找不到 stcflash。先装：
-    git clone https://github.com/cx693/StcFlash && cd StcFlash && pip install --user .
-  注意：这是 stcgal 的第三方 fork（MIT），不是上游 grigorig/stcgal（后者不支持 AI8051U）。"
+if [ -z "${STCGAL:-}" ] || ! command -v "$STCGAL" >/dev/null 2>&1; then
+	die "找不到可用的 stcgal。先跑一次：
+    tools/setup-stcgal.sh
+  它会从上游 grigorig/stcgal 拉源码、打上 AI8051U 型号补丁、装进独立 venv。
+  （上游本身没有 AI8051U 条目，握手后会因 flash 容量查不到而直接报错。）"
+fi
+# 确认这个 stcgal 认识 AI8051U，否则握手后才会崩
+if ! "$STCGAL" --version >/dev/null 2>&1; then
+	die "$STCGAL 无法执行"
+fi
+say "工具 $STCGAL"
 
 # ---------- 2. 端口 ----------
 if [ -z "$PORT" ]; then
@@ -87,7 +102,7 @@ print("    devinfo magic1 = 0x%08X %s" % (m1, "OK" if m1 == 0x5925e3da else "!! 
 PY
 
 # ---------- 4. 烧录 ----------
-say "启动 stcflash，等待芯片上电复位进入 BSL ..."
+say "启动 stcgal，等待芯片上电复位进入 BSL ..."
 cat <<'EOF'
 
     >>> 现在给板子断电，再上电 <<<
@@ -96,6 +111,6 @@ cat <<'EOF'
 EOF
 read -r -p "    准备好后按回车继续（也可以先 Ctrl-C 再手动上电）..." _
 
-# 不传任何 -o 选项：stcflash 会把芯片当前的「类保险丝」选项原样写回，
+# 不传任何 -o 选项：stcgal 会把芯片当前的「类保险丝」选项原样写回，
 # 不会误改 clock_source / uart1_remap / bsl_pindetect。
-exec "$STCFLASH" -P "$PROTO" -p "$PORT" "$HEX"
+exec "$STCGAL" -P "$PROTO" -p "$PORT" "$HEX"

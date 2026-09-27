@@ -1,0 +1,26 @@
+diff --git a/stcgal/models.py b/stcgal/models.py
+index feba5ad..a806fa1 100644
+--- a/stcgal/models.py
++++ b/stcgal/models.py
+@@ -1172,6 +1172,7 @@ class MCUModelDatabase:
+     MCUModel(name='STC90LE513AD', magic=0xf18d, total=65536, code=53248, eeprom=10240, iap=False, calibrate=False, mcs251=False),
+     MCUModel(name='STC90LE514AD', magic=0xf18e, total=65536, code=57344, eeprom=6144, iap=False, calibrate=False, mcs251=False),
+     MCUModel(name='STC90LE516AD', magic=0xf190, total=65536, code=63488, eeprom=0, iap=False, calibrate=False, mcs251=False),
++    MCUModel(name='AI8051U-34K64', magic=0x78B4, total=65536, code=65536, eeprom=0, iap=False, calibrate=True, mcs251=False),
+     )
+ 
+     @classmethod
+diff --git a/stcgal/protocols.py b/stcgal/protocols.py
+index 031e320..a90c5b0 100644
+--- a/stcgal/protocols.py
++++ b/stcgal/protocols.py
+@@ -403,7 +403,8 @@ class StcAutoProtocol(StcBaseProtocol):
+                              ("stc8d", r"STC8H"),
+                              ("stc8d", r"STC32"),
+                              ("stc8d", r"STC8A8K\d\dD\d"),
+-                             ("stc8", r"STC8\D")]
++                             ("stc8", r"STC8\D"),
++                             ("stc8d", r"AI8051U-34K64$")]
+ 
+         for protocol_name, pattern in protocol_database:
+             if re.match(pattern, self.model.name):
