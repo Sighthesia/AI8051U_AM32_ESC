@@ -425,9 +425,9 @@
               <FilePath>.\Mcu\8051u\Src\debug_uart.c</FilePath>
             </File>
             <File>
-              <FileName>debug_uart_vector.asm</FileName>
+              <FileName>interrupt_vectors.asm</FileName>
               <FileType>2</FileType>
-              <FilePath>.\Mcu\8051u\Src\debug_uart_vector.asm</FilePath>
+              <FilePath>.\Mcu\8051u\Src\interrupt_vectors.asm</FilePath>
             </File>
     </Files>
         </Group>

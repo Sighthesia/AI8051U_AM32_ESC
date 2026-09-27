@@ -12,7 +12,9 @@
 #include "phaseouts.h"
 #include "commutate.h"
 #include "peripherals.h"
+#if ESC_DEBUG_CONSOLE
 #include "debug_uart.h"
+#endif
 
 void CMP_IRQHandler(void)
 {
@@ -30,7 +32,13 @@ void COM_TIMER_IRQHandler(void)
 	PeriodElapsedCallback();
 }
 
+#if ESC_DEBUG_CONSOLE
+/*
+  ⚠ 采样中断率 = 波特率 x 过采样倍数，115200x8 时是 921.6kHz。
+  默认 ESC_DEBUG_CONSOLE=0 就是因为它会饿死换相主循环。
+*/
 void DEBUG_UART_IRQHandler(void) INTERRUPT(31)
 {
 	DEBUG_UART_ISR();
 }
+#endif

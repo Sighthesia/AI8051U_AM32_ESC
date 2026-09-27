@@ -11,7 +11,9 @@
 #include "functions.h"
 #include "adc.h"
 #include "uart.h"
+#if ESC_DEBUG_CONSOLE
 #include "debug_uart.h"
+#endif
 
 void initCorePeripherals(void) {
 
@@ -25,7 +27,9 @@ void initCorePeripherals(void) {
 	TMR1_Init();
 	TMR3_Init();
 	TMR4_Init();
-	TMR11_Init();			// 速度调试台（P3.0 RX / P3.1 TX，软件位）
+#if ESC_DEBUG_CONSOLE
+	TMR11_Init();			// 转速调试台（P3.0 RX / P3.1 TX，软件位同步）
+#endif
 	/* PWMB 输入捕获通道在本目标上不使用（网表无 DShot/PWM 输入引脚） */
 	PWMB_IER = 0;
 	PWMB_CR1 = 0;
@@ -258,10 +262,3 @@ void TMR11_Init(void) {
 	debug_uart_init();
 }
 
-void EXIT3_Init(void) {
-	gpio_mode_set(P3,GPIO_ModePin_7,GPIO_Mode_Out_FAST);
-	gpio_mode_set(P3,GPIO_ModePin_7,GPIO_Mode_Out_PP);
-	P37 = 1;
-	EX3 = 1;
-	INT3IF = 0;
-}

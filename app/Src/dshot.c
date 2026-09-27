@@ -5,8 +5,9 @@
  * 蓝本：docs/ref/AM32/Src/dshot.c @ v2.21
  *
  * 本移植为「纯串口控制」：网表上没有任何 DShot/PWM 输入引脚，
- * 因此没有 GCR/RLL 编码输出与回读通道。保留 2.21 的 EDT 调度逻辑，
- * 产出帧写入 dshot_telem_frame 供 esc_control.c 回带给上位机。
+ * 因此没有 GCR/RLL 编码输出与回读通道。保留 2.21 的 EDT 调度逻辑；
+ * 由于驱动它的 DShot 命令在本目标上不可达，这里实际是死代码，
+ * dshot_telem_frame 无人读取。
  */
 #include "dshot.h"
 #include "common.h"

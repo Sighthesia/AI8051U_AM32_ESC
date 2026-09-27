@@ -246,13 +246,13 @@ an settings option)
 #include "sounds.h"
 #include "stc8051u_it.h"
 #include "targets.h"
+#if ESC_DEBUG_CONSOLE
 #include "speed_debug.h"
+#endif
 #include "esc_control.h"
 #include "esc_protocol.h"
 #include <string.h>
 #include "version.h"
-
-void zcfoundroutine(void);
 
 // firmware build options !! fixed speed and duty cycle modes are not to be used
 // with sinusoidal startup !!
@@ -422,7 +422,14 @@ int e_com_time;
 
 uint16_t ADC_smoothed_input = 0;
 volatile int16_t degrees_celsius;
-int16_t converted_degrees;
+/*
+  AI8051U 上没有可用作温度采样的通道（网表无 NTC，targets.h 也不定义
+  USE_NTC），2.21 的 PROCESS_ADC_FLAG 块里也没有 STC 分支去写它。
+  不初始化的话它会保持随机值：偏大则一上电就按「过温」把占空比压到
+  TIMER1_MAX_ARR/2，偏小则过热保护永远不生效。这里固定成一个安全的
+  常温初值，并在下方的 ADC 块里补上明确的注释。
+*/
+int16_t converted_degrees = 25;
 uint8_t temperature_offset;
 #ifdef NXP	// raw temperature uses two 16-bit values
 uint16_t ADC_raw_temp[2] = {0};
@@ -454,7 +461,8 @@ uint32_t total = 0;
 uint16_t readings[50];
 
 uint8_t bemf_timeout_happened = 0;
-uint8_t changeover_step = 5;
+/* 上游 1 基的 5 = B-C，0 基对应 comStepTable[4] = BC */
+uint8_t changeover_step = 4;
 uint8_t filter_level = 5;
 uint8_t running = 0;
 uint16_t advance = 0;
@@ -552,7 +560,9 @@ volatile uint16_t lastzctime;
 volatile uint16_t thiszctime;
 
 volatile uint16_t duty_cycle = 0;
-char step = 1;
+/* 0 基：与 Mcu/8051u/Src/commutate.c 的 comStepTable[0..5] 对齐，
+   对应上游 comStep(1..6) 的 port_step = up_step - 1 */
+char step = 0;
 volatile uint32_t commutation_interval = 12500;
 volatile uint16_t waitTime = 0;
 uint16_t signaltimeout = 0;
@@ -622,7 +632,7 @@ void loadEEpromSettings()
 
     if (eepromBuffer.eeppack.pwm_frequency < 145 && eepromBuffer.eeppack.pwm_frequency > 7) {
       int divider = eepromBuffer.eeppack.pwm_frequency * 100 / 6;
-      TIMER1_MAX_ARR =   TIM1_AUTORELOAD * 400 / divider;
+      TIMER1_MAX_ARR =   (uint16_t)(TIM1_AUTORELOAD * 400UL / divider);
       SET_AUTO_RELOAD_PWM(TIMER1_MAX_ARR);
     } else {
       tim1_arr = TIM1_AUTORELOAD;
@@ -712,7 +722,9 @@ void loadEEpromSettings()
             TIM1->BDTR |= dead_time_override;
 #endif
 #ifdef STC
-            PWMA_DTR |= dead_time_override;	// AI8051U MCPWM 死区寄存器
+            /* AI8051U 的 PWMA_DTR 是纯死区数值寄存器（不像 ARM 的 BDTR
+               低 8 位是值、其余位是标志），用 |= 会把位模式叠成别的数值 */
+            PWMA_DTR = dead_time_override;
 #endif
         }
         if (eepromBuffer.eeppack.limits.temperature < 70 || eepromBuffer.eeppack.limits.temperature > 140) {
@@ -1171,7 +1183,7 @@ if (!stepper_sine && armed) {
                     duty_cycle_setpoint = 0;
                 }
 
-                phase_A_position = ((step - 1) * 60) + enter_sine_angle;
+                phase_A_position = (step * 60) + enter_sine_angle;
                 if (phase_A_position > 359) {
                     phase_A_position -= 360;
                 }
@@ -1221,6 +1233,15 @@ if (!stepper_sine && armed) {
 void tenKhzRoutine()
 { // 20khz as of 2.00 to be renamed
 	uint8_t i;
+
+	/*
+	  串口广播协议的时间基与栅极安全门控。esc_control_tick() 内部按
+	  LOOP_FREQUENCY_HZ/1000 分频出毫秒计数，并在故障时拉低 DRIVER_ENABLE。
+	  漏掉这个调用点 → milliseconds 恒为 0 → ESC_CMD_ARM 永不满足（电机不转）
+	  且租约永不超时（拔线后保持节流继续转）。
+	*/
+	esc_control_tick();
+
     duty_cycle = duty_cycle_setpoint;
     tenkhzcounter++;
     ledcounter++;
@@ -1323,8 +1344,8 @@ void tenKhzRoutine()
                                                // and rc cars only, do not use for multirotors.
                 stall_protection_adjust += (doPidCalculations(&stallPid, commutation_interval,
                                                stall_protect_target_interval));
-                if (stall_protection_adjust > 150 * 10000) {
-                    stall_protection_adjust = 150 * 10000;
+                if (stall_protection_adjust > 150UL * 10000UL) {
+                    stall_protection_adjust = 150UL * 10000UL;
                 }
                 if (stall_protection_adjust <= 0) {
                     stall_protection_adjust = 0;
@@ -1332,8 +1353,8 @@ void tenKhzRoutine()
             }
             if (use_speed_control_loop && running) {
                 input_override += doPidCalculations(&speedPid, e_com_time, target_e_com_time);
-                if (input_override > 2047 * 10000) {
-                    input_override = 2047 * 10000;
+                if (input_override > 2047UL * 10000UL) {
+                    input_override = 2047UL * 10000UL;
                 }
                 if (input_override < 0) {
                     input_override = 0;
@@ -1383,7 +1404,7 @@ void tenKhzRoutine()
             zero_throttle_brake_active = 0;
             temp_comp_pwm = eepromBuffer.eeppack.comp_pwm;
           }else{
-            adjusted_duty_cycle = ((duty_cycle * tim1_arr) / 2000) + 1;
+            adjusted_duty_cycle = ((int32_t)(duty_cycle * tim1_arr) / 2000) + 1;
         }
         } else {
           if(running && input < 47){ // brake on zero throttle behavior while motor is still rotating
@@ -1406,16 +1427,16 @@ void tenKhzRoutine()
               }
               zero_throttle_brake_active = 1;
               }
-              adjusted_duty_cycle = ((duty_cycle * tim1_arr) / 2000);
+              adjusted_duty_cycle = ((int32_t)(duty_cycle * tim1_arr) / 2000);
           } else{  // input less than 47 and not running, normal brake on stop behavior
             if (prop_brake_active) {
-              adjusted_duty_cycle =  tim1_arr - ((prop_brake_duty_cycle * tim1_arr) / 2000);
+              adjusted_duty_cycle =  tim1_arr - ((int32_t)(prop_brake_duty_cycle * tim1_arr) / 2000);
             } else {
               if((eepromBuffer.eeppack.brake_on_stop == 2) && armed){  // require arming for active brake
                 comStep(2);
-                adjusted_duty_cycle = DEAD_TIME + ((eepromBuffer.eeppack.active_brake_power * tim1_arr) / 2000)* 10;
+                adjusted_duty_cycle = DEAD_TIME + ((int32_t)(eepromBuffer.eeppack.active_brake_power * tim1_arr) / 2000)* 10;
             }else{
-                adjusted_duty_cycle = ((duty_cycle * tim1_arr) / 2000);
+                adjusted_duty_cycle = ((int32_t)(duty_cycle * tim1_arr) / 2000);
             }
             }
           }
@@ -1502,7 +1523,8 @@ void advanceincrement()
 }
 
 
-/* zcfoundroutine() —— AI8051U 实现在 Mcu/8051u/Src/commutate.c */#ifdef BRUSHED_MODE
+/* zcfoundroutine() —— AI8051U 实现在 Mcu/8051u/Src/commutate.c */
+#ifdef BRUSHED_MODE
 void runBrushedLoop()
 {
 
@@ -1588,11 +1610,18 @@ static void checkDeviceInfo(void)
 #define SWAP32(v) ((uint32_t)(((v) >> 24) | (((v) >> 8) & 0xFF00UL) | \
                               (((v) << 8) & 0xFF0000UL) | ((v) << 24)))
 
-    const struct devinfo {
+    /*
+      devinfo 页在 APPLICATION_ADDRESS - 32 = 0xFF0FE0。
+      不再用裸指针去 cast：0x0FE0 这种小地址在 C251 泛型指针里到底落在
+      哪个存储区并不明确（早期版本因此永远读不到 magic，静默走 return）。
+      改用已在固件里验证可用的 read_flash_bin() 显式从 flash 读。
+    */
+    struct {
         uint32_t magic1;
         uint32_t magic2;
         const uint8_t deviceInfo[9];
-    } *devinfo = (struct devinfo *) (0x1000 - 32);
+    } devinfo;
+    read_flash_bin((uint8_t *) &devinfo, APPLICATION_ADDRESS - 32, sizeof(devinfo));
 
     /*
       Bootloader 侧的 devinfo 页是「显式小端字节数组」，为的是让 flash 里的
@@ -1601,13 +1630,13 @@ static void checkDeviceInfo(void)
       对不上。这里同时接受两种字节序；都读不到就保持编译期常量
       EEPROM_START_ADD，功能完全正常。
     */
-    if ((devinfo->magic1 != DEVINFO_MAGIC1 || devinfo->magic2 != DEVINFO_MAGIC2) &&
-        (devinfo->magic1 != SWAP32(DEVINFO_MAGIC1) || devinfo->magic2 != SWAP32(DEVINFO_MAGIC2))) {
+    if ((devinfo.magic1 != DEVINFO_MAGIC1 || devinfo.magic2 != DEVINFO_MAGIC2) &&
+        (devinfo.magic1 != SWAP32(DEVINFO_MAGIC1) || devinfo.magic2 != SWAP32(DEVINFO_MAGIC2))) {
         // bootloader does not support this feature, nothing to do
         return;
     }
     // change eeprom_address based on the code in the bootloaders device info
-    switch (devinfo->deviceInfo[4]) {
+    switch (devinfo.deviceInfo[4]) {
         case 0x1f:  // 32KB
             eeprom_address = 0xFF7C00;
             break;
@@ -1735,6 +1764,10 @@ int main(void)
     eepromBuffer.eeppack.use_sine_start = 1;
 #endif
 
+#if ESC_DEBUG_CONSOLE
+    speed_debug_init();
+#endif
+
     /* 节流值唯一来源为控制串口：初始化广播协议解析器并置 inputSet，
        之后每轮主循环由 esc_control_poll() 解析帧并写入 newinput。 */
     esc_control_init();
@@ -1795,7 +1828,9 @@ if(zero_crosses < 5){
 }
 
        RELOAD_WATCHDOG_COUNTER();
+#if ESC_DEBUG_CONSOLE
         speed_debug_poll();
+#endif
 
         /* 串口广播节流：解析控制帧 → newinput / armed / 功率级使能 */
         esc_control_poll();
@@ -1954,6 +1989,8 @@ if(zero_crosses < 5){
             startADCConversion( );
             converted_degrees = getConvertedDegrees(ADC_raw_temp);
 #endif
+            /* 本目标无温度采样源，converted_degrees 保持上面设的常温初值：
+               过温保护实际不生效（见 common.h 的说明），要真做保护得先加 NTC 通道。*/
             degrees_celsius = converted_degrees;
 #ifdef NXP
             //MCXA has 16-bit ADC data
@@ -1962,7 +1999,7 @@ if(zero_crosses < 5){
             //Actual current is in 10mA, so 1 = 10mA
             actual_current = (((smoothed_raw_current * 3300 / 65535) - CURRENT_OFFSET) * 100) / (MILLIVOLT_PER_AMP);
 #else
-            battery_voltage = ((7 * battery_voltage) + ((ADC_raw_volts * 3300 / 4095 * VOLTAGE_DIVIDER) / 100)) >> 3;
+            battery_voltage = (uint16_t)(((7UL * battery_voltage) + ((ADC_raw_volts * 3300UL / 4095UL * VOLTAGE_DIVIDER) / 100)) >> 3);
             smoothed_raw_current = getSmoothedCurrent();
             actual_current = ((smoothed_raw_current * 3300 / 41) - (CURRENT_OFFSET * 100)) / (MILLIVOLT_PER_AMP);
 #endif
@@ -2164,7 +2201,7 @@ if(zero_crosses < 5){
                 if (eepromBuffer.eeppack.brake_on_stop == 1) {
 #ifndef PWM_ENABLE_BRIDGE
                     prop_brake_duty_cycle =  eepromBuffer.eeppack.drag_brake_strength * 200;
-                    adjusted_duty_cycle =  tim1_arr - ((prop_brake_duty_cycle * tim1_arr) / 2000);
+                    adjusted_duty_cycle =  tim1_arr - ((int32_t)(prop_brake_duty_cycle * tim1_arr) / 2000);
                     if(adjusted_duty_cycle < 100){
                       fullBrake();
                     }else{
@@ -2177,7 +2214,7 @@ if(zero_crosses < 5){
 #endif
                 } else if (eepromBuffer.eeppack.brake_on_stop == 2){
                   comStep(2);
-                  SET_DUTY_CYCLE_ALL(DEAD_TIME + ((eepromBuffer.eeppack.active_brake_power * tim1_arr) / 2000)* 10);
+                  SET_DUTY_CYCLE_ALL(DEAD_TIME + ((int32_t)(eepromBuffer.eeppack.active_brake_power * tim1_arr) / 2000)* 10);
                 }else{
                    SET_DUTY_CYCLE_ALL(0);
                    allOff();

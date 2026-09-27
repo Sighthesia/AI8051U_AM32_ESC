@@ -24,6 +24,17 @@ void changeCompInput(void)
 	}
 }
 
+/*
+  换相步序 0 基（comStepTable[0..5] = AB,CB,CA,BA,BC,AC），
+  与上游 comStep(1..6) 逐一对应（port_step = upstream_step - 1）。
+
+  rising 极性按上游逐支折算，**两支不同**：
+   上游正转 `rising = up_step % 2` → 0 基即 `!(step % 2)`
+   上游反转 `rising = !(up_step % 2)` → 0 基即 `step % 2`
+  2.18 基线移植把两支都写成 `step % 2`，正转极性是错的；
+  若两支都写成 `!(step % 2)` 则反转极性是错的。
+  改动 BEMF 极性后必须台架确认正转能建立换相。
+*/
 void commutate(void)
 {
 	if (forward) {
@@ -39,7 +50,7 @@ void commutate(void)
 			step = 5;
 			desync_check = 1;
 		}
-		rising = !(step % 2);
+		rising = step % 2;
 	}
 #ifdef INVERTED_EXTI
 	rising = !rising;

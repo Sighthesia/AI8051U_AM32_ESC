@@ -48,7 +48,7 @@ void playBJNote(uint16_t freq, uint16_t bduration)
 	SET_PRESCALER_PWM(9);
 	timerOne_reload = (uint16_t)(CPU_FREQUENCY_MHZ * 100000 / freq);
 	SET_AUTO_RELOAD_PWM(timerOne_reload);
-	SET_DUTY_CYCLE_ALL(beep_volume * timerOne_reload / TIM1_AUTORELOAD);
+	SET_DUTY_CYCLE_ALL((uint16_t)((int32_t)beep_volume * timerOne_reload / TIM1_AUTORELOAD));
 	delayMillis(bduration);
 }
 

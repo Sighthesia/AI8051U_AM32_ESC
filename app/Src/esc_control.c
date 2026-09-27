@@ -170,6 +170,13 @@ void esc_control_poll(void)
     if (!control.armed || control.faults || emergency || !DRIVER_FAULT_PIN || !ESC_POWER_STAGE_ENABLE) {
         stop_motor();
     } else {
+        /*
+          S5: 协议里 armed 之后，主循环的 signaltimeout 超时分支
+          （signaltimeout > LOOP_FREQUENCY_HZ>>1 就 allOff + NVIC_SystemReset）
+          会在 0.5s 后把板子锁死。AM32 原本靠输入解码路径清这个计数，
+          本移植没有输入通道，必须在这里清。
+        */
+        signaltimeout = 0;
         armed = 1;
         newinput = control.throttle ? (uint16_t)(control.throttle + 47) : 0;
         PWMA_ENO = 0x3F;

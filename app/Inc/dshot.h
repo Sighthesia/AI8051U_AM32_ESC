@@ -4,8 +4,10 @@
  * 蓝本：docs/ref/AM32/Inc/dshot.h @ v2.21
  *
  * 本移植为「纯串口控制」，网表无 DShot/PWM 输入引脚，因此没有 DShot 物理层。
- * 2.21 的扩展遥测调度器保留，输出改为写入 esc_telemetry_* 变量，
- * 由 app/Src/esc_control.c 在状态应答里带回。
+ * 2.21 的扩展遥测调度器逻辑保留，但驱动它的输入通道（computeDshotDMA ->
+ * DShot 命令 13/14 置 dshot_extended_telemetry）在本目标上不可达，
+ * 所以整条 EDT 链路目前是死代码：dshot_telem_frame 只被写入、无人读取。
+ * 启用真实 DShot 输入时再把它接进 esc_control.c 的状态应答。
  */
 
 #ifndef INC_DSHOT_H_

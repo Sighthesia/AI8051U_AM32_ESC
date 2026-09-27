@@ -24,21 +24,41 @@
 #define FILE_NAME					"AM32REF_8051U"
 #define FIRMWARE_NAME 				"AI8051-REF "
 #define DEAD_TIME 					35
-#define MILLIVOLT_PER_AMP 			100
+/*
+  电流采样标定 —— 由网表推导：
+    U6/U11 = INA180**A2**（增益 50 V/V）
+    R4/R48 = 1 mΩ 分流
+  => 50 mV/A
+  上游 2.21 的非 NXP 分支是
+      actual = ((raw*3300/41) - OFFSET*100) / MILLIVOLT_PER_AMP
+  其中 4095/41 ≈ 100 把「x100（10mA 单位）」折进了除数，
+  所以各 target 都填**物理 mV/A**（上游 g071 系列是 8~30）。
+  绝对刻度仍继承上游这个量纲怪癖，需上板用已知电流校准；
+  但 target 之间的相对关系按物理 mV/A 填才是对的。
+*/
+#define MILLIVOLT_PER_AMP 			50
 #define CURRENT_OFFSET 				2
 #define TARGET_VOLTAGE_DIVIDER 		110
 #define TARGET_STALL_PROTECTION_INTERVAL 9000
 
 /* ------------------------------------------------------------------ *
  * ADC 通道（网表：ADC_VBUS_1 = U1.43 = P1.0；ADC_I_1 = U1.34 = P0.6）
+ *
+ * *_ADC_CHANNEL 是硬件 ADC 通道号（进 DMA_ADC_CHSW 位图）；
+ * *_ADC_PIN 则是该通道在 DMA 扫描序列里的「位置序号」，1 基
+ * —— adc.c 用 `adc_dma_buffer[PIN * (ADC_TRANS_NUM+2) - 1]` 取该通道
+ * 64 个样本的最后一行。两个值不是一回事，写错会读越界/串通道。
+ *
+ * DMA_ADC_CHSW0/1 由下面两个 CHANNEL 按位或得到：CHSW bit0 最先扫，
+ * 所以 ADC0（电压）= 位置 1，ADC14（电流）= 位置 2。
  * ------------------------------------------------------------------ */
 #define VOLTAGE_ADC_CHANNEL			(1UL << 0)	/* P1.0 = ADC0  */
-#define VOLTAGE_ADC_PIN 			0			/* DMA 通道索引 0 */
+#define VOLTAGE_ADC_PIN 			1			/* DMA 扫描位置 1（1 基） */
 #define VOLTAGE_ADC_PORT			P1
 #define VOLTAGE_ADC_MODE_PIN		GPIO_ModePin_0
 
 #define CURRENT_ADC_CHANNEL			(1UL << 14)	/* P0.6 = ADC14 */
-#define CURRENT_ADC_PIN 			1			/* DMA 通道索引 1 */
+#define CURRENT_ADC_PIN 			2			/* DMA 扫描位置 2（1 基） */
 #define CURRENT_ADC_PORT			P0
 #define CURRENT_ADC_MODE_PIN		GPIO_ModePin_6
 
@@ -83,6 +103,18 @@
  * 无 DShot/PWM 输入引脚（网表确认），因此不定义 HARDWARE_GROUP_*。
  * 节流值唯一来源为控制串口，见 app/Src/esc_control.c。
  * ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ *
+ * 转速调试台（P3.0 RX / P3.1 TX，软件位同步 + T11 采样中断）
+ *
+ * 默认关闭。位同步 UART 的中断率 = 波特率 x 过采样倍数：
+ *   115200 x 8 = 921.6 kHz，在 40MHz CPU 上仅 ISR 就要吃掉九成算力，
+ *   20kHz 换相主循环与 BEMF 捕获会被饿死（并连带触发看门狗复位）。
+ *   需要时置 1 打开，并自行评估时序影响。
+ * ------------------------------------------------------------------ */
+#ifndef ESC_DEBUG_CONSOLE
+#define ESC_DEBUG_CONSOLE			0
+#endif
 
 #endif /* AM32REF_8051U */
 
@@ -162,12 +194,18 @@
 #define PWM_FREQUNCY_HZ				24000
 #define PWM_AUTORELOAD 				((PWM_CLOCK_MHZ * 1000000 / PWM_FREQUNCY_HZ) - 1)
 
-/* AM32 2.21 用 TIM1_AUTORELOAD 命名换算寄存器 */
+/*
+  AM32 2.21 用 TIM1_AUTORELOAD 命名换算寄存器。
+  ⚠ C251 的 int / unsigned int 是 16 位：`1000U*1000U` 会在 16 位里回绕成
+  23040，/24000 得 0、-1 得 65535，于是 ARR=65535 → PWM 频率 610Hz、
+  占空比公式全部饱和、提示音静音。上游 ARM 是 32 位 int 所以同一行正确。
+  必须显式用 32 位 long 后缀（UL）强制提升。
+*/
 #ifndef NOMINAL_PWM
-#define NOMINAL_PWM					24000U
+#define NOMINAL_PWM					24000UL
 #endif
 #ifndef TIM1_AUTORELOAD
-#define TIM1_AUTORELOAD				((uint16_t)(CPU_FREQUENCY_MHZ * 1000U * 1000U / NOMINAL_PWM) - 1)
+#define TIM1_AUTORELOAD				((uint16_t)((CPU_FREQUENCY_MHZ * 1000UL * 1000UL / NOMINAL_PWM) - 1))
 #endif
 
 /* 换相间隔阈值：低于该值走「轮询」捕获过零，之上走比较器中断。
@@ -179,11 +217,11 @@
 #define TARGET_MIN_BEMF_COUNTS 		2
 #define USE_ADC
 #ifndef CURRENT_ADC_PIN
-#define CURRENT_ADC_PIN 				1
+#define CURRENT_ADC_PIN 				2
 #define CURRENT_ADC_CHANNEL 			(1UL << 14)
 #endif
 #ifndef VOLTAGE_ADC_PIN
-#define VOLTAGE_ADC_PIN 				0
+#define VOLTAGE_ADC_PIN 				1
 #define VOLTAGE_ADC_CHANNEL 			(1UL << 0)
 #endif
 #define DSHOT_PRIORITY_THRESHOLD 	70
