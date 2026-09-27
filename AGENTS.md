@@ -34,6 +34,33 @@ Expected outputs:
 
 The verified build result is `0 Error(s), 43 Warning(s)`. The current warnings are Keil overlay warnings plus existing peripheral warnings; warning count can vary with incremental rebuild state.
 
+## Flashing (deprecated path, kept as last resort)
+
+> Status: **the slow-flash path is NOT a recommended route.** It has never
+> completed a successful write on real hardware, and the premise it rests on
+> is unverified for this chip's BSL.
+
+Normal path: `tools/flash-bootloader.sh`, which uses patched upstream `stcgal`
+(`PROTO=stc8d`, `-t 48000` for the 48 MHz IRC) over the ISP header U4/U8
+(P3.0). It retries up to 4 times, escalating `STCGAL_PULSE_TIMEOUT_MULT`
+1x/2x/4x/6x, because the calibrate stage fails intermittently across power
+cycles.
+
+The slow-flash fallback, `STCGAL_SKIP_CALIBRATE=1 STCGAL_SKIP_OPTIONS=1`,
+skips clock calibration and stays at the 2400 baud handshake rate. Its only
+justification is the upstream reverse-engineering note in
+`doc/reverse-engineering/stc8-protocol.txt` that erase and program commands
+are "apparently unchanged", plus the fact that `program_flash()` depends on no
+calibration output. **That note comes from BSL 7.4.2/7.4.4-era chips; this
+board's BSL is 7.4.14U. Do not assume erase/program are still compatible
+without checking the log for `Erasing flash: done`.**
+
+If you reach for it, the two switches must be set together: without
+calibration stcgal has no measured frequency and falls back to its hardcoded
+24 MHz trim, which is wrong for a 48 MHz AI8051U.
+
+See `bootloader/README.md` for wiring and the flashing flow.
+
 ## Change Rules
 
 - Keep generated `app/Objects/` and `app/Listings/` outputs uncommitted.
