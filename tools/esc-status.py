@@ -65,12 +65,62 @@ banner 覆盖。
 import sys
 import time
 import glob
+import signal
 import argparse
 
 try:
     import serial
 except ImportError:
     sys.exit("需要 pyserial：pip install pyserial")
+
+
+# ---------------------------------------------------------------------------
+# 硬看门狗
+#
+# 这个工具必须不可能挂死。串口 I/O 里有两处会无限阻塞，而且都发生在内核驱动
+# 层、Python 层面无法用 timeout 约束：
+#
+#   ser.flush()             -> tcdrain()，等发送缓冲排空。USB 串口设备固件
+#                              没加载或端点停摆时，这个 ioctl 不会返回。
+#   ser.reset_input_buffer()-> TCIFLUSH，同样在驱动无响应时挂住。
+#
+# 8 字节的 STATUS 帧远小于任何串口发送缓冲，flush() 纯属多余，所以直接去掉。
+# 排空输入缓冲改成用带 timeout 的 read() 自己实现，天然有界。
+#
+# 剩下无法预见的阻塞（尤其是 serial.Serial() 构造本身）交给 SIGALRM 总闸，
+# 无论卡在哪一步都保证退出，并把卡住的那一步打印出来。
+# ---------------------------------------------------------------------------
+class Watchdog(Exception):
+    pass
+
+
+_STEP = "启动"
+
+
+def _on_alarm(signum, frame):
+    raise Watchdog(_STEP)
+
+
+def arm(seconds):
+    """开启总看门狗。必须在主线程调用。"""
+    signal.signal(signal.SIGALRM, _on_alarm)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+
+
+def disarm():
+    signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def step(name):
+    """标记当前步骤，看门狗触发时据此报告卡在哪。"""
+    global _STEP
+    _STEP = name
+    if VERBOSE:
+        sys.stdout.write("  ... %s\n" % name)
+        sys.stdout.flush()
+
+
+VERBOSE = False
 
 BAUD = 115200           # app/Inc/targets.h: #define BAUD_RATE 115200UL
 FRAME_SIZE = 8
@@ -134,23 +184,36 @@ def pick_port():
     return None
 
 
+def drain_input(ser, budget=0.05):
+    """丢弃残留字节。不用 reset_input_buffer()，那个 ioctl 在驱动无响应时
+    会无限阻塞。这里用带 timeout 的 read() 自己实现，天然有界。"""
+    deadline = time.time() + budget
+    while time.time() < deadline:
+        if not ser.read(256):
+            break
+
+
 def query(ser, address, retries=5, timeout=0.25):
     """发一帧 STATUS 并等回包。返回 (ok, 说明, info)。"""
     frame = build_frame(address, CMD_STATUS, 0)
+    last = "没有尝试"
     for attempt in range(retries):
-        ser.reset_input_buffer()
+        step("第 %d/%d 次：排空输入残留" % (attempt + 1, retries))
+        drain_input(ser)
+        step("第 %d/%d 次：写出 8 字节 STATUS" % (attempt + 1, retries))
+        # 不调 flush()。8 字节进不了发送缓冲的门槛，write() 本身就返回了。
         ser.write(frame)
-        ser.flush()
         deadline = time.time() + timeout
         buf = bytearray()
+        step("第 %d/%d 次：等回包（上限 %.2fs）" % (attempt + 1, retries, timeout))
         while time.time() < deadline:
             chunk = ser.read(64)
             if not chunk:
-                time.sleep(0.005)
                 continue
             buf += chunk
             if len(buf) >= FRAME_SIZE:
                 break
+        step("第 %d/%d 次：解析" % (attempt + 1, retries))
         if len(buf) >= FRAME_SIZE:
             # 丢掉前面的噪声，只按帧头对齐
             for i in range(len(buf) - FRAME_SIZE + 1):
@@ -204,7 +267,17 @@ def main():
                     help="断言回包里的功率级使能位等于该值，不符则退出码 1")
     ap.add_argument("--timeout", type=float, default=0.25,
                     help="单次回包等待秒数")
+    ap.add_argument("-v", "--verbose", action="store_true",
+                    help="逐步打印当前动作，输出不缓冲。排查卡住时先加这个")
+    ap.add_argument("--max-seconds", type=float, default=20.0,
+                    help="总看门狗上限秒数，无论卡在哪一步都会退出")
     args = ap.parse_args()
+
+    global VERBOSE
+    VERBOSE = args.verbose
+    if VERBOSE:
+        # 不缓冲，否则重定向到文件时看不到进度，会误判成卡死
+        sys.stdout.reconfigure(line_buffering=True)
 
     port = args.port or pick_port()
     if not port:
@@ -216,62 +289,84 @@ def main():
     print("  功率级当前是锁死的（ESC_POWER_STAGE_ENABLE=0），电机不会转，")
     print("  这一步只看固件健不健康。\n")
 
+    # 总闸先装上，连打开串口卡住也能兜住
+    arm(args.max_seconds)
     try:
-        ser = serial.Serial(port, BAUD, timeout=args.timeout)
-    except serial.SerialException as ex:
-        print("\033[1;31m打不开串口 %s：%s\033[0m" % (port, ex))
-        return 2
+        step("打开串口 %s" % port)
+        try:
+            ser = serial.Serial(port, BAUD, timeout=args.timeout)
+        except serial.SerialException as ex:
+            print("\033[1;31m打不开串口 %s：%s\033[0m" % (port, ex))
+            return 2
 
-    try:
-        ok, why, info = query(ser, args.address, timeout=args.timeout)
-        if not ok:
-            print("\033[1;31m没收到合法 STATUS 回包：%s\033[0m" % why)
-            print("\n  按可能性排查：")
-            print("   1. 接线反了 —— 探针 TX 要接 P1.6，RX 接 P1.7")
-            print("   2. 烧的是 bootloader 不是 APP（本工具只对 APP 有效）")
-            print("   3. C251 镜像没在跑 / 时钟不对，波特率解不出")
-            print("   4. CTRL_RX 总线上还接着第二颗 ESC，两路叠加互相打架")
-            print("      —— 按设计该用 R1/R3 跳线隔离，本次只接一颗")
-            return 1
+        try:
+            step("查询")
+            ok, why, info = query(ser, args.address, timeout=args.timeout)
+            if not ok:
+                print("\033[1;31m没收到合法 STATUS 回包：%s\033[0m" % why)
+                print("\n  按可能性排查：")
+                print("   1. 接线反了 —— 探针 TX 要接 P1.6，RX 接 P1.7")
+                print("   2. 烧的是 bootloader 不是 APP（本工具只对 APP 有效）")
+                print("   3. C251 镜像没在跑 / 时钟不对，波特率解不出")
+                print("   4. CTRL_RX 总线上还接着第二颗 ESC，两路叠加互相打架")
+                print("      —— 按设计该用 R1/R3 跳线隔离，本次只接一颗")
+                return 1
 
-        show(info, 1, 1)
-        power = info["power_stage"]
-        bad = []
+            show(info, 1, 1)
+            power = info["power_stage"]
+            bad = []
 
-        if info["address"] != args.address:
-            bad.append("节点地址 %d 与期望的 %d 不符" % (info["address"], args.address))
-        if info["armed"]:
-            bad.append("armed=1，上电应当是未解锁状态")
-        if info["faults"]:
-            bad.append("faults=0x%02X 非零" % info["faults"])
-        if args.expect_power_stage is not None and power != args.expect_power_stage:
-            bad.append("功率级使能位 %d 与 --expect-power-stage %d 不符"
-                       % (power, args.expect_power_stage))
+            if info["address"] != args.address:
+                bad.append("节点地址 %d 与期望的 %d 不符" % (info["address"], args.address))
+            if info["armed"]:
+                bad.append("armed=1，上电应当是未解锁状态")
+            if info["faults"]:
+                bad.append("faults=0x%02X 非零" % info["faults"])
+            if args.expect_power_stage is not None and power != args.expect_power_stage:
+                bad.append("功率级使能位 %d 与 --expect-power-stage %d 不符"
+                           % (power, args.expect_power_stage))
 
-        if args.watch:
-            print()
-            for i in range(2, args.count + 1):
-                time.sleep(args.interval)
-                ok, why, info = query(ser, args.address, timeout=args.timeout)
-                if not ok:
-                    print("\033[1;31m第 %d 次查询失败：%s\033[0m" % (i, why))
-                    return 1
-                show(info, i, args.count)
-                if info["faults"]:
-                    bad.append("第 %d 次查询 faults=0x%02X" % (i, info["faults"]))
-            print("\n\033[1;32m连续 %d 次全部合法 —— 主循环持续存活。\033[0m" % args.count)
+            if args.watch:
+                print()
+                for i in range(2, args.count + 1):
+                    time.sleep(args.interval)
+                    ok, why, info = query(ser, args.address, timeout=args.timeout)
+                    if not ok:
+                        print("\033[1;31m第 %d 次查询失败：%s\033[0m" % (i, why))
+                        return 1
+                    show(info, i, args.count)
+                    if info["faults"]:
+                        bad.append("第 %d 次查询 faults=0x%02X" % (i, info["faults"]))
+                print("\n\033[1;32m连续 %d 次全部合法 —— 主循环持续存活。\033[0m" % args.count)
 
-        if bad:
-            print("\n\033[1;31m回包能解出来，但内容有问题：\033[0m")
-            for b in bad:
-                print("   - %s" % b)
-            return 1
+            if bad:
+                print("\n\033[1;31m回包能解出来，但内容有问题：\033[0m")
+                for b in bad:
+                    print("   - %s" % b)
+                return 1
 
-        print("\n\033[1;32m通过。\033[0mC251 镜像在执行、时钟正确、"
-              "UART1 重映射生效、主循环存活。")
-        return 0
+            print("\n\033[1;32m通过。\033[0mC251 镜像在执行、时钟正确、"
+                  "UART1 重映射生效、主循环存活。")
+            return 0
+        finally:
+            step("关闭串口")
+            ser.close()
+    except Watchdog as ex:
+        print("\n\033[1;31m超过总看门狗 %.1fs，被强制中断。\033[0m" % args.max_seconds)
+        print("  卡在：\033[1m%s\033[0m" % ex)
+        print("\n  这一步卡住基本只有一种原因：USB 串口设备本身不响应内核 ioctl。")
+        print("  往下查：")
+        print("   1. 这个口是不是被别的程序占着（串口助手 / 另一个 STC 工具）")
+        print("      lsof %s" % port)
+        print("   2. CMSIS-DAP 固件是否正常，用裸的 pyserial 最小复现：")
+        print("      python3 -c \"import serial;s=serial.Serial('%s',115200,timeout=1);"
+              "print('打开成功');s.write(b'\\\\xA5');print(s.read(8))\"" % port)
+        print("   3. ModemManager 可能在抢 CDC 设备：")
+        print("      systemctl status ModemManager")
+        print("   4. 换一个物理 USB 口，排除供电与枚举问题")
+        return 3
     finally:
-        ser.close()
+        disarm()
 
 
 if __name__ == "__main__":
