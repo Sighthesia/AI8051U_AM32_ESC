@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+#
+# flash-bootloader.sh —— 用 stcflash 经串口 ISP 烧录 AM32 Bootloader 到 AI8051U-34K64
+#
+# 前提（都不是本脚本能替你做的物理动作）：
+#   1. Horco CMSIS-DAP 的 UART 口 TX  -> 板上 U4.3 (P3.0, RXD_1)
+#      Horco CMSIS-DAP 的 UART 口 RX  <- 板上 U4.4 (P3.1, TXD_1)
+#      两边 GND 必须共地
+#   2. 串线上串 ~1k 电阻，避免 MCU 从 RX/TX 反向供电（FAQ Q5）
+#   3. 板上没有自动断电电路，也没有复位按键 -> 必须手动断电上电
+#
+# 关键：STC 的 BSL 只在上电复位时激活。stcflash 会一直循环发同步字节
+#       等芯片应答（无超时），所以先启动本脚本、再断电上电即可。
+#
+# 用法:
+#   tools/flash-bootloader.sh                      # 用默认端口自动探测
+#   tools/flash-bootloader.sh /dev/ttyACM1         # 指定端口
+#   tools/flash-bootloader.sh /dev/ttyACM0 -P stc8d  # 握手失败时指定协议
+#
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HEX="${BOOTLOADER_HEX:-$REPO/bootloader/Objects/AM32_Bootloader_AI8051U.hex}"
+STCFLASH="${STCFLASH:-stcflash}"
+PORT=""
+PROTO="auto"
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-P) PROTO="$2"; shift 2 ;;
+		-p) PORT="$2"; shift 2 ;;
+		-h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+		*) PORT="$1"; shift ;;
+	esac
+done
+
+say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
+die() { printf '\033[1;31m!!\033[0m %s\n' "$*" >&2; exit 1; }
+
+# ---------- 1. 工具 ----------
+command -v "$STCFLASH" >/dev/null 2>&1 || die "找不到 stcflash。先装：
+    git clone https://github.com/cx693/StcFlash && cd StcFlash && pip install --user .
+  注意：这是 stcgal 的第三方 fork（MIT），不是上游 grigorig/stcgal（后者不支持 AI8051U）。"
+
+# ---------- 2. 端口 ----------
+if [ -z "$PORT" ]; then
+	PORT="$(ls /dev/ttyACM* /dev/ttyUSB* 2>/dev/null | head -1 || true)"
+	[ -n "$PORT" ] || die "没有找到串口设备。用 tools/flash-bootloader.sh <端口> 指定。"
+	say "自动选中端口 $PORT"
+fi
+[ -e "$PORT" ] || die "端口 $PORT 不存在。"
+[ -r "$PORT" ] && [ -w "$PORT" ] || die "对 $PORT 没有读写权限（通常要加入 dialout 组）。"
+
+# ---------- 3. 镜像 ----------
+[ -f "$HEX" ] || die "找不到 $HEX。先构建：
+    cd bootloader && wine \$WINEPREFIX/drive_c/users/\$USER/AppData/Local/Keil_v5/UV4/uVision.com \\
+        -b AM32_Bootloader_AI8051U.uvproj -t AM32 -o /tmp/uv4-bl.log"
+
+# 防呆：固件 hex 是 0x0000 相对寻址的，误当成 bootloader 烧会把 bootloader 覆盖掉
+case "$(basename "$HEX")" in
+	*AM32_AI8051U.hex|*main*.hex) die "拒绝烧录：$HEX 看起来是固件而不是 bootloader。
+  bootloader 必须占用 0xFF0000-0xFF0FFF，固件在 0xFF1000 及以上。
+  固件不要用 ISP 烧 —— 装好 bootloader 后由 Esc Configurator 走 4-way 协议烧。" ;;
+esac
+
+# 校验 hex 记录地址全部落在 bootloader 的 4KB 保留区内
+python3 - "$HEX" <<'PY'
+import sys
+mem = {}
+for line in open(sys.argv[1]):
+    line = line.strip()
+    if not line.startswith(':'):
+        continue
+    b = bytes.fromhex(line[1:])
+    n, addr, typ = b[0], (b[1] << 8) | b[2], b[3]
+    if typ == 0:
+        for i, v in enumerate(b[4:4+n]):
+            mem[addr+i] = v
+lo, hi = min(mem), max(mem)
+print("    镜像 %d 字节，记录地址 0x%04X-0x%04X" % (hi-lo+1, lo, hi))
+if lo < 0 or hi > 0x0FFF:
+    sys.exit("    !! 超出 bootloader 4KB 保留区 (0x0000-0x0FFF)，拒绝烧录")
+print("    落位检查 OK：全部落在 0xFF0000-0xFF0FFF，不触碰固件区")
+dev = [mem.get(0x0FE0+i, 0xFF) for i in range(27)]
+m1 = dev[0] | dev[1]<<8 | dev[2]<<16 | dev[3]<<24
+print("    devinfo magic1 = 0x%08X %s" % (m1, "OK" if m1 == 0x5925e3da else "!! 不是期望值"))
+PY
+
+# ---------- 4. 烧录 ----------
+say "启动 stcflash，等待芯片上电复位进入 BSL ..."
+cat <<'EOF'
+
+    >>> 现在给板子断电，再上电 <<<
+    （VBAT 断电即可；BSL 只在上电复位时激活）
+
+EOF
+read -r -p "    准备好后按回车继续（也可以先 Ctrl-C 再手动上电）..." _
+
+# 不传任何 -o 选项：stcflash 会把芯片当前的「类保险丝」选项原样写回，
+# 不会误改 clock_source / uart1_remap / bsl_pindetect。
+exec "$STCFLASH" -P "$PROTO" -p "$PORT" "$HEX"
