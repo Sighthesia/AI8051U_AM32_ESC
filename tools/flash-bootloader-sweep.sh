@@ -2,18 +2,24 @@
 #
 # flash-bootloader-sweep.sh —— 穷举 stcgal 的 stc8 家族协议变体烧录 bootloader
 #
-# 为什么需要这个：
-#   AI8051U-34K64 的 BSL 版本是 7.4.14U，而 stcgal 至今实测过的最新是
-#   STC32G12K128 的 7.4.4U。握手、状态包解析、型号识别在 7.4.14U 上全部正常，
-#   但 stc8d 的时钟校准挑战包收不到任何应答（pulse timeout）。
+# 什么时候需要这个：
+#   常规烧录用 tools/flash-bootloader.sh（PROTO=auto，实测自动识别为 stc8d）。
+#   只有当握手成功（日志里有 "Protocol detected" 和完整的 Target model 段）
+#   但随后报 "pulse timeout"（stc8d 校准挑战包收不到应答）时才需要跑本脚本。
 #
-#   上游 doc/reverse-engineering/stc8-protocol.txt 记录 stc8 家族有三种不同的
-#   校准挑战包格式：
+#   实测记录：AI8051U-34K64 的 BSL 是 7.4.14U。一次 stc8d 尝试在握手后
+#   pulse timeout，直接重试同一个 stc8d 就成功了
+#   （Target 48.000MHz -> Adjusted 47.986MHz，误差 0.03%，正常完成擦写）。
+#   所以这个失败是上电时序偶发，不是协议不兼容 —— 先重试常规流程。
+#
+#   本脚本存在的原因是：万一某次是稳定失败，需要确认 AI8051U 用的到底是
+#   stc8 家族哪一种挑战包格式。上游 doc/reverse-engineering/stc8-protocol.txt
+#   记录该家族有三种不同的校准挑战包：
 #     stc8   23*N 递增挑战，无 epilogue
 #     stc8d  00 08 + (00 00 FF 00)(00 10 FF 10)...，无 epilogue
 #     stc8g  00 05 + (00 00 80 00)(00 80 80 80)(FF 00)，带 12 字节 epilogue
-#   AI8051U 用哪一种是未知的，只能实测。BSL 7.4.14U 比 stc8d 对应的
-#   7.4.2U 晚了十个版本，挑战包格式有可能变了。
+#   stcgal 至今实测过的最新芯片是 STC32G12K128（BSL 7.4.4U），
+#   而本片是 7.4.14U，中间隔了十个版本。
 #
 #   注意：-t 只影响挑战包「之后」的计算，不改变挑战包本身，
 #   所以调 -t 改变不了这一段行为，必须换协议实现。

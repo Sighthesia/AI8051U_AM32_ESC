@@ -23,15 +23,24 @@
 #         填 40 是错的：那是分频后的 MCLK，不是被校准的那一级。
 #
 # 关键 3：若报 "pulse timeout"（握手成功但 BSL 不回应 stc8d 校准挑战包），
-#         先跑 tools/flash-bootloader-sweep.sh 穷举协议变体；
-#         仍失败则用慢速烧录绕开校准：
+#         实测这是**上电时序偶发**，不是协议不兼容：同一个 stc8d 重试即可
+#         通过（日志：Target 48.000MHz -> Adjusted 47.986MHz，误差 0.03%）。
+#         先直接重跑本脚本；连续几次都失败再考虑下面的手段：
+#
+#           tools/flash-bootloader-sweep.sh
+#             穷举 stc8 家族三种挑战包格式（stc8d / stc8g / stc8）。
+#             注意 -t 只影响挑战包「之后」的计算，动不了这一段行为。
+#
 #           STCGAL_SKIP_CALIBRATE=1 STCGAL_SKIP_OPTIONS=1 tools/flash-bootloader.sh
-#         这两个开关来自 tools/patches/stcgal-ai8051u-skip-calibration.patch，
-#         依据是上游 doc/reverse-engineering/stc8-protocol.txt 明确记录
-#         擦除/编程命令「apparently unchanged」，且 program_flash() 不依赖
-#         任何校准产物。保持 2400 波特率烧 4KB 需要几十秒。
-#         STCGAL_SKIP_OPTIONS 必须同时开：stcgal 缺省会把 24 MHz 的 IRC
-#         校准值写进类保险丝，对 48 MHz 的 AI8051U 是错的。
+#             跳过校准，保持 2400 波特率慢速烧（4KB 约几十秒）。
+#             依据是上游 doc/reverse-engineering/stc8-protocol.txt 记录
+#             擦除/编程命令「apparently unchanged」，且 program_flash() 不依赖
+#             任何校准产物。
+#             STCGAL_SKIP_OPTIONS 必须同时开：跳过校准后 stcgal 手里没有
+#             实测频率，只能退回硬编码的 24 MHz 写进类保险丝，
+#             对 48 MHz 的 AI8051U 是错的。正常路径不受此影响 ——
+#             实测 build_options() 写入的是校准得到的 47.986 MHz。
+#             这两个开关来自 tools/patches/stcgal-ai8051u-skip-calibration.patch。
 #
 # 用法:
 #   tools/setup-stcgal.sh                          # 首次：装好带 AI8051U 支持的 stcgal
