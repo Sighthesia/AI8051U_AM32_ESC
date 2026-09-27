@@ -58,11 +58,42 @@
 #endif
 
 /*
-  通信脚：网表 CTRL_RX / P1.6（U1.3），经 100Ω 上拉到 CN3.2
- */
-#define USE_P16
+  Bootloader 通信脚：单线收发，用 P3.0（网表 RXD_1 / U1.6，排针 U4.3）。
 
-#ifdef USE_P16
+  为什么不用 P1.6：
+    网表上 CTRL_RX（CN3.2）是两路共享的总线，经 R1、R3 分别到
+    U1.3(P1.6) 和 U5.3(P1.6)。而 AM32 的 4-way bootloader 协议
+    没有节点寻址，从 CN3 发一条刷写命令，两颗 MCU 的 bootloader
+    都会应答、RX 上两路数据叠加 —— 刷固机必然碰撞，一次只能接一路。
+
+    改到 P3.0 后，每颗 MCU 有自己的 ISP 排针（U4→U1、U8→U5），
+    刷写路径完全不碰共享总线。
+
+  为什么可行：
+    Bootloader 跑在固件之前，此时 UART1 还在复位默认的 P3.0/P3.1
+    （固件的重映射 P_SW1 |= 0x80 要到 UART1_Init() 才生效），
+    而 bootloader 从不初始化 UART1，所以这个脚完全空闲可拿来做位翻。
+    跳过固件后 P3.0 也不再被占用。
+
+  代价：Esc Configurator 刷固件时要选 U4/U8 对应的那个 COM 口，
+        而不是 CN3。
+
+  pin_code 会写进 devinfo（0x30 = P3.0）。固件的 checkDeviceInfo()
+  只读 flash size code，不校验 pin code，所以两边不必强制一致；
+  但刷完固件后建议用同一份 bootloader，避免 Configurator 显示的
+  pin code 与实际接线不符。
+ */
+#define USE_P30
+
+#ifdef USE_P30
+#define input_pin			P30
+#define input_port			P3
+#define mode_set_pin		GPIO_ModePin_0
+#define PIN_NUMBER			0
+#define PORT_LETTER			3
+
+#elif defined(USE_P16)
+/* 旧方案：共享总线上的 P1.6。刷固机会碰撞，仅供单台调试使用。 */
 #define input_pin			P16
 #define input_port			P1
 #define mode_set_pin		GPIO_ModePin_6

@@ -23,11 +23,11 @@ AM32 官方 Bootloader（`BOOTLOADER_VERSION 19`）的 AI8051U 移植。
 ```
 magic1     0x5925E3DA
 magic2     0x4EB863D9
-deviceInfo '4' '7' '1' 0x16 0x35 0x06 0x06 0x03 0x30
+deviceInfo '4' '7' '1' 0x30 0x35 0x06 0x06 0x03 0x30
            ^^^^^^^ ^^  ^^  ^^^^^ ^^^^^ ^^^^^ ^^^^^
            标识   pin flash   固定   固定  协议  结束
                  码   大小          量    量   v3
-           0x16 = P1.6, 0x35 = 64KB
+           0x30 = P3.0, 0x35 = 64KB
 length          28
 address_shift   0
 firmware_start  0x1000
@@ -40,7 +40,10 @@ tune_start      0xF830
 
 ## 刷写流程
 
-1. **先烧 Bootloader**（用 STC-ISP / STC-LINK，走 P3.0/P3.1 的 ISP 通道）
+Bootloader 的单线通信脚是 **P3.0**（网表 `RXD_1` / U1.6，排针 `U4.3`），
+不是控制总线上的 P1.6。**刷固件接 U4/U8 排针，不接 CN3。**
+
+1. **先烧 Bootloader**（串口 ISP，走 P3.0/P3.1 的 U4 排针）
 
    ```
    cd bootloader
@@ -49,10 +52,19 @@ tune_start      0xF830
         -b AM32_Bootloader_AI8051U.uvproj -t AM32 -o /tmp/uv4-bl.log
    ```
 
-   产物 `Objects/AM32_Bootloader_AI8051U.hex`。
+   产物 `Objects/AM32_Bootloader_AI8051U.hex`，Linux 上用：
 
-2. **Esc Configurator 连线**：`CN3.1 (CTRL_TX)` / `CN3.2 (CTRL_RX)` / GND
-   接 USB-TTL 适配器，19200 8N1。
+   ```
+   tools/setup-stcgal.sh                    # 装带 AI8051U 支持的 stcgal
+   PROTO=stc8d tools/flash-bootloader.sh /dev/ttyACM0
+   ```
+
+   注意 STC 的 BSL 只在上电复位时激活：命令会停在
+   `Waiting for MCU, please cycle power:`，此时给板子断电再上电。
+
+2. **Esc Configurator 连线**：`U4.3 (RXD_1 / P3.0)` / GND，
+   19200 8N1。单线收发，只需 TX 一个方向能到 MCU。
+   两颗 MCU 各接自己的排针（U4→U1、U8→U5），**一次只接一路**。
 
 3. **首次连接会提示 `No EEPROM`** —— 这是 `jump()` 里
    `CHECK_EEPROM_BEFORE_JUMP` 的预期行为：EEPROM 首字节还是 0xFF，
@@ -64,9 +76,36 @@ tune_start      0xF830
 
 ## 关键设计说明
 
+### 通信脚为什么是 P3.0 而不是 P1.6
+
+网表上 `CTRL_RX`（CN3.2）是**两路共享总线**，经 R1、R3 分别到
+`U1.3(P1.6)` 和 `U5.3(P1.6)`。而 AM32 的 4-way bootloader 协议
+**没有节点寻址**：从 CN3 发一条刷写命令，两颗 MCU 的 bootloader 都会应答，
+RX 上两路数据叠加 —— 刷固机必然碰撞，一次只能接一路。
+
+改到 P3.0 后，每颗 MCU 有独立的 ISP 排针，刷写路径完全不碰共享总线。
+
+技术上可行是因为 Bootloader 跑在固件之前：此时 UART1 还在复位默认的
+P3.0/P3.1（固件的重映射 `P_SW1 |= 0x80` 要到 `UART1_Init()` 才生效），
+而 Bootloader 从不初始化 UART1，这个脚完全空闲。跳过固件后 P3.0 也不再被占用。
+
+### 参数读写不走 Esc Configurator
+
+Bootloader 说的是标准 AM32 4-way 协议，所以 Configurator 的
+**Flash Firmware** 页可用。
+
+但**运行中的固件**用的是 `app/Src/esc_protocol.c` 里的自定义协议
+（`0xA5 0x5A` + 节点地址 + 命令 + CRC16），**不是 AM32 协议**，
+所以 Configurator 的**参数页对这块板子不工作**。参数读写需要一个
+配套的小工具。
+
+这个自定义协议带节点寻址（地址 0 = 广播 STOP，1/2 = 指定节点）
+和 100ms 租约 + arming 时序，比 AM32 那个无寻址的协议更适合多电调总线。
+
 ### 单线通信
-只用 P1.6，通过 GPIO 方向切换实现收发；P1.7 在 Bootloader 阶段完全不驱动
-（固件运行后 P1.6/P1.7 才是控制串口 RX/TX，Bootloader 抢占是设计意图）。
+只用 P3.0，通过 GPIO 方向切换实现收发（`setTransmit()` / `setReceive()`）；
+P3.1 在 Bootloader 阶段完全不驱动。P1.6/P1.7 只在固件运行后才是控制串口
+RX/TX —— 两条通路此时互不重叠。
 
 ### 刷写期间功率级安全
 `bl_board_init()` 在跳转前强制：
@@ -94,9 +133,18 @@ tune_start      0xF830
 推错一次就会直接挡住启动。
 
 ### 双 MCU 在同一总线
-板上 U1/U5 两颗 MCU 的控制口并联（各串 100Ω RX / 33Ω+BAT54 TX）。
-**协议层不做任何广播特调**，仅依赖电阻隔离（`PIN_CODE` 仍是 0x16，
-不做节点地址区分）。
+板上 U1/U5 两颗 MCU 的**控制口**并联（各串 100Ω RX / 33Ω+BAT54 TX），
+网络名 `CTRL_RX` / `CTRL_TX`，走 CN3。
+
+- **运行固件**（油门/参数，自定义 `esc_protocol`）：**协议层不做广播特调**，
+  仅依赖电阻隔离。
+- **Bootloader**（刷固件，标准 AM32 4-way）：AM32 那个协议**没有节点寻址**，
+  所以**不能**走共享总线 —— 已改到各路独立的 P3.0 排针（U4 / U8），
+  一次只接一路。
+
+> 注：运行固件那边的协议其实**带**节点寻址（地址 0/1/2）和 100ms 租约，
+> 只是当前只实现了控制类命令，参数命令待补。
+
 
 ## C251 移植踩过的坑
 
