@@ -3,6 +3,9 @@
  *
  * 移植蓝本：docs/ref/Icey7122_AM32_AI8051U/AM32_Bootloader_AI8051U/MCU/8051U/Inc/main.h
  * 差异：#include "STC8051U.H" 换成 Seekfree 库提供的 stc8051u_32bit.h
+ *       该头文件已逐字节拷贝到本目录，出处见
+ *       docs/ref/Seekfree_AI8051U_Opensource_Library/libraries/zf_common/stc8051u_32bit.h
+ *       —— 那个目录是参考副本，不参与构建，不要当成依赖去 include
  */
 
 #ifndef INC_MAIN_H_

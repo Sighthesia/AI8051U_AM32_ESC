@@ -1,8 +1,12 @@
 # Local indexes and tool state
 .codegraph/
 
-# Reference copies are kept locally but are not part of the active target
-docs/ref/
+# Reference copies are kept locally but are not part of the active target.
+# The Seekfree library is the exception: stc8051u_32bit.h was vendored from it
+# into app/Mcu/8051u/Inc/ and bootloader/MCU/8051U/Inc/, so the copy stays tracked
+# to keep that file's provenance verifiable. Nothing builds from it.
+docs/ref/*
+!docs/ref/Seekfree_AI8051U_Opensource_Library/
 
 # Keil/uVision generated output and user session files
 app/Objects/
