@@ -67,6 +67,8 @@ PORT=""
 PROTO="${PROTO:-stc8d}"
 # 校准目标：AI8051U 内部 IRC 频率，单位 kHz（stcgal 的 -t 就是 kHz）
 TRIM_KHZ="${TRIM_KHZ:-48000}"
+# 握手波特率。2400 是 stcgal 默认；线路余量不足时可降到 1200。
+HANDSHAKE="${HANDSHAKE:-2400}"
 
 # 工具优先级：环境变量 > tools/setup-stcgal.sh 装的 venv > PATH 上的 stcgal
 if [ -z "${STCGAL:-}" ]; then
@@ -145,15 +147,60 @@ print("    devinfo magic1 = 0x%08X %s" % (m1, "OK" if m1 == 0x5925e3da else "!! 
 PY
 
 # ---------- 4. 烧录 ----------
-say "启动 stcgal，等待芯片上电复位进入 BSL ..."
-cat <<'EOF'
+# 上电时序偶发失败：实测空白芯片时一次过；芯片写入 bootloader 与选项区之后，
+# calibrate 阶段的 "pulse timeout" 明显变多。这里自动重试若干轮，并逐轮放宽
+# 等待上限（STCGAL_PULSE_TIMEOUT_MULT），省得手工反复重跑。
+ATTEMPTS="${ATTEMPTS:-4}"
 
-    >>> 现在给板子断电，再上电 <<<
+for attempt in $(seq 1 "$ATTEMPTS"); do
+	if [ "$attempt" -gt 1 ]; then
+		case "$attempt" in
+			2) mult=2 ;;
+			3) mult=4 ;;
+			*) mult=6 ;;
+		esac
+		export STCGAL_PULSE_TIMEOUT_MULT="$mult"
+		printf '\n\033[1;33m########## 第 %d/%d 次（等待上限 %sx）##########\033[0m\n' \
+			"$attempt" "$ATTEMPTS" "$mult"
+	else
+		printf '\n\033[1;33m########## 第 1/%d 次 ##########\033[0m\n' "$ATTEMPTS"
+	fi
+	cat <<'EOF'
+
+    >>> 现在给板子断电，等约 1 秒让电源放干净，再上电 <<<
     （VBAT 断电即可；BSL 只在上电复位时激活）
+    断电后多等一会儿再上电：电源没放干净时上电复位边沿不干净，
+    BSL 会应答得不稳。
 
 EOF
-read -r -p "    准备好后按回车继续（也可以先 Ctrl-C 再手动上电）..." _
+	read -r -p "    按回车继续..." _ || exit 0
 
-# 不传任何 -o 选项：stcgal 会把芯片当前的「类保险丝」选项原样写回，
-# 不会误改 clock_source / uart1_remap / bsl_pindetect。
-exec "$STCGAL" -P "$PROTO" -p "$PORT" -t "$TRIM_KHZ" "$HEX"
+	# 不传任何 -o 选项：stcgal 会把芯片当前的「类保险丝」选项原样写回，
+	# 不会误改 clock_source / uart1_remap / bsl_pindetect。
+	"$STCGAL" -P "$PROTO" -p "$PORT" -l "$HANDSHAKE" -t "$TRIM_KHZ" "$HEX" && exit 0
+done
+
+cat <<EOF
+
+  $ATTEMPTS 次都失败了。对策按可能性排序：
+
+   1. 慢速烧录绕开校准。擦除/编程命令按上游逆向文档「apparently unchanged」，
+      且 program_flash() 不依赖任何校准产物，所以跳过校准、保持 2400 波特率
+      应该能成，4KB 约几十秒：
+
+        STCGAL_SKIP_CALIBRATE=1 STCGAL_SKIP_OPTIONS=1 ATTEMPTS=1 tools/flash-bootloader.sh
+
+      两个开关必须同时开：跳过校准后 stcgal 手里没有实测频率，只能退回
+      硬编码的 24 MHz 写进类保险丝，对 48 MHz 的 AI8051U 是错的。
+
+   2. 换协议变体：
+
+        tools/flash-bootloader-sweep.sh
+
+   3. 降握手波特率：
+
+        HANDSHAKE=1200 tools/flash-bootloader.sh
+
+EOF
+exit 1
+

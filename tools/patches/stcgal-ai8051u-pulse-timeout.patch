@@ -1,0 +1,24 @@
+diff --git a/stcgal/protocols.py b/stcgal/protocols.py
+--- a/stcgal/protocols.py
++++ b/stcgal/protocols.py
+@@ -195,6 +195,20 @@
+     def pulse(self, character=b"\x7f", timeout=0):
+         """Send a sequence of bytes for synchronization with MCU"""
+ 
++        # STCGAL_PULSE_TIMEOUT_MULT: 按倍数放大调用方给的等待上限。
++        #
++        # 实测 AI8051U-34K64（BSL 7.4.14U）在 calibrate 阶段偶发
++        # "pulse timeout"：握手、状态包解析都正常，唯独校准挑战包收不到应答。
++        # 唯一成功那次是在空白芯片上；芯片写入 bootloader 和选项区之后
++        # 失败率明显变高，说明冷启动时 BSL 应答耗时不稳定。
++        #
++        # 这里放大的是【等待上限】，不是轮询间隔 —— 挑战包照发不误，
++        # 只是多等一会儿，所以是纯增益、无副作用。
++        # 改在 pulse() 这一个点上，9 个调用点（各协议的 calibrate /
++        # switch_baud）全部受益，无需逐处修改。
++        # 缺省 1 = 与上游行为完全一致。
++        timeout = timeout * float(os.environ.get("STCGAL_PULSE_TIMEOUT_MULT", "1") or 1)
++
+         duration = 0
+         while True:
+             if timeout > 0 and duration > timeout:

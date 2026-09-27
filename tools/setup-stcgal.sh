@@ -23,6 +23,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PATCH="$REPO/tools/patches/stcgal-ai8051u-34k64.patch"
 PATCH2="$REPO/tools/patches/stcgal-ai8051u-skip-calibration.patch"
+PATCH3="$REPO/tools/patches/stcgal-ai8051u-pulse-timeout.patch"
 VENV="${STCGAL_VENV:-$HOME/.local/share/stcgal-venv}"
 SRC="$HOME/.cache/stcgal-ai8051u"
 STCGAL_REF="${STCGAL_REF:-fdf5fdd}"   # 补丁所基于的上游 commit
@@ -33,6 +34,7 @@ die() { printf '\033[1;31m!! %s\033[0m\n' "$*" >&2; exit 1; }
 command -v git >/dev/null 2>&1 || die "需要 git"
 [ -f "$PATCH" ] || die "找不到补丁 $PATCH"
 [ -f "$PATCH2" ] || die "找不到补丁 $PATCH2"
+[ -f "$PATCH3" ] || die "找不到补丁 $PATCH3"
 python3 -m venv --help >/dev/null 2>&1 || die "需要 python3-venv（Debian/Ubuntu: apt install python3-venv）"
 
 # ---------- 1. 取上游源码 ----------
@@ -87,6 +89,12 @@ apply_patch "补丁 1：AI8051U-34K64 型号查表（models.py + protocols.py）
 #   STCGAL_SKIP_OPTIONS=1     完全不写类保险丝
 #   STCGAL_TRIM_HZ=<hz>       写类保险丝时用的 IRC 校准频率（默认 24e6）
 apply_patch "补丁 2：跳过校准 / 跳过类保险丝 的运行时开关（默认关闭）" "$PATCH2"
+
+# 补丁 3：放大 pulse() 的等待上限。实测 AI8051U 在 calibrate 阶段偶发
+# "pulse timeout"，唯一成功那次是在空白芯片上，芯片写入 bootloader 和
+# 选项区之后失败率变高，说明冷启动时 BSL 应答耗时不稳定。
+#   STCGAL_PULSE_TIMEOUT_MULT=<倍数>  缺省 1 = 与上游完全一致
+apply_patch "补丁 3：pulse() 等待上限可放大（默认 1x）" "$PATCH3"
 
 # ---------- 3. 装进 venv ----------
 # 必须先卸载再装：pip 对「版本号没变」的本地源码包会直接跳过重装，
