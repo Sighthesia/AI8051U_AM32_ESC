@@ -9,14 +9,25 @@
 #   2. 串线上串 ~1k 电阻，避免 MCU 从 RX/TX 反向供电（FAQ Q5）
 #   3. 板上没有自动断电电路，也没有复位按键 -> 必须手动断电上电
 #
-# 关键：STC 的 BSL 只在上电复位时激活。stcgal 会一直循环发同步字节
-#       等芯片应答（无超时），所以先启动本脚本、再断电上电即可。
+# 关键 1：STC 的 BSL 只在上电复位时激活。stcgal 会一直循环发同步字节
+#         等芯片应答（无超时），所以先启动本脚本、再断电上电即可。
+#
+# 关键 2：-t 48000（IRC 48 MHz）是烧录的必需项，不能省。
+#         空白新片的片内 IRC 校准值是空的，BSL 报不出频率
+#         （表现为 "Target frequency: 0.000 MHz"），
+#         stcgal 拿不到目标频率就无法做时钟校准，直接报
+#         "uncalibrated, please provide a trim value" 并在写任何代码之前退出。
+#         48 MHz 是 AI8051U 内部 IRC 的频率，也就是固件
+#         configSystemClock() 里 IRC48MCR 那一级的频率；
+#         固件再用 MCLKOCR=0x01 分频出 40MHz MCLK。
+#         填 40 是错的：那是分频后的 MCLK，不是被校准的那一级。
 #
 # 用法:
 #   tools/setup-stcgal.sh                          # 首次：装好带 AI8051U 支持的 stcgal
 #   tools/flash-bootloader.sh                      # 用默认端口自动探测
 #   tools/flash-bootloader.sh /dev/ttyACM1         # 指定端口
 #   tools/flash-bootloader.sh /dev/ttyACM0 -P stc8d  # 握手失败时指定协议
+#   TRIM_KHZ=48000 tools/flash-bootloader.sh       # 改校准目标频率
 #
 set -euo pipefail
 
@@ -24,6 +35,8 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HEX="${BOOTLOADER_HEX:-$REPO/bootloader/Objects/AM32_Bootloader_AI8051U.hex}"
 PORT=""
 PROTO="auto"
+# 校准目标：AI8051U 内部 IRC 频率，单位 kHz（stcgal 的 -t 就是 kHz）
+TRIM_KHZ="${TRIM_KHZ:-48000}"
 
 # 工具优先级：环境变量 > tools/setup-stcgal.sh 装的 venv > PATH 上的 stcgal
 if [ -z "${STCGAL:-}" ]; then
@@ -113,4 +126,4 @@ read -r -p "    准备好后按回车继续（也可以先 Ctrl-C 再手动上�
 
 # 不传任何 -o 选项：stcgal 会把芯片当前的「类保险丝」选项原样写回，
 # 不会误改 clock_source / uart1_remap / bsl_pindetect。
-exec "$STCGAL" -P "$PROTO" -p "$PORT" "$HEX"
+exec "$STCGAL" -P "$PROTO" -p "$PORT" -t "$TRIM_KHZ" "$HEX"
