@@ -49,25 +49,49 @@ void initAfterJump(void) {
 }
 
 void configSystemClock(void){
+	/*
+	  照厂商手册 8.6.4「选择内部 48M 的 IRC（IRC48M）作为系统时钟源」范例写。
+	  那段范例是：
+	      IRC48MCR = 0x80;  while (!(IRC48MCR & 1));
+	      CLKDIV   = 0x02;  // 时钟 2 分频
+	      CLKSEL   = 0x0c;  // 选择 IRC48M
+	  结果 SYSclk = 48/2 = 24MHz。
+
+	  ⚠⚠ 原实现是错的，而且错得很隐蔽：它**使能**了 IRC48M，却从来没
+	    把它**选成系统时钟**，也从没写过 CLKDIV。CLKSEL 的复位值是
+	    00xx,0000，即 MCK2SEL=00、MCKSEL=00 —— 查手册 8.1 的时钟选择参考表，
+	    00/00 对应的是「内部高速 IRC（HIRC）」，不是 IRC48M。
+	    也就是说前面那一串操作在给一个从不被使用的振荡器上电。
+	    真正的主时钟一直是 HIRC，再被 CLKDIV（复位值非 0）分频。
+	    结果所有按 CPU_FREQUENCY_MHZ 推算出来的东西（TMxPS 预分频、
+	    UART 波特率、20kHz 主循环、debug_uart 的 T11 重装值）全部偏掉。
+
+	  这里取 CLKDIV = 0x00（不分频），SYSclk = 48MHz，
+	  因此 targets.h 的 CPU_FREQUENCY_MHZ 必须是 48。
+	  若日后改用外部晶振（XOSC）或不分频以外的分频比，
+	  CPU_FREQUENCY_MHZ 必须同步改，否则上面所有定时器全错。
+
+	  ⚠ 删掉 `CLKSEL |= (1 << 6)`。HSIOCK=1 的含义是「用 PLLCLK 做高速
+	    I/O 时钟源」（手册 8.3.2），而本函数从头到尾没配置过 PLL，
+	    置了等于把 PWMA / TFPU 挂到一个没被使能的时钟上。
+	    HSCLK 保持默认的「主时钟 MCLK」即可。
+	*/
 	__disable_irq();
 
-	USBCLK &= ~(3 << 5);
-	USBCLK |= (2 << 5);
-	USBCLK |= (1 << 7);
-	_nop_();
-    _nop_();
-    _nop_();
-    _nop_();
-    _nop_();
-	CLKSEL |= (1 << 7);
-	CLKSEL |= (1 << 6);
-	MCLKOCR = 0x01;
+	/* 启动内部 48MHz IRC 并等它稳定。手册要求等 bit0 置起。 */
 	IRC48MCR = 0x80;
 	while (!(IRC48MCR & 1));
-	IRCBAND &= ~(3 << 6);
-	IRCBAND |= (2 << 6);
-	DMAIR = 0x3F; 		//TPU时钟 120M
+
+	/* 时钟不分频 -> SYSclk = 48MHz */
+	CLKDIV = 0x00;
+	/* MCK2SEL=11 选 IRC48M；MCKSEL 保持 00（手册 8.6.4 用的是 0x0c，
+	   低两位是 MCKSEL=00，高两位 MCK2SEL=11）。 */
+	CLKSEL = 0x0c;
+
+	/* DMAIR / HSCLKDIV 保持手册范例的初值设置 */
+	DMAIR = 0x3F;
 	HSCLKDIV = 0x00;
+
 	__enable_irq();
 }
 

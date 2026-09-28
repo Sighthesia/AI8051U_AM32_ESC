@@ -165,6 +165,35 @@ def main():
                    read(os.path.join(REPO, "app", "Inc", "boot_led.h")))
     add("ESC_LIVENESS 默认 0", bool(lv) and lv.group(1) == "0")
 
+    # ---- 10. 时钟选择必须真的落到 IRC48M 且与 CPU_FREQUENCY_MHZ 一致 ----
+    # 原实现使能了 IRC48M 却从没把它选成系统时钟（CLKSEL 的 MCK2SEL 停在
+    # 复位值 00 = HIRC），也从没写过 CLKDIV，于是实际频率和 targets.h 声明的
+    # 值差了将近 7 倍，而所有定时器预分频都按那个声明推算。
+    periph_code = strip_comments(read(PERIPH))
+    csc = re.search(r"void configSystemClock\(void\)\s*\{(.*?)\n\}",
+                    periph_code, re.S)
+    add("configSystemClock 里写了 CLKSEL", csc is not None and "CLKSEL =" in csc.group(1))
+    add("configSystemClock 里写了 CLKDIV", csc is not None and "CLKDIV =" in csc.group(1))
+    add("不再单独置 HSIOCK(会指向未配置的 PLL)",
+        csc is not None and not re.search(r"CLKSEL\s*\|=\s*\(\s*1\s*<<\s*6", csc.group(1)))
+    ckm = re.search(r"CLKSEL\s*=\s*0x([0-9a-fA-F]+)", csc.group(1)) if csc else None
+    mck2 = (int(ckm.group(1), 16) >> 2) & 3 if ckm else None
+    add("CLKSEL 的 MCK2SEL=11（选 IRC48M）", mck2 == 3,
+        "0x%s -> MCK2SEL=%s" % (ckm.group(1) if ckm else "?", mck2))
+    ckd = re.search(r"CLKDIV\s*=\s*0x([0-9a-fA-F]+)", csc.group(1)) if csc else None
+    div = int(ckd.group(1), 16) if ckd else None
+    add("CLKDIV=0（IRC48M 不分频 -> 48MHz）", div == 0,
+        "CLKDIV=%s" % (div,))
+    tgt = read(os.path.join(REPO, "app", "Inc", "targets.h"))
+    freq = re.search(r"#define\s+CPU_FREQUENCY_MHZ\s+(\d+)", strip_comments(tgt))
+    mhz = int(freq.group(1)) if freq else None
+    # ⚠ 括号位置：曾写成 `48 // div if div else None`，而 div=0 时整个表达式
+    #   取 None，导致「一致」这条自己判成不一致。div=0 表示不分频，
+    #   实际频率就是 48 —— 条件表达式必须括在除法外面。
+    actual = (48 // div) if div else 48
+    add("CPU_FREQUENCY_MHZ 与 48MHz/CLKDIV 一致", mhz == actual,
+        "宏=%s, 实际=%s" % (mhz, actual))
+
     w = max(len(r[0]) for r in rows)
     print("=" * 68)
     print(" 阶段 LED 静态检查")

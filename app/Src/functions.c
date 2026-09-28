@@ -32,13 +32,32 @@ uint32_t getAbsDif(int16_t number1, int16_t number2){
   delay by microseconds, max 65535
   AI8051U 上用 T3 单次计数实现，不占用主循环定时器
  */
+/*
+  ⚠⚠ 这个 while 循环**曾经被编译器整个优化掉**，delayMicros 变成空操作。
+
+  厂商头文件里 T3IF 是 `sbit T3IF = AUXINTIF^1;`（stc8051u_32bit.h:441），
+  **没有 volatile**。C 标准允许编译器假定非 volatile 对象在循环体内不变，
+  于是 `while (!T3IF);` 被折叠成一次测试，函数体只剩 17 字节、读完就 RET。
+
+  后果是全部微秒级延时同时失效：ADC_Init 的 5ms 上电等待、debug_uart 的
+  104µs 位延时、boot_led 的闪灯、esc_control 的帧节拍，全都变成空转。
+  连带一个很迷惑的现象：阶段 LED 本该是 1Hz 慢闪，因为延时没了反而会变成
+  高速方波，示波器上一目了然 —— 这也是「固件确实没执行」的一个反证。
+
+  修法：经一个 volatile 中转变量读，这样每次迭代都强制重新读 T3IF。
+  不能直接给 sbit 加 volatile（头文件是厂商的，改了会被升级冲掉）。
+*/
+static volatile uint8_t delay_micros_flag;
+
 void delayMicros(uint32_t micros) {
 	T3R = 0;
 	TMR3_RELOAD(micros);
 	T3IF = 0;
 	T3R = 1;
-	while (!T3IF)
-		;
+	while (1) {
+		delay_micros_flag = T3IF;
+		if (delay_micros_flag) break;
+	}
 }
 
 /*

@@ -206,7 +206,12 @@
 
 #ifdef MCU_8051U
 
-#define CPU_FREQUENCY_MHZ 			40
+/* ⚠ 这个值必须和 peripherals.c 的 configSystemClock() 里真正选中的时钟一致。
+   现在是 IRC48M + CLKDIV=0 = 48MHz（厂商手册 8.6.4 的写法）。
+   之前这里是 40，但 configSystemClock() 从来没把 IRC48M 选成系统时钟
+   （CLKSEL 的 MCK2SEL 停在复位值 00 = HIRC），也从来没写过 CLKDIV，
+   所以实际频率和这个宏差了将近 7 倍。改时钟方案时这里必须同步改。 */
+#define CPU_FREQUENCY_MHZ		48
 #define EEPROM_START_ADD 			(uint32_t)0xFFF800
 #define PWM_CLOCK_MHZ 				CPU_FREQUENCY_MHZ
 

@@ -1644,19 +1644,21 @@ int main(void)
     enableCorePeripherals();
     initAfterJump();
 #else
+#if ESC_LIVENESS
+    /* 活性探针：main() 的第一条语句，证明固件到底跑没跑。不返回。
+       刻意放在 initAfterJump() **之前** —— 这样从复位向量到方波之间只剩
+       C251 自己的启动码（清 EDATA + LJMP main），把 initAfterJump /
+       configSystemClock / 全部外设初始化一次性从嫌疑里摘掉。
+       「P3.0 仍不动」就说明固件没执行，问题在镜像或烧录；
+       「P3.0 动了」说明之前那次是初始化链里的问题。 */
+    liveness_probe();
+#endif
     initAfterJump();
 #if ESC_BOOT_LED
     boot_led_init();
     boot_led_flash(1);       /* S1: 已进 main()，马上就能看见 LED 动 */
 #endif
     initCorePeripherals();
-#if ESC_LIVENESS
-    /* 活性探针：证明固件到底跑没跑。不返回。
-       放在 initCorePeripherals() 之后是为了拿到正确的时钟配置（空转延时
-       依赖它），也放在 loadEEpromSettings() 之前 —— 参数页擦写要几毫秒且
-       临时关狗，万一失败就不该再干扰「固件是否活着」这个判据。 */
-    liveness_probe();
-#endif
 #if ESC_BOOT_LED
     /* 必须再抢一次。initCorePeripherals() 里的 CMP_Init() 会写
        CMPEN=CMPOE=1 和 CMPO_S=1，把引脚从 GPIO 手里收回去给比较器 ——
