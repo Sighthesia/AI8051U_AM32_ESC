@@ -127,6 +127,44 @@ def main():
     add("心跳亮时长 <= 300ms", bool(hb) and int(hb.group(1)) <= 300,
         "%s ms" % (hb.group(1) if hb else "?"))
 
+    # ---- 8. 忙等必须喂看门狗 ----
+    # delayMicros() 是 while(!T3IF); 纯空转，一次狗都不喂。看门狗超时约 9.8ms，
+    # 而 flash(5) 约 1.1s、heartbeat 250ms，都在 IWDG_Init() 之后。不喂 = 必被复位，
+    # 表现成「闪到第 5 下就断掉重来」，很容易误判成固件崩溃。
+    funcs = strip_comments(read(os.path.join(REPO, "app", "Src", "functions.c")))
+    dm = re.search(r"void delayMicros\(uint32_t micros\)\s*\{(.*?)\n\}", funcs, re.S)
+    add("delayMicros 本身不喂狗（所以 led_delay_ms 必须喂）",
+        dm is not None and "RELOAD_WATCHDOG" not in dm.group(1))
+    led_code2 = strip_comments(led)
+    dm2 = re.search(r"static void led_delay_ms\(uint16_t ms\)\s*\{(.*?)\n\}",
+                    led_code2, re.S)
+    # ⚠ 不能只判「函数体里出现过 RELOAD_WATCHDOG」—— 那个余下的 if(ms) 分支里
+    #   也有一处，删掉主循环那处照样能过。要判的是「循环体内的那一处」。
+    add("led_delay_ms 的**循环体内**每片都喂看门狗",
+        dm2 is not None and
+        (lambda m: m is not None and "RELOAD_WATCHDOG" in m.group(1))(
+            re.search(r"while \(ms >= \d+\)\s*\{(.*?)\n\s*\}", dm2.group(1), re.S)),
+        "只判函数体出现过是不够的：余下分支里也有一处")
+    add("每片延时 <= 5ms（喂狗间隔远小于 9.8ms 超时）",
+        dm2 is not None and re.search(r"while \(ms >= 5\)", dm2.group(1)) is not None)
+    per_pos = main_code.index("IWDG_Init();")
+    for nm in ("boot_led_flash(5)", "boot_led_heartbeat()"):
+        p2 = main_code.find(nm)
+        add("%s 排在 IWDG_Init 之后（狗已开）" % nm,
+            p2 >= 0 and p2 > per_pos, "偏移 %s vs %s" % (p2, per_pos))
+
+    # ---- 9. 活性探针必须真的驱动 P3.0 ----
+    lp = re.search(r"void liveness_probe\(void\)\s*\{(.*)",
+                   strip_comments(read(LED_C)), re.S)
+    add("liveness_probe 存在", lp is not None)
+    if lp:
+        body = lp.group(1)
+        add("liveness_probe 驱动 P30 与 P31", "P30" in body and "P31" in body)
+        add("liveness_probe 是死循环（不返回）", "while (1)" in body)
+    lv = re.search(r"#define\s+ESC_LIVENESS\s+(\d+)",
+                   read(os.path.join(REPO, "app", "Inc", "boot_led.h")))
+    add("ESC_LIVENESS 默认 0", bool(lv) and lv.group(1) == "0")
+
     w = max(len(r[0]) for r in rows)
     print("=" * 68)
     print(" 阶段 LED 静态检查")

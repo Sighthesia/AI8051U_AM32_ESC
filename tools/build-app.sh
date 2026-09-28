@@ -7,6 +7,7 @@
 #     tools/build-app.sh safe         # 安全构建（功率级编译期锁死，无任何诊断口）
 #     tools/build-app.sh diag         # 诊断构建（调试口开，功率级仍锁死）
 #     tools/build-app.sh ledblink     # 定位构建（调试口 + P4.1 阶段 LED）
+#     tools/build-app.sh liveness     # 活性探针：P3.0/P3.1 反相方波，不返回
 #     tools/build-app.sh bench        # 台架构建（调试口开 + 放开功率级）
 #
 # 三个变体对应 app/AM32_AI8051U.uvproj 里的三个 target：
@@ -41,12 +42,13 @@ case "$VARIANT" in
     safe)                TARGET="AM32";         OUT="AM32_AI8051U" ;;
     diag)                TARGET="AM32_DIAG";    OUT="AM32_AI8051U_diag" ;;
     ledblink)            TARGET="AM32_LEDBLINK"; OUT="AM32_AI8051U_ledblink" ;;
+    liveness)            TARGET="AM32_LIVENESS"; OUT="AM32_AI8051U_liveness" ;;
     bench)               TARGET="AM32_BENCH";  OUT="AM32_AI8051U_bench" ;;
     -h|--help|help)
         sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
         exit 0 ;;
     *)
-        echo "未知变体 '$VARIANT'（只接受 safe | diag | ledblink | bench）" >&2
+        echo "未知变体 '$VARIANT'（只接受 safe | diag | ledblink | liveness | bench）" >&2
         exit 2 ;;
 esac
 
@@ -170,7 +172,7 @@ if [ "$TARGET" = "AM32_LEDBLINK" ]; then
         cat /tmp/ledcheck.log >&2
         exit 1
     fi
-    echo "  阶段 LED 静态检查通过（12 项）"
+    echo "  阶段 LED 静态检查通过（21 项）"
     if ! python3 "$REPO/tools/verify-image.py" --variant ledblink >/tmp/imgcheck.log 2>&1; then
         echo "  镜像特征检查未过：" >&2
         cat /tmp/imgcheck.log >&2

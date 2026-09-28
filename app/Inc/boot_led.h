@@ -13,4 +13,12 @@ void boot_led_init(void);
 void boot_led_flash(uint8_t count);
 void boot_led_heartbeat(void);
 
+/* 活性探针：把 P3.0 / P3.1 当普通 IO 推挽输出，反相慢速方波，永不返回。
+   只用 P3.0 —— 它是唯一被证明接好的引脚（STC-ISP 烧录全程靠它握手）。
+   万用表在 P3.0 对 GND 上看到 0V/5V 摆动 = 固件在跑；恒定 = 没跑起来。 */
+#ifndef ESC_LIVENESS
+#define ESC_LIVENESS     0
+#endif
+void liveness_probe(void);
+
 #endif

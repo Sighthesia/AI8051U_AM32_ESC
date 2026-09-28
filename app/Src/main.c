@@ -1650,6 +1650,13 @@ int main(void)
     boot_led_flash(1);       /* S1: 已进 main()，马上就能看见 LED 动 */
 #endif
     initCorePeripherals();
+#if ESC_LIVENESS
+    /* 活性探针：证明固件到底跑没跑。不返回。
+       放在 initCorePeripherals() 之后是为了拿到正确的时钟配置（空转延时
+       依赖它），也放在 loadEEpromSettings() 之前 —— 参数页擦写要几毫秒且
+       临时关狗，万一失败就不该再干扰「固件是否活着」这个判据。 */
+    liveness_probe();
+#endif
 #if ESC_BOOT_LED
     /* 必须再抢一次。initCorePeripherals() 里的 CMP_Init() 会写
        CMPEN=CMPOE=1 和 CMPO_S=1，把引脚从 GPIO 手里收回去给比较器 ——
