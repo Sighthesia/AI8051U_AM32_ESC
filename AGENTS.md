@@ -17,29 +17,58 @@ AI8051U AM32 ESC firmware port using Keil C251/uVision MCS-251.
 
 ## Build
 
-Use the C251 console frontend `uVision.com` through Wine. The project target is `AM32`:
+Prefer the wrapper, which also produces the merged image STC-ISP needs:
+
+```bash
+tools/build-app.sh safe    # production: power stage compiled OFF
+tools/build-app.sh bench   # bench: debug console + power stage ON
+```
+
+It drives the same uVision command underneath. Two targets exist and must not be
+confused:
+
+| Target | `ESC_POWER_STAGE_ENABLE` | `ESC_DEBUG_CONSOLE` | OutputName |
+| --- | --- | --- | --- |
+| `AM32` | 0 | 0 | `AM32_AI8051U` |
+| `AM32_BENCH` | 1 | 1 | `AM32_AI8051U_bench` |
+
+`AM32` is the safe build: the power stage is compiled off, so the motor cannot
+spin no matter what the control serial port says. `spin` over the debug console
+is a no-op there. Only move to `AM32_BENCH` once `AM32` has proven the firmware
+runs.
+
+Manual invocation, if needed:
 
 ```bash
 export WINEPREFIX=~/.local/share/c251-wine
 wine "$WINEPREFIX/drive_c/users/$USER/AppData/Local/Keil_v5/UV4/uVision.com" -b ~/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/app/AM32_AI8051U.uvproj -t AM32 -o /tmp/uv4-am32-build.log
 ```
 
+Use `-r` for a full rebuild, `-b` to only relink.
+
 The Wine prefix must use the registered C251 toolchain (`VERSION=5.60`) in `Keil_v5/TOOLS.INI`. This prefix is dedicated to the AM32 target, so disable the `[ARMADS]` section and remove ARM/ARMCLANG compiler registration entries. Otherwise uVision may show `Registered ARM Compiler ignored` or `Version needs to be 5 or higher`; those messages are unrelated to the C251 target.
 
 Expected outputs:
 
-- `app/Objects/AM32_AI8051U.hex`
-- `app/Objects/AM32_AI8051U`
+- `app/Objects/AM32_AI8051U.hex` and `app/Objects/AM32_AI8051U_stcisp.hex`
+- `app/Objects/AM32_AI8051U_bench.hex` and `app/Objects/AM32_AI8051U_bench_stcisp.hex`
 - `app/Listings/AM32_AI8051U.map`
 
-Build result: `0 Error(s), 63 Warning(s)` incremental, `0 Error(s), 120 Warning(s)`
-after a full rebuild. The two numbers differ because Keil only relinks and
-re-reports on `-b`; `-r` re-runs the compiler and surfaces 57 more. 52 are
-compile-time, the rest are linker `L16` uncalled-segment notices. Treat **120 as
-the clean-rebuild baseline**, not 63.
+Flash the `_stcisp` file. It is the 0-based merged image that carries the factory
+EEPROM at `0xF800`; the plain `.hex` has an erased parameter page, which the
+firmware reads as valid settings. See `tools/make-app-image.py`.
 
-Five `L30: MEMORY SPACE OVERLAP` warnings are expected, see Interrupt vectors
-below. Do not try to silence them.
+Build result for `AM32`: `0 Error(s), 63 Warning(s)` incremental, `0 Error(s),
+120 Warning(s)` after a full rebuild. The two numbers differ because Keil only
+relinks and re-reports on `-b`; `-r` re-runs the compiler and surfaces 57 more.
+52 are compile-time, the rest are linker `L16` uncalled-segment notices. Treat
+**120 as the clean-rebuild baseline**, not 63. `AM32_BENCH` is `0 Error(s), 109
+Warning(s)`.
+
+
+Six `L30: MEMORY SPACE OVERLAP` warnings are expected, see Interrupt vectors
+below. Do not try to silence them. `AM32` has six, `AM32_BENCH` has seven
+because it adds the Timer11 vector 31.
 
 ## Interrupt vectors
 

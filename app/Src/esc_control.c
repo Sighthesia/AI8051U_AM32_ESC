@@ -43,6 +43,21 @@ static void stop_motor(void)
     SET_DUTY_CYCLE_ALL(0);
 }
 
+/*
+  只读状态出口，给 app/Src/speed_debug.c 的 `?` 命令用。
+  纯粹的取值，不碰任何判定分支 —— 功率级闸门（ESC_POWER_STAGE_ENABLE）
+  仍然只在下面的 esc_control_poll() 里生效。
+  协议层 faults 字节的位定义见 app/Inc/esc_protocol.h。
+*/
+unsigned char esc_control_faults(void)
+{
+    unsigned char faults = control.faults;
+    if (!DRIVER_FAULT_PIN) {
+        faults |= ESC_FAULT_DRIVER;
+    }
+    return faults;
+}
+
 void esc_uart_receive(unsigned char byte)
 {
     esc_u8 next = (esc_u8)((rx_head + 1) & 63);
