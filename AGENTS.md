@@ -13,6 +13,11 @@ AI8051U AM32 ESC firmware port using Keil C251/uVision MCS-251.
 - `app/` is the active AI8051U AM32 firmware project.
 - `app/Src/` contains application and address-based serial control code.
 - `app/Mcu/8051u/` contains AI8051U headers, peripherals, interrupts, and libraries.
+- `tools/` holds host-side scripts. `debug-link.py` is the P3.0/P3.1 console,
+  `test-debug-link.py` exercises it against a pty fake board, `build-app.sh`
+  wraps the Keil build, `make-app-image.py` produces the STC-ISP image, and
+  `esc-status.py` queries the control port.
+- `docs/debug-link-protocol.md` is the normative debug-link spec.
 - `docs/ref/` contains reference firmware copies and is not part of the active target.
 
 ## Build
@@ -20,22 +25,33 @@ AI8051U AM32 ESC firmware port using Keil C251/uVision MCS-251.
 Prefer the wrapper, which also produces the merged image STC-ISP needs:
 
 ```bash
-tools/build-app.sh safe    # production: power stage compiled OFF
+tools/build-app.sh safe    # production: power stage compiled OFF, no diagnostics
+tools/build-app.sh diag    # bring-up: debug console ON, power stage still OFF
 tools/build-app.sh bench   # bench: debug console + power stage ON
 ```
 
-It drives the same uVision command underneath. Two targets exist and must not be
-confused:
+It drives the same uVision command underneath. Three targets exist and must not
+be confused:
 
-| Target | `ESC_POWER_STAGE_ENABLE` | `ESC_DEBUG_CONSOLE` | OutputName |
-| --- | --- | --- | --- |
-| `AM32` | 0 | 0 | `AM32_AI8051U` |
-| `AM32_BENCH` | 1 | 1 | `AM32_AI8051U_bench` |
+| Target | `ESC_POWER_STAGE_ENABLE` | `ESC_DEBUG_CONSOLE` | OutputName | `code` |
+| --- | --- | --- | --- | --- |
+| `AM32` | 0 | 0 | `AM32_AI8051U` | 16317 |
+| `AM32_DIAG` | 0 | 1 | `AM32_AI8051U_diag` | 16378 |
+| `AM32_BENCH` | 1 | 1 | `AM32_AI8051U_bench` | 16636 |
 
-`AM32` is the safe build: the power stage is compiled off, so the motor cannot
-spin no matter what the control serial port says. `spin` over the debug console
-is a no-op there. Only move to `AM32_BENCH` once `AM32` has proven the firmware
-runs.
+- `AM32` is the safe build: the power stage is compiled off, so the motor
+  cannot spin no matter what the control serial port says. `spin` over the debug
+  console is a no-op there. **But it has no observable signal**: no LED, power
+  stage off, and `ESC_DEBUG_CONSOLE=0` leaves P3.0/P3.1 inert. Nothing can
+  distinguish "the C251 image is not running" from "UART1 is not working", and
+  those need completely different fixes.
+- `AM32_DIAG` is the bring-up build: debug console on, power stage still
+  locked. The boot banner and the 10 Hz heartbeat on P3.0/P3.1 prove the image
+  executes and the clock is right, while the motor still cannot move.
+- `AM32_BENCH` is for when the motor is actually connected.
+
+Use `AM32_DIAG` first, then `AM32_BENCH`. Never skip to `bench` — you want the
+firmware proven alive before the power stage is live.
 
 Manual invocation, if needed:
 
@@ -51,24 +67,71 @@ The Wine prefix must use the registered C251 toolchain (`VERSION=5.60`) in `Keil
 Expected outputs:
 
 - `app/Objects/AM32_AI8051U.hex` and `app/Objects/AM32_AI8051U_stcisp.hex`
+- `app/Objects/AM32_AI8051U_diag.hex` and `app/Objects/AM32_AI8051U_diag_stcisp.hex`
 - `app/Objects/AM32_AI8051U_bench.hex` and `app/Objects/AM32_AI8051U_bench_stcisp.hex`
 - `app/Listings/AM32_AI8051U.map`
 
 Flash the `_stcisp` file. It is the 0-based merged image that carries the factory
 EEPROM at `0xF800`; the plain `.hex` has an erased parameter page, which the
-firmware reads as valid settings. See `tools/make-app-image.py`.
+firmware self-heals at boot. Either is flashable — see `tools/make-app-image.py`.
 
-Build result for `AM32`: `0 Error(s), 63 Warning(s)` incremental, `0 Error(s),
-120 Warning(s)` after a full rebuild. The two numbers differ because Keil only
-relinks and re-reports on `-b`; `-r` re-runs the compiler and surfaces 57 more.
-52 are compile-time, the rest are linker `L16` uncalled-segment notices. Treat
-**120 as the clean-rebuild baseline**, not 63. `AM32_BENCH` is `0 Error(s), 109
-Warning(s)`.
+Clean-rebuild baselines (use `-r`; `-b` only relinks and re-reports, so it shows
+fewer warnings):
 
+| Target | Result |
+| --- | --- |
+| `AM32` | `0 Error(s), 120 Warning(s)` |
+| `AM32_DIAG` | `0 Error(s), 115 Warning(s)` |
+| `AM32_BENCH` | `0 Error(s), 109 Warning(s)` |
 
-Six `L30: MEMORY SPACE OVERLAP` warnings are expected, see Interrupt vectors
-below. Do not try to silence them. `AM32` has six, `AM32_BENCH` has seven
-because it adds the Timer11 vector 31.
+Of those, 6 / 7 / 7 are `L30` (see Interrupt vectors below), one is `L25` on
+`debug_uart_init`, and the rest are `L16` uncalled-segment notices plus
+compile-time warnings inherited from upstream. Do not chase them.
+
+## Debug link (P3.0 RX / P3.1 TX)
+
+Normative spec: **`docs/debug-link-protocol.md`**. Firmware and host tool both
+reference it; read it before changing the frame.
+
+- `9600 8N1`, bit-banged TX (polling, blocking), RX via start-bit polling plus
+  a Timer11 single sample. TX is polled on purpose: an interrupt at 9600 x 4
+  oversampling is what starved the 20 kHz commutation loop at 115200.
+- After boot the firmware sends a **6-byte binary frame at 10 Hz**
+  (`ESC_DEBUG_HEARTBEAT_HZ`), unsolicited. This exists to kill the boot-banner
+  race: the banner is printed once at reset for 92 ms, which nobody catches by
+  hand. A continuous stream means the host can attach at any time.
+- Handshake is the `hello` command, which repeats the banner. A reply proves
+  downlink + firmware running + clock correct + image identity. The banner's
+  `dbg=` / `pwr=` / `node=` are compile-time constants and are the only
+  reliable way to tell which image is in the chip.
+- `hb [0..20]` changes the rate at runtime; `hb 0` turns it off. **Do this
+  before connecting a motor**: a frame costs 6.25 ms of blocking, which stalls
+  `esc_control_poll()` for ~125 of the 20 kHz loops. At 10 Hz that is 6.3 % of
+  wall time.
+
+```bash
+tools/debug-link.py                 # passive: just listen for the heartbeat
+tools/debug-link.py --handshake     # then handshake
+tools/debug-link.py --set-hz 0      # hb 0, before spinning a motor
+tools/test-debug-link.py            # 8 scenarios against a pty fake board
+```
+
+Two things that will mislead you:
+
+- **String constants cannot prove code is linked.** C251 puts a translation
+  unit's whole string pool into the image even for dead code, so the banner
+  format string is present in `AM32` too. Use the `L16` uncalled-segment list.
+  `build-app.sh` reports it on every build.
+- **`L16` does not mean the code was removed.** It means `IGNORED FOR OVERLAY
+  PROCESS`. The segments still occupy CODE space, so `AM32` now carries ~630
+  bytes of never-executed console code. The safety guarantee is the compile-time
+  gate in `esc_control.c`, not code size. To verify it, read segment lengths out
+  of the map: `CMD_SPIN` is 14 bytes in `AM32` (just the refusal string plus a
+  return — too small to hold `line_arg` plus `inject_frame`) and `SPIN_FEED`
+  does not exist at all.
+
+The `L30` count follows from the vectors, not the build flags: `AM32` has six,
+`AM32_DIAG` and `AM32_BENCH` have seven because they add the Timer11 vector 31.
 
 ## Interrupt vectors
 

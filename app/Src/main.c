@@ -374,6 +374,13 @@ char cell_count = 0;
 char brushed_direction_set = 0;
 
 uint16_t tenkhzcounter = 0;
+
+/* 擦除态参数页自愈是否执行过。调试台心跳帧的 flags bit6 报这个位，
+   主机据此一眼看出「参数页是自己长出来的，还是本来就有内容」。
+   0 = 上电时参数页已有有效内容（用户烧过合并镜像或用过配置工具）。
+   1 = 上电时整页 0xFF，loadEEpromSettings() 写了出厂默认值。 */
+uint8_t eeprom_seeded = 0;
+
 int32_t consumed_current = 0;
 int32_t smoothed_raw_current = 0;
 int16_t actual_current = 0;
@@ -665,6 +672,7 @@ void loadEEpromSettings()
     read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
     if (eeprom_page_is_erased()) {
         eeprom_seed_factory_defaults();
+        eeprom_seeded = 1;
     }
     if(eepromBuffer.eeppack.eeprom_version < 3){ // eeprom versions less than 3 had a firmware name string in these bytes 
       eepromBuffer.eeppack.max_ramp = 160;    // 0.1% per ms to 25% per ms 

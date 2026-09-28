@@ -27,9 +27,41 @@
  *
  * (c) 运行时只回短应答：任何单条回复 <= 40 字符（含 CRLF）。
  *     9600 下 1 字符 1.04ms，40 字符 ≈ 42ms 阻塞主循环。
- *     期间换相/过零仍在中断里跑，但主循环里的 esc_control_poll() 暂停，
- *     所以：不做任何周期性长输出、不在 poll 里打状态。
+ *     期间换相/过零仍在中断里跑，但主循环里的 esc_control_poll() 暂停。
  *     实测各条应答长度见每条命令后面的注释。
+ *     ⚠ 唯一的长输出是心跳帧（定长二进制 6 字节）和 `hello`（复述 banner）。
+ *       心跳是「有意的周期阻塞」，因为它换来的是主机不用再抓任何上电窗口 ——
+ *       这正是调试口存在的意义。`hello` 只在人工敲的时候发。
+ *       要接电机前先 `hb 0` 把心跳关掉，硬约束 (c) 就完全恢复了。
+ *
+ * ============================== 心跳与握手 ==============================
+ *
+ * banner 只在上电复位那一下打一次，9600 下窗口 84ms，人工上电很难抓住，
+ * 于是「板子到底活没活」一直无法判定。现在改成上电后按 ESC_DEBUG_HEARTBEAT_HZ
+ * （默认 10Hz）主动往外发定长二进制帧，主机什么时候打开都在流上。
+ *
+ * 帧格式（6 字节，小端无对齐，逐字节发出）
+ *   off 0  A5        同步
+ *   off 1  5A        帧头第二字节（双字节 magic，主机靠它快速重新同步）
+ *   off 2  seq       0..255，每帧 +1（回绕）
+ *   off 3  flags     bit0 armed      bit1 running
+ *                    bit2 ESC_POWER_STAGE_ENABLE
+ *                    bit3 ESC_DEBUG_CONSOLE
+ *                    bit4-5 节点地址（ESC_NODE_ADDRESS & 3）
+ *                    bit6 eeprom_seeded（参数页自愈是否执行过）
+ *                    bit7 偶校验（bit0-6 的异或补齐）
+ *   off 4  v10       母线电压，单位 0.1V，饱和到 255（覆盖到 25.5V，2S-6S 富余）
+ *   off 5  xor       off2 ^ off3 ^ off4
+ *
+ * 主机侧的三重一致性检查，任意一条不过就丢帧：双字节 magic、奇偶位、
+ * xor 校验。再加 seq 单调递增 —— 丢帧和固件复位（seq 跳回小值）都看得出来。
+ *
+ * ⚠ 不做「补发」：主循环若被拖慢，hb_ticks 直接重取当前 tenkhzcounter，
+ *   而不是 += period。否则一次卡顿会攒出十几帧连着发，把主循环彻底堵死。
+ *
+ * 握手：主机发 `hello`，板子把 banner 原样复述一遍（身份 + 全部关键参数）。
+ *   看到回包 = 双向链路通；再看到心跳 = 上行周期流也通。两者都到才算板子活了。
+ *   `hb [0..20]` 运行时改频率（0 = 关），不用重烧。
  * ==========================================================================
  */
 #include "speed_debug.h"
@@ -58,6 +90,17 @@
 #define SPIN_ARM      1
 #define SPIN_RUN      2
 
+/* ---- 心跳帧 ---------------------------------------------------------------
+   见文件头「心跳与握手」一节。6 字节 @9600 = 6.25ms 阻塞。 */
+#define HB_LEN            6
+#define HB_SYNC0          0xA5
+#define HB_SYNC1          0x5A
+#define HB_HZ_MAX         20          /* 6.25ms x 20 = 12.5% CPU，再高会啃主循环 */
+
+/* 心跳节拍。tenkhzcounter 是 10kHz 计数，每秒被主循环清零一次
+   （main.c:1849），所以周期上限就是 1 秒 = 10000 拍。 */
+#define HB_TICK_HZ        10000
+
 static char line[LINE_MAX];
 static uint8_t line_length;
 static uint8_t line_pending;      /* 本行见过非行尾字符 */
@@ -66,6 +109,17 @@ static uint8_t discard_line;
 static uint8_t spin_state;
 static uint16_t spin_percent;
 static uint16_t spin_ticks;       /* 20kHz 计数快照 */
+
+static uint8_t hb_hz;             /* 0 = 关 */
+static uint8_t hb_seq;
+static uint16_t hb_ticks;
+
+/* 跨中断读的量，统一在这里取快照。e_rpm / battery_voltage 由 1kHz ADC 段、
+   armed / running 由 10kHz 例程写，16 位读必须先关中断。 */
+static uint8_t snap_armed;
+static uint8_t snap_running;
+static uint8_t snap_faults;
+static uint16_t snap_volts;
 
 /* ============================ 输出小工具 ================================ */
 
@@ -118,6 +172,8 @@ static void send_volts(uint16_t tenths)
   EEPROM 里的输入类型 / PWM 频率 / 电机参数 / 限温限流。
   典型一行 82 字符（含 CRLF），9600 下 ≈ 85ms 一次性阻塞；
   800 字符的硬上限还差得远。
+
+  `hello` 命令会原样复述这一行，所以错过上电窗口也有办法补看。
 */
 static void send_banner(void)
 {
@@ -131,7 +187,15 @@ static void send_banner(void)
     send_uint((uint32_t)ESC_POWER_STAGE_ENABLE);
     send_text(" node=");
     send_uint((uint32_t)ESC_NODE_ADDRESS);
-    send_text(" | eep in=");
+    send_text(" hb=");
+    send_uint((uint32_t)hb_hz);
+    send_text(" | eep ");
+    if (eeprom_seeded) {
+        send_text("seeded ");
+    } else {
+        send_text("keep ");
+    }
+    send_text("in=");
     send_uint((uint32_t)eepromBuffer.eeppack.input_type);
     send_text(" pwm=");
     send_uint((uint32_t)eepromBuffer.eeppack.pwm_frequency);
@@ -144,6 +208,107 @@ static void send_banner(void)
     send_text(" imax=");
     send_uint((uint32_t)eepromBuffer.eeppack.limits.current);
     send_crlf();
+}
+
+/* ============================ 状态快照 ================================== */
+/*
+  armed / running / battery_voltage / faults 都由中断侧更新。eeprom_seeded
+  只在 loadEEpromSettings() 里写一次（主循环之前的上下文），不在这里取。
+
+  ⚠ 快照必须在关中断的同一段里读完，不能先 EA=0 读 armed、再 EA=1 去调
+    esc_control_faults() —— 那样两次读之间可能已经换过一次中断，读到的是
+    不同时刻的组合，主机看不出矛盾但数据是错的。
+*/
+static void take_snapshot(void)
+{
+    uint8_t previous_ea = EA;
+
+    EA = 0;
+    snap_armed = (uint8_t)armed;
+    snap_running = running;
+    snap_volts = battery_voltage;
+    snap_faults = esc_control_faults();
+    EA = previous_ea;
+}
+
+/* ============================ 心跳帧 ==================================== */
+/*
+  发一帧 6 字节，格式见文件头。整个发送是纯轮询阻塞 6.25ms，其中换相与
+  过零捕获仍在中断里跑，暂停的只是主循环里的 esc_control_poll()。
+
+  每字节都喂一次看门狗（debug_uart_write_byte 的末尾），9.8ms 超时够用。
+*/
+static void send_heartbeat(void)
+{
+    uint8_t frame[HB_LEN];
+    uint8_t flags;
+    uint8_t parity;
+    uint8_t v10;
+
+    take_snapshot();
+
+    flags = (uint8_t)(snap_armed & 1);
+    flags |= (uint8_t)((snap_running & 1) << 1);
+    flags |= (uint8_t)((ESC_POWER_STAGE_ENABLE & 1) << 2);
+    flags |= (uint8_t)((ESC_DEBUG_CONSOLE & 1) << 3);
+    flags |= (uint8_t)((ESC_NODE_ADDRESS & 3) << 4);
+    flags |= (uint8_t)((eeprom_seeded & 1) << 6);
+
+    /* 偶校验：把 bit0-6 的异或补进 bit7，使整字节 1 的个数为偶 */
+    parity = (uint8_t)(flags & 0x7F);
+    parity = (uint8_t)(parity ^ (parity >> 4));
+    parity = (uint8_t)(parity ^ (parity >> 2));
+    parity = (uint8_t)(parity ^ (parity >> 1));
+    if (parity & 1) flags |= 0x80;
+
+    /* battery_voltage 是 0.1V 单位，饱和到 255（25.5V）。2S-6S 最坏 25.2V，
+       刚好在量程内；超量程宁可饱和也不要回绕成 0 —— 0 会被误读成「没电池」。 */
+    v10 = (snap_volts > 255U) ? 255U : (uint8_t)snap_volts;
+
+    frame[0] = HB_SYNC0;
+    frame[1] = HB_SYNC1;
+    frame[2] = hb_seq;
+    frame[3] = flags;
+    frame[4] = v10;
+    frame[5] = (uint8_t)(hb_seq ^ flags ^ v10);
+
+    hb_seq++;                 /* 0..255 回绕，C251 的 uint8_t 自然溢出 */
+
+    {
+        uint8_t i;
+        for (i = 0; i < HB_LEN; i++) {
+            send_char((char)frame[i]);
+        }
+    }
+}
+
+/*
+  按 hb_hz 的节拍发心跳，10kHz 计数（tenkhzcounter 每秒被主循环清零，
+  所以 uint16_t 的回绕减法在这里是安全的，周期上限 1 秒）。
+
+  ⚠ 一次 poll 最多发一帧，且 hb_ticks 重取当前值而不是 += period。
+    主循环若被换相判据之类拖慢几百微秒，累加式的写法会攒出补发，
+    一次卡顿就可能连发十几帧把主循环堵死 80ms —— 那比不发光环糟得多。
+*/
+static void heartbeat_feed(void)
+{
+    uint16_t period;
+    uint16_t elapsed;
+
+    /* 上限夹取放在这里而不是 speed_debug_init()：这里的 hb_hz 还可能被
+       `hb` 命令改，编译器折不动，于是编译期默认值和运行时改值走同一条路。
+       放 init 里会被常量折叠成永假分支，报 C177。 */
+    if (hb_hz > HB_HZ_MAX) {
+        hb_hz = HB_HZ_MAX;
+    }
+    if (hb_hz == 0) return;
+    period = (uint16_t)(HB_TICK_HZ / hb_hz);
+    if (period == 0) return;              /* 只在 hb_hz 异常大时可能，兜底 */
+    elapsed = (uint16_t)(tenkhzcounter - hb_ticks);
+    if (elapsed < period) return;
+
+    send_heartbeat();
+    hb_ticks = tenkhzcounter;             /* 从现在起算，不补发 */
 }
 
 /* ============================== 命令 ==================================== */
@@ -344,42 +509,82 @@ static void cmd_addr(void)
 }
 
 /* --- help ----------------------------------------------------------------
-   应答 "? stop spin 0-100 param addr 1-2 help\r\n" = 38 字符（含 CRLF，
-   刚好卡在硬约束 (c) 的 40 字符上限内）。 */
+   应答 "? hello hb stop spin param addr help\r\n" = 36 字符（含 CRLF，
+   在硬约束 (c) 的 40 字符上限内）。hb 的取值范围由 `hb` 命令自己回。 */
 static void cmd_help(void)
 {
-    send_text("? stop spin 0-100 param addr 1-2 help");
+    send_text("? hello hb stop spin param addr help");
+    send_crlf();
+}
+
+/* --- hello（握手） --------------------------------------------------------
+   把开机 banner 原样复述一遍。主机发这一条就能同时确认三件事：
+     1. 下行通（板子收到了这条命令）；
+     2. 固件在跑且时钟对（版本/参数是从活着的状态里读出来的）；
+     3. 烧进去的确实是这份镜像（dbg / pwr / node 三个编译期开关在行里）。
+   典型 88 字符 ≈ 92ms 阻塞，但只在人工敲的时候发生，不在周期路径上。
+   ⚠ banner 里的 hb= 是「当前」频率而不是编译期默认值 —— `hb` 改过之后
+     这里报的是改后的值，主机据此知道自己改成功了。 */
+static void cmd_hello(void)
+{
+    send_banner();
+}
+
+/* --- hb [0..20] ----------------------------------------------------------
+   运行时改心跳频率，0 = 关。返回当前生效值。
+     "hb=10\r\n"  = 7 字符     "hb off\r\n" = 8 字符
+   带参数时立刻重置节拍基准，让新频率从这条命令之后开始算。
+   改 0 的用途就是「要接电机了」：心跳 6.25ms 阻塞会暂停 esc_control_poll()
+   约 125 个 20kHz 循环，关掉之后硬约束 (c) 就完全恢复。 */
+static void cmd_hb(void)
+{
+    uint8_t found;
+    uint16_t value = line_arg(&found);
+
+    if (found) {
+        if (value > HB_HZ_MAX) {
+            value = HB_HZ_MAX;
+        }
+        hb_hz = (uint8_t)value;
+        hb_ticks = tenkhzcounter;      /* 立刻按新周期起算 */
+    }
+    if (hb_hz == 0) {
+        send_text("hb off");
+    } else {
+        send_text("hb=");
+        send_uint((uint32_t)hb_hz);
+    }
     send_crlf();
 }
 
 /* --- ? 状态 --------------------------------------------------------------
    字段：armed / faults / running / rpm / 母线电压。
-   除 faults 走 esc_control_faults()（只读出口）之外，全部读 common.h
-   已有的 extern 全局量。应答 "arm=0 flt=0 run=0 rpm=0 v24.1\r\n" = 31 字符。 */
+   走 take_snapshot()，与心跳帧共用同一份快照口径，两条路径读到的数
+   不会互相矛盾。应答 "arm=0 flt=0 run=0 rpm=0 v24.1\r\n" = 31 字符。 */
 static void cmd_status(void)
 {
     uint8_t previous_ea;
     uint16_t erpm;
-    uint16_t volts;
 
     /* e_rpm 由主循环更新、battery_voltage 由 1kHz ADC 段更新，
        跨 16 位读必须先关中断取快照。 */
     previous_ea = EA;
     EA = 0;
     erpm = e_rpm;
-    volts = battery_voltage;
     EA = previous_ea;
 
+    take_snapshot();
+
     send_text("arm=");
-    send_uint((uint32_t)armed);
+    send_uint((uint32_t)snap_armed);
     send_text(" flt=");
-    send_uint((uint32_t)esc_control_faults());
+    send_uint((uint32_t)snap_faults);
     send_text(" run=");
-    send_uint((uint32_t)running);
+    send_uint((uint32_t)snap_running);
     send_text(" rpm=");
     send_uint((uint32_t)((uint32_t)erpm * 10UL));
     send_char(' ');
-    send_volts(volts);
+    send_volts(snap_volts);
     send_crlf();
 }
 
@@ -387,6 +592,10 @@ static void process_line(void)
 {
     if (line_is("?")) {
         cmd_status();
+    } else if (line_is("hello")) {
+        cmd_hello();
+    } else if (line_is("hb")) {
+        cmd_hb();
     } else if (line_is("stop")) {
         cmd_stop();
     } else if (line_is("spin")) {
@@ -421,7 +630,26 @@ void speed_debug_init(void)
       看门狗已经在 main() 更早处使能（9.8ms 超时），
       debug_uart_write_byte() 每字节喂一次，84 次喂狗，够。
     */
+    /*
+      hb_hz 必须在 send_banner() 之前设好：banner 里会回显 hb=<当前频率>，
+      顺序反了会打出一行 hb=0，跟「默认 10Hz」对不上，看着像故障。
+      ⚠ 这里不要夹 HB_HZ_MAX 上限。ESC_DEBUG_HEARTBEAT_HZ 是编译期常量，
+        写 `if (hb_hz > HB_HZ_MAX)` 会被编译器常量折叠成永假，直接报
+        warning C177 unreachable code（safe 变体 120 -> 121 就是它）。
+        上限的夹取放在 heartbeat_feed()，那里 hb_hz 还能被 `hb` 命令改，
+        编译器折不动，编译期默认值和运行时改值也就走同一条路。
+    */
+    hb_hz = ESC_DEBUG_HEARTBEAT_HZ;
+    hb_seq = 0;
+    hb_ticks = 0;              /* tenkhzcounter 从 0 起数，周期基准自然对齐 */
+
     send_banner();
+    /*
+      不在这里手工补发第一帧。banner 本身就要占 92ms，而 hb_ticks 从 0 起算、
+      周期 1000 拍（100ms），所以第一帧会在 init 返回后约 100ms 由
+      heartbeat_feed() 自然发出 —— 和之后每一帧走完全相同的代码路径。
+      手工补发只是多一条路径、多一个能出错的地方，换不到任何东西。
+    */
 }
 
 void speed_debug_poll(void)
@@ -456,4 +684,10 @@ void speed_debug_poll(void)
 #if ESC_POWER_STAGE_ENABLE
     spin_feed();
 #endif
+
+    /*
+      心跳放在最末尾：上面任何一条命令的应答都是在本函数内一次发完的，
+      所以应答绝不会从中间被心跳帧切开。主机只要按 A5 5A 同步扫描就都能解析。
+    */
+    heartbeat_feed();
 }

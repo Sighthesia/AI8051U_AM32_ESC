@@ -11,6 +11,7 @@ extern uint8_t PROCESS_ADC_FLAG;
 extern uint16_t ledcounter;
 extern uint16_t one_khz_loop_counter;
 extern uint16_t tenkhzcounter;
+extern uint8_t eeprom_seeded;
 extern uint16_t telem_ms_count;
 extern uint8_t telemetry_interval_ms;
 extern char cell_count;
