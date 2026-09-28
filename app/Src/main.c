@@ -249,6 +249,7 @@ an settings option)
 #include "speed_debug.h"
 #endif
 #include "esc_control.h"
+#include "boot_led.h"
 #include "esc_protocol.h"
 #include <string.h>
 #include "version.h"
@@ -1644,13 +1645,23 @@ int main(void)
     initAfterJump();
 #else
     initAfterJump();
+#if ESC_BOOT_LED
+    boot_led_init();
+    boot_led_flash(1);       /* S1: 已进 main()，马上就能看见 LED 动 */
+#endif
     initCorePeripherals();
+#if ESC_BOOT_LED
+    boot_led_flash(2);       /* S2: 外设 + 时钟就绪 */
+#endif
 #if ESC_DEBUG_CONSOLE
-    speed_debug_stage(2);   /* 时钟 + 全外设 + 调试口就绪 */
+    speed_debug_stage(2);
 #endif
     loadEEpromSettings();
+#if ESC_BOOT_LED
+    boot_led_flash(3);       /* S3: 参数页自愈完成 */
+#endif
 #if ESC_DEBUG_CONSOLE
-    speed_debug_stage(3);   /* 参数页自愈完成 */
+    speed_debug_stage(3);
 #endif
 #endif
 
@@ -1660,8 +1671,11 @@ int main(void)
         eepromBuffer.eeppack.eeprom_version = EEPROM_VERSION;
         saveEEpromSettings();
     }
+#if ESC_BOOT_LED
+    boot_led_flash(4);       /* S4: 版本已回写 EEPROM */
+#endif
 #if ESC_DEBUG_CONSOLE
-    speed_debug_stage(4);   /* 版本已回写 EEPROM（此处看门狗已使能） */
+    speed_debug_stage(4);
 #endif
     
     if (eepromBuffer.eeppack.dir_reversed == 1) {
@@ -1780,13 +1794,32 @@ int main(void)
 #endif
 
     while (1) {
-#if ESC_DEBUG_CONSOLE
-    /* S5 只发一次。之后由 speed_debug_poll() 的 10Hz 心跳接管。 */
         {
+            /* 阶段指示只跑一次，之后交给主循环里的心跳。
+               LED 和串口信标用同一个 flag 保持：两者要么都开要么都关，
+               分开控制没意义 —— 目的是同一个：定位卡在哪一步。 */
             static uint8_t dbg_stage5_sent = 1;
             if (dbg_stage5_sent) {
                 dbg_stage5_sent = 0;
-                speed_debug_stage(5);   /* 主循环第一轮 */
+#if ESC_BOOT_LED
+                boot_led_flash(5);   /* S5: 进入主循环 */
+#endif
+#if ESC_DEBUG_CONSOLE
+                speed_debug_stage(5);
+#endif
+            }
+        }
+#if ESC_BOOT_LED
+        /* 存活心跳：1Hz 慢闪。走到这里说明 S1-S5 全过了、主循环在转。
+           「停在哪一次闪」= 死在那一关；「1Hz 慢闪」= 完全活着。
+           亮 250ms 只阻塞 250ms/秒，带电机时会吃掉换相裕量，
+           所以正式跑之前必须在 Define 里把 ESC_BOOT_LED 关掉。 */
+        {
+            static uint16_t led_ticks;
+            led_ticks++;
+            if (led_ticks >= (LOOP_FREQUENCY_HZ / 2)) {
+                led_ticks = 0;
+                boot_led_heartbeat();
             }
         }
 #endif

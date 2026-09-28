@@ -27,6 +27,7 @@ Prefer the wrapper, which also produces the merged image STC-ISP needs:
 ```bash
 tools/build-app.sh safe    # production: power stage compiled OFF, no diagnostics
 tools/build-app.sh diag    # bring-up: debug console ON, power stage still OFF
+tools/build-app.sh ledblink # locate: console ON + P4.1 stage LED, stage OFF
 tools/build-app.sh bench   # bench: debug console + power stage ON
 ```
 
@@ -35,9 +36,10 @@ be confused:
 
 | Target | `ESC_POWER_STAGE_ENABLE` | `ESC_DEBUG_CONSOLE` | OutputName | `code` |
 | --- | --- | --- | --- | --- |
-| `AM32` | 0 | 0 | `AM32_AI8051U` | 16317 |
-| `AM32_DIAG` | 0 | 1 | `AM32_AI8051U_diag` | 16378 |
-| `AM32_BENCH` | 1 | 1 | `AM32_AI8051U_bench` | 16636 |
+| `AM32` | 0 | 0 | `AM32_AI8051U` | 16514 |
+| `AM32_DIAG` | 0 | 1 | `AM32_AI8051U_diag` | 16595 |
+| `AM32_LEDBLINK` | 0 | 1 | `AM32_AI8051U_ledblink` | 16841 |
+| `AM32_BENCH` | 1 | 1 | `AM32_AI8051U_bench` | 16853 |
 
 - `AM32` is the safe build: the power stage is compiled off, so the motor
   cannot spin no matter what the control serial port says. `spin` over the debug
@@ -48,6 +50,11 @@ be confused:
 - `AM32_DIAG` is the bring-up build: debug console on, power stage still
   locked. The boot banner and the 10 Hz heartbeat on P3.0/P3.1 prove the image
   executes and the clock is right, while the motor still cannot move.
+- `AM32_LEDBLINK` adds `ESC_BOOT_LED=1`, which drives `P4.1` (where `LED1`
+  hangs) as a plain GPIO to flash the boot stage: 1 flash per stage passed,
+  then 1 Hz while the main loop lives. Use it when the serial port says
+  nothing, since it needs no host at all. Blanking blocks the main loop, so
+  it is off by default and must stay off with a motor attached.
 - `AM32_BENCH` is for when the motor is actually connected.
 
 Use `AM32_DIAG` first, then `AM32_BENCH`. Never skip to `bench` — you want the
@@ -80,8 +87,9 @@ fewer warnings):
 
 | Target | Result |
 | --- | --- |
-| `AM32` | `0 Error(s), 120 Warning(s)` |
+| `AM32` | `0 Error(s), 121 Warning(s)` |
 | `AM32_DIAG` | `0 Error(s), 115 Warning(s)` |
+| `AM32_LEDBLINK` | `0 Error(s), 115 Warning(s)` |
 | `AM32_BENCH` | `0 Error(s), 109 Warning(s)` |
 
 Of those, 6 / 7 / 7 are `L30` (see Interrupt vectors below), one is `L25` on

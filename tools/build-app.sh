@@ -6,6 +6,7 @@
 #     tools/build-app.sh              # 等价于 safe
 #     tools/build-app.sh safe         # 安全构建（功率级编译期锁死，无任何诊断口）
 #     tools/build-app.sh diag         # 诊断构建（调试口开，功率级仍锁死）
+#     tools/build-app.sh ledblink     # 定位构建（调试口 + P4.1 阶段 LED）
 #     tools/build-app.sh bench        # 台架构建（调试口开 + 放开功率级）
 #
 # 三个变体对应 app/AM32_AI8051U.uvproj 里的三个 target：
@@ -37,14 +38,15 @@ set -euo pipefail
 # ---------------------------------------------------------------- 参数 --
 VARIANT="${1:-safe}"
 case "$VARIANT" in
-    safe)                TARGET="AM32";        OUT="AM32_AI8051U" ;;
-    diag)                TARGET="AM32_DIAG";   OUT="AM32_AI8051U_diag" ;;
+    safe)                TARGET="AM32";         OUT="AM32_AI8051U" ;;
+    diag)                TARGET="AM32_DIAG";    OUT="AM32_AI8051U_diag" ;;
+    ledblink)            TARGET="AM32_LEDBLINK"; OUT="AM32_AI8051U_ledblink" ;;
     bench)               TARGET="AM32_BENCH";  OUT="AM32_AI8051U_bench" ;;
     -h|--help|help)
         sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
         exit 0 ;;
     *)
-        echo "未知变体 '$VARIANT'（只接受 safe | diag | bench）" >&2
+        echo "未知变体 '$VARIANT'（只接受 safe | diag | ledblink | bench）" >&2
         exit 2 ;;
 esac
 
