@@ -210,6 +210,91 @@ static void send_banner(void)
     send_crlf();
 }
 
+/* ============================ 启动信标 ================================== */
+/*
+  在 main() 的几个初始化关口各发一次 "S<n>\r\n"，主机一眼就能看出固件走到哪一步。
+  定位用，不是功能代码。设计上刻意做了三件事：
+
+  (1) 裸位翻，绕过 debug_uart。直接驱动 P3.1，所以哪怕 debug_uart_init()
+      的引脚配置没生效、或者 P3_MODE_OUT_PP 用错了，这里照样有波形 ——
+      这正是要区分的两种情况。
+
+  (2) 先发一段 5ms/5ms 的低频方波 x5。任何波特率、示波器、万用表、
+      甚至一个挂在 P3.1 上的 LED 都能看见。收到方波 = 引脚确实被驱动了；
+      只收到 9600 的 ASCII = 引脚没问题、只是波特率对不上。
+
+  (3) 每个位都喂看门狗。看门狗超时只有 9.8ms，而方波单半周期 5ms、
+      一个字符 1.04ms，跨度接近超时。S4/S5 这两关看门狗已经使能，
+      不喂就会被复位 —— 那信标反而成了「看门狗在杀你」的假象。
+      喂狗放在最前面 S1/S2 关无害：IWDG_Init() 要到 main() 1703 行才调用，
+      那之前 WDT_CONTR 没被配置，写它没有任何副作用。
+
+  (4) 每一关重复 BEACON_REPEAT 次。⚠ 这个是必须的，不是保险。
+      一开始每关只发一次，结果和 banner 一样的毛病：主机晚 200ms 打开口
+      就什么都收不到，S2/S3/S4 三个阶段号全丢，等于白加。信标的意义正是
+      「在还没到心跳之前就能定位」，那就不能只发一次。
+      6 次 x 50ms = 每关约 0.4s，三关共约 1.2s 上电窗口；再晚就由主循环的
+      10Hz 心跳接管（那是持续的）。1.2s 的上电阻塞在 init 阶段是可接受的 ——
+      换相主循环那时尚未启动。
+
+  阶段编号（改 main() 时一并改这里的注释）：
+     S2  initCorePeripherals() 之后 —— 时钟 + 全外设 + 调试口就绪
+     S3  loadEEpromSettings() 之后 —— 参数页自愈完成
+     S4  版本回写 EEPROM 之后
+     S5  主循环第一轮（之后就是 10Hz 心跳接管）
+  一个信标都没收到 = app 没能活过 initCorePeripherals()，或者引脚就没接。
+*/
+/* 每关重复次数。6 x 50ms ≈ 0.4s，见上面 (4) 的说明。 */
+#define BEACON_REPEAT      6
+
+static void beacon_put(uint8_t level, uint16_t us)
+{
+    P31 = level;
+    RELOAD_WATCHDOG_COUNTER();
+    delayMicros(us);
+}
+
+static void beacon_byte(uint8_t b)
+{
+    uint8_t i;
+
+    beacon_put(0, 104);
+    for (i = 0; i < 8; i++) {
+        beacon_put((uint8_t)((b >> i) & 1), 104);
+    }
+    beacon_put(1, 104);
+}
+
+void speed_debug_stage(uint8_t stage)
+{
+    uint8_t i, r;
+
+    /* 强制推挽。debug_uart_init() 在 initCorePeripherals() 里早就调过了，
+       这里兜底：万一是它没生效，下面第一轮方波仍能给出「引脚在动」的线索。 */
+    P3_MODE_OUT_PP(0x02);
+
+    for (r = 0; r < BEACON_REPEAT; r++) {
+        /* 低频方波：与波特率无关的「引脚确实动了」证据 */
+        for (i = 0; i < 5; i++) {
+            beacon_put(0, 5000);
+            beacon_put(1, 5000);
+        }
+
+        beacon_byte('S');
+        if (stage >= 10) {                 /* 阶段号是两位数的情形 */
+            beacon_byte((uint8_t)('0' + (uint8_t)(stage / 10)));
+        }
+        beacon_byte((uint8_t)('0' + (uint8_t)(stage % 10)));
+        beacon_byte('\r');
+        beacon_byte('\n');
+
+        /* 重复间隔。方波本身已占约 50ms，这里再补一点让每轮约 0.4s。 */
+        for (i = 0; i < 10; i++) {
+            beacon_put(1, 20000);
+        }
+    }
+}
+
 /* ============================ 状态快照 ================================== */
 /*
   armed / running / battery_voltage / faults 都由中断侧更新。eeprom_seeded

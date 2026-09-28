@@ -109,12 +109,29 @@ reference it; read it before changing the frame.
   `esc_control_poll()` for ~125 of the 20 kHz loops. At 10 Hz that is 6.3 % of
   wall time.
 
+If the board says nothing at all, `speed_debug_stage()` beacons report how far
+`main()` got: `S2` after `initCorePeripherals()`, `S3` after the EEPROM
+self-heal, `S4` after the version write-back, `S5` in the first main-loop pass.
+Each stage repeats its beacon six times, because a host that attaches 200 ms
+late would otherwise miss every stage. They are emitted by raw bit-banging
+`P3.1`, bypassing `debug_uart`, and each is preceded by a 5 ms/5 ms square wave
+that is visible at any baud rate — so "square wave but no ASCII" means the pin
+works and the baud is wrong, while "no edges at all" means the pin is not being
+driven at all.
+
 ```bash
 tools/debug-link.py                 # passive: just listen for the heartbeat
 tools/debug-link.py --handshake     # then handshake
 tools/debug-link.py --set-hz 0      # hb 0, before spinning a motor
+tools/beacon-watch.py               # locate how far main() got
 tools/test-debug-link.py            # 8 scenarios against a pty fake board
 ```
+
+Note that STC-ISP flashing proves the BSL is alive, P3.0 works bidirectionally,
+and power and ground are fine. It does **not** prove P3.1 is connected: the
+ISP header is `U4`/`U8` and `P3.0` alone (`RXD_1`, `U1.6` / `U4.3`) is enough
+to flash, so `TXD_1` (`U1.8` / `U4.4`) is frequently left unconnected. That is
+the first thing to check when the beacon shows no edges.
 
 Two things that will mislead you:
 

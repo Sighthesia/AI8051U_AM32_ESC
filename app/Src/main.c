@@ -1645,7 +1645,13 @@ int main(void)
 #else
     initAfterJump();
     initCorePeripherals();
+#if ESC_DEBUG_CONSOLE
+    speed_debug_stage(2);   /* 时钟 + 全外设 + 调试口就绪 */
+#endif
     loadEEpromSettings();
+#if ESC_DEBUG_CONSOLE
+    speed_debug_stage(3);   /* 参数页自愈完成 */
+#endif
 #endif
 
     if (VERSION_MAJOR != eepromBuffer.eeppack.version.major || VERSION_MINOR != eepromBuffer.eeppack.version.minor || EEPROM_VERSION > eepromBuffer.eeppack.eeprom_version) {
@@ -1654,6 +1660,9 @@ int main(void)
         eepromBuffer.eeppack.eeprom_version = EEPROM_VERSION;
         saveEEpromSettings();
     }
+#if ESC_DEBUG_CONSOLE
+    speed_debug_stage(4);   /* 版本已回写 EEPROM（此处看门狗已使能） */
+#endif
     
     if (eepromBuffer.eeppack.dir_reversed == 1) {
         forward = 0;
@@ -1771,6 +1780,16 @@ int main(void)
 #endif
 
     while (1) {
+#if ESC_DEBUG_CONSOLE
+    /* S5 只发一次。之后由 speed_debug_poll() 的 10Hz 心跳接管。 */
+        {
+            static uint8_t dbg_stage5_sent = 1;
+            if (dbg_stage5_sent) {
+                dbg_stage5_sent = 0;
+                speed_debug_stage(5);   /* 主循环第一轮 */
+            }
+        }
+#endif
 e_com_time = ((commutation_intervals[0] + commutation_intervals[1] + commutation_intervals[2] + commutation_intervals[3] + commutation_intervals[4] + commutation_intervals[5]) + 4) >> 1; // COMMUTATION INTERVAL IS 0.5US INCREMENTS 
 
 #if defined(FIXED_DUTY_MODE) || defined(FIXED_SPEED_MODE)
