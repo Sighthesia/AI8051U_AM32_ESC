@@ -4,15 +4,29 @@
 #
 # 用法:
 #     tools/build-app.sh              # 等价于 safe
-#     tools/build-app.sh safe         # 安全构建（功率级编译期锁死）
+#     tools/build-app.sh safe         # 安全构建（功率级编译期锁死，无任何诊断口）
+#     tools/build-app.sh diag         # 诊断构建（调试口开，功率级仍锁死）
 #     tools/build-app.sh bench        # 台架构建（调试口开 + 放开功率级）
 #
-# 两个变体对应 app/AM32_AI8051U.uvproj 里的两个 target：
-#     safe  ->  AM32          C251 Define 为空，OutputName = AM32_AI8051U
-#     bench ->  AM32_BENCH    C251 Define = ESC_DEBUG_CONSOLE=1
-#                                       ESC_POWER_STAGE_ENABLE=1
-#                            OutputName = AM32_AI8051U_bench
-# OutputName 不同，所以两个 hex 不会互相覆盖。
+# 三个变体对应 app/AM32_AI8051U.uvproj 里的三个 target：
+#
+#   变体   target        Define                              OutputName
+#   ----   ----------    ---------------------------------   --------------------------
+#   safe   AM32          （空）                               AM32_AI8051U
+#   diag   AM32_DIAG     ESC_DEBUG_CONSOLE=1                 AM32_AI8051U_diag
+#   bench  AM32_BENCH    ESC_DEBUG_CONSOLE=1                 AM32_AI8051U_bench
+#                                         ESC_POWER_STAGE_ENABLE=1
+#
+#   safe  : 上电即上锁，电机绝不可能转；但 P3.0/P3.1 是哑的，
+#           固件一旦不回包就无法区分「没在跑」和「UART 没工作」——
+#           板子上没有 LED，ESC_POWER_STAGE_ENABLE=0 时电机也不会动，
+#           拿不到任何可观测信号。
+#   diag  : 打开 P3.0/P3.1 的调试台，拿到开机 banner 就能判定固件死活，
+#           而功率级仍然锁死，电机绝不可能动。bring-up 阶段用这个。
+#   bench : 调试台 + 功率级都开，只有在 diag 确认固件正常、且确实要接
+#           电机时才用。
+#
+# OutputName 不同，所以三个 hex 不会互相覆盖。
 #
 # 构建走 Wine + uVision.com（C251 控制台前端），详见 AGENTS.md 的 Build 一节。
 # 之所以不能用 -b（增量）：只有 -r 全量重编才会重新跑一遍编译器，
@@ -24,12 +38,13 @@ set -euo pipefail
 VARIANT="${1:-safe}"
 case "$VARIANT" in
     safe)                TARGET="AM32";        OUT="AM32_AI8051U" ;;
+    diag)                TARGET="AM32_DIAG";   OUT="AM32_AI8051U_diag" ;;
     bench)               TARGET="AM32_BENCH";  OUT="AM32_AI8051U_bench" ;;
     -h|--help|help)
-        sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
         exit 0 ;;
     *)
-        echo "未知变体 '$VARIANT'（只接受 safe | bench）" >&2
+        echo "未知变体 '$VARIANT'（只接受 safe | diag | bench）" >&2
         exit 2 ;;
 esac
 
@@ -93,6 +108,26 @@ printf '  Warning(s) : %s\n' "$WARNINGS"
 [ -n "$SIZE" ]  && printf '  %s\n' "$SIZE"
 echo "----------------------------------------------------------------------"
 
+# 调试台是否真的编进去了，用 L16 未调用段名单判定。
+# 字符串常量不能当证据：C251 会把整个翻译单元的字符串池都放进镜像，
+# 即使那些代码是死代码，所以 safe 镜像里也能搜到 banner 格式串。
+L16="$(grep -c 'L16' "$LOG" || true)"
+DBG_DEAD="$(grep -A1 'L16' "$LOG" | grep -cE 'speed_debug_init|speed_debug_poll|DEBUG_UART_ISR' || true)"
+echo "  L16（未被调用的段）警告数 = $L16"
+if [ "$TARGET" = "AM32" ]; then
+    if [ "$DBG_DEAD" -ge 3 ]; then
+        echo "  调试台：已编译但无调用者 —— P3.0/P3.1 是哑的（本变体预期如此）"
+    else
+        echo "  调试台：意外地链接进去了，AM32 的 ESC_DEBUG_CONSOLE 应为 0" >&2
+    fi
+else
+    if [ "$DBG_DEAD" -eq 0 ]; then
+        echo "  调试台：已链接 —— P3.0/P3.1 开机应有 banner（9600 8N1）"
+    else
+        echo "  调试台：仍有 $DBG_DEAD 个入口未被调用，与 ESC_DEBUG_CONSOLE=1 矛盾" >&2
+    fi
+fi
+
 # 有错就别往下走了，也别去生成镜像
 case "$ERRORS" in
     ''|0) ;;
@@ -122,5 +157,4 @@ echo "  合并镜像   : $STCISP_HEX"
 echo "  纯 APP hex : $HEX"
 echo
 echo "  L30（中断向量槽位 8 字节 / LJMP 3 字节）警告数 = $(grep -c 'L30' "$LOG" || true)"
-echo "  L16（未被调用的段）警告数 = $(grep -c 'L16' "$LOG" || true)"
 echo "  完成。"
