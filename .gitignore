@@ -40,3 +40,7 @@ bootloader/**/*.lst
 bootloader/**/*.hex
 bootloader/**/uvopt*
 bootloader/**/uvgui*
+
+# Python bytecode cache
+__pycache__/
+*.pyc
