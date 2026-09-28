@@ -62,6 +62,7 @@ banner 覆盖。
 可以直接当 CI 式的 bring-up 闸门用。
 """
 
+import os
 import sys
 import time
 import glob
@@ -120,7 +121,44 @@ def step(name):
         sys.stdout.flush()
 
 
+def safe_close(ser, budget=1.0):
+    """关串口。
+
+    pyserial 的 close() 里有 termios.tcdrain()，同样要等 TX 缓冲排空。
+    USB 设备不消费数据时它和 write() 一样会永久阻塞，所以这里自带预算，
+    超时就直接 os.close() 掉 fd 绕过 tcdrain。
+
+    也不能只放着不管：pyserial 的 __del__ 会再调一次 close()，那就会在
+    解释器收尾时抛 "Exception ignored while finalizing"。先把 is_open
+    置掉，让 __del__ 无事可做。
+    """
+    step("关闭串口")
+    try:
+        arm(budget)
+        ser.close()
+        return
+    except Watchdog:
+        pass
+    except Exception:
+        pass
+    finally:
+        disarm()
+    try:
+        ser.is_open = False
+    except Exception:
+        pass
+    try:
+        os.close(ser.fd)
+    except Exception:
+        pass
+
+
 VERBOSE = False
+
+# 写超时不是「设备不应答」，而是「数据压根没送到设备」。这两件事要分开报，
+# 否则会被误判成固件问题。内核把字节收进了 tty 缓冲，但设备不取走，
+# 所以 select 等可写永远不满足。
+WRITE_STALLED = "写超时：内核收下了字节，但设备没有取走"
 
 BAUD = 115200           # app/Inc/targets.h: #define BAUD_RATE 115200UL
 FRAME_SIZE = 8
@@ -202,7 +240,10 @@ def query(ser, address, retries=5, timeout=0.25):
         drain_input(ser)
         step("第 %d/%d 次：写出 8 字节 STATUS" % (attempt + 1, retries))
         # 不调 flush()。8 字节进不了发送缓冲的门槛，write() 本身就返回了。
-        ser.write(frame)
+        try:
+            ser.write(frame)
+        except serial.SerialTimeoutException:
+            return False, WRITE_STALLED, None
         deadline = time.time() + timeout
         buf = bytearray()
         step("第 %d/%d 次：等回包（上限 %.2fs）" % (attempt + 1, retries, timeout))
@@ -267,6 +308,9 @@ def main():
                     help="断言回包里的功率级使能位等于该值，不符则退出码 1")
     ap.add_argument("--timeout", type=float, default=0.25,
                     help="单次回包等待秒数")
+    ap.add_argument("--write-timeout", type=float, default=1.0,
+                    help="单次写超时秒数。不设会让 pyserial 无限等 tty 变可写，"
+                         "USB 供电不足时必然挂死")
     ap.add_argument("-v", "--verbose", action="store_true",
                     help="逐步打印当前动作，输出不缓冲。排查卡住时先加这个")
     ap.add_argument("--max-seconds", type=float, default=20.0,
@@ -294,7 +338,14 @@ def main():
     try:
         step("打开串口 %s" % port)
         try:
-            ser = serial.Serial(port, BAUD, timeout=args.timeout)
+            # write_timeout 必须显式给。pyserial 默认是 None，此时它在
+            # os.write() 之后会 select([...],[fd],[],None) 无限等 fd 重新
+            # 变为可写，即等 TX 缓冲降到低水位。USB 串口设备不消费数据时
+            # （供电不足、Hub 过流、探针固件没跑）这个 select 永远不返回，
+            # write() 就永久阻塞。给了超时后它改用带时限的 select，
+            # 超时抛 SerialTimeoutException，可诊断。
+            ser = serial.Serial(port, BAUD, timeout=args.timeout,
+                                write_timeout=args.write_timeout)
         except serial.SerialException as ex:
             print("\033[1;31m打不开串口 %s：%s\033[0m" % (port, ex))
             return 2
@@ -303,6 +354,25 @@ def main():
             step("查询")
             ok, why, info = query(ser, args.address, timeout=args.timeout)
             if not ok:
+                if why == WRITE_STALLED:
+                    print("\n\033[1;31m%s\033[0m" % why)
+                    print("\n  这不是固件的问题，是 USB 链路的问题。数据进了内核的")
+                    print("  tty 缓冲，但设备从没取走，所以 tty 也永远不会变回可写。")
+                    print("  根因通常是探针供电不足：\n")
+                    print("   1. 探针不要插在 USB Hub 上。直插主板 USB 口。")
+                    print("      实测本机 CH340 Hub 的 bMaxPower 只有 100mA，")
+                    print("      而 CMSIS-DAP 声明 500mA —— 枚举能过（枚举靠总线供电），")
+                    print("      但真正发 bulk OUT 时电流不够，传输就停滞了。")
+                    print("   2. 查一下当前拓扑和电流预算：")
+                    print("      ls -d /sys/bus/usb/devices/*/ | while read d; do \\")
+                    print("        printf '%s %s %s %smA\\n' \"$(basename $d)\" \\")
+                    print("          \"$(cat $d/idVendor 2>/dev/null)\" \\")
+                    print("          \"$(cat $d/speed 2>/dev/null)\" \\")
+                    print("          \"$(cat $d/bMaxPower 2>/dev/null | cut -d/ -f1)\"; done")
+                    print("   3. 供电不足时 stcgal 也会表现成间歇性的 pulse timeout，")
+                    print("      同一个根因，别再去试协议变体。")
+                    print("   4. 换短线、换主板 USB 口，排除信号完整性。")
+                    return 4
                 print("\033[1;31m没收到合法 STATUS 回包：%s\033[0m" % why)
                 print("\n  按可能性排查：")
                 print("   1. 接线反了 —— 探针 TX 要接 P1.6，RX 接 P1.7")
@@ -349,8 +419,7 @@ def main():
                   "UART1 重映射生效、主循环存活。")
             return 0
         finally:
-            step("关闭串口")
-            ser.close()
+            safe_close(ser)
     except Watchdog as ex:
         print("\n\033[1;31m超过总看门狗 %.1fs，被强制中断。\033[0m" % args.max_seconds)
         print("  卡在：\033[1m%s\033[0m" % ex)
