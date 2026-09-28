@@ -9,9 +9,12 @@
 
 接线：探针 **TX → P3.0**、**RX → P3.1**、**GND → 板上真 GND**。
 
-> ⚠ 网表上 `U4.2` 是 `V_NEUTRAL_2`（两路功率地的桥接点），**不是 GND**。
-> 把探针地接到那里会让信号参考落在功率桥上，9600 波特率的弱信号会被完全淹掉。
-> 真 GND 网络包含 `U1.49` / `U2.18`。
+> **共地：接 `U4.2` 没问题。** 之前这里写的是「`U4.2` 是 `V_NEUTRAL_2`，
+> 不是 GND，接上去信号参考会落在功率桥上」—— **那是错的。**
+> `V_NEUTRAL_2` 就是整板的 GND，共 138 个连接点，包含 MCU 的
+> `U1.17 VCC` / `U1.49 GND`、电池负极 `X1.2` / `X1.4`、所有 Q 管源极、
+> 两个 DRV8320 的 `U2.18` / `U5.18` 等。这块板把功率地命名为
+> `V_NEUTRAL_2` 并全部短接在一起，名字唬人但就是地。接哪都行。
 
 实现：`app/Src/speed_debug.c`（命令台与心跳）、`app/Mcu/8051u/Src/debug_uart.c`（位同步传输层）。
 主机实现：`tools/debug-link.py`。
@@ -256,6 +259,21 @@ L16 的措辞是 `UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS` ——
 - LED 极性按「灌电流点亮」实现（另一端经 R25 到 `V_NEUTRAL_2`）。若实测
   亮灭相反，改 `boot_led.c` 里的 `LED_PIN_ON` / `LED_PIN_OFF` 即可。
 - 只有 `LED1` 可用。`LED2` 在 U5（第二个栅极驱动）上，MCU 完全管不了。
+
+### 抢引脚必须做的三件事（都曾漏掉，且编译零告警）
+
+这三个 bug 的共同特征是**代码看起来完全正确、编译一个错都不报、硬件毫无反应**。
+所以做成了会失败的静态检查 `tools/check-led-blink.py`，并挂在 `build-app.sh ledblink` 上。
+
+1. **极性是高电平点亮。** 回路 `P4.1 → LED1.1 … LED1.2 → R25 → GND`，
+   电流要从 P4.1 灌进 LED1.1。第一版写成低电平点亮，LED 一直不亮。
+2. **必须清 `CMPOE` 和 `CMPO_S`。** `CMP_Init()` 里是
+   `CMPEN = CMPOE = 1` + `CMPO_S = 1`，硬件的 CMPO 输出正在驱动 P4.1，
+   `P41` 里写的值被覆盖。**但 `CMPEN` 必须保留 1** —— 过零捕获在中断里读
+   `CMPRES`，关掉比较器本体就没有过零了。`CMPOE=0` 只停输出驱动，不停比较。
+3. **抢引脚的动作要排在 `initCorePeripherals()` 之后。** 它内部的 `CMP_Init()`
+   会把 `CMPOE` / `CMPO_S` 又写回去，排在前面等于白做。顺序陷阱：抢引脚一定
+   要放在「最后碰这个引脚的那段代码」之后。
 
 ```bash
 tools/build-app.sh ledblink    # 构建

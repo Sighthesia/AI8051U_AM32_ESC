@@ -1651,6 +1651,12 @@ int main(void)
 #endif
     initCorePeripherals();
 #if ESC_BOOT_LED
+    /* 必须再抢一次。initCorePeripherals() 里的 CMP_Init() 会写
+       CMPEN=CMPOE=1 和 CMPO_S=1，把引脚从 GPIO 手里收回去给比较器 ——
+       上面那次 boot_led_init() 的 CMPOE=0 / CMPO_S=0 被整个冲掉了。
+       这是个顺序陷阱：抢引脚的动作一定要放在「最后碰这个引脚的那段代码」之后。
+       只抢一次的话 LED 永远不闪，而代码看起来完全正确。 */
+    boot_led_init();
     boot_led_flash(2);       /* S2: 外设 + 时钟就绪 */
 #endif
 #if ESC_DEBUG_CONSOLE

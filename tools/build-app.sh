@@ -159,4 +159,23 @@ echo "  合并镜像   : $STCISP_HEX"
 echo "  纯 APP hex : $HEX"
 echo
 echo "  L30（中断向量槽位 8 字节 / LJMP 3 字节）警告数 = $(grep -c 'L30' "$LOG" || true)"
+
+# 阶段 LED 的三个 bug（极性反、没关 CMPOE、抢引脚顺序反）都是编译零告警、
+# 硬件毫无反应的类型，所以必须在构建时静态拦住。详见 check-led-blink.py。
+if [ "$TARGET" = "AM32_LEDBLINK" ]; then
+    # 按退出码判，不去 grep 输出文本 —— 上一版 grep "12/12" 匹配失败，
+    # 明明检查通过却报了「未过」。检查器的输出格式变了就会误报。
+    if ! python3 "$REPO/tools/check-led-blink.py" >/tmp/ledcheck.log 2>&1; then
+        echo "  阶段 LED 静态检查未过 —— 烧之前必须先看 tools/check-led-blink.py：" >&2
+        cat /tmp/ledcheck.log >&2
+        exit 1
+    fi
+    echo "  阶段 LED 静态检查通过（12 项）"
+    if ! python3 "$REPO/tools/verify-image.py" --variant ledblink >/tmp/imgcheck.log 2>&1; then
+        echo "  镜像特征检查未过：" >&2
+        cat /tmp/imgcheck.log >&2
+        exit 1
+    fi
+    echo "  镜像特征检查通过（12 项）"
+fi
 echo "  完成。"

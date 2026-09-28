@@ -44,10 +44,12 @@
 #if ESC_BOOT_LED
 
 /* P4.1 = U1.31 = LED1（网表 'CMP_O_1' ; LED1.1 U1.31）。
-   LED 另一端经 R25 到 V_NEUTRAL_2，所以灌电流（低电平）点亮。
-   ⚠ 极性靠猜过一次：如果实测是反的，改这里的 LED_ON 即可。 */
-#define LED_PIN_ON   0
-#define LED_PIN_OFF  1
+   回路：P4.1 -> LED1.1 ... LED1.2 -> R25.1 -> R25.2 -> V_NEUTRAL_2(整板 GND)。
+   电流要能从 P4.1 灌进 LED1.1、再从 LED1.2 经 R25 流到地，
+   所以 **高电平点亮**。
+   ⚠ 第一版写成低电平点亮，是反的 —— 那是 LED 一直不亮的原因之一。 */
+#define LED_PIN_ON   1
+#define LED_PIN_OFF  0
 
 /* 一次快闪 = 亮 60ms + 灭 60ms；同组内间隔 120ms，组间留 400ms，
    免得两组之间的暗隙被误数成一次闪。 */
@@ -73,11 +75,30 @@ void boot_led_init(void)
 {
     /*
       把 P4.1 从比较器输出抢回普通 GPIO。
-      置 P4.1 为推挽输出；CMPO_S 保持 1 不动 —— 那一路是给 P4 之外的
-      选路用的，我们只改 P4.1 自身的模式寄存器。
-      ⚠ P4 边沿中断（P4INTE）这里不关：过零捕获需要它，而它读 CMPRES
-        不读引脚，所以关掉 P4.1 的输出电平不会影响换相。
+
+      ⚠⚠ 关键：必须先关掉比较器的**输出驱动器**，否则 GPIO 写不进去。
+        CMP_Init() 里是 `CMPEN = CMPOE = 1` 加 `CMPO_S = 1`
+        （peripherals.c，注释原文 "route comparator output to P4.1"），
+        也就是硬件的 CMPO 输出正在驱动 P4.1。我们在 P41 里写的值会被
+        硬件覆盖 —— LED 只反映比较器状态（无电机时恒定），永远不会闪。
+        第一版没关它，那正是 LED 一直不亮的原因之二。
+
+        教训：引脚被外设接管时，抢回来必须先关外设的**输出使能**，
+        只改 GPIO 模式寄存器是不够的。
+
+        两个都清：
+          CMPOE  (= CMPCR1^1)  输出使能，关掉它 P4.1 才交回 GPIO
+          CMPO_S (= P_SW2^3)   输出选路，置 0 避免 CMPO 仍被选到 P4.1
+        但 **CMPEN 必须保持 1**：过零捕获在中断里读 CMPRES
+        （commutate.h: getCompOutputLevel() == CMPRES），
+        关掉比较器本体就没有过零了。CMPOE=0 只停输出驱动，不停比较运算。
+
+      P4 边沿中断（P4INTE）也不关：它服务于过零捕获，读 CMPRES 不读引脚，
+      所以 LED 图案不会干扰换相时序。
     */
+    CMPOE = 0;
+    CMPO_S = 0;
+
     gpio_mode_set(P4, GPIO_ModePin_1, GPIO_Mode_Out_PP);
     gpio_mode_set(P4, GPIO_ModePin_1, GPIO_Mode_Out_FAST);
     P4_ST_ENABLE(GPIO_ModePin_1);
