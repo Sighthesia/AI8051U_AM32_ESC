@@ -105,7 +105,13 @@ esac
 # make-app-image.py 负责把出厂 EEPROM 参数并进 APP 代码。
 # 它自己会做一整轮自验证（Intel HEX 校验和、EEPROM 逐字段、
 # 模拟 C 侧 loadEEpromSettings 的范围校验、PWM 频率回算），失败会非 0 退出。
-echo "  生成 STC-ISP 直烧镜像（含出厂 EEPROM 参数）..."
+#
+# 必须用默认的「填空洞」模式，不要加 --sparse。APP 结束在 0x561A，
+# EEPROM 在 0xF800，中间空 41445 字节。稀疏 hex 在 STC-ISP 的校验阶段
+# 必然失败：它按最大地址跨度开缓冲，未被记录覆盖的字节是 0x00，而芯片
+# 擦除态读回 0xFF，这 42KB 逐字节不匹配。填成 0xFF 后缓冲区与芯片一致，
+# 往已擦除的 flash 写 0xFF 也不产生任何电气动作。
+echo "  生成 STC-ISP 直烧镜像（含出厂 EEPROM 参数，连续 0x000000-0x00FBFF）..."
 python3 "$REPO/tools/make-app-image.py" \
     --hex "$HEX" \
     --out "$STCISP_HEX" \

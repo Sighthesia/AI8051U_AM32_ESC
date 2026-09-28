@@ -587,8 +587,20 @@ def gate_checks(img):
 # 五、合并
 # =====================================================================
 
-def merge(app_data, eeprom_page):
-    """把 EEPROM 页并进 APP 数据。重叠即报错。"""
+def merge(app_data, eeprom_page, fill_gap=False):
+    """把 EEPROM 页并进 APP 数据。重叠即报错。
+
+    fill_gap=True 时把中间空洞显式补成 ERASED(0xFF)，让输出成为
+    0x000000-0x00FBFF 的连续镜像。
+
+    为什么需要：APP 结束在 0x53FC，EEPROM 在 0xF800，中间空 41987 字节。
+    稀疏 hex 能被绝大多数工具接受，但 STC-ISP 会在校验阶段失败。原因是它
+    按最大地址跨度开缓冲区，而缓冲区里未被 hex 记录覆盖的字节是 0x00；
+    芯片擦除态读回是 0xFF。于是这 42KB 逐字节不匹配，直接判定校验失败。
+
+    显式写出 0xFF 记录后缓冲区与芯片一致，校验就能通过。往已擦除的
+    flash 写 0xFF 不产生任何电气动作，只是让文件不再有空洞。
+    """
     eeprom = {EEPROM_HEX_OFFSET + i: b for i, b in enumerate(eeprom_page)}
     clash = sorted(set(app_data) & set(eeprom))
     if clash:
@@ -596,6 +608,12 @@ def merge(app_data, eeprom_page):
                              % (clash[0], len(clash)))
     merged = dict(app_data)
     merged.update(eeprom)
+    if fill_gap:
+        lo = min(merged)
+        hi = max(merged)
+        for a in range(lo, hi + 1):
+            if a not in merged:
+                merged[a] = ERASED
     return merged
 
 
@@ -827,6 +845,9 @@ STC-ISP 里请选「用户程序区」直接下载本工具输出的 0 基址 he
     ap.add_argument("--set", action="append", default=[], metavar="OFF=VAL",
                     help="临时覆盖一个字段（十进制或 0x 十六进制），可多次")
     ap.add_argument("--no-verify", action="store_true", help="跳过自验证")
+    ap.add_argument("--sparse", action="store_true",
+                    help="不补 0xF800 之前的空洞（默认补成 0xFF）。"
+                         "STC-ISP 校验稀疏 hex 会失败，除非你确认工具能处理")
     args = ap.parse_args()
 
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -874,10 +895,16 @@ STC-ISP 里请选「用户程序区」直接下载本工具输出的 0 基址 he
     if hi >= EEPROM_HEX_OFFSET:
         print("  %s APP 数据已经越过 EEPROM 区 0x%06X，需要人工确认" % (BAD, EEPROM_HEX_OFFSET))
         return 1
-    print("  0x%06X-0x%06X 空洞原样保留（bootloader 槽位 / devinfo 所在）"
-          % (0x0003, 0x1003))
+    if args.sparse:
+        print("  0x%06X-0x%06X 空洞原样保留（bootloader 槽位 / devinfo 所在）"
+              % (0x0003, 0x1003))
+    else:
+        # 中断向量槽之间未被占用的字节也在填充范围内。它们本来就是擦除态，
+        # 显式写 0xFF 不改变芯片内容，只是让输出连续，供 STC-ISP 校验。
+        print("  0x%06X-0x%06X 向量槽之间的空隙将填成 0xFF（本来就是擦除态）"
+              % (0x0003, 0x1003))
 
-    merged = merge(app_data, eeprom_page)
+    merged = merge(app_data, eeprom_page, fill_gap=not args.sparse)
     text = emit_intel_hex(merged)
 
     outdir = os.path.dirname(os.path.abspath(dst))
