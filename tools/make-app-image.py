@@ -393,10 +393,55 @@ def hexdump(b, base=0):
 # 范围校验 + 越界改写分支照抄一遍，看出厂参数读进去之后各运行量变成什么。
 # =====================================================================
 
+def firmware_page_is_erased(buf192):
+    """与 app/Src/main.c 的 eeprom_page_is_erased() 判据保持一致。
+
+    逐字节比满 192 字节，**不能抽样**：抽样会把「中段有有效参数、其余仍是
+    擦除态」这种页误判成擦除态，导致固件把用户参数整页覆盖。改动任何
+    一边都必须同时改另一边，否则工具结论与实际固件行为会分叉。
+    """
+    return all(b == 0xFF for b in buf192)
+
+
+# 固件 eeprom_seed_factory_defaults() 实际写入的 8 个字段。
+# 值必须与 app/Inc/targets.h 的 FACTORY_* 宏一致（那边是权威定义，
+# 因为真正执行的是固件）。这里是给仿真器用的镜像，改动要同步。
+FIRMWARE_SEED = {
+    "eeprom_version": 4,
+    "version.major": 2,
+    "version.minor": 21,
+    "input_type": 3,
+    "motor_poles": 14,
+    "motor_kv": 40,
+    "pwm_frequency": 24,
+    "limits.temperature": 255,
+}
+
+FIRMWARE_SEED_OFFSET = {
+    "eeprom_version": 1,
+    "version.major": 3,
+    "version.minor": 4,
+    "input_type": 46,
+    "motor_poles": 27,
+    "motor_kv": 26,
+    "pwm_frequency": 24,
+    "limits.temperature": 43,
+}
+
+
 def simulate_load_eeprom(img):
     """输入 192 字节 EEPROM，返回 {'eeprom': 改写后的 buffer, 'vars': {...}}"""
     b = bytearray(img)
     v = {}
+
+    # main.c 的 eeprom_seed_factory_defaults()：整页擦除态时先自愈。
+    # 纯 APP 架构下这才是正常路径，外部灌参数只是对比实验用的旁路。
+    if firmware_page_is_erased(b):
+        for name, val in FIRMWARE_SEED.items():
+            b[FIRMWARE_SEED_OFFSET[name]] = val
+        v["factory_seeded"] = True
+    else:
+        v["factory_seeded"] = False
 
     # main.c:604
     if b[1] < 3:

@@ -592,10 +592,80 @@ int32_t doPidCalculations(struct fastPID* pidnow, int actual, int target)
     return pidnow->pid_output;
 }
 
+/*
+  检测参数页是否处于擦除态（整页 0xFF）。
+
+  纯 APP 架构下没有 bootloader，STC-ISP 只烧 app hex，0xFFF800 这页就是
+  擦除态。判据取「整页全 0xFF」而不是只看 eeprom_version：版本字段在旧版
+  固件里可能被写成 0x30 之类的字符（见下面 brake_on_zero_throttle 的注释），
+  只看版本会漏判；而整页全 0xFF 是擦除态的充要特征。
+
+  ⚠ 必须逐字节比满 192 字节，**不能抽样**。抽样（比如只比头尾各若干字节）
+  会把「中段有有效参数、其余仍是擦除态」这种页误判成擦除态，于是
+  eeprom_seed_factory_defaults() 把用户参数整页覆盖掉。Esc Configurator
+  之类按需写部分字段的工具就会造出这种页。192 次比较在 40MHz 上不到
+  10µs，而误覆盖参数是不可逆的，代价不对等。
+
+  ⚠ 若日后要改判据，务必同时更新 tools/make-app-image.py 的
+  firmware_page_is_erased()，两边必须一致。
+*/
+static bool eeprom_page_is_erased(void)
+{
+    uint8_t i;
+    /*
+      局部变量不能用 bool：app/Inc/nstdbool.h 里是 `typedef bit bool`，
+      而 C251 报 error C63: 'bit' illegal in reentrant function。
+      返回类型用 bool 没问题，只有局部存储受限，所以这里用 uint8_t。
+    */
+    uint8_t erased = 1;
+
+    for (i = 0; i < sizeof(eepromBuffer.buffer); i++) {
+        if (eepromBuffer.buffer[i] != 0xFF) {
+            erased = 0;
+        }
+    }
+    return erased;
+}
+
+/*
+  擦除态参数页的自愈：填入出厂默认值并存回。
+
+  只写「会被 loadEEpromSettings() 的范围改写覆盖」或「会导致除零」的字段，
+  其余保持 0xFF 继续走固件既有分支 —— 免得同一套默认值在两处各写一遍。
+  依据见 app/Inc/targets.h 的「出厂参数」注释。
+
+  ⚠ 看门狗：save_flash_nolib() 要先擦 512 字节整页，耗时几毫秒，而
+  IWDG_Init 的超时只有约 9.8ms（WDT_CONTR 预分频 5）。擦到一半被复位会
+  留下全 0xFF 的参数页，下次启动又进这里，形成死循环。所以这里照
+  speed_debug.c 的 cmd_addr() 同样做法：临时关看门狗，写完恢复并清计数。
+*/
+static void eeprom_seed_factory_defaults(void)
+{
+    uint8_t saved_wdt;
+
+    eepromBuffer.eeppack.eeprom_version = FACTORY_EEPROM_VERSION;
+    eepromBuffer.eeppack.version.major = VERSION_MAJOR;
+    eepromBuffer.eeppack.version.minor = VERSION_MINOR;
+    eepromBuffer.eeppack.input_type = FACTORY_INPUT_TYPE;
+    eepromBuffer.eeppack.motor_poles = FACTORY_MOTOR_POLES;
+    eepromBuffer.eeppack.motor_kv = FACTORY_MOTOR_KV;
+    eepromBuffer.eeppack.pwm_frequency = FACTORY_PWM_FREQUENCY;
+    eepromBuffer.eeppack.limits.temperature = FACTORY_LIMITS_TEMPERATURE;
+
+    saved_wdt = WDT_CONTR;
+    EN_WDT = 0;
+    save_flash_nolib(eepromBuffer.buffer, sizeof(eepromBuffer.buffer), eeprom_address);
+    WDT_CONTR = saved_wdt;
+    RELOAD_WATCHDOG_COUNTER();
+}
+
 void loadEEpromSettings()
 {
     uint8_t rpm_level_div = 0;
     read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
+    if (eeprom_page_is_erased()) {
+        eeprom_seed_factory_defaults();
+    }
     if(eepromBuffer.eeppack.eeprom_version < 3){ // eeprom versions less than 3 had a firmware name string in these bytes 
       eepromBuffer.eeppack.max_ramp = 160;    // 0.1% per ms to 25% per ms 
       eepromBuffer.eeppack.minimum_duty_cycle = 1; // 0.2% to 51 percent

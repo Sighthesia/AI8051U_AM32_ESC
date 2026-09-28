@@ -193,6 +193,53 @@
 #define PWM_FREQUNCY_HZ				24000
 #define PWM_AUTORELOAD 				((PWM_CLOCK_MHZ * 1000000 / PWM_FREQUNCY_HZ) - 1)
 
+/* ------------------------------------------------------------------ *
+ * 出厂参数（擦除态参数页的自愈目标）
+ *
+ * 纯 APP 架构：没有 bootloader，也不需要外部工具灌参数。参数页在
+ * 0xFFF800，STC-ISP 只烧 app hex 时那里是擦除态（全 0xFF）。固件在
+ * loadEEpromSettings() 里检测到整页全 0xFF 就填下面这套值并存回。
+ *
+ * 为什么要自愈而不用外部 hex 灌：外部方案要在 app 与 0xF800 之间留
+ * 41KB 空洞，STC-ISP 校验阶段必然失败（缓冲未覆盖处是 0x00，芯片擦除态
+ * 读回 0xFF，逐字节不匹配）。自愈之后只需烧一个 app hex。
+ *
+ * ⚠ 唯一的致命字段是 FACTORY_MOTOR_POLES。全 0xFF 时：
+ *      motor_poles = 0xFF -> rpm_level_div = 32/255 = 0
+ *      -> low_rpm_level = high_rpm_level = 0
+ *      -> motor_kv = 10240 >= 300，低转限流保持开启
+ *      -> main.c 的 map(k_erpm, 0, 0, ...) 除以 (0-0)
+ *      -> functions.c 的 map() 无防护，8051 MDU 不兜底
+ *      -> duty_cycle_maximum 变随机值
+ *   必须落在 1..32（保证 32/poles >= 1）。
+ *
+ * 其余字段即使留 0xFF 也安全，loadEEpromSettings() 自带范围改写：
+ *   pwm_frequency  0xFF 进不了 7<x<145，走 else 用 TIM1_AUTORELOAD，仍 24kHz
+ *   limits.temperature 越界被改写成 255 = 关闭限温
+ *   brake_on_zero_throttle >9 被改写成 0
+ *   minimum_duty_cycle / startup_power 越界归 0
+ * 所以这里只写「会被改写」或「会导致除零」的字段，其余保持 0xFF ——
+ * 让它们继续走固件既有的自愈分支，逻辑只有一处。
+ * ------------------------------------------------------------------ */
+#ifndef FACTORY_EEPROM_VERSION
+#define FACTORY_EEPROM_VERSION		4
+#endif
+#ifndef FACTORY_MOTOR_POLES
+#define FACTORY_MOTOR_POLES			14		/* 必须 1..32，见上 */
+#endif
+#ifndef FACTORY_MOTOR_KV
+#define FACTORY_MOTOR_KV			40		/* 固件换算为 40*40+20 = 1620 */
+#endif
+#ifndef FACTORY_PWM_FREQUENCY
+#define FACTORY_PWM_FREQUENCY		24		/* 7<x<145 -> 24.0kHz */
+#endif
+#ifndef FACTORY_INPUT_TYPE
+#define FACTORY_INPUT_TYPE			3		/* SERIAL_IN，本板无 DShot/PPM 脚 */
+#endif
+#ifndef FACTORY_LIMITS_TEMPERATURE
+#define FACTORY_LIMITS_TEMPERATURE	255	/* 255 = 关闭限温；本板无 NTC 通道 */
+#endif
+
 /*
   AM32 2.21 用 TIM1_AUTORELOAD 命名换算寄存器。
   ⚠ C251 的 int / unsigned int 是 16 位：`1000U*1000U` 会在 16 位里回绕成
