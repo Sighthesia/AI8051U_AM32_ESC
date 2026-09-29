@@ -151,24 +151,45 @@ void boot_led_init(void)
     led_pin_write(0);                 /* 上电先灭 */
 }
 
-/* 忙等 ms 级延时。分片成 5ms 并每片喂狗。
- *
- * ⚠⚠ 必须喂看门狗。delayMicros() 是 `while (!T3IF);` 纯空转，
- *   **一次狗都不喂**；而看门狗超时只有约 9.8ms（IWDG_Init 预分频 5）。
- *   boot_led_flash(5) 约 1.1s、boot_led_heartbeat() 250ms，两者都在
- *   IWDG_Init() 之后（main.c 1732 行开狗，flash(5) 在 1811 行），
- *   不喂狗就是必被复位 —— 表现成「闪到第 5 下就断掉重来」。
- *   分片到 5ms 再喂，是为了让喂狗间隔远小于超时。 */
+/*
+  纯空转延时，**刻意不用 delayMicros()**。
+
+  ⚠⚠ 踩过的坑：boot_led_flash(1) 排在 initCorePeripherals() 之前，而
+    delayMicros() 依赖 Timer3 —— TMR3_Init() 是 initCorePeripherals() 才调的，
+    此时 T4T3M 还是复位值 0000（厂商头 sbit T3R = T4T3M^3），TM3PS 也没配。
+    于是第一次闪灯就卡在 delayMicros 里出不来，LED 停在常亮。
+    现象是「P3.1 有方波但 LED 不闪」——因为 liveness_probe 用的是纯空转延时，
+    压根不碰 Timer3。两者唯一的差别就是这个延时函数。
+
+  所以这里用和 liveness_probe 同样的双重空转循环。那段循环在 P3.1 上实测出
+  过 363ms 半周期（100000 次空转），是这块板上唯一被硬件证明有效的延时构造。
+  本函数每单位 2000 次 ≈ 7.3ms。
+
+  ⚠ 7.3ms 这个数不是随便取的：看门狗超时约 9.8ms，**喂狗间隔必须小于它**。
+    上一版我按 73ms 一片切，那远超超时，一样会被复位 —— 两次都是这块板教我的。
+
+  ⚠ 时长按当前实际时钟标定。configSystemClock() 之前跑在复位默认时钟下，
+    之后跑在外部晶振，两者差几倍，所以阶段 1-4 的节奏会快于阶段 5 与心跳。
+    可接受：闪灯是用来数「走到第几关」的，不是用来计时的。
+*/
+static void led_delay_unit(void)
+{
+    volatile uint16_t a, b;
+
+    for (a = 0; a < 10; a++) {
+        for (b = 0; b < 200; b++) {
+            ;
+        }
+    }
+    RELOAD_WATCHDOG_COUNTER();      /* 7.3ms < 9.8ms 超时 */
+}
+
 static void led_delay_ms(uint16_t ms)
 {
-    while (ms >= 5) {
-        delayMicros(5000UL);
-        RELOAD_WATCHDOG_COUNTER();
-        ms = (uint16_t)(ms - 5);
-    }
-    if (ms) {
-        delayMicros((uint32_t)ms * 1000UL);
-        RELOAD_WATCHDOG_COUNTER();
+    uint16_t i;
+
+    for (i = 0; i < ms; i++) {
+        led_delay_unit();
     }
 }
 

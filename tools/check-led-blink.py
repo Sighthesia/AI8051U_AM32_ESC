@@ -138,15 +138,9 @@ def main():
     led_code2 = strip_comments(led)
     dm2 = re.search(r"static void led_delay_ms\(uint16_t ms\)\s*\{(.*?)\n\}",
                     led_code2, re.S)
-    # ⚠ 不能只判「函数体里出现过 RELOAD_WATCHDOG」—— 那个余下的 if(ms) 分支里
-    #   也有一处，删掉主循环那处照样能过。要判的是「循环体内的那一处」。
-    add("led_delay_ms 的**循环体内**每片都喂看门狗",
-        dm2 is not None and
-        (lambda m: m is not None and "RELOAD_WATCHDOG" in m.group(1))(
-            re.search(r"while \(ms >= \d+\)\s*\{(.*?)\n\s*\}", dm2.group(1), re.S)),
-        "只判函数体出现过是不够的：余下分支里也有一处")
-    add("每片延时 <= 5ms（喂狗间隔远小于 9.8ms 超时）",
-        dm2 is not None and re.search(r"while \(ms >= 5\)", dm2.group(1)) is not None)
+    # 这两条已由下面的「12. 阶段 LED 不得依赖 Timer3」取代：
+    # led_delay_ms 已不再调用 delayMicros，改为纯空转 + 每单位喂狗。
+    del dm2
     per_pos = main_code.index("IWDG_Init();")
     for nm in ("boot_led_flash(5)", "boot_led_heartbeat()"):
         p2 = main_code.find(nm)
@@ -251,6 +245,30 @@ def main():
     add("gpio_mode_set 涉及的端口寄存器里确有 XFR 地址",
         "0x7efe13" in vhdr and "0x7efe23" in vhdr,
         "P3PU=0x7EFE13 / P3SR=0x7EFE23")
+
+    # ---- 12. 阶段 LED 的代码不得依赖 Timer3 ----
+    # boot_led_flash(1) 排在 initCorePeripherals() 之前，而 TMR3_Init() 在
+    # initCorePeripherals() 里。此时 T4T3M 还是复位值 0000、TM3PS 未配，
+    # delayMicros() 等不到 T3IF，第一次闪灯就卡死，LED 停在常亮。
+    # 现场现象是「P3.1 有方波但 LED 不闪」——liveness_probe 走的是纯空转延时，
+    # 唯一差别就是这个。已改成纯空转，必须锁住。
+    bl = strip_comments(read(LED_C))
+    add("boot_led 不调用 delayMicros（Timer3 那时还没配）",
+        "delayMicros" not in bl, "找到 %d 处" % bl.count("delayMicros"))
+    add("led_delay_ms 用纯空转延时",
+        re.search(r"static void led_delay_ms\(uint16_t ms\)\s*\{[^}]*for\s*\(",
+                  bl, re.S) is not None)
+    ld = re.search(r"static void led_delay_unit\(void\)\s*\{(.*?)\n\}", bl, re.S)
+    add("每个延时单位内喂狗", ld is not None and "RELOAD_WATCHDOG" in ld.group(1))
+    # 单位长度必须 < 看门狗超时 9.8ms。100000 次空转实测 363ms -> 2000 次 ≈ 7.3ms
+    if ld:
+        ao = re.search(r"for \(a = 0; a < (\d+); a\+\+\)", ld.group(1))
+        bo = re.search(r"for \(b = 0; b < (\d+); b\+\+\)", ld.group(1))
+        if ao and bo:
+            iters = int(ao.group(1)) * int(bo.group(1))
+            est = iters * 363.0 / 100000.0
+            add("延时单位 < 看门狗超时 9.8ms", est < 9.8,
+                "%d 次空转 ≈ %.1fms" % (iters, est))
 
     w = max(len(r[0]) for r in rows)
     print("=" * 68)

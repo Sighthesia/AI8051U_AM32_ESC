@@ -173,7 +173,7 @@ if [ "$TARGET" = "AM32_LEDBLINK" ] || [ "$TARGET" = "AM32_LIVENESS" ]; then
         cat /tmp/ledcheck.log >&2
         exit 1
     fi
-    echo "  LED / 内部时钟 / 活性探针静态检查通过（27 项）"
+    echo "  LED / 内部时钟 / 活性探针静态检查通过（36 项）"
     if ! python3 "$REPO/tools/verify-image.py" --variant ledblink >/tmp/imgcheck.log 2>&1; then
         echo "  镜像特征检查未过：" >&2
         cat /tmp/imgcheck.log >&2
