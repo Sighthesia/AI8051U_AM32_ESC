@@ -44,3 +44,6 @@ bootloader/**/uvgui*
 # Python bytecode cache
 __pycache__/
 *.pyc
+# 厂商对照例程的构建产物（app/vendor_blink/ObjVB、ListVB）
+app/vendor_blink/ObjVB/
+app/vendor_blink/ListVB/
