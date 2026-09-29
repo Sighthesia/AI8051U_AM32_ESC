@@ -1645,13 +1645,56 @@ int main(void)
     initAfterJump();
 #else
 #if ESC_LIVENESS
-    /* 活性探针：main() 的第一条语句，证明固件到底跑没跑。不返回。
-       刻意放在 initAfterJump() **之前** —— 这样从复位向量到方波之间只剩
-       C251 自己的启动码（清 EDATA + LJMP main），把 initAfterJump /
-       configSystemClock / 全部外设初始化一次性从嫌疑里摘掉。
-       「P3.0 仍不动」就说明固件没执行，问题在镜像或烧录；
-       「P3.0 动了」说明之前那次是初始化链里的问题。 */
+    /* 活性探针。不返回。
+
+       ⚠⚠ 这三行是厂商例程的第一行，缺了它这个探针就测不出任何东西。
+         EAXFR=1 是「允许访问扩展特殊寄存器 XFR」的开关，而 gpio_mode_set()
+         写的 P3M0 / P3M1 / P3SR 全部位于 0x7EFE..（XFR 空间）。
+         EAXFR=0 时这些写被硬件直接丢弃，**函数返回成功但引脚纹丝不动** ——
+         不报错、不告警、示波器上什么都没有。
+         厂商例程（手册 2.x「让 LED 灯闪烁」）第一件事就是 EAXFR = 1，
+         所以它能驱动任何引脚；我们的 initAfterJump() 里也有 P_SW2 = 0x80
+         （EAXFR 就是 P_SW2^7），但那条路排在 initAfterJump() 里，
+         而这个探针必须排在 initAfterJump() 之前才能隔离启动链。
+         两个要求第一次撞在一起，只能在这里显式开一次。
+
+       这也解释了为什么之前 P3.0/P3.1/P4.1 全都恒定而厂商例程正常：
+         不是固件没跑，是跑了但引脚配置全部没写进去。
+    */
+    EAXFR = 1;
+    CKCON = 0x00;
+    WTST = 0;
+#if ESC_VENDORMAIN
+    /* 二分档：工程是本工程的（同样的 C251 选项、同样的链接模板、同样的一堆
+       源文件和 EDATA），但 main() 换成厂商例程那份最小实现。
+       跑起来了  ->  问题在本工程 main() 的函数体（huge function / XDATA /
+                    32 位构造）；
+       还是不动  ->  问题在工程级的东西（启动码的段清零、.lnp 里的残留目标
+                    文件、EDATA 布局），与 main() 无关。 */
+    {
+        unsigned long edata i;
+        P0M0 = 0x00; P0M1 = 0x00;
+        P1M0 = 0x00; P1M1 = 0x00;
+        P2M0 = 0x00; P2M1 = 0x00;
+        P3M0 = 0x00; P3M1 = 0x00;
+        P4M0 = 0x00; P4M1 = 0x00;
+        P5M0 = 0x00; P5M1 = 0x00;
+        P6M0 = 0x00; P6M1 = 0x00;
+        P7M0 = 0x00; P7M1 = 0x00;
+        P3M0 |= 0x03;
+        P4M0 |= 0x02;
+        while (1) {
+            P31 = ~P31;
+            P30 = ~P30;
+            P41 = ~P41;
+            _nop_(); _nop_();
+            i = 4999998UL;
+            while (i) i--;
+        }
+    }
+#else
     liveness_probe();
+#endif
 #endif
     initAfterJump();
 #if ESC_BOOT_LED

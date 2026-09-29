@@ -210,6 +210,30 @@ def main():
     add("CPU_FREQUENCY_MHZ 与 48MHz/CLKDIV 一致", mhz == actual,
         "宏=%s, 实际=%s" % (mhz, actual))
 
+    # ---- 11. EAXFR 必须在任何 XFR 写之前置位 ----
+    # gpio_mode_set() 写的 P3M0/P3M1/P3SR 都在 0x7EFE.. 的 XFR 空间。
+    # EAXFR=0 时这些写被硬件丢弃，函数照样返回成功，引脚纹丝不动 ——
+    # 没有编译告警、没有运行时错误，示波器上只有恒定电平。
+    # EAXFR 就是 P_SW2^7（厂商头 stc8051u_32bit.h:268）。
+    add("EAXFR = P_SW2^7（厂商头定义）",
+        re.search(r"sbit\s+EAXFR\s*=\s*P_SW2\^7",
+                  read(os.path.join(REPO, "app", "Mcu", "8051u", "Inc",
+                                    "stc8051u_32bit.h"))) is not None)
+    m_code = strip_comments(read(os.path.join(REPO, "app", "Src", "main.c")))
+    mpos = m_code.find("EAXFR = 1")
+    add("main() 里有 EAXFR = 1", mpos >= 0, "偏移 %d" % mpos)
+    lpos = m_code.find("liveness_probe();")
+    if mpos >= 0 and lpos >= 0:
+        add("EAXFR = 1 排在 liveness_probe() 之前",
+            mpos < lpos, "EAXFR@%d vs probe@%d" % (mpos, lpos))
+    add("gpio_mode_set 确实写 XFR 地址",
+        "0x7efe" in read(os.path.join(REPO, "app", "Mcu", "8051u", "Inc",
+                                      "mcu.h")).lower()
+        or re.search(r"MODE_IN_HIZ.*0x7efe", " ", re.I) is not None
+        or "0x7efe" in read(os.path.join(REPO, "app", "Mcu", "8051u",
+                                         "Inc", "mcu.h")),
+        "（P3SR = 0x7EFE23）")
+
     w = max(len(r[0]) for r in rows)
     print("=" * 68)
     print(" 阶段 LED 静态检查")

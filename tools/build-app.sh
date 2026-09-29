@@ -43,12 +43,13 @@ case "$VARIANT" in
     diag)                TARGET="AM32_DIAG";    OUT="AM32_AI8051U_diag" ;;
     ledblink)            TARGET="AM32_LEDBLINK"; OUT="AM32_AI8051U_ledblink" ;;
     liveness)            TARGET="AM32_LIVENESS"; OUT="AM32_AI8051U_liveness" ;;
+    vendormain)          TARGET="AM32_VENDORMAIN"; OUT="AM32_AI8051U_vendormain" ;;
     bench)               TARGET="AM32_BENCH";  OUT="AM32_AI8051U_bench" ;;
     -h|--help|help)
         sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
         exit 0 ;;
     *)
-        echo "未知变体 '$VARIANT'（只接受 safe | diag | ledblink | liveness | bench）" >&2
+        echo "未知变体 '$VARIANT'（只接受 safe | diag | ledblink | liveness | vendormain | bench）" >&2
         exit 2 ;;
 esac
 
