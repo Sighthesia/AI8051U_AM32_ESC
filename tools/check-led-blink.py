@@ -174,6 +174,22 @@ def main():
                     periph_code, re.S)
     add("configSystemClock 里写了 CLKSEL", csc is not None and "CLKSEL =" in csc.group(1))
     add("configSystemClock 里写了 CLKDIV", csc is not None and "CLKDIV =" in csc.group(1))
+    # 内部时钟锁定：全固件不得启用外部晶振，且必须显式关掉它
+    allc = []
+    for root, _, files in os.walk(os.path.join(REPO, "app")):
+        if "Objects" in root or "Listings" in root:
+            continue
+        for f in files:
+            if f.endswith((".c", ".h")):
+                try:
+                    allc.append(strip_comments(read(os.path.join(root, f))))
+                except Exception:
+                    pass
+    src_all = "\n".join(allc)
+    en_xosc = re.findall(r"ENXOSC\s*=\s*1|XOSCCR\s*=\s*(?!0x00)\S+", src_all)
+    add("全固件不启用外部晶振", not en_xosc, "发现 %s" % (en_xosc[:2] if en_xosc else "无"))
+    add("configSystemClock 显式写 XOSCCR=0x00",
+        csc is not None and re.search(r"XOSCCR\s*=\s*0x00", csc.group(1)) is not None)
     add("不再单独置 HSIOCK(会指向未配置的 PLL)",
         csc is not None and not re.search(r"CLKSEL\s*\|=\s*\(\s*1\s*<<\s*6", csc.group(1)))
     ckm = re.search(r"CLKSEL\s*=\s*0x([0-9a-fA-F]+)", csc.group(1)) if csc else None

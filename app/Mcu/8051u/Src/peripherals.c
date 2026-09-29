@@ -50,45 +50,45 @@ void initAfterJump(void) {
 
 void configSystemClock(void){
 	/*
-	  照厂商手册 8.6.4「选择内部 48M 的 IRC（IRC48M）作为系统时钟源」范例写。
-	  那段范例是：
-	      IRC48MCR = 0x80;  while (!(IRC48MCR & 1));
-	      CLKDIV   = 0x02;  // 时钟 2 分频
-	      CLKSEL   = 0x0c;  // 选择 IRC48M
-	  结果 SYSclk = 48/2 = 24MHz。
+	  ==================== 锁定内部时钟，不依赖外部晶振 ====================
+	  本工程只用内部 IRC。板子上确实焊了 40MHz 晶振（X1，接 U1.15/U1.16
+	  的 XTALO/XTALI），但固件从头到尾不碰它 —— grep 全文只有这一段注释
+	  提到 XOSC。理由是排查过程中发现：ISP 监控程序「固定使用内部 24MHz
+	  高速 IRC」（手册 2.16 流程图），也就是说 **只要 STC-ISP 能烧录，
+	  就完全不能证明晶振是好的**。两者用的是不同的时钟源。
+	  既然观测手段在外部时钟上给不出任何信息，先把所有不确定性拿掉。
 
-	  ⚠⚠ 原实现是错的，而且错得很隐蔽：它**使能**了 IRC48M，却从来没
-	    把它**选成系统时钟**，也从没写过 CLKDIV。CLKSEL 的复位值是
-	    00xx,0000，即 MCK2SEL=00、MCKSEL=00 —— 查手册 8.1 的时钟选择参考表，
-	    00/00 对应的是「内部高速 IRC（HIRC）」，不是 IRC48M。
-	    也就是说前面那一串操作在给一个从不被使用的振荡器上电。
-	    真正的主时钟一直是 HIRC，再被 CLKDIV（复位值非 0）分频。
-	    结果所有按 CPU_FREQUENCY_MHZ 推算出来的东西（TMxPS 预分频、
-	    UART 波特率、20kHz 主循环、debug_uart 的 T11 重装值）全部偏掉。
+	  寄存器默认本来就是内部 IRC：HIRCCR 复位值 1xxx,xxx0（ENHIRC=1），
+	  XOSCCR 复位值 000x,00x0（ENXOSC=0）。这里是显式再写一遍，属于兜底：
+	  万一 STC-ISP 的硬件选项把时钟源设成了外部晶振，而晶振没起振，
+	  CPU 会在第一条指令之前就没有时钟，什么都不跑 —— 而 BSL 照常工作。
+	  ENXOSC=0 关掉它，等于让「选项字节被改坏」这条路也被堵上。
 
-	  这里取 CLKDIV = 0x00（不分频），SYSclk = 48MHz，
+	  选 IRC48M（48MHz）、CLKDIV=0（不分频），照厂商手册 8.6.4 的写法。
 	  因此 targets.h 的 CPU_FREQUENCY_MHZ 必须是 48。
-	  若日后改用外部晶振（XOSC）或不分频以外的分频比，
-	  CPU_FREQUENCY_MHZ 必须同步改，否则上面所有定时器全错。
 
-	  ⚠ 删掉 `CLKSEL |= (1 << 6)`。HSIOCK=1 的含义是「用 PLLCLK 做高速
-	    I/O 时钟源」（手册 8.3.2），而本函数从头到尾没配置过 PLL，
-	    置了等于把 PWMA / TFPU 挂到一个没被使能的时钟上。
-	    HSCLK 保持默认的「主时钟 MCLK」即可。
+	  ⚠ 原实现是错的且很隐蔽：它**使能**了 IRC48M 却从没把它**选成系统
+	    时钟**，也从没写过 CLKDIV。CLKSEL 复位值 00xx,0000 即
+	    MCK2SEL=00、MCKSEL=00，查手册 8.1 时钟选择表，00/00 对应的是
+	    内部高速 IRC（HIRC），不是 IRC48M —— 那一串操作在给一个从不被使用
+	    的振荡器上电。而 targets.h 写的是 40MHz（板上晶振的频率），
+	    和实际差了将近 7 倍，所有 TMxPS 预分频、波特率、20kHz 主循环、
+	    debug_uart 的 T11 重装值全按那个错数推算。
 	*/
 	__disable_irq();
 
-	/* 启动内部 48MHz IRC 并等它稳定。手册要求等 bit0 置起。 */
+	/* 明确关掉外部晶振振荡器：只用内部 IRC。 */
+	XOSCCR = 0x00;
+
+	/* 启动内部 48MHz IRC 并等它稳定（手册要求等 bit0 置起）。 */
 	IRC48MCR = 0x80;
 	while (!(IRC48MCR & 1));
 
 	/* 时钟不分频 -> SYSclk = 48MHz */
 	CLKDIV = 0x00;
-	/* MCK2SEL=11 选 IRC48M；MCKSEL 保持 00（手册 8.6.4 用的是 0x0c，
-	   低两位是 MCKSEL=00，高两位 MCK2SEL=11）。 */
+	/* MCK2SEL=11 选 IRC48M，MCKSEL=00（手册 8.6.4 用的是 0x0c）。 */
 	CLKSEL = 0x0c;
 
-	/* DMAIR / HSCLKDIV 保持手册范例的初值设置 */
 	DMAIR = 0x3F;
 	HSCLKDIV = 0x00;
 
