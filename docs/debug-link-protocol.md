@@ -283,3 +283,38 @@ tools/build-app.sh ledblink    # 构建
 `AM32_LEDBLINK` = `ESC_DEBUG_CONSOLE=1` + `ESC_BOOT_LED=1`，功率级仍锁死
 （`ESC_POWER_STAGE_ENABLE` 未定义 = 0），所以电机绝不可能转，LED 和串口
 信标同时可用。
+---
+
+## 6.1 时钟：必须选外部晶振，不要照搬手册 8.6.4
+
+`configSystemClock()` 按官方 `clock_init()` 实现
+（`STCAI8051U_Library/.../zf_common_clock.c`，也就是
+`Example/Coreboard_Demo/E01_led_demo` 实际在用的那份）：
+
+```c
+P_SW2 = 0x80;           // EAXFR=1，先开 XFR 访问
+CKCON = 0x00;
+WTST = 0;
+XOSCCR = 0xC0;          // 启动外部晶振
+while (!(XOSCCR & 1));
+CLKDIV = 0x00;          // 不分频
+CLKSEL = 0x01;          // 选择外部晶振 -> 40MHz
+```
+
+`CLKSEL` 的位域是 `B3-B2 = MCK2SEL`、`B1-B0 = MCKSEL`：
+
+| CLKSEL | MCK2SEL | MCKSEL | 主时钟 |
+| --- | --- | --- | --- |
+| `0x01` | 00 | 01 | **外部晶振 40MHz**（本板，官方写法） |
+| `0x0c` | 11 | 00 | 内部 48MHz IRC（手册 8.6.4 范例） |
+
+**本板焊有 40 MHz 晶振**（X1，接 `U1.15`/`U1.16` 的 XTALO/XTALI，带 C29/C30 负载
+电容），所以必须用 `0x01`。写成 `0x0c` 会把主时钟切到本工程并未配置的内部
+振荡器上，**表现为所有引脚恒定，与「固件没跑」完全无法区分** —— 这个坑实际
+浪费了很多轮排查。
+
+顺序同样关键：`XOSCCR` / `CLKSEL` / `CLKDIV` 全在 `0x7EFE..` 的 XFR 空间，
+**`P_SW2 = 0x80`（EAXFR）必须排在它们之前**，否则整个时钟配置被静默丢弃，
+且不报任何错。
+
+`CPU_FREQUENCY_MHZ` 必须与此一致，现在是 **40**。

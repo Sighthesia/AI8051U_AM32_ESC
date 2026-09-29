@@ -186,28 +186,47 @@ def main():
                 except Exception:
                     pass
     src_all = "\n".join(allc)
-    en_xosc = re.findall(r"ENXOSC\s*=\s*1|XOSCCR\s*=\s*(?!0x00)\S+", src_all)
-    add("全固件不启用外部晶振", not en_xosc, "发现 %s" % (en_xosc[:2] if en_xosc else "无"))
-    add("configSystemClock 显式写 XOSCCR=0x00",
-        csc is not None and re.search(r"XOSCCR\s*=\s*0x00", csc.group(1)) is not None)
+    add("XOSCCR=0xC0 只在 configSystemClock 里出现（启动外部晶振）",
+        len(re.findall(r"XOSCCR\s*=\s*0x[Cc]0", src_all)) == 1)
+    add("configSystemClock 里 P_SW2=0x80（官方顺序：先开 XFR 再设时钟）",
+        csc is not None and re.search(r"P_SW2\s*=\s*0x80", csc.group(1)) is not None)
+    # 官方顺序是 P_SW2(=EAXFR) -> CKCON -> WTST -> XOSCCR。
+    # 少了 EAXFR 就访问不了 0x7EFE.. 的 XFR，而 XOSCCR/CLKSEL/CLKDIV
+    # 全部在 XFR 里 —— 顺序错了等于整个时钟配置被静默丢弃。
+    if csc:
+        seg = csc.group(1)
+        ps = re.search(r"P_SW2\s*=\s*0x80", seg)
+        xo = re.search(r"XOSCCR\s*=\s*0x[Cc]0", seg)
+        add("EAXFR(P_SW2=0x80) 排在 XOSCCR 之前",
+            bool(ps and xo and ps.start() < xo.start()),
+            "P_SW2@%s vs XOSCCR@%s" % (ps.start() if ps else "-", xo.start() if xo else "-"))
     add("不再单独置 HSIOCK(会指向未配置的 PLL)",
         csc is not None and not re.search(r"CLKSEL\s*\|=\s*\(\s*1\s*<<\s*6", csc.group(1)))
+    # CLKSEL 位域：B3-B2 = MCK2SEL[1:0]（主时钟源），B1-B0 = MCKSEL[1:0]。
+    # 手册 8.6.4 的 IRC48M 范例给 0x0c，本板有 40MHz 晶振，官方
+    # clock_init() 给 0x01 选外部晶振。写成 0x0c 会把主时钟切到本工程
+    # 并未配置的内部振荡器上，表现为所有引脚恒定、与「固件没跑」无法区分。
     ckm = re.search(r"CLKSEL\s*=\s*0x([0-9a-fA-F]+)", csc.group(1)) if csc else None
-    mck2 = (int(ckm.group(1), 16) >> 2) & 3 if ckm else None
-    add("CLKSEL 的 MCK2SEL=11（选 IRC48M）", mck2 == 3,
-        "0x%s -> MCK2SEL=%s" % (ckm.group(1) if ckm else "?", mck2))
+    cv = int(ckm.group(1), 16) if ckm else None
+    mck2 = (cv >> 2) & 3 if cv is not None else None
+    mcks = cv & 3 if cv is not None else None
+    add("CLKSEL=0x01（官方 clock_init：选外部晶振）", cv == 0x01,
+        "0x%s -> MCK2SEL=%s MCKSEL=%s" % (ckm.group(1) if ckm else "?", mck2, mcks))
+    add("不是手册 8.6.4 的 IRC48M 写法 0x0c", cv != 0x0c,
+        "0x0c 会切到本板未配置的内部振荡器")
+    add("configSystemClock 启动外部晶振 XOSCCR=0xC0",
+        csc is not None and re.search(r"XOSCCR\s*=\s*0x[Cc]0", csc.group(1)) is not None)
     ckd = re.search(r"CLKDIV\s*=\s*0x([0-9a-fA-F]+)", csc.group(1)) if csc else None
     div = int(ckd.group(1), 16) if ckd else None
-    add("CLKDIV=0（IRC48M 不分频 -> 48MHz）", div == 0,
-        "CLKDIV=%s" % (div,))
+    add("CLKDIV=0（不分频 -> 40MHz）", div == 0, "CLKDIV=%s" % (div,))
     tgt = read(os.path.join(REPO, "app", "Inc", "targets.h"))
     freq = re.search(r"#define\s+CPU_FREQUENCY_MHZ\s+(\d+)", strip_comments(tgt))
     mhz = int(freq.group(1)) if freq else None
     # ⚠ 括号位置：曾写成 `48 // div if div else None`，而 div=0 时整个表达式
     #   取 None，导致「一致」这条自己判成不一致。div=0 表示不分频，
     #   实际频率就是 48 —— 条件表达式必须括在除法外面。
-    actual = (48 // div) if div else 48
-    add("CPU_FREQUENCY_MHZ 与 48MHz/CLKDIV 一致", mhz == actual,
+    actual = 40          # 外部晶振 40MHz，CLKDIV=0
+    add("CPU_FREQUENCY_MHZ = 40（外部晶振）", mhz == actual,
         "宏=%s, 实际=%s" % (mhz, actual))
 
     # ---- 11. EAXFR 必须在任何 XFR 写之前置位 ----
@@ -226,13 +245,12 @@ def main():
     if mpos >= 0 and lpos >= 0:
         add("EAXFR = 1 排在 liveness_probe() 之前",
             mpos < lpos, "EAXFR@%d vs probe@%d" % (mpos, lpos))
-    add("gpio_mode_set 确实写 XFR 地址",
-        "0x7efe" in read(os.path.join(REPO, "app", "Mcu", "8051u", "Inc",
-                                      "mcu.h")).lower()
-        or re.search(r"MODE_IN_HIZ.*0x7efe", " ", re.I) is not None
-        or "0x7efe" in read(os.path.join(REPO, "app", "Mcu", "8051u",
-                                         "Inc", "mcu.h")),
-        "（P3SR = 0x7EFE23）")
+    # P3M0/P3M1 是直接 SFR（0xB2/0xB3），但 P3PU=0x7EFE13、P3SR=0x7EFE23 在 XFR
+    # 空间，所以 gpio_mode_set 仍然碰得到 XFR，EAXFR 必须先开。
+    vhdr = read(os.path.join(REPO, "app", "Mcu", "8051u", "Inc", "stc8051u_32bit.h")).lower()
+    add("gpio_mode_set 涉及的端口寄存器里确有 XFR 地址",
+        "0x7efe13" in vhdr and "0x7efe23" in vhdr,
+        "P3PU=0x7EFE13 / P3SR=0x7EFE23")
 
     w = max(len(r[0]) for r in rows)
     print("=" * 68)

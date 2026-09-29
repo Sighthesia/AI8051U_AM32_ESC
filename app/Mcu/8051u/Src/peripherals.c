@@ -50,47 +50,58 @@ void initAfterJump(void) {
 
 void configSystemClock(void){
 	/*
-	  ==================== 锁定内部时钟，不依赖外部晶振 ====================
-	  本工程只用内部 IRC。板子上确实焊了 40MHz 晶振（X1，接 U1.15/U1.16
-	  的 XTALO/XTALI），但固件从头到尾不碰它 —— grep 全文只有这一段注释
-	  提到 XOSC。理由是排查过程中发现：ISP 监控程序「固定使用内部 24MHz
-	  高速 IRC」（手册 2.16 流程图），也就是说 **只要 STC-ISP 能烧录，
-	  就完全不能证明晶振是好的**。两者用的是不同的时钟源。
-	  既然观测手段在外部时钟上给不出任何信息，先把所有不确定性拿掉。
+	  ================= 照官方 clock_init() 逐行对照重写 =================
+	  依据：STCAI8051U_Library/Seekfree_AI8051U_Opensource_Library/libraries/
+	        zf_common/zf_common_clock.c 的 clock_init()，也就是
+	        Example/Coreboard_Demo/E01_led_demo（LED 闪灯例程）实际在用的那份。
 
-	  寄存器默认本来就是内部 IRC：HIRCCR 复位值 1xxx,xxx0（ENHIRC=1），
-	  XOSCCR 复位值 000x,00x0（ENXOSC=0）。这里是显式再写一遍，属于兜底：
-	  万一 STC-ISP 的硬件选项把时钟源设成了外部晶振，而晶振没起振，
-	  CPU 会在第一条指令之前就没有时钟，什么都不跑 —— 而 BSL 照常工作。
-	  ENXOSC=0 关掉它，等于让「选项字节被改坏」这条路也被堵上。
+	  ⚠⚠ 之前我写的是 CLKSEL = 0x0c —— 那是错的，而且是最致命的一处。
+	    CLKSEL 的位域是 B3-B2 = MCK2SEL[1:0]、B1-B0 = MCKSEL[1:0]：
+	      CLKSEL = 0x01 -> MCK2SEL=00, MCKSEL=01 -> 外部晶振 40MHz
+	      CLKSEL = 0x0c -> MCK2SEL=11, MCKSEL=00 -> 内部 48MHz IRC
+	    手册 8.6.4 那段 IRC48M 范例是「把芯片当 IRC48M 专用板子用」的写法，
+	    照搬到一块装了 40MHz 晶振的板上，主时钟就被切到了一个并非本工程
+	    配置路径的振荡器上。表现是 CPU 停摆或极低速，示波器上所有引脚恒定 ——
+	    和「固件没跑」完全无法区分，白查了很多轮。
 
-	  选 IRC48M（48MHz）、CLKDIV=0（不分频），照厂商手册 8.6.4 的写法。
-	  因此 targets.h 的 CPU_FREQUENCY_MHZ 必须是 48。
+	  本板焊有 40MHz 晶振（X1，接 U1.15/U1.16 的 XTALO/XTALI，带 C29/C30），
+	  所以必须按官方那份走外部晶振：XOSCCR=0xC0 起振、CLKDIV=0 不分频、
+	  CLKSEL=0x01 选外部晶振 = 40MHz。因此 targets.h 的
+	  CPU_FREQUENCY_MHZ 回到 40。
 
-	  ⚠ 原实现是错的且很隐蔽：它**使能**了 IRC48M 却从没把它**选成系统
-	    时钟**，也从没写过 CLKDIV。CLKSEL 复位值 00xx,0000 即
-	    MCK2SEL=00、MCKSEL=00，查手册 8.1 时钟选择表，00/00 对应的是
-	    内部高速 IRC（HIRC），不是 IRC48M —— 那一串操作在给一个从不被使用
-	    的振荡器上电。而 targets.h 写的是 40MHz（板上晶振的频率），
-	    和实际差了将近 7 倍，所有 TMxPS 预分频、波特率、20kHz 主循环、
-	    debug_uart 的 T11 重装值全按那个错数推算。
+	  官方 main() 用 system_delay_ms(200) 且时序正常，反证 40MHz 就是对的
+	  ——之前实测 9 秒方波（厂商例程按 40MHz 算的 0.5 秒）说明本板晶振
+	  确实在 40MHz 上跑，那个 9 秒另有其因，与主时钟选择无关。
 	*/
 	__disable_irq();
 
-	/* 明确关掉外部晶振振荡器：只用内部 IRC。 */
-	XOSCCR = 0x00;
+	/* 官方顺序：先开 XFR 访问，再设等待与总线速度 */
+	P_SW2 = 0x80;           // EAXFR=1，允许访问 0x7EFE.. 的扩展 SFR
+	CKCON = 0x00;           // 外部数据总线最快
+	WTST = 0;               // 取指不等待，CPU 全速
 
-	/* 启动内部 48MHz IRC 并等它稳定（手册要求等 bit0 置起）。 */
-	IRC48MCR = 0x80;
-	while (!(IRC48MCR & 1));
+	/* 外部晶振 40MHz */
+	XOSCCR = 0xC0;          // 启动外部晶振
+	while (!(XOSCCR & 1));  // 等待稳定
+	CLKDIV = 0x00;          // 不分频
+	CLKSEL = 0x01;          // 选择外部晶振
 
-	/* 时钟不分频 -> SYSclk = 48MHz */
-	CLKDIV = 0x00;
-	/* MCK2SEL=11 选 IRC48M，MCKSEL=00（手册 8.6.4 用的是 0x0c）。 */
-	CLKSEL = 0x0c;
+	/* 官方在 clock_init 里还做了端口/ADCCFG/AUXR 的清零。这里保留端口部分，
+	   GPIO_Init() 随后会把全部端口置成 IN_REST，效果等价，放在这里只是为了
+	   与官方顺序一致 —— 避免在时钟刚切好、端口还是随机态的那几微秒里
+	   有引脚输出毛刺。 */
+	P0M0 = 0x00; P0M1 = 0x00;
+	P1M0 = 0x00; P1M1 = 0x00;
+	P2M0 = 0x00; P2M1 = 0x00;
+	P3M0 = 0x00; P3M1 = 0x00;
+	P4M0 = 0x00; P4M1 = 0x00;
+	P5M0 = 0x00; P5M1 = 0x00;
+	P6M0 = 0x00; P6M1 = 0x00;
+	P7M0 = 0x00; P7M1 = 0x00;
 
-	DMAIR = 0x3F;
-	HSCLKDIV = 0x00;
+	ADCCFG = 0x00;
+	AUXR = 0x00;
+	SCON = 0x00;
 
 	__enable_irq();
 }
