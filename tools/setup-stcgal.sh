@@ -84,14 +84,14 @@ apply_patch() {
 apply_patch "补丁 1：AI8051U-34K64 型号查表（models.py + protocols.py）" "$PATCH"
 
 # 补丁 2：只在握手后的校准/写保险丝环节加运行时开关，默认全部关闭，
-# 不改变 stcgal 原有行为。用法见 tools/flash-bootloader.sh 的说明。
+# 不改变 stcgal 原有行为。用法见 tools/flash-app.sh 的说明。
 #   STCGAL_SKIP_CALIBRATE=1  跳过 IRC 校准，保持握手波特率慢速烧录
 #   STCGAL_SKIP_OPTIONS=1     完全不写类保险丝
 #   STCGAL_TRIM_HZ=<hz>       写类保险丝时用的 IRC 校准频率（默认 24e6）
 apply_patch "补丁 2：跳过校准 / 跳过类保险丝 的运行时开关（默认关闭）" "$PATCH2"
 
 # 补丁 3：放大 pulse() 的等待上限。实测 AI8051U 在 calibrate 阶段偶发
-# "pulse timeout"，唯一成功那次是在空白芯片上，芯片写入 bootloader 和
+# "pulse timeout"，唯一成功那次是在空白芯片上，芯片写入固件和
 # 选项区之后失败率变高，说明冷启动时 BSL 应答耗时不稳定。
 #   STCGAL_PULSE_TIMEOUT_MULT=<倍数>  缺省 1 = 与上游完全一致
 apply_patch "补丁 3：pulse() 等待上限可放大（默认 1x）" "$PATCH3"
@@ -163,11 +163,11 @@ cat <<EOF
 
 装好了。用法：
 
-    tools/flash-bootloader.sh          # 常规烧录
-    tools/flash-bootloader-sweep.sh    # 校准失败时，穷举 stc8 家族协议变体
+    tools/flash-app.sh          # 常规烧录
+    PROTO=stc8g tools/flash-app.sh       # 校准失败时，换 stc8 家族协议变体
 
 慢速烧录（跳过 IRC 校准，用于 BSL 不回应校准挑战包的情况）：
 
-    STCGAL_SKIP_CALIBRATE=1 STCGAL_SKIP_OPTIONS=1 tools/flash-bootloader.sh
+    STCGAL_SKIP_CALIBRATE=1 STCGAL_SKIP_OPTIONS=1 tools/flash-app.sh
 
 EOF
