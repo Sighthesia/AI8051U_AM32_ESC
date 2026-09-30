@@ -720,12 +720,17 @@ void loadEEpromSettings()
     }
     temp_comp_pwm = eepromBuffer.eeppack.comp_pwm;
 
-    /* ==== 硬件层契约（phaseouts.h）====
-     * Icey 直接读 eepromBuffer.eeppack.comp_pwm，把硬件层和 AM32 的参数结构
-     * 绑死了。本工程硬件层改成自己的运行期变量 HAL_COMP_PWM，
-     * 这一行是两者之间唯一的耦合点，缺了它互补 PWM 永远用编译期默认 1，
-     * eeprom 里的 comp_pwm 改了也不生效。 */
-    HAL_COMP_PWM = eepromBuffer.eeppack.comp_pwm;
+    /* 换相拓扑判据不需要额外耦合：
+     * 上面这一行就是上游 docs/ref/AM32/Src/main.c:812 的原样，
+     * 而 phaseouts.c 直接读 temp_comp_pwm（与上游 Mcu/<各 target>/Src/phaseouts.c 同名），
+     * 和上游 Mcu/v203/a153 的接法完全一致。
+     *
+     * ⚠ 中间曾经插过一个自创变量 HAL_COMP_PWM 做「硬件层 / 参数层解耦」，
+     *   结果把运行期量换成了开机一次性常量：零油门时
+     *   brake_on_zero_throttle 靠 temp_comp_pwm 在滑行（0）与刹车（1）之间切
+     *   （main.c:1465/1469），而 phaseouts.c 读的是那个再也不变的常量，
+     *   于是**零油门的滑行/刹车区分静默失效**。出厂
+     *   brake_on_zero_throttle=0 所以看不出来，一启用就错。已删除。 */
 }
 
 /* 保存是空函数（契约 C-02：参数是编译期常量，不做多次烧录）。
@@ -1513,6 +1518,23 @@ void tenKhzRoutine(void)
     } else {
         signaltimeout = 0;
     }
+#else
+    /* 上游 docs/ref/AM32/Src/main.c:1570 的生效分支（FIXED_DUTY_MODE /
+     * FIXED_SPEED_MODE 都没定义，走的就是这个 #else）。
+     *
+     * ⚠⚠ 这一行**曾经被误删**，后果是信号丢失看门狗永久失效：
+     *   上面那个 #if 块不参与编译，于是整个工程没有任何可达的
+     *   `signaltimeout++`。而 signaltimeout 只会被清零
+     *   （esc_serial.c 收到合法帧时、sounds.c 每次播音时），
+     *   永远到不了 main() 里的两个判据：
+     *     main.c:1802  > LOOP_FREQUENCY_HZ>>1  (0.5s, 已解锁)
+     *     main.c:1813  > LOOP_FREQUENCY_HZ<<1  (2s,  未解锁)
+     *   ⇒ 拔掉飞控 = 电调带着最后一帧的 newinput **一直转**，
+     *     不卸载、不复位、不播报。对六旋翼就是飞离。
+     *   顺带说明：本工程 main() 里那两处判据原封不动地留着（上游的），
+     *   注释也把「不能无条件清 signaltimeout」写得很清楚 ——
+     *   唯独自增被删了，于是注释里自己写的失效场景变成 100% 必然。 */
+    signaltimeout++;
 #endif
 }
 

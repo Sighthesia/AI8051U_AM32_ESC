@@ -47,7 +47,11 @@
 #include "main.h"
 #include "targets.h"
 
-uint8_t HAL_COMP_PWM = 1;      /* 1 = 互补斩波；AM32 移植层可改写 */
+/* 换相拓扑判据与上游 Mcu/<各 target>/Src/phaseouts.c 同名同义：读运行期的
+ * temp_comp_pwm，而不是开机一次性常量。零油门时 brake_on_zero_throttle
+ * 会把它在 0（滑行/单边斩波）与 1（刹车/互补斩波）之间切
+ * （app/Src/main.c:1465/1469），这个区分靠它。定义在 main.c（上游同）。 */
+extern volatile uint8_t temp_comp_pwm;
 
 /* 上游 main.c 的 step 是 1 基（`char step = 1;`，回绕到 6）。
  * 映射见 docs/ref/AM32/Mcu/g431/Src/phaseouts.c 的 comStep()：
@@ -78,7 +82,7 @@ void comStep(int newStep)
 void phaseAB(void)
 {
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
-    PWMA->CCER1 = HAL_COMP_PWM ? 0x85 : 0x81;
+    PWMA->CCER1 = temp_comp_pwm ? 0x85 : 0x81;
     PWMA->CCER2 = 0x00;
     PWMA->EGR   = 0x20;         /* COMG：让上面两个使能位立即生效 */
     CMPEXCFG   = PHASE_C_COMP;  /* 浮空相是 C，监视 C 的 BEMF */
@@ -88,7 +92,7 @@ void phaseAB(void)
 void phaseCB(void)
 {
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
-    PWMA->CCER2 = HAL_COMP_PWM ? 0x05 : 0x01;   /* CC3E=1(+CC3NE) → C 斩波 */
+    PWMA->CCER2 = temp_comp_pwm ? 0x05 : 0x01;   /* CC3E=1(+CC3NE) → C 斩波 */
     PWMA->CCER1 = 0x80;                         /* CC2NP=1，其余 0 → B 悬空 */
     PWMA->EGR   = 0x20;
     CMPEXCFG   = PHASE_A_COMP;
@@ -98,7 +102,7 @@ void phaseCB(void)
 void phaseCA(void)
 {
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
-    PWMA->CCER2 = HAL_COMP_PWM ? 0x05 : 0x01;
+    PWMA->CCER2 = temp_comp_pwm ? 0x05 : 0x01;
     PWMA->CCER1 = 0x08;                         /* CC1NP=1，其余 0 → A 悬空 */
     PWMA->EGR   = 0x20;
     CMPEXCFG   = PHASE_B_COMP;
@@ -108,7 +112,7 @@ void phaseCA(void)
 void phaseBA(void)
 {
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
-    PWMA->CCER1 = HAL_COMP_PWM ? 0x58 : 0x18;   /* CC2E=1(+CC2NE) → B 斩波 */
+    PWMA->CCER1 = temp_comp_pwm ? 0x58 : 0x18;   /* CC2E=1(+CC2NE) → B 斩波 */
     PWMA->CCER2 = 0x00;
     PWMA->EGR   = 0x20;
     CMPEXCFG   = PHASE_C_COMP;
@@ -118,7 +122,7 @@ void phaseBA(void)
 void phaseBC(void)
 {
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
-    PWMA->CCER1 = HAL_COMP_PWM ? 0x50 : 0x10;
+    PWMA->CCER1 = temp_comp_pwm ? 0x50 : 0x10;
     PWMA->CCER2 = 0x08;                         /* CC3NP=1，其余 0 → C 悬空 */
     PWMA->EGR   = 0x20;
     CMPEXCFG   = PHASE_A_COMP;
@@ -128,7 +132,7 @@ void phaseBC(void)
 void phaseAC(void)
 {
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
-    PWMA->CCER1 = HAL_COMP_PWM ? 0x05 : 0x01;
+    PWMA->CCER1 = temp_comp_pwm ? 0x05 : 0x01;
     PWMA->CCER2 = 0x08;
     PWMA->EGR   = 0x20;
     CMPEXCFG   = PHASE_B_COMP;
@@ -185,8 +189,8 @@ void fullBrake(void)
 void allpwm(void)
 {
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
-    PWMA->CCER1 = HAL_COMP_PWM ? 0x55 : 0x11;
-    PWMA->CCER2 = HAL_COMP_PWM ? 0x05 : 0x01;
+    PWMA->CCER1 = temp_comp_pwm ? 0x55 : 0x11;
+    PWMA->CCER2 = temp_comp_pwm ? 0x05 : 0x01;
     PWMA->EGR   = 0x20;
 }
 
@@ -194,8 +198,8 @@ void allpwm(void)
 void twoChannelForward(void)
 {
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
-    PWMA->CCER1 = HAL_COMP_PWM ? 0x85 : 0x81;
-    PWMA->CCER2 = HAL_COMP_PWM ? 0x05 : 0x01;
+    PWMA->CCER1 = temp_comp_pwm ? 0x85 : 0x81;
+    PWMA->CCER2 = temp_comp_pwm ? 0x05 : 0x01;
     PWMA->EGR   = 0x20;
 }
 
@@ -203,7 +207,7 @@ void twoChannelForward(void)
 void twoChannelReverse(void)
 {
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
-    PWMA->CCER1 = HAL_COMP_PWM ? 0x58 : 0x18;
+    PWMA->CCER1 = temp_comp_pwm ? 0x58 : 0x18;
     PWMA->CCER2 = 0x08;
     PWMA->EGR   = 0x20;
 }

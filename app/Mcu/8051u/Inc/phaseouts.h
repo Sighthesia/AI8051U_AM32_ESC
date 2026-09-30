@@ -15,12 +15,15 @@
 /* ------------------------------------------------------------------ *
  * comp_pwm：低边是否也用互补 PWM 斩波
  *
- * Icey 直接读 `eepromBuffer.eeppack.comp_pwm`，把硬件层和 AM32 的参数结构
- * 绑死了。本工程改成硬件层自己的运行期变量，AM32 移植层在
- * loadEEpromSettings() 里写一行 `HAL_COMP_PWM = eepromBuffer.eeppack.comp_pwm;`
- * 即可 —— 硬件层不必 include eeprom.h，两边可以独立编译。
+ * 判据就是上游的 `temp_comp_pwm`（定义在 app/Src/main.c，与上游
+ * docs/ref/AM32/Src/main.c:335 同名同型），和上游 Mcu/<各 target>/Src/phaseouts.c
+ * 的接法一致：1 = 互补（带死区的回馈斩波），0 = 仅高边斩波。
+ *
+ * 它必须是**运行期**量：零油门时 brake_on_zero_throttle 会在 0（滑行）
+ * 与 1（刹车）之间切它（app/Src/main.c:1465/1469）。
+ * 曾经换成一个开机一次性写死的 HAL_COMP_PWM，于是这个区分静默失效。
+ * 声明在 phaseouts.c，硬件层不必 include eeprom.h / main.h。
  * ------------------------------------------------------------------ */
-extern uint8_t HAL_COMP_PWM;   /* 1 = 互补（带死区的回馈斩波），0 = 仅高边斩波 */
 
 /* 上游 comStep() 的 step 是 **1 基**（AM32 main.c: `char step = 1;`，回绕到 6）。
  * Icey 用的是 0 基数组下标 + 函数指针表，与上游不一致；
