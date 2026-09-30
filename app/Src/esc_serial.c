@@ -17,12 +17,15 @@
  *    7    throttle^counter KISS 校验
  *    8    CRC8            X.Over 8 位，覆盖前 8 字节
  *
- *   → 校验通过时一帧是 **9 字节**。设计书正文写「10 字节」，
- *     但逐字节表只列到偏移 8。这里按表实现（9 字节）并用「重同步流解析器」
- *     兼容 10 字节的线上格式：任何不匹配的字节都会让状态机退回找帧头，
- *     多出来的第 10 字节（如果飞控真的发）只是被当作下一帧之前的垃圾丢掉，
- *     下一帧的 0x0F 照样能重新同步。Betaflight / INAV / ArduPilot 的
- *     解析器也是这么做的。
+ *   → 校验通过时一帧是 **9 字节**（帧头 1 + 后续 8）。设计书正文写
+ *     「10 字节」，但逐字节表只列到偏移 8。这里按表实现（9 字节）并用
+ *     「重同步流解析器」兼容 10 字节的线上格式：任何不匹配的字节都会让
+ *     状态机退回找帧头，多出来的第 10 字节（如果飞控真的发）只是被当作
+ *     下一帧之前的垃圾丢掉，下一帧的 0x0F 照样能重新同步。
+ *     Betaflight / INAV / ArduPilot 的解析器也是这么做的。
+ *
+ *   ⚠ CRC8 覆盖的是**含帧头的前 8 字节**（偏移 0..7），所以帧头也要
+ *     存进接收缓冲（见下面 RX_OFF_* 的定义）。
  *
  * ⚠⚠ **不要**拿 docs/ref/AM32/Src/kiss_telemetry.c 当收帧格式：
  *   那是发送方向，10 字节但字段完全不同（温度/电压/电流/消耗/eRPM/CRC，
@@ -93,14 +96,27 @@ extern uint32_t zero_crosses;        /* app/Src/main.c（诊断用） */
 
 /* 状态机 */
 #define RX_STATE_SYNC     0   /* 等 0x0F */
-#define RX_STATE_PAYLOAD  1   /* 收 8 个后续字节 */
+#define RX_STATE_PAYLOAD  1   /* 收满 9 字节 */
 
-/* 收满之后的状态机位置：帧头 1 字节 + payload 8 字节 = 9 */
-#define RX_PAYLOAD_LEN    8U
+/* ⚠ rx_buf 里**包含帧头**：设计书 §5b 的 CRC8「覆盖前 8 字节」指的是
+ *   偏移 0..7，也就是帧头(1) + eRPM(4) + throttle(1) + counter(1) +
+ *   csum(1) 共 8 字节。早期版本把帧头丢在缓冲之外、只对后面 7 字节算
+ *   CRC，与设计书不符。 */
+#define RX_FRAME_LEN      9U   /* 帧头 1 + payload 8 */
 
 static uint8_t rx_state = RX_STATE_SYNC;
-static uint8_t rx_buf[RX_PAYLOAD_LEN];
+static uint8_t rx_buf[RX_FRAME_LEN];
 static uint8_t rx_index = 0;
+
+/* 帧内字段偏移（相对 rx_buf，即与设计书表里的偏移一致） */
+#define RX_OFF_HEADER     0
+#define RX_OFF_ERPM0      1   /* eRPM 字节 0（电机 1） */
+#define RX_OFF_THROTTLE   5
+#define RX_OFF_COUNTER    6
+#define RX_OFF_CSUM       7
+#define RX_OFF_CRC        8
+/* CRC 覆盖偏移 0..7（含帧头） */
+#define RX_CRC_LEN        8
 
 /* 诊断计数器。刻意做成**文件级 volatile 变量**而不是取值函数：
  * 取值函数没人调用的话，链接器会整段丢掉（L16 uncalled segment），
@@ -116,6 +132,11 @@ volatile uint16_t esc_serial_resyncs = 0;
 /* 收到过至少一帧合法数据（throttle 有没有被飞控真正送进来过） */
 volatile bool esc_serial_has_signal = 0;
 
+/* 最近一帧里「本机」那个 eRPM 字节（ESC_NODE_ADDRESS 选出来的那个）。
+ * 调试用：电机转起来时它应该随转速变化；一直是 0 说明飞控没在填 eRPM，
+ * 或者 ESC_NODE_ADDRESS 选错了电机号。 */
+volatile uint8_t esc_serial_own_erpm = 0;
+
 /* ------------------------------------------------------------------ *
  * 取自己那台电机的 eRPM 字节
  *
@@ -129,9 +150,9 @@ volatile bool esc_serial_has_signal = 0;
 static uint8_t escSerialOwnErpmByte(void)
 {
 #if ESC_NODE_ADDRESS == 1
-    return rx_buf[0];
+    return rx_buf[RX_OFF_ERPM0 + 0];
 #elif ESC_NODE_ADDRESS == 2
-    return rx_buf[1];
+    return rx_buf[RX_OFF_ERPM0 + 1];
 #else
     /* targets.h 已经用 #error 挡掉了别的值，这里只是让编译器闭嘴 */
     return 0;
@@ -147,29 +168,35 @@ static void escSerialHandleFrame(void)
     uint8_t counter;
     uint8_t erpm;
 
-    /* 字节 5 = throttle，字节 6 = counter，字节 7 = throttle ^ counter。
-     * rx_buf[0..3] = eRPM×4，rx_buf[4..7] = throttle/counter/csum/crc。 */
-    throttle = rx_buf[4];
-    counter  = rx_buf[5];
+    throttle = rx_buf[RX_OFF_THROTTLE];
+    counter  = rx_buf[RX_OFF_COUNTER];
 
-    /* KISS 校验 */
-    if (rx_buf[6] != (uint8_t)(throttle ^ counter)) {
+    /* KISS 校验：偏移 7 = 偏移 5 ^ 偏移 6 */
+    if (rx_buf[RX_OFF_CSUM] != (uint8_t)(throttle ^ counter)) {
         esc_serial_frames_csum_err++;
         return;                    /* 校验失败：不改 newinput，不清 signaltimeout */
     }
 
-    /* CRC8 覆盖前 8 字节（帧头 + eRPM×4 + throttle + counter + csum） */
-    if (rx_buf[7] != get_crc8(rx_buf, 7)) {
+    /* CRC8 覆盖偏移 0..7（含帧头） */
+    if (rx_buf[RX_OFF_CRC] != get_crc8(rx_buf, RX_CRC_LEN)) {
         esc_serial_frames_crc_err++;
         return;                    /* 同上：丢帧，不动 newinput */
     }
 
-    /* 帧是合法的。eRPM 字段存在性检查（设计书 §5b） */
-    erpm = escSerialOwnErpmByte();
+    /* 帧是合法的。
+     * ⚠⚠ 设计书 §5b 写的是「取不到对应字节（比如飞控只发了 2 个电机）
+     *   时按停机处理」。**照字面实现会把电机锁死**：静止电机的 eRPM 本来
+     *   就是 0，于是「本机那一字节 == 0」永远成立 → throttle 被强制成 0
+     *   → 电机永远转不起来 → eRPM 永远是 0，死锁。
+     *   eRPM=0 在协议里与「没发」不可区分，所以这里放宽成：
+     *   **四个字节全为 0** 才认为「飞控根本没填这个字段」→ 按停机处理；
+     *   只要有任何一个电机报了 eRPM，就照常采纳 throttle。
+     *   帧本身合法，所以 signaltimeout 照清（否则信号丢失看门狗
+     *   会在 0.5s/2s 后复位 MCU）。 */
+    erpm = (uint8_t)(rx_buf[RX_OFF_ERPM0 + 0] | rx_buf[RX_OFF_ERPM0 + 1] |
+                     rx_buf[RX_OFF_ERPM0 + 2] | rx_buf[RX_OFF_ERPM0 + 3]);
+    esc_serial_own_erpm = escSerialOwnErpmByte();
     if (erpm == 0) {
-        /* 飞控没给本机编号发 eRPM → 按停机处理，但**仍然**算收到信号，
-         * 因为帧本身是合法的（清 signaltimeout，否则信号丢失看门狗
-         * 会在 0.5s/2s 后复位 MCU）。 */
         throttle = 0;
     }
 
@@ -211,8 +238,10 @@ void escSerialPoll(void)
 
         if (rx_state == RX_STATE_SYNC) {
             if (b == KISS_ESC_HEADER) {
-                rx_state  = RX_STATE_PAYLOAD;
-                rx_index  = 0;
+                /* 帧头也存进缓冲：CRC8 要覆盖偏移 0..7 */
+                rx_buf[RX_OFF_HEADER] = b;
+                rx_state = RX_STATE_PAYLOAD;
+                rx_index = 1;
             } else {
                 /* 线路上的垃圾/回环字节。不必逐字节重扫 —— 下一个
                  * 0x0F 自己会重新同步（这是重同步流解析器的定义）。 */
@@ -221,7 +250,7 @@ void escSerialPoll(void)
         } else {
             rx_buf[rx_index] = b;
             rx_index++;
-            if (rx_index >= RX_PAYLOAD_LEN) {
+            if (rx_index >= RX_FRAME_LEN) {
                 rx_state = RX_STATE_SYNC;
                 rx_index = 0;
                 escSerialHandleFrame();
