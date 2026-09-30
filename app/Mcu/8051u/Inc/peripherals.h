@@ -75,6 +75,7 @@ extern void enableCorePeripherals(void);
  * 分项初始化（initCorePeripherals() 依次调用，也可单独调用便于单测）
  * ------------------------------------------------------------------ */
 extern void configSystemClock(void);
+extern void escClockFaultBlink(void);   /* 不返回；时钟没起振时的唯一出口 */
 extern void GPIO_Init(void);
 extern void CMP_Init(void);
 extern void PWMA_Init(void);

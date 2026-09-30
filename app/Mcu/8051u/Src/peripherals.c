@@ -25,6 +25,10 @@ static uint8_t driver_fault_latched = 0;
  * 见 initCorePeripherals() 末尾的注释：写成 `if (宏 && …)` 会被判成死代码。 */
 static uint8_t power_stage_enable = ESC_POWER_STAGE_ENABLE;
 
+/* 1 = 时钟源没起振。见 targets.h 的 ESC_CLOCK_SOURCE 段落：没有运行期
+ * fallback 是刻意的，因为所有时基常数都是编译期按 CPU_FREQUENCY_MHZ 算死的。 */
+static uint8_t esc_clock_fault = 0;
+
 /* ================================================================== *
  * 栅极驱动硬保护
  * ================================================================== */
@@ -104,6 +108,18 @@ void initCorePeripherals(void)
 
     __enable_irq();
 
+    /* ⚠ 时钟故障闸门。放在最后是因为 escClockFaultBlink() 的闪烁要用
+     *   halDelayMs()，而 TMR3 是延时用的定时器，必须先配好。
+     *
+     *   时钟没起振就绝不往下走：PWM ARR、换相计时器分频、延时系数、波特率
+     *   全是编译期按 CPU_FREQUENCY_MHZ 算死的，晶振没振的时候跑起来的
+     *   一切时序都是错的。此时功率级还没使能（driverEnable() 还没被调用），
+     *   R17 下拉把驱动器按住，所以停在这里电机状态是安全的 —— 不会转，
+     *   也不会被误判成「固件没跑」。 */
+    if (esc_clock_fault) {
+        escClockFaultBlink();        /* 不返回 */
+    }
+
     /* 上电时驱动器保持关断，除非显式允许。
      * ESC_POWER_STAGE_ENABLE = 1 时也只有在 nFAULT 确认为高之后才使能。
      *
@@ -156,32 +172,58 @@ void configSystemClock(void)
     CKCON = 0x00;           /* 外部数据总线最快 */
     WTST   = 0x00;          /* 取指不等待，CPU 全速 */
 
-    /* 外部 40MHz 晶振（X1 → U1.15/U1.16 的 XTALO/XTALI，带 C29/C30）。
+#if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC
+    /* 台架模式：没有晶振的板子。IRCDIV 选 48MHz 档，CLKSEL 选内部 IRC。
+     * CPU_FREQUENCY_MHZ 在 targets.h 里同步变成 48，所有时基常数随之正确。 */
+    IRC48MCR = 0x80;                 /* 使能 IRC48M */
+    guard = 60000;
+    while ((IRC48MCR & 0x01) == 0) { /* 等 IRC 稳定 */
+        if (guard == 0) { break; }
+        guard--;
+    }
+    MCLKOCR  = 0x01;                 /* 48M 档 */
+    IRCBAND &= 0x3F;                 /* 频段切到 48M */
+    CLKDIV   = 0x00;
+    CLKSEL   = 0x0C;                 /* MCK2SEL=11 + MCKSEL=00 -> 内部 IRC */
+    _nop_(); _nop_(); _nop_(); _nop_(); _nop_();
+    esc_clock_fault = (guard == 0) ? 1 : 0;
+#else
+    /* 外部 40MHz 晶振（X1 -> U1.15/U1.16 的 XTALO/XTALI，带 C29/C30）。
      * XOSCCR 位定义见手册 §6.3.5：
      *   b7 ENXOSC=1  使能外部晶体振荡器
      *   b6 XITYPE=1  源是晶体（不是外部有源时钟信号）
      *   b5 GAIN=1    增益
      *   b4:b3 XCFILTER=00 → 晶体在 48M~24M 范围
      *   b0 XOSCST    只读，起振稳定标志
-     * ⚠ 设计书要求「加起振失败的超时保护，不要死等」。
-     *   死等会表现为「固件没跑」，和「晶振没起振」完全无法区分 ——
-     *   而这两者的修法完全不同。超时后继续往下走：CPU 会跑在
-     *   还没稳定的晶振上（大概率再过一会儿就稳了），但至少
-     *   示波器上能看到引脚在动，能和「固件没跑」区分开。 */
+     *
+     * ⚠⚠ 起振失败**不再**「带病继续」然后照样 CLKSEL=0x01 —— 那是切到一颗
+     *   没在振的晶振，CPU 会停摆或跑在未知频率上，症状和「固件没跑」
+     *   完全无法区分。早先那版的注释说「超时后继续往下走，至少示波器上
+     *   能看到引脚在动」是错的：切过去之后恰恰什么都看不到。
+     *
+     *   正确做法是**不切**，留在复位默认的 IRC 上，并置故障标志：
+     *     - 功率级永不放行（R17 下拉 + 从不拉高 P3.5），电机不可能转
+     *     - P4.1 打可辨认的故障闪烁，和「正常运行」一眼能分开
+     *   降级到 IRC48M 不是一个选项：40->48 是 +20%，而 PWM ARR、换相
+     *   计时器分频、延时系数、波特率全是编译期按 CPU_FREQUENCY_MHZ 算死的，
+     *   带着错的时基驱动三相桥是炸机。台架需要 IRC 就重新编译
+     *   ESC_CLOCK_SOURCE = ESC_CLOCK_IRC，常数会同步跟上。 */
     XOSCCR = 0xC0;
-    guard = 60000;                 /* 约 1.2s @40MHz，远大于手册建议的等待 */
+    guard  = 60000;                 /* 约 1.2s @40MHz，远大于手册建议的等待 */
     while ((XOSCCR & 0x01) == 0) {
-        if (guard == 0) {
-            break;                 /* 起振超时：不阻塞，带病继续 */
-        }
+        if (guard == 0) { break; }  /* 起振超时：留在 IRC，见上 */
         guard--;
     }
 
-    CLKDIV = 0x00;                 /* 不分频 */
-    CLKSEL = 0x01;                 /* MCKSEL = 01 → 外部高速晶振（手册 §6.3.2） */
-    /* 手册 §6.3.1 的注：切时钟前必须先把源准备好。上面已经等到 XOSCST=1
-     * （或超时），这里再补几条 NOP 给时钟树切换留建立时间。 */
-    _nop_(); _nop_(); _nop_(); _nop_(); _nop_();
+    if (guard != 0) {
+        CLKDIV = 0x00;              /* 不分频 */
+        CLKSEL = 0x01;              /* MCKSEL=01 → 外部高速晶振（手册 §6.3.2）*/
+        _nop_(); _nop_(); _nop_(); _nop_(); _nop_();
+        esc_clock_fault = 0;
+    } else {
+        esc_clock_fault = 1;        /* CLKSEL 一个字都不动 = 复位默认 IRC */
+    }
+#endif
 
     /* ⚠ 故意**不动** P3M0/P3M1。
      *   把 P3 整口清零会让 P3.5（ENABLE）从推挽变回准双向（内部弱上拉 = 高），
@@ -201,6 +243,36 @@ void configSystemClock(void)
     SCON  = 0x00;
 
     __enable_irq();
+}
+
+/* 晶振/IRC 起振失败时的唯一出口。
+ *
+ * P4.1 在正常路径上是比较器输出（`CMPO_S=1`），而这里**不初始化比较器**，
+ * 所以 P4.1 归我们当普通 GPIO 用。
+ * LED1 是低电平点亮（网表：阴极接 P4.1，阳极经 R25 接地），
+ * 所以下面写 1 = 灭，写 0 = 亮。
+ *
+ * 两短一长的节奏：和正常运行时 LED 的表现完全不同，不会认错。
+ * 故意不喂看门狗也没关系——这里本来就该永远停在这个状态。
+ */
+void escClockFaultBlink(void)
+{
+    uint8_t i;
+
+    gpio_mode_set(CMP_OUTPUT_PORT, CMP_OUTPUT_MODE_PIN, GPIO_Mode_Out_PP);
+
+    while (1) {
+        for (i = 0; i < 2; i++) {           /* 短闪 ×2 = 亮 */
+            CMP_OUTPUT_PIN = 0;
+            halDelayMs(120);
+            CMP_OUTPUT_PIN = 1;
+            halDelayMs(120);
+        }
+        CMP_OUTPUT_PIN = 0;                  /* 长闪 ×1 = 亮 720ms */
+        halDelayMs(720);
+        CMP_OUTPUT_PIN = 1;
+        halDelayMs(360);
+    }
 }
 
 /* ================================================================== *

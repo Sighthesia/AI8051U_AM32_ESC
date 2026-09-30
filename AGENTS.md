@@ -73,6 +73,13 @@ docs/ref/         参考工程副本（AM32 上游 / Icey7122 旧移植 / Seekfr
   （VCC 是 5V 不是 3.3V）。填错 `VOLTAGE_DIVIDER` 不会只是读数偏大，
   **会把低压保护静默关掉**，见 `app/Inc/targets.h` 里的推导。
 - **IRAM 只有 2KB。** 大数组（正弦表等）放 `code` 段。
+- **时钟没有运行期 fallback，这是刻意的。** 晶振起不来时**不切** IRC，
+  停在复位默认时钟、功率级永不放行、P4.1 打「两短一长」故障码。
+  降级到 IRC48M 不安全：40→48 是 +20%，而 PWM ARR、换相计时器分频、
+  延时系数、波特率全是**编译期**按 `CPU_FREQUENCY_MHZ` 算死的，带着错
+  时基驱动三相桥是炸机。Icey7122 参考工程正是栽在这里（跑 IRC48M 却按
+  40MHz 算）。台架上没晶振就重新编译 `ESC_CLOCK_SOURCE = ESC_CLOCK_IRC`，
+  `CPU_FREQUENCY_MHZ` 会自动跟着变成 48。
 
 ## Build
 
@@ -136,17 +143,43 @@ C251 只接受 `interrupt 0..31`，超出会报 `error C168`。确实需要 >31 
 ## Flash
 
 ```bash
-APP_HEX=app/Objects/AM32_AI8051U.hex tools/flash-app.sh
+tools/build-app.sh
+APP_HEX=app/Objects/AM32_AI8051U.hex   tools/flash-app.sh   # U1
+APP_HEX=app/Objects/AM32_AI8051U_b.hex tools/flash-app.sh   # U5
 ```
 
 **没有 bootloader**，固件由 STC-ISP 风格的 BSL 直接写进 `0xFF0000`。
-hex 必须是 `0x0000` 相对寻址（BSL 会整体加 `0xFF0000`），脚本会校验。
+hex 是 `0x0000` 相对寻址（BSL 会整体加 `0xFF0000`），脚本会校验。
+当前镜像落在 `0xFF0000–0xFF4D9D`，34KB 程序区还剩约 14.6KB。
 
 - 烧录接 **U4/U8**（P3.0/P3.1），**不要接 CN3**。CN3 是两颗 MCU 共享的
   飞控油门总线上电后跑的是固件不是 BSL。
 - `-t 48000` 校准的是 **BSL 自己跑的那颗 IRC**，跟固件用外部 40MHz 晶振
   无关。填 40 是错的。
 - 板子没有自动断电也没有复位键，必须手动断电上电。
+- **不要传任何 `-o` 选项**：stcgal 会把芯片当前的「类保险丝」选项原样
+  写回，不动 `clock_source` / `bsl_pindetect`。
+
+## 上电自检报告
+
+`main()` 在 `loadEEpromSettings()` 之后调一次 `escSerialBootReport()`，
+在控制总线上发一行 ASCII：
+
+```
+AM32-AI8051U node=1 clk=XTAL40MHz pw=0 nf=0 fw=2.21 ep=00
+# no-signal = no KISS frame on CN3 yet
+```
+
+`node` 节点号 / `clk` 时钟源 / `nf` nFAULT 实时电平 / `ep` 本机那路 eRPM。
+
+存在的理由：本工程没有 bootloader，板子上也没有状态脚，烧完一片空白板子
+之后「什么都没发生」至少有五种可能 —— 没烧进去 / BSL 卡在 USB 下载模式 /
+晶振没起振 / nFAULT 上电即低 / 总线收不到帧。这一行把后三种一次分开。
+
+**局限（重要）**：UART1 已经重映射到 P1.6/P1.7，原生脚 P3.0/P3.1 不再接
+串口，所以这行**在 U4/U8 上听不到**（那两脚是 ISP 口）。要看它得用调试器，
+或者临时把 UART1 映回 P3.0/P3.1。它能区分 2/4/5，但不能单独回答
+「固件到底在不在」—— 那要看 LED（正常静止 vs 两短一长故障码）。
 
 ## 串口油门
 

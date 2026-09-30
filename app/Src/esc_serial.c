@@ -65,7 +65,9 @@
 #include "uart.h"
 #include "functions.h"
 #include "kiss_telemetry.h"
+#include "peripherals.h"   /* driverFaultPresent() */
 #include "targets.h"
+#include "version.h"       /* VERSION_MAJOR / VERSION_MINOR */
 #include "nstdint.h"
 #include "nstdbool.h"
 
@@ -271,3 +273,78 @@ void escSerialSendTelemetry(void)
     escSerialWrite(aTxBuffer, 10);
 }
 #endif
+
+/* ------------------------------------------------------------------ *
+ * 上电自检报告
+ *
+ * 为什么需要：本工程没有 bootloader，STC-ISP 直烧 0xFF0000，板上也没有
+ * bootloader 状态脚。烧完一片空白板子，「什么都没发生」至少有五种可能：
+ *   1. 根本没烧进去
+ *   2. 烧进去了但 BSL 因 P3.0/P3.1 被拉低而卡在 USB 下载模式
+ *   3. 晶振没起振（configSystemClock 会停在那刷故障灯，进不到这里）
+ *   4. nFAULT 上电即低，功率级锁死
+ *   5. 进了主循环但控制总线上收不到飞控帧
+ * 这一行 ASCII 一次把 2/4/5 分开。1 和 3 靠「串口有没有输出」和
+ * 「LED 是不是两短一长」判断。
+ *
+ * ⚠ 只能在 U4/U8（P3.0/P3.1）上听。CN3 是共享油门总线，串口
+ *   重映射到 P1.6/P1.7 之后，UART1 的原生脚 P3.0/P3.1 已经不接串口了
+ *   —— 所以这个报告**只能用调试器或把它挪到 P1.6 才能看到**。
+ *   这是本报告最大的局限：它能区分 2/4/5，但不能替代「固件在不在」。
+ *
+ * 只在开机发一次，之后不再发。ESC→FC 方向飞控不解析 ASCII，
+ *   且这行在几毫秒内发完，不影响 KISS 收发。
+ * ------------------------------------------------------------------ */
+static void bootPut(const char *s)
+{
+    while (*s) {
+        escSerialWrite((const uint8_t *)s, 1);
+        s++;
+    }
+}
+
+void escSerialBootReport(void)
+{
+    /* 手动格式化而不是 printf：C251 的 printf 会拉进 2KB 以上的浮点
+     * 格式化代码（TFPU 库 + 2.4KB code），这里只需要几十个字节。 */
+    static const char hexd[] = "0123456789ABCDEF";
+    uint8_t  v[2];
+    /* nf 是运行期量（读 nFAULT 引脚），必须用变量。
+     * pw 是编译期策略宏，不能先赋给变量 —— 赋了会报
+     * warning C183: dead assignment eliminated（初值是常量，编译器认定
+     * 这次赋值是死的），用 #if 直接写字符串。 */
+    uint8_t  nf = (uint8_t)(driverFaultPresent() ? 1 : 0);
+
+    escSerialFlushRx();     /* 丢掉 ISP 下载期间可能灌进来的垃圾 */
+
+    bootPut("\r\nAM32-AI8051U node=");
+    v[0] = (uint8_t)('0' + ESC_NODE_ADDRESS); bootPut((const char *)v);
+
+    bootPut(" clk=");
+#if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC
+    bootPut("IRC");
+#else
+    bootPut("XTAL");
+#endif
+
+    /* CPU_FREQUENCY_MHZ 的十进制。只可能是 40 或 48（targets.h 的
+     * ESC_CLOCK_SOURCE 决定），直接查表，不要写除法。 */
+    bootPut((const char *)(CPU_FREQUENCY_MHZ == 48 ? "48" : "40"));
+
+    bootPut("MHz pw=");
+#if ESC_POWER_STAGE_ENABLE
+    bootPut("1");
+#else
+    bootPut("0");
+#endif
+    bootPut(" nf=");
+    bootPut((const char *)&"01"[nf]);
+    bootPut(" fw=");
+    v[0] = (uint8_t)VERSION_MAJOR; bootPut((const char *)v);
+    bootPut(".");
+    v[0] = (uint8_t)VERSION_MINOR; bootPut((const char *)v);
+    bootPut(" ep=");
+    v[0] = hexd[esc_serial_own_erpm >> 4]; bootPut((const char *)v);
+    v[0] = hexd[esc_serial_own_erpm & 0x0F]; bootPut((const char *)v);
+    bootPut("\r\n# no-signal = no KISS frame on CN3 yet\r\n");
+}

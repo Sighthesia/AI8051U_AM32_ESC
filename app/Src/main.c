@@ -71,6 +71,7 @@ void zcfoundroutine(void);
 
 /* app/Src/esc_serial.c 提供的 KISS FC→ESC 帧解析器（设计书 §5b） */
 extern void escSerialPoll(void);
+extern void escSerialBootReport(void);
 
 /* 上游 C++ 风格的 _Static_assert（C251 是 C90，没有这个关键字）。
  * 目的：FIRMWARE_NAME 最长 12 个字符 + '\0'。 */
@@ -1657,6 +1658,24 @@ int main(void)
     initCorePeripherals();
     enableCorePeripherals();
     loadEEpromSettings();
+
+    /* 上电自检报告。**不是**调试台的复活 —— 只发一次、几行 ASCII，
+     * 目的是把「烧进去跑没跑」和「跑起来但哪一步不对」区分开。
+     *
+     * 为什么需要：本工程没有 bootloader（STC-ISP 直烧 0xFF0000），
+     * 板上又没有 bootloader 状态脚或心跳灯。烧完一片空白板子之后，
+     * 「什么都没发生」至少有五种可能，猜不出来：
+     *   1. 根本没烧进去
+     *   2. 烧进去了但 BSL 因 P3.0/P3.1 拉低而卡在下载模式
+     *   3. 晶振没起振（configSystemClock 会在那停住刷故障灯，不进到这里）
+     *   4. nFAULT 上电即低，功率级锁死
+     *   5. 进了主循环但控制总线上没收到飞控帧
+     * 这行 ASCII 一次把 2/4/5 分开，剩下 1/3 靠串口有无输出和
+     * LED 闪烁判断。接 U4/U8（P3.0/P3.1）就能看，CN3 不行。
+     *
+     * ⚠ 走 CN3 时会和飞控抢线，但 KISS 的 ESC→FC 方向飞控并不解析，
+     *   且这行只在开机几毫秒内发一次，之后再也不发。 */
+    escSerialBootReport();
 
     /* ⚠ 栅极驱动硬保护（硬件层）：nFAULT(P3.3) 任一时刻为低就
      *   allOff() + 拉低 ENABLE + **锁死不再自动重启**。driverFaultPresent()

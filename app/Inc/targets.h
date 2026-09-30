@@ -28,15 +28,45 @@
 /* ------------------------------------------------------------------ *
  * 时钟
  *
- * AI8051U 的内部 IRC 只有 24M/27M/44M/48M 几档（手册 §6.1），
- * 之后只能整数 CLKDIV 分频，**到不了 40MHz**。所以走外部 40MHz 晶振：
- *     XOSCCR = 0xC0  (ENXOSC=1, XITYPE=1 晶体, GAIN=1, XCFILTER=00 → 48~24M)
- *     CLKSEL = 0x01  (MCKSEL=01 → 外部高速晶振)
+ * 网表上有 40MHz 晶振（X1 -> U1.15/U1.16 的 XTALO/XTALI，带 C29/C30），
+ * 所以默认走它：
+ *     XOSCCR = 0xC0  (ENXOSC=1, XITYPE=1 晶体, GAIN=1, XCFILTER=00 -> 48~24M)
+ *     CLKSEL = 0x01  (MCKSEL=01 -> 外部高速晶振)
  *     CLKDIV = 0x00  (不分频)
- * 依据：厂商官方 zf_common_clock.c clock_init() + 手册 §6.6.4。
- * 编译期备选（不启用）：IRC48M，CLKSEL=0x0C（MCK2SEL=11）+ 48MHz。
+ * 依据：厂商 zf_common_clock.c clock_init() + 手册 §6.6.4。
+ *
+ * ⚠ AI8051U 的内部 IRC 只有 24M/27M/44M/48M 几档（手册 §6.1），之后只能
+ *   整数 CLKDIV，**到不了 40MHz**。所以「40MHz」只有晶振这一条路。
+ *
+ * ⚠⚠ **没有运行期 fallback，这是刻意的。**
+ *   晶振起不来时如果改切 IRC48M，CPU 频率会从 40 变 48（+20%），而
+ *   PWM ARR、换相计时器分频、延时系数、UART 波特率**全是编译期按
+ *   CPU_FREQUENCY_MHZ 算死的**。带着错误的时基去驱动三相桥 =
+ *   换相时刻错 20%，是炸机而不是「降级运行」。
+ *   这正是 Icey7122 参考工程栽的坑：它跑 IRC48M 却按 40MHz 算，
+ *   波特率实际 600k 而非 500k、20kHz 主循环实跑 24kHz。
+ *
+ *   所以起振失败时走**故障安全**而不是降级：主频留在复位默认的 IRC、
+ *   **功率级永不放行**、P4.1 打故障码。见 peripherals.c 的 escClockFaultBlink()。
+ *   症状是「LED 认得的故障闪烁」而不是「电机不转」，两者一眼能分开。
+ *
+ *   如果手上是块没焊晶振的板子做台架：要**重新编译**成
+ *   ESC_CLOCK_SOURCE = ESC_CLOCK_IRC，CPU_FREQUENCY_MHZ 会自动跟着变成 48，
+ *   所有时基常数同步正确。运行期切不动，因为常数是编译期的。
  * ------------------------------------------------------------------ */
-#define CPU_FREQUENCY_MHZ  40
+#define ESC_CLOCK_CRYSTAL  0
+#define ESC_CLOCK_IRC      1
+
+#ifndef ESC_CLOCK_SOURCE
+#define ESC_CLOCK_SOURCE  ESC_CLOCK_CRYSTAL
+#endif
+
+#if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC
+/* IRC48M：CLKSEL=0x0C（MCK2SEL=11 + MCKSEL=00），见手册 §6.6.4 */
+#  define CPU_FREQUENCY_MHZ  48
+#else
+#  define CPU_FREQUENCY_MHZ  40
+#endif
 
 /* 看门狗分频。手册 §8：溢出时间 = 12*32768*2*(PS+1)/SYSclk。
  * PS=4 → 40MHz 下约 314ms。AM32 自己在 main() 与 tenKhzRoutine() 里喂狗，
