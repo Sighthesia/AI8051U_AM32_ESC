@@ -125,13 +125,18 @@ C251 命令行不接受 `-D`（试过 `INTVECTOR(0x0000) ESC_NODE_ADDRESS=2`，
 
 **本工程全部向量落在 0..31 内，因此不需要任何汇编跳板**：
 
-| ISR | 外设 | 向量 | 地址 |
-| --- | --- | --- | --- |
-| `COM_TIMER_IRQHandler` | TMR0 换相定时 | 1 | `0xFF000B` |
-| `CONTROL_UART_IRQHandler` | UART1 收油门帧 | 4 | `0xFF0023` |
-| `ADC_IRQHandler` | 电流/电压采样 | 5 | `0xFF002B` |
-| `TWENTY_KHZ_IRQHandler` | TMR4 20kHz 主循环 | 20 | `0xFF00A3` |
-| `CMP_IRQHandler` | BEMF 零交叉 | 21 | `0xFF00AB` |
+| ISR | 外设 | 向量 | 地址 | 优先级 |
+| --- | --- | --- | --- | --- |
+| `COM_TIMER_IRQHandler` | TMR0 换相定时 | 1 | `0xFF000B` | **3**（最高） |
+| `CONTROL_UART_IRQHandler` | UART1 收油门帧 | 4 | `0xFF0023` | 1 |
+| `ADC_IRQHandler` | 电流/电压采样 | 5 | `0xFF002B` | 1 |
+| `TWENTY_KHZ_IRQHandler` | TMR4 20kHz 主循环 | 20 | `0xFF00A3` | 2 |
+| `CMP_IRQHandler` | BEMF 零交叉 | 21 | `0xFF00AB` | **3**（最高） |
+
+**换相链（CMP + TMR0）必须在 20kHz 循环之上。** 20kHz 循环只是累加计数器、
+1kHz 门控跑 PID、占空比换算，抖几微秒没后果；而零交叉延迟直接是换相时刻
+的误差，换相间隔本身才 50µs。原先排成「TMR4 最高 / CMP 最低」等于让零交叉
+等整个 20kHz 循环跑完（延迟 10~45µs 随占用率浮动），已于 2026-09-30 修正。
 
 C251 只接受 `interrupt 0..31`，超出会报 `error C168`。确实需要 >31 的
 向量时才写 `.asm` 跳板，并在文件头写清核对方法
@@ -207,12 +212,38 @@ AM32-AI8051U node=1 clk=XTAL40MHz pw=0 nf=0 fw=2.21 ep=00
 
 未在真机验证过的、按可能性排序的坑（详见设计书 §7 和各文件头注释）：
 
-1. **20kHz 中断预算**。`tenKhzRoutine` 1127 字节，40MHz 1T 下 50µs 窗口
-   只有 2000 个时钟。最可能第一个炸，且炸法是「电机不转 + 看起来像没跑到」。
-   唯一允许的应对是加大 `PID_LOOP_DIVIDER`（降 PID 频率），
-   **不得改 PID 增益**。
-2. **BEMF 虚拟中点**。上电第一件事量 P4.5 上的电压，确认它等于
+1. **20kHz 中断占用率**。已做静态估算（反汇编 HEX，按指令类别算时钟）：
+   - 1T 模式确认开着（`AUXR`/`T4T3M` 的 x12 位全清）
+   - 中断进出固定开销 **40–70 时钟**（预算的 2–3.5%）
+   - 32 位乘除走 STC 硬件 MDU（单条 `MOV 0xED,#x` + RET），**几乎免费**
+   - **平均循环 20–30%**，健康
+   - **最坏循环（三路 PID 同开）约 55%–111%**，取决于 1T 内核每指令实际
+     时钟数 k（0.6~1.0）—— 这是唯一还没定的量
+   - 应对见下
+2. **解锁瞬间会停摆 20kHz 循环**。`tenKhzRoutine()` 里有
+   `for (i = 0; i < cell_count; i++) { playInputTune(); delayMillis(100); }`，
+   而 `playInputTune()` **第一行就是 `__disable_irq()`**，内部 3 次
+   `delayMillis(100)`。6S 电池 = 6 次 = 名义 1.8 秒（`delayMicros` 标定后
+   实际约 120ms）。期间 UART 收帧全丢、比较器不服务。
+   **这是上游 AM32 的原样行为**（`docs/ref/AM32/Src/main.c:1376-1389`），
+   按「电机控制逻辑逐字移植」契约**不许改**。若实测飞控因此掉线，
+   唯一能动的是 `default_settings[]` 里的 `low_voltage_cut_off`（置 0
+   就不走这条路径）或把 `cell_count` 判据改掉 —— 但后者是逻辑改动。
+   ⚠ 上一版 `VOLTAGE_DIVIDER` 填 802 时 `cell_count` 会变成 68，停摆
+   20 秒以上。修成 80 之后才是 6。
+3. **加大 `PID_LOOP_DIVIDER` 对最坏情况无效**（原先这里写错了）。
+   `PID_LOOP_DIVIDER` 只让 PID **跑得少一点**，但跑的那一次成本一分不变。
+   而峰值超标恰恰就发生在那一次。**它只降低平均值。**
+   真要压峰值，按可行性排序：
+   - 参数层面关掉不用的 PID 环（限流 / 防堵转 / 转速环），每关一路省 ~330
+     周期。**不动代码，首选**
+   - 降 `LOOP_FREQUENCY_HZ`（20k→10k），窗口翻倍
+   - **先实测**：在 `tenKhzRoutine()` 入口/出口翻转一个空闲 GPIO，示波器量
+     脉宽，一个数就能把 k 定死。答案在 55% 和 111% 之间全靠猜没意义
+4. **BEMF 虚拟中点**。上电第一件事量 P4.5 上的电压，确认它等于
    三相分压电压的平均值。
-3. **串口一帧都收不到**。看 `esc_serial_frames_ok` 涨不涨。
-4. **`nFAULT` 上电即低** → 锁死且不自动重启（这是设计意图）。
-5. **`delayMicros` 系数是估算值**，需示波器标定才能满足 <5% 精度。
+5. **串口一帧都收不到**。看 `esc_serial_frames_ok` 涨不涨、
+   `esc_serial_resyncs` 是否暴涨。
+6. **`nFAULT` 上电即低** → 锁死且不自动重启（这是设计意图）。
+7. **`delayMicros` 系数是估算值**（`DELAY_MICROS_PER_TICK=3`），需示波器
+   标定才能满足 <5% 精度。它决定上面第 2 条是 120ms 还是 1.8 秒（差 15 倍）。
