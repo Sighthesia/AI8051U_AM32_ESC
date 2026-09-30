@@ -3,77 +3,95 @@
 # build-app.sh —— 构建 AM32 AI8051U 固件
 #
 # 用法:
-#     tools/build-app.sh              # 构建 AM32 target
-#     tools/build-app.sh clean        # 先删掉 Objects/ 和 Listings/ 再全量重建
+#     tools/build-app.sh              # 两个 target 全量重建
+#     tools/build-app.sh AM32          # 只建 A 路（节点 1）
+#     tools/build-app.sh AM32_B        # 只建 B 路（节点 2）
 #
-# 工程: app/AM32_AI8051U.uvproj, 单 target `AM32`
+# 工程: app/AM32_AI8051U.uvproj
 #
-# 走 Wine + uVision.com（C251 控制台前端）。C251 工具链的注册状态和
+# 一块板上有两颗 AI8051U（U1 / U5），各驱动一台电机，跑的是同一份固件，
+# 靠 ESC_NODE_ADDRESS 区分自己取 KISS 帧里的哪个 eRPM 字节。取值走
+# app/target/{A,B}/esc_node.h，由各 target 的 IncludePath 首项选中
+# ——C251 命令行不接受 -D，所以不能用命令行宏。
+#
+#   target   节点   OutputName            烧到
+#   -------  -----  --------------------  --------------------------
+#   AM32     1      AM32_AI8051U.hex      U1（A 路电机）
+#   AM32_B   2      AM32_AI8051U_b.hex    U5（B 路电机）
+#
+# ⚠ 烧错片子的后果是**两台电机抢同一个油门**，不是编译错误。
+#   烧之前确认 hex 文件名。
+#
+# 构建走 Wine + uVision.com（C251 控制台前端）。C251 工具链的注册状态和
 # Wine prefix 见 AGENTS.md 的 Build 一节。
-#
-# 为什么默认不用 -r：`-b` 只重链不重编，报出来的 warning 数不是干净基线。
-# 需要干净基线时用 `clean`（删掉产物后自然变成全量）。
 #
 set -euo pipefail
 
 # ---------------------------------------------------------------- 参数 --
-REBUILD="${1:-build}"
-case "$REBUILD" in
-    build) ;;
-    clean) ;;
+TARGETS=()
+case "${1:-all}" in
+    all)   TARGETS=(AM32 AM32_B) ;;
+    AM32|AM32_B) TARGETS=("$1") ;;
     -h|--help|help)
-        sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
         exit 0 ;;
     *)
-        echo "未知参数 '$REBUILD'（只接受 build | clean）" >&2
+        echo "未知参数 '$1'（只接受 all | AM32 | AM32_B）" >&2
         exit 2 ;;
 esac
 
 # ---------------------------------------------------------------- 路径 --
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 PROJ="$REPO/app/AM32_AI8051U.uvproj"
-TARGET="AM32"
 LOG="${AM32_BUILD_LOG:-/tmp/am32-build.log}"
-
-if [ "$REBUILD" = clean ]; then
-    rm -rf "$REPO/app/Objects" "$REPO/app/Listings"
-fi
 
 # ---------------------------------------------------------------- 工具 --
 export WINEPREFIX="${WINEPREFIX:-$HOME/.local/share/c251-wine}"
 UV4="$WINEPREFIX/drive_c/users/$USER/AppData/Local/Keil_v5/UV4/uVision.com"
-if [ ! -x "$UV4" ] && [ ! -f "$UV4" ]; then
+if [ ! -f "$UV4" ]; then
     echo "找不到 uVision.com：$UV4" >&2
     echo "确认 WINEPREFIX 指向装了 Keil C251 的 Wine prefix（见 AGENTS.md）。" >&2
     exit 1
 fi
 
 # ---------------------------------------------------------------- 构建 --
-# 退出码不可信：uVision 的 GUI 启动与 Wine 拆卸都可能返回非零，
-# 即使构建本身成功。以日志里的 "0 Error(s)" 为准。
-rm -f "$LOG"
-(cd "$REPO/app" && wine "$UV4" -b "$PROJ" -t "$TARGET" -o "$LOG" >/dev/null 2>&1) || true
+# 用 -r 全量重编：只有全量才会重新跑一遍编译器，报出来的 warning 数才是
+# 干净基线（-b 只重链，warning 数会少一大截）。
+#
+# 退出码不可信：uVision 的 GUI 启动与 Wine 拆卸都可能返回非零，即使构建
+# 成功。以日志里的 "0 Error(s)" 为准。
+rc=0
+for T in "${TARGETS[@]}"; do
+    rm -f "$LOG"
+    (cd "$REPO/app" && wine "$UV4" -r "$PROJ" -t "$T" -o "$LOG" >/dev/null 2>&1) || true
 
-if [ ! -f "$LOG" ]; then
-    echo "构建失败：没生成构建日志 $LOG" >&2
-    exit 1
-fi
+    if [ ! -f "$LOG" ]; then
+        echo "构建失败：没生成构建日志 $LOG" >&2
+        rc=1
+        continue
+    fi
+    echo "=== $T ==="
+    grep -E "Program Size|Error\(s\)|FATAL-ERROR|Cannot read" "$LOG" || true
 
-grep -v 'fixme\|winediag\|err:ole' "$LOG" || true
+    if ! grep -q '0 Error(s)' "$LOG"; then
+        echo "  !! 失败，完整日志 $LOG" >&2
+        rc=1
+    fi
+done
 
-if ! grep -q '0 Error(s)' "$LOG"; then
-    echo
-    echo "构建失败：日志里没有 '0 Error(s)'。完整日志 $LOG" >&2
-    exit 1
-fi
-
-HEX="$REPO/app/Objects/AM32_AI8051U.hex"
-if [ ! -f "$HEX" ]; then
-    echo
-    echo "构建失败：没有生成 $HEX" >&2
-    exit 1
-fi
+[ "$rc" -eq 0 ] || exit "$rc"
 
 echo
-echo "OK  $HEX  ($(stat -c%s "$HEX") 字节)"
-echo "    烧录: tools/flash-app.sh"
+for T in "${TARGETS[@]}"; do
+    case "$T" in
+        AM32)   HEX="$REPO/app/Objects/AM32_AI8051U.hex";   NODE="1 (A 路)" ;;
+        AM32_B) HEX="$REPO/app/Objects/AM32_AI8051U_b.hex"; NODE="2 (B 路)" ;;
+    esac
+    if [ ! -f "$HEX" ]; then
+        echo "构建失败：没有生成 $HEX" >&2
+        exit 1
+    fi
+    echo "OK  节点 $NODE   $HEX  ($(stat -c%s "$HEX") 字节)"
+done
+echo
+echo "烧录: APP_HEX=<上面某个 hex> tools/flash-app.sh"
