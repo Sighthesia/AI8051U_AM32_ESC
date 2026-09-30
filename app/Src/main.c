@@ -1629,9 +1629,23 @@ void advanceincrement(void)
 }
 
 /* zcfoundroutine —— 上游 docs/ref/AM32/Src/main.c:1635-1684
- * 删掉 MCU_GDE23 / STMICRO / MCU_AT32 / NXP 的 COM_TIMER 寄存器直写，
- * 统一换成硬件层的 COM_TIMER_COUNT()（= TMR0_RELOAD，装「距溢出还有
- * N 个 tick」，与上游写 match register 的语义相同）。
+ *
+ * 这里有一处**新增**（不是替换，之前的注释说反了，已更正）：
+ * 上游此处有 4 个厂商分支写 COM_TIMER 的预装值
+ *   #ifdef MCU_GDE23  TIMER_CAR(COM_TIMER) = waitTime;
+ *   #ifdef STMICRO    COM_TIMER->ARR     = waitTime;
+ *   #ifdef MCU_AT32   COM_TIMER->pr      = waitTime;
+ *   #ifdef NXP        COM_TIMER->MR[0]   = waitTime;
+ * 本工程对应的 target 只定义 WCH，这 4 个**全不生效，上游此处编译出来
+ * 是空的**。我们补了一次 TMR0 预装 `COM_TIMER_COUNT(waitTime)`
+ * 以对齐 STM32/NXP 的行为。
+ *
+ * 实测为**惰性**，无行为影响：轮询路径下 ET0 恒为 0
+ *（startMotor() 只调 enableCompInterrupts()，不碰换相定时器中断；
+ *  PeriodElapsedCallback 里的 DISABLE_COM_TIMER_INT 在轮询期不执行），
+ * TMR0 在跑但中断是关的；而切到中断模式时 interruptRoutine() 的
+ * SET_AND_ENABLE_COM_INT(waitTime+1) 会立刻覆盖这个预装值。
+ *
  * 删掉 #ifdef NO_POLLING_START 分支。 */
 void zcfoundroutine(void)
 { /* only used in polling mode, blocking routine. */
@@ -1643,9 +1657,12 @@ void zcfoundroutine(void)
                                        ((3UL * (uint32_t)commutation_interval))) / 4UL);
     advance = (uint16_t)(((uint32_t)temp_advance * (uint32_t)commutation_interval) >> 6);
     waitTime = (uint16_t)((int32_t)(commutation_interval / 2) - (int32_t)advance);
-    /* ⚠ 显式升到 32 位比较：INTERVAL_TIMER_COUNT() 是 uint16_t，waitTime
-     *   若因 advance 过大而变成巨大的正数，16 位有符号比较会判成「小于」
-     *   从而立刻退出循环（与上游在 ARM 上的行为不同）。 */
+    /* 显式升到 32 位比较：INTERVAL_TIMER_COUNT() 是 uint16_t。
+     * ⚠ 前一版注释说「不加这个 cast 结果会不同」——**那是错的**：C 的整型
+     *   提升规则下，uint16_t 在 int 表示不下时提升为 unsigned int，
+     *   所以 `(uint16_t)a < (uint16_t)b` 本身就按无符号比较，和显式
+     *   `(uint32_t)` 一样。cast 保留（意图更明确、不依赖读者记得这条
+     *   规则），但它**不是**正确性所必需。 */
     while ((uint32_t)INTERVAL_TIMER_COUNT() < (uint32_t)waitTime) {
         if (zero_crosses < 5) {
             break;
@@ -1806,17 +1823,35 @@ int main(void)
                                      (TIMER1_MAX_ARR / 2), TIMER1_MAX_ARR);
         }
         if (eepromBuffer.eeppack.variable_pwm == 2) {   /* uses automatic range   */
-            /* ⚠⚠ 设计书 §5.2 之外的第 6 条坑：上游的
-             *   `average_interval * (CPU_FREQUENCY_MHZ/9)` 系数是按 170MHz
-             *   定的（170/9 = 18.9）。40MHz → 40/9 = 4（整除），与上游差
-             *   4.7 倍，直接照抄会让 variable_pwm=2 模式的 PWM 周期差近 5 倍。
-             *   换算成与频率无关的形式：上游想让 tim1_arr ≈
-             *     average_interval × 170e6/9 / (PWM 计数频率)
-             *   PWM 计数频率 = CPU_FREQUENCY_MHZ × 1e6 / NOMINAL_PWM，
-             *   于是系数 = 170e6/9 × NOMINAL_PWM / (CPU_FREQUENCY_MHZ × 1e6)
-             *   40MHz / 24kHz 时 = 18.9 × 24000 / 40000 = 11.3。
-             *   保留 3 位小数，注释写清来源。default_settings[21]
-             *   variable_pwm = 0，所以本段默认不执行。 */
+            /* ⚠⚠⚠ **未标定，禁止启用 variable_pwm = 2。**
+             *
+             * 这里的系数 11.3 是这么来的（整条推导链都建立在两个未经验证
+             * 的前提上，审计已判定为不可信）：
+             *   上游写的是 `average_interval * (CPU_FREQUENCY_MHZ/9)`，
+             *   这个表达式本身就是「随主频缩放」的，也就是说**它假定主频
+             *   就是它自己跑的那个 target 的主频**，换个主频直接照抄必然错。
+             *   本工程把它换算成了与频率无关的形式：
+             *     系数 = f₀/9 × NOMINAL_PWM / (CPU_FREQUENCY_MHZ × 1e6)
+             *   但 f₀ 取多少？两种取法差 2.26 倍：
+             *     f₀ = 170MHz → 18.9 × 24000/40000 = 11.3   （下面用的）
+             *     f₀ =  48MHz →  5.3 × 24000/48000 =  2.65
+             *   48 那个不是假设 —— 上游唯一一个 48MHz 的 target
+             *   （AIRBOT_V203 / MCU_CH32V203，targets.h:5645）实际编译出来
+             *   就是 `average_interval * 5`。
+             *
+             * **所以本系数两个候选值都没有实测支撑，取 11.3 是猜的。**
+             * 与其给一个假精确的数字，不如标红。
+             *
+             * 正确做法（台架实测，一次就能定死）：
+             *   1. 先开 variable_pwm = 1（该分支**没有**被重推，直接用
+             *      TIMER1_MAX_ARR，系数是对的），示波器量实际 PWM 频率，
+             *      记为 f_measured。
+             *   2. variable_pwm = 2 的用途是「换相越快、PWM 频率越低以限
+             *      开关损耗」，目标是比 (1) 低若干倍。按目标比例定本系数。
+             *   3. 定完把上面的推导链改成实测记录。
+             *
+             * 出厂 default_settings[21] variable_pwm = 0，所以本段默认
+             * **不执行**。要启用先做完上面三步。 */
             if (average_interval < 250 && average_interval > 100) {
                 tim1_arr = (uint16_t)((uint32_t)average_interval * 113UL / 10UL);
             }
