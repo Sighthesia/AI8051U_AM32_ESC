@@ -329,6 +329,41 @@
               <FileType>1</FileType>
               <FilePath>.\Src\main.c</FilePath>
             </File>
+            <File>
+              <FileName>functions.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\functions.c</FilePath>
+            </File>
+            <File>
+              <FileName>signal.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\signal.c</FilePath>
+            </File>
+            <File>
+              <FileName>dshot.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\dshot.c</FilePath>
+            </File>
+            <File>
+              <FileName>sounds.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\sounds.c</FilePath>
+            </File>
+            <File>
+              <FileName>kiss_telemetry.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\kiss_telemetry.c</FilePath>
+            </File>
+            <File>
+              <FileName>firmwareversion.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\firmwareversion.c</FilePath>
+            </File>
+            <File>
+              <FileName>esc_serial.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\esc_serial.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
