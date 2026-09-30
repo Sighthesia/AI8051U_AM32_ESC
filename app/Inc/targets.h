@@ -82,14 +82,32 @@
  * 采样标度（设计书 §1.2，本板唯一正确的换算）
  *
  *   母线：R5 = 33k 上 / R6 = 4.7k 下 → Vbat/Vpin = 37.7/4.7 = 8.021
- *         VOLTAGE_DIVIDER = 802
+ *         VOLTAGE_DIVIDER = 80
  *   电流：INA180A2（增益 50 V/V）× R4 = 1mΩ → 50 mV/A
  *         MILLIVOLT_PER_AMP = 50
  *   ADC 基准：本板 VCC = 5V，**不是上游的 3.3V**
  *         ADC_MILLIVOLT_REF = 5000
+ *
+ * ⚠ VOLTAGE_DIVIDER = **分压比 × 10**，不是 × 100。反证链：
+ *   上游 main.c:386  `uint16_t VOLTAGE_DIVIDER = TARGET_VOLTAGE_DIVIDER;`
+ *                    注释原文 "100k upper and 10k lower resistor in divider"
+ *   100k:10k 的分压比是 11，而上游各 target 填的是 110。
+ *   推导：公式 (Src/main.c:2173) 要的结果单位是 0.01V
+ *        battery_voltage = (raw*VREF/4095 * VOLTAGE_DIVIDER) / 100
+ *        raw*VREF/4095 是引脚 mV，/10 才是 0.01V，
+ *        所以 VOLTAGE_DIVIDER/100 = 分压比/10 → VOLTAGE_DIVIDER = 10×分压比。
+ *
+ *   填成 802 的后果不是「读数偏大」而是**保护被静默关掉**：
+ *     6S 25.2V 读成 25196（0.01V，即 251.96V）
+ *     → cell_count = 25196/370 = 68，解锁音调要响 68 次
+ *     → 且 68 × 300 = 20400 < 25196 恒不成立
+ *     → 低压保护条件永远为假
+ *   自检：6S 25.2V → Vpin = 25.2×4.7/37.7 = 3.1417V
+ *        → raw = 3.1417/5.0×4095 = 2573
+ *        → 2573×5000/4095×80/100 = 2513（0.01V）= 25.13V ✓
  * ------------------------------------------------------------------ */
-#define VOLTAGE_DIVIDER      802
-#define TARGET_VOLTAGE_DIVIDER 802
+#define VOLTAGE_DIVIDER      80
+#define TARGET_VOLTAGE_DIVIDER 80
 #define MILLIVOLT_PER_AMP    50
 #define CURRENT_OFFSET       2
 #define ADC_MILLIVOLT_REF    5000UL
@@ -219,12 +237,13 @@
 /* ------------------------------------------------------------------ *
  * 栅极驱动硬保护（网表：ENABLE_1 = U1.12 = P3.5；nFAULT_1 = U1.10 = P3.3）
  *
- * ⚠ ENABLE_1 经 R17（10k）上拉到 5V，DRV8320 的 EN 是高有效。
- *   复位后 P3.5 是准双向口（内部弱上拉）= 高 = **驱动器是开的**。
- *   所以 initCorePeripherals() 的第一条语句就是 driverDisable()，
- *   而且 configSystemClock() 故意不去碰 P3M0/P3M1，避免把 P3.5 重新
- *   变成弱上拉态。软件能做的只有把这段窗口压到最短；
- *   **根治要靠硬件：在 ENABLE_1 上加一个 10k 下拉**（见交付报告）。
+ * ⚠ ENABLE_1 经 **R17（10k）下拉到 GND**（网表：R17.1 在 GND 网络、
+ *   R17.2 在 ENABLE_1），DRV8320 的 EN 是高有效。
+ *   ⇒ 复位瞬间硬件已经把驱动器拉住了，**不依赖固件**，不需要返工加下拉。
+ *   固件的义务是把这段窗口压到最短：复位后 P3.5 是准双向口（内部弱上拉
+ *   = 高），靠 R17 拉低，所以 initCorePeripherals() 第一条语句就是
+ *   driverDisable()，且 configSystemClock() 故意不去碰 P3M0/P3M1，
+ *   避免把 P3.5 又变回弱上拉态。
  * ------------------------------------------------------------------ */
 #define DRIVER_ENABLE_PIN       P35
 #define DRIVER_ENABLE_PORT      P3
@@ -247,10 +266,10 @@
 #define ESC_POWER_STAGE_ENABLE  0
 #endif
 
-/* 节点地址（1 = 电机 A 路，2 = 电机 B 路）。仅用于状态应答寻址。 */
-#ifndef ESC_NODE_ADDRESS
-#define ESC_NODE_ADDRESS  1
-#endif
+/* 节点地址（1 = 电机 A 路，2 = 电机 B 路）。
+ * 实际取值来自 app/target/{A,B}/esc_node.h，由 `.uvproj` 各 target 的
+ * `<IncludePath>` 首项选中 —— C251 命令行不接受 -D 形式的宏定义。 */
+#include "esc_node.h"
 #if ESC_NODE_ADDRESS != 1 && ESC_NODE_ADDRESS != 2
 #error "ESC_NODE_ADDRESS must be 1 or 2"
 #endif

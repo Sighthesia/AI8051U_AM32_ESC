@@ -379,9 +379,24 @@ uint16_t e_rpm;  /* electrical revolution /100, 123 是 12300 erpm */
 uint16_t adjusted_duty_cycle;
 
 uint8_t bad_count = 0;
-/* 上游是 CPU_FREQUENCY_MHZ / 24，170MHz → 7。40MHz → 1。
- * 这是**上游自己的量纲**（按 CPU 频率缩放的滤波计数），照抄公式不改。 */
-uint8_t bad_count_threshold = CPU_FREQUENCY_MHZ / 24;
+/* 上游是 CPU_FREQUENCY_MHZ / 24，但那个公式的标定下限是 48MHz ——
+ * 上游所有 target 的 CPU 频率最低就是 48（targets.h:5341/5645），
+ * 对应 bad_count_threshold = 2。本板 40MHz 直接套公式会截断成 **1**，
+ * 也就是「零容忍」：interruptRoutine() 里只要有一次极性不符的采样就
+ * 把 bemfcounter 清零，表现为换相点随机抖动、甚至锁不进闭环。
+ *
+ * 这是本工程唯一一处把上游按频率缩放的常数**钳到上游最低档**的改动：
+ * 公式不变，只加下限 2，语义与 48MHz 档完全一致。属于硬件适配
+ * （主频低于任何上游 target），不属于控制律改动。
+ *
+ * 反证：Icey7122 参考工程在 48MHz IRC 上是 48/24 = 2，能跑。 */
+#define BAD_COUNT_THRESHOLD_MIN  2
+#if (CPU_FREQUENCY_MHZ / 24) < BAD_COUNT_THRESHOLD_MIN
+#define BAD_COUNT_THRESHOLD      BAD_COUNT_THRESHOLD_MIN
+#else
+#define BAD_COUNT_THRESHOLD      (CPU_FREQUENCY_MHZ / 24)
+#endif
+uint8_t bad_count_threshold = BAD_COUNT_THRESHOLD;
 uint8_t dshotcommand;
 uint16_t armed_count_threshold = 1000;
 

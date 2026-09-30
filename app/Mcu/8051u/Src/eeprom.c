@@ -34,9 +34,15 @@ uint8_t xdata default_settings[192] = {
     /*  5 */ 160,        /* max_ramp          0.1%/ms，25.5%/ms 太快      */
     /*  6 */ 0,          /* minimum_duty_cycle（0 = 用固件默认）           */
     /*  7 */ 0,          /* disable_stick_calibration                     */
-    /*  8 */ 100,        /* absolute_voltage_cutoff × 50 = 5000 = 5.00V    */
-                        /*   ⚠ 必须填：本板 6S 起步（25.2V）。留 0xFF 会变成 */
-                        /*   255×50 = 12.75V，一上电就判定欠压跳闸。        */
+    /*  8 */ 60,         /* absolute_voltage_cutoff，每级 0.5V → 60×50 =   */
+                        /*   3000（0.01V）= 30.00V。本板 6S 起步，8S 满电 */
+                        /*   33.6V，30V 是个既能兜住过压又不误伤的天花板。   */
+                        /*   ⚠ 单位是 0.01V 不是 0.1V（此处注释曾错 10 倍）。*/
+                        /*   只在 low_voltage_cut_off == 2 时被读             */
+                        /*   (main.c:2190 `battery_voltage < 阈值*50`)。     */
+                        /*   填 255 → 12.75V，一上电就判欠压跳闸；           */
+                        /*   填 100 → 50.00V，虽不误伤但等于把这道保护关掉。 */
+                        /*   留 0xFF 同 255，同样是坑。                      */
     /*  9 */ 100,        /* current_P   （0xFF 会被当成极端 PID 系数）     */
     /* 10 */ 0,          /* current_I                                    */
     /* 11 */ 100,        /* current_D                                    */
