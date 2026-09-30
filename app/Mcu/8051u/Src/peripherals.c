@@ -76,10 +76,12 @@ uint8_t driverFaultPresent(void)
 void initCorePeripherals(void)
 {
     /* ⚠ 第一条语句必须是 driverDisable()。
-     *   网表：ENABLE_1 经 R17(10k) 上拉到 5V，DRV8320 的 EN 高有效。
-     *   复位后 P3.5 是准双向口（内部弱上拉）= 高 = 驱动器是开的，
-     *   六路栅极驱动输入全是浮空高阻。软件唯一能做的是把这段窗口压到最短。
-     *   **根治要靠硬件：ENABLE_1 上加一个 10k 下拉。** */
+     *   网表：ENABLE_1 经 **R17(10k) 下拉到 GND**（R17.1 在 GND 网络、
+     *   R17.2 在 ENABLE_1），DRV8320 的 EN 高有效。
+     *   ⇒ 硬件已经保证复位瞬间驱动器是关断的，不依赖固件。
+     *   固件的义务是尽早把 P3.5 从准双向口（内部弱上拉）切成推挽并输出低，
+     *   把「固件没跑到」这段窗口压到最短 —— 这段时间里 MCU 引脚是弱上拉高，
+     *   靠 R17 拉下来。 */
     driverDisable();
 
     configSystemClock();

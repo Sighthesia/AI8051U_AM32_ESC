@@ -1,214 +1,185 @@
 # Repository Guidance
 
-AI8051U AM32 ESC firmware port using Keil C251/uVision MCS-251.
+AM32 2.21 固件移植到 **AI8051U-34K64-QFN48**，跑在五寸六旋翼**双路 BLDC
+电调**上。硬件依据是 `docs/Netlist_五寸六旋翼_双路BLDC电调_2026-09-14.tel`。
 
-## Skills
+## 需求与设计
 
-| Skill | Use when |
+| 文件 | 内容 |
 | --- | --- |
-| [c251-wine-build](.agents/skills/c251-wine-build/SKILL.md) | Building or diagnosing C251/uVision projects through Wine on Linux |
+| `.specs/2026-09-29-am32-ai8051u-port.md` | 需求契约（硬性约束、验收标准、边界条件） |
+| `.specs/2026-09-30-am32-ai8051u-design.md` | 移植设计书（硬件事实、C251 纪律、HAL 契约、串口协议逐字节定义） |
 
-## Structure
+**改代码前先读设计书。** 里面记着几处「看起来是 bug 其实是刻意」的决策，
+以及几处已经踩过一次的坑。
 
-- `app/` is the active AI8051U AM32 firmware project.
-- `app/Src/` contains application and address-based serial control code.
-- `app/Mcu/8051u/` contains AI8051U headers, peripherals, interrupts, and libraries.
-- `tools/` holds host-side scripts. `debug-link.py` is the P3.0/P3.1 console,
-  `test-debug-link.py` exercises it against a pty fake board, `build-app.sh`
-  wraps the Keil build, `make-app-image.py` produces the STC-ISP image, and
-  `esc-status.py` queries the control port.
-- `docs/debug-link-protocol.md` is the normative debug-link spec.
-- `docs/ref/` contains reference firmware copies and is not part of the active target.
+## 核心原则
+
+- **电机控制逻辑逐字移植。** 换相、爬升、制动、方向、PID、限压、限流、
+  无感闭环、启动保护、失效保护 —— 改 PID 增益、改换相时序、改状态机判据、
+  改符号方向都算违规。允许动的只有：寄存器名、类型宽度、延时实现、HAL 调用名。
+  每一处偏离都要有一行注释说明**为什么能不同**。
+- **参数是编译期常量。** 不做 bootloader，不做参数 EEPROM 多次烧录。
+  `app/Mcu/8051u/Src/eeprom.c` 里的 `default_settings[192]` 就是全部参数。
+- **C251 的 `int` 是 16 位。** 上游 AM32 写给 ARM GCC，`int` 天然 32 位。
+  宽度敏感处一律显式 `uint32_t` / `int32_t`，常量乘法带 `UL`。
+  `warning C209: integral size mismatch` 每一条都要处理，不要当噪声。
+
+## 结构
+
+```
+app/
+  Inc/            AM32 移植的公共头 + targets.h（本板全部硬件常量）
+  Src/            AM32 移植的公共源（main.c 是上游 main.c 的移植，2000+ 行）
+  Mcu/8051u/      AI8051U 硬件层：换相、比较器、ADC、串口、栅极驱动硬保护
+  target/A|B/     每颗 MCU 一份 esc_node.h，决定自己是 A 路还是 B 路
+  libraries/      Seekfree AI8051U SDK（逐飞科技 V1.2.4，vendored，只读）
+  AM32_AI8051U.uvproj
+tools/
+  build-app.sh    构建两个 target
+  flash-app.sh    经 stcgal 串口 ISP 烧录
+  setup-stcgal.sh 首次装带 AI8051U 型号补丁的 stcgal
+docs/ref/         参考工程副本（AM32 上游 / Icey7122 旧移植 / Seekfree SDK），
+                  不参与构建
+```
+
+## 硬件要点
+
+- **两颗 AI8051U**（U1 / U5），各带一路 DRV8320HR + INA180A2，各驱动一台电机。
+  跑的是同一份固件，靠 `ESC_NODE_ADDRESS` 区分。
+- **相位 PWM = P0.0–P0.5**，正好是 PWMA 的三对互补输出（`PWMA_PS = 0x55`）。
+  死区由 `PWMA->DTR` 硬件插入，**不是**软件算的。
+- **换相后写 CCER 必须发 COM 事件**（`EGR = 0x20`）。`CR2.CCPC = 1` 把这些位
+  变成预装载，不发 COM 事件新使能位根本不生效。`generatePwmTimerEvent()`
+  用的是 `0x01`（UG），语义不同，不可混用。
+- **零交叉走硬件比较器**：CMP+ 选浮空相（P4.6 / P5.0 / P5.1），
+  CMP− 选 P4.4（与 P4.5 共用焊盘，即网表的合成中点 `V_NEUTRAL_1`）。
+  读 `CMPRES`，比较器自身中断（向量 21）。
+  ⚠ 手册 p.579 写「LQFP48 没有 P4.4 口，负端只能选内部 1.19V」——
+  **这句对封装引脚命名成立，对通路不成立**。参考工程
+  `docs/ref/Icey7122_AM32_AI8051U/.../docs/pcb/kicad/Am32stc8051u.kicad_pcb`
+  的焊盘网络证明它接法与我们一致且能跑。以参考板实测为准。
+- **`LED1` 是低电平点亮**：阴极接比较器输出 P4.1，阳极经 R25 接地。
+  LED 亮 = 比较器输出为 0。别看反。
+- **`ENABLE_1` 经 R17（10k）下拉到 GND**，`nFAULT_1` 经 R16（10k）上拉到 5V。
+  硬件已经保证复位瞬间驱动器关断，不依赖固件。
+- **ADC 只有 P0.x 和 P1.x**（通道 0–15）。BEMF 脚不是 ADC 输入脚，
+  所以 BEMF 只能走比较器，没有 ADC 退路。
+- **控制总线 = UART1 重映射到 P1.6/P1.7**，`S1_S` 在 **`P_SW1`**（b7:b6=10），
+  **不在 P_SW2**。不是 UART4 —— UART4 在这颗片上只有 P0.2/P0.3 和 P5.2/P5.3，
+  P0.2/P0.3 被 B 相 PWM 占用。
+- **标度**：`VOLTAGE_DIVIDER = 80`（= 分压比 × 10，33k:4.7k → 8.021）、
+  `MILLIVOLT_PER_AMP = 50`（INA180A2 × 1mΩ）、`ADC_MILLIVOLT_REF = 5000`
+  （VCC 是 5V 不是 3.3V）。填错 `VOLTAGE_DIVIDER` 不会只是读数偏大，
+  **会把低压保护静默关掉**，见 `app/Inc/targets.h` 里的推导。
+- **IRAM 只有 2KB。** 大数组（正弦表等）放 `code` 段。
 
 ## Build
 
-Prefer the wrapper, which also produces the merged image STC-ISP needs:
-
 ```bash
-tools/build-app.sh safe    # production: power stage compiled OFF, no diagnostics
-tools/build-app.sh diag    # bring-up: debug console ON, power stage still OFF
-tools/build-app.sh ledblink # locate: console ON + P4.1 stage LED, stage OFF
-tools/build-app.sh bench   # bench: debug console + power stage ON
+tools/build-app.sh              # 两个 target 全量重建
+tools/build-app.sh AM32          # 只建 A 路（节点 1）
 ```
 
-It drives the same uVision command underneath. Three targets exist and must not
-be confused:
-
-| Target | `ESC_POWER_STAGE_ENABLE` | `ESC_DEBUG_CONSOLE` | OutputName | `code` |
+| target | 节点 | OutputName | 烧到 | 基线 |
 | --- | --- | --- | --- | --- |
-| `AM32` | 0 | 0 | `AM32_AI8051U` | 16514 |
-| `AM32_DIAG` | 0 | 1 | `AM32_AI8051U_diag` | 16595 |
-| `AM32_LEDBLINK` | 0 | 1 | `AM32_AI8051U_ledblink` | 16841 |
-| `AM32_BENCH` | 1 | 1 | `AM32_AI8051U_bench` | 16853 |
+| `AM32` | 1 | `AM32_AI8051U.hex` | U1（A 路） | `0 Error(s), 30 Warning(s)` |
+| `AM32_B` | 2 | `AM32_AI8051U_b.hex` | U5（B 路） | `0 Error(s), 30 Warning(s)` |
 
-- `AM32` is the safe build: the power stage is compiled off, so the motor
-  cannot spin no matter what the control serial port says. `spin` over the debug
-  console is a no-op there. **But it has no observable signal**: no LED, power
-  stage off, and `ESC_DEBUG_CONSOLE=0` leaves P3.0/P3.1 inert. Nothing can
-  distinguish "the C251 image is not running" from "UART1 is not working", and
-  those need completely different fixes.
-- `AM32_DIAG` is the bring-up build: debug console on, power stage still
-  locked. The boot banner and the 10 Hz heartbeat on P3.0/P3.1 prove the image
-  executes and the clock is right, while the motor still cannot move.
-- `AM32_LEDBLINK` adds `ESC_BOOT_LED=1`, which drives `P4.1` (where `LED1`
-  hangs) as a plain GPIO to flash the boot stage: 1 flash per stage passed,
-  then 1 Hz while the main loop lives. Use it when the serial port says
-  nothing, since it needs no host at all. Blanking blocks the main loop, so
-  it is off by default and must stay off with a motor attached.
-- `AM32_BENCH` is for when the motor is actually connected.
+两者 code=14454 const=1238，34KB 程序区用了 45%，余量约 19KB。
 
-Use `AM32_DIAG` first, then `AM32_BENCH`. Never skip to `bench` — you want the
-firmware proven alive before the power stage is live.
+30 条 Warning 全是 **L16**（未调用段，删掉的 DroneCAN / 刷机 / 刷子分支 /
+没用的定时器重载桩）和 **L30**（向量槽重叠）。都非致命，不要追。
+**编译期零 warning** —— 有新的就说明出问题了。
 
-Manual invocation, if needed:
+`ESC_NODE_ADDRESS` 走 `app/target/{A,B}/esc_node.h` 而不是编译宏：
+C251 命令行不接受 `-D`（试过 `INTVECTOR(0x0000) ESC_NODE_ADDRESS=2`，
+报 `UNKNOWN CONTROL`），所以两个 target 的 `<IncludePath>` 首项不同。
 
-```bash
-export WINEPREFIX=~/.local/share/c251-wine
-wine "$WINEPREFIX/drive_c/users/$USER/AppData/Local/Keil_v5/UV4/uVision.com" -b ~/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/app/AM32_AI8051U.uvproj -t AM32 -o /tmp/uv4-am32-build.log
-```
+### 不要动这些 `.uvproj` 设置
 
-Use `-r` for a full rebuild, `-b` to only relink.
+| 设置 | 值 | 为什么 |
+| --- | --- | --- |
+| `MemoryModel` | **3** | 改成 4 会换成 `C2SXS.LIB` 并报 `?C_C51STARTUP` 段错误 |
+| C251 `MiscControls` | `INTVECTOR(0x0000)` | 见下 |
+| L251 `ReserveString` | `0xFF0003-0xFF1003` | 给向量表留位 |
+| `Optim` | **7** | 20kHz 中断的 CPU 预算靠它 |
+| `CLOCK` | `40000000` | Seekfree 模板里写的是过时的 35MHz |
 
-The Wine prefix must use the registered C251 toolchain (`VERSION=5.60`) in `Keil_v5/TOOLS.INI`. This prefix is dedicated to the AM32 target, so disable the `[ARMADS]` section and remove ARM/ARMCLANG compiler registration entries. Otherwise uVision may show `Registered ARM Compiler ignored` or `Version needs to be 5 or higher`; those messages are unrelated to the C251 target.
-
-Expected outputs:
-
-- `app/Objects/AM32_AI8051U.hex` and `app/Objects/AM32_AI8051U_stcisp.hex`
-- `app/Objects/AM32_AI8051U_diag.hex` and `app/Objects/AM32_AI8051U_diag_stcisp.hex`
-- `app/Objects/AM32_AI8051U_bench.hex` and `app/Objects/AM32_AI8051U_bench_stcisp.hex`
-- `app/Listings/AM32_AI8051U.map`
-
-Flash the `_stcisp` file. It is the 0-based merged image that carries the factory
-EEPROM at `0xF800`; the plain `.hex` has an erased parameter page, which the
-firmware self-heals at boot. Either is flashable — see `tools/make-app-image.py`.
-
-Clean-rebuild baselines (use `-r`; `-b` only relinks and re-reports, so it shows
-fewer warnings):
-
-| Target | Result |
-| --- | --- |
-| `AM32` | `0 Error(s), 121 Warning(s)` |
-| `AM32_DIAG` | `0 Error(s), 115 Warning(s)` |
-| `AM32_LEDBLINK` | `0 Error(s), 115 Warning(s)` |
-| `AM32_BENCH` | `0 Error(s), 109 Warning(s)` |
-
-Of those, 6 / 7 / 7 are `L30` (see Interrupt vectors below), one is `L25` on
-`debug_uart_init`, and the rest are `L16` uncalled-segment notices plus
-compile-time warnings inherited from upstream. Do not chase them.
-
-## Debug link (P3.0 RX / P3.1 TX)
-
-Normative spec: **`docs/debug-link-protocol.md`**. Firmware and host tool both
-reference it; read it before changing the frame.
-
-- `9600 8N1`, bit-banged TX (polling, blocking), RX via start-bit polling plus
-  a Timer11 single sample. TX is polled on purpose: an interrupt at 9600 x 4
-  oversampling is what starved the 20 kHz commutation loop at 115200.
-- After boot the firmware sends a **6-byte binary frame at 10 Hz**
-  (`ESC_DEBUG_HEARTBEAT_HZ`), unsolicited. This exists to kill the boot-banner
-  race: the banner is printed once at reset for 92 ms, which nobody catches by
-  hand. A continuous stream means the host can attach at any time.
-- Handshake is the `hello` command, which repeats the banner. A reply proves
-  downlink + firmware running + clock correct + image identity. The banner's
-  `dbg=` / `pwr=` / `node=` are compile-time constants and are the only
-  reliable way to tell which image is in the chip.
-- `hb [0..20]` changes the rate at runtime; `hb 0` turns it off. **Do this
-  before connecting a motor**: a frame costs 6.25 ms of blocking, which stalls
-  `esc_control_poll()` for ~125 of the 20 kHz loops. At 10 Hz that is 6.3 % of
-  wall time.
-
-If the board says nothing at all, `speed_debug_stage()` beacons report how far
-`main()` got: `S2` after `initCorePeripherals()`, `S3` after the EEPROM
-self-heal, `S4` after the version write-back, `S5` in the first main-loop pass.
-Each stage repeats its beacon six times, because a host that attaches 200 ms
-late would otherwise miss every stage. They are emitted by raw bit-banging
-`P3.1`, bypassing `debug_uart`, and each is preceded by a 5 ms/5 ms square wave
-that is visible at any baud rate — so "square wave but no ASCII" means the pin
-works and the baud is wrong, while "no edges at all" means the pin is not being
-driven at all.
-
-```bash
-tools/debug-link.py                 # passive: just listen for the heartbeat
-tools/debug-link.py --handshake     # then handshake
-tools/debug-link.py --set-hz 0      # hb 0, before spinning a motor
-tools/beacon-watch.py               # locate how far main() got
-tools/test-debug-link.py            # 8 scenarios against a pty fake board
-```
-
-Note that STC-ISP flashing proves the BSL is alive, P3.0 works bidirectionally,
-and power and ground are fine. It does **not** prove P3.1 is connected: the
-ISP header is `U4`/`U8` and `P3.0` alone (`RXD_1`, `U1.6` / `U4.3`) is enough
-to flash, so `TXD_1` (`U1.8` / `U4.4`) is frequently left unconnected. That is
-the first thing to check when the beacon shows no edges.
-
-Two things that will mislead you:
-
-- **String constants cannot prove code is linked.** C251 puts a translation
-  unit's whole string pool into the image even for dead code, so the banner
-  format string is present in `AM32` too. Use the `L16` uncalled-segment list.
-  `build-app.sh` reports it on every build.
-- **`L16` does not mean the code was removed.** It means `IGNORED FOR OVERLAY
-  PROCESS`. The segments still occupy CODE space, so `AM32` now carries ~630
-  bytes of never-executed console code. The safety guarantee is the compile-time
-  gate in `esc_control.c`, not code size. To verify it, read segment lengths out
-  of the map: `CMD_SPIN` is 14 bytes in `AM32` (just the refusal string plus a
-  return — too small to hold `line_arg` plus `inject_frame`) and `SPIN_FEED`
-  does not exist at all.
-
-The `L30` count follows from the vectors, not the build flags: `AM32` has six,
-`AM32_DIAG` and `AM32_BENCH` have seven because they add the Timer11 vector 31.
+⚠ 复制 target 块时**不能裸搜 `'    </Target>\n'`**：`<TargetOption>` 内部
+有个 10 空格缩进的同名嵌套 `<Target>`（uVision 的 target 选择器），
+子串匹配会命中它，把文件写坏。要用 `'\n    </Target>\n'` 锚定换行+缩进。
 
 ## Interrupt vectors
 
-`INTVECTOR(0x0000)` in the uvproj, so vector *n* sits at program base + 8n + 3.
-That matches the vendor header's own annotations (`INT0_VECTOR 0 //0003H`,
-`UART1_VECTOR 4 //0023H`, `DMA_ADC_VECTOR 48 //0183H` — each equals 8n+3).
+`INTVECTOR(0x0000)`：向量 *n* 落在 **程序基址 + 8n + 3**。厂商头
+`stc8051u_32bit.h` 的标注可反证（`INT0_VECTOR 0 //0003H`、
+`DMA_ADC_VECTOR 48 //0183H`，每个都等于 8n+3）。
 
-This used to be `INTVECTOR(0x1000)`, which is only correct when a bootloader
-occupies `0x0000-0x0FFF` and relocates the vector base before jumping. With the
-bootloader retired and STC-ISP flashing the app at `0xFF0000`, nothing performs
-that relocation, so every interrupt would have jumped 0x1000 bytes off target.
+**本工程全部向量落在 0..31 内，因此不需要任何汇编跳板**：
 
-The `L30` overlap notices come from the linker treating each vector as an 8-byte
-slot while the `LJMP` uses only 3. Verified: the tail of every slot is `0xFF` and
-no code is placed inside any slot, so the vectors themselves are intact. Verify
-with the check described in `app/Mcu/8051u/Src/interrupt_vectors.asm` before
-changing any C251 option, adding or removing a vector, or editing `INTVECTOR`.
+| ISR | 外设 | 向量 | 地址 |
+| --- | --- | --- | --- |
+| `COM_TIMER_IRQHandler` | TMR0 换相定时 | 1 | `0xFF000B` |
+| `CONTROL_UART_IRQHandler` | UART1 收油门帧 | 4 | `0xFF0023` |
+| `ADC_IRQHandler` | 电流/电压采样 | 5 | `0xFF002B` |
+| `TWENTY_KHZ_IRQHandler` | TMR4 20kHz 主循环 | 20 | `0xFF00A3` |
+| `CMP_IRQHandler` | BEMF 零交叉 | 21 | `0xFF00AB` |
 
-Vectors above 31 cannot be written by C251 (`error C168`), so they are reached
-through hand-written `LJMP` trampolines in
-`app/Mcu/8051u/Src/interrupt_vectors.asm`, with the ISR body hung off a legal
-vector via the `CMP_IRQHandler` macro. Their target addresses are hardcoded.
+C251 只接受 `interrupt 0..31`，超出会报 `error C168`。确实需要 >31 的
+向量时才写 `.asm` 跳板，并在文件头写清核对方法
+（`grep '?PR?IV?' app/Listings/*.map`，每个入口应等于 `0xFF0000 + 8n + 3`）。
 
-## Flashing (deprecated path, kept as last resort)
+**L30 警告是预期的**：链接器把每个向量当 8 字节槽，`LJMP` 只用 3 字节。
+已核对向量槽内无代码，槽尾是 `0xFF`。改 C251 选项、增删向量前重新核对。
 
-> Status: **the slow-flash path is NOT a recommended route.** It has never
-> completed a successful write on real hardware, and the premise it rests on
-> is unverified for this chip's BSL.
+## Flash
 
-Normal path: `tools/flash-bootloader.sh`, which uses patched upstream `stcgal`
-(`PROTO=stc8d`, `-t 48000` for the 48 MHz IRC) over the ISP header U4/U8
-(P3.0). It retries up to 4 times, escalating `STCGAL_PULSE_TIMEOUT_MULT`
-1x/2x/4x/6x, because the calibrate stage fails intermittently across power
-cycles.
+```bash
+APP_HEX=app/Objects/AM32_AI8051U.hex tools/flash-app.sh
+```
 
-The slow-flash fallback, `STCGAL_SKIP_CALIBRATE=1 STCGAL_SKIP_OPTIONS=1`,
-skips clock calibration and stays at the 2400 baud handshake rate. Its only
-justification is the upstream reverse-engineering note in
-`doc/reverse-engineering/stc8-protocol.txt` that erase and program commands
-are "apparently unchanged", plus the fact that `program_flash()` depends on no
-calibration output. **That note comes from BSL 7.4.2/7.4.4-era chips; this
-board's BSL is 7.4.14U. Do not assume erase/program are still compatible
-without checking the log for `Erasing flash: done`.**
+**没有 bootloader**，固件由 STC-ISP 风格的 BSL 直接写进 `0xFF0000`。
+hex 必须是 `0x0000` 相对寻址（BSL 会整体加 `0xFF0000`），脚本会校验。
 
-If you reach for it, the two switches must be set together: without
-calibration stcgal has no measured frequency and falls back to its hardcoded
-24 MHz trim, which is wrong for a 48 MHz AI8051U.
+- 烧录接 **U4/U8**（P3.0/P3.1），**不要接 CN3**。CN3 是两颗 MCU 共享的
+  飞控油门总线上电后跑的是固件不是 BSL。
+- `-t 48000` 校准的是 **BSL 自己跑的那颗 IRC**，跟固件用外部 40MHz 晶振
+  无关。填 40 是错的。
+- 板子没有自动断电也没有复位键，必须手动断电上电。
 
-See `bootloader/README.md` for wiring and the flashing flow.
+## 串口油门
+
+节流唯一来源是控制总线，**收 KISS 协议 FC→ESC 方向 10 字节帧**：
+`0x0F` / eRPM×4 / `throttle`(0..255) / `counter` / `throttle^counter` / CRC8。
+两颗 MCU 各取各的 eRPM 字节，不抢油门。逐字节定义见设计书 §5b。
+
+⚠ 上游 `Src/kiss_telemetry.c` 是**发送**方向，同样 10 字节但字段完全不同
+（没有 `0x0F` 帧头、没有 throttle、没有 counter）。**不要把它当收帧格式用。**
+
+**遥测默认关闭**：TX 是二极管或的，两颗同时驱动不会损坏硬件，但两路信号
+会在线上叠加成不可解析的帧。
 
 ## Change Rules
 
-- Keep generated `app/Objects/` and `app/Listings/` outputs uncommitted.
-- Include new `.c` files in `app/AM32_AI8051U.uvproj`; files on disk are not compiled unless listed in the target.
-- Do not modify unrelated `project/mdk/` files when working on the AM32 target.
+- `app/Objects/`、`app/Listings/`、`.hex`、`.map`、`.obj` 不入库。
+- 新增 `.c` 必须登记进 `AM32_AI8051U.uvproj` 的 `<Groups>` ——
+  文件在磁盘上不等于会被编译。两个 target 的 `<Groups>` 要同步。
+- 不改 `docs/ref/**`。
+- 每阶段一次 conventional commit，中文，说明「改了什么、为什么」。
+- 注释里凡是引用上游或参考工程的，写明出处
+  （例：`// 参考 docs/ref/AM32/Src/main.c:2173`）。
+
+## 上板前必读
+
+未在真机验证过的、按可能性排序的坑（详见设计书 §7 和各文件头注释）：
+
+1. **20kHz 中断预算**。`tenKhzRoutine` 1127 字节，40MHz 1T 下 50µs 窗口
+   只有 2000 个时钟。最可能第一个炸，且炸法是「电机不转 + 看起来像没跑到」。
+   唯一允许的应对是加大 `PID_LOOP_DIVIDER`（降 PID 频率），
+   **不得改 PID 增益**。
+2. **BEMF 虚拟中点**。上电第一件事量 P4.5 上的电压，确认它等于
+   三相分压电压的平均值。
+3. **串口一帧都收不到**。看 `esc_serial_frames_ok` 涨不涨。
+4. **`nFAULT` 上电即低** → 锁死且不自动重启（这是设计意图）。
+5. **`delayMicros` 系数是估算值**，需示波器标定才能满足 <5% 精度。
