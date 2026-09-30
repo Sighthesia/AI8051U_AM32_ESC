@@ -52,7 +52,25 @@ uint8_t xdata default_settings[192] = {
     /* 15 */ 0,          /* reserved_eeprom_3[1]                          */
     /* 16 */ 0,          /* reserved_eeprom_3[2]                          */
     /* 17 */ 0,          /* dir_reversed                                  */
-    /* 18 */ 0,          /* bi_direction                                  */
+    /* 18 */ 1,          /* bi_direction（双向油门）                        */
+                        /*   必须 1。esc_serial.c 产出 newinput ∈ [1000,2000] */
+                        /*   （1000=停机、2000=满油），而 setInput() 只有在  */
+                        /*   bi_direction 为真时才把这个量纲映射到 47..2047。 */
+                        /*   若为 0，走的是最后那句 adjusted_input = newinput */
+                        /*   —— throttle=0 时 newinput=1000 会被当成约 48%   */
+                        /*   占空比的油门，**上电即飞**。                      */
+                        /*   原本出厂值是 0、靠 loadEEpromSettings() 里强制   */
+                        /*   置 1 兜底，那等于把参数真相放在移植层而不是参数表。*/
+                        /*                                                          */
+                        /*   ⚠ 连带影响（改这个值前必须知道）：               */
+                        /*     main.c 里两处门限由它派生 ——                    */
+                        /*       min_bemf_counts = TARGET_MIN_BEMF_COUNTS+1 = 3 */
+                        /*         （否则 ×2 = 4），启动期零交叉检测门限         */
+                        /*       polling_mode_changeover =                      */
+                        /*         POLLING_MODE_THRESHOLD/2 = 1000（否则 2000） */
+                        /*         无感闭环「轮询↔中断」切换门限                 */
+                        /*     两条都是上游的判据，取值本身逐字未动，只是由    */
+                        /*     这个参数决定。                                    */
     /* 19 */ 0,          /* use_sine_start（带桨叶的电机不要正弦启动）     */
     /* 20 */ 1,          /* comp_pwm  1 = 互补斩波（带死区的回馈斩波）    */
     /* 21 */ 0,          /* variable_pwm                                  */

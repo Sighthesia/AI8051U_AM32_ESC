@@ -700,18 +700,24 @@ void loadEEpromSettings()
     }
     reverse_speed_threshold = (uint16_t)map(motor_kv, 300, 3000, 1000, 500);
 
-    /* ==== 节流来源改为串口后的**必要**适配 ====
-     * esc_serial.c 输出 newinput ∈ [1000, 2000]（µs 标度，throttle 0..255
-     * 缩放而来）。setInput() 只有在 `eepromBuffer.bi_direction` 为真时才会把
-     * 这个量纲 map 到 47..2047（上游 docs/ref/AM32/Src/main.c:1030-1062）。
-     * 若 bi_direction == 0，走的是最后那句 `adjusted_input = newinput;` ——
-     * throttle = 0 时 newinput = 1000，会被当成 ~48% 占空比的油门，
-     * 上电即飞。default_settings[18] bi_direction 的出厂值是 0，
-     * 而 default_settings 在硬件层（app/Mcu/8051u/Src/eeprom.c，不是本层
-     * 的文件），所以强制置 1 只能在这里做。
-     * 这就是上游「串口舵机 / 双向油门」那条通路本身 —— 1000 = 中位停机、
-     * 2000 = 满油，与我们的 throttle 0..255 正好是 [停机, 满油]。 */
-    eepromBuffer.eeppack.bi_direction = 1;
+    /* bi_direction 的取值**在参数表里**（app/Mcu/8051u/Src/eeprom.c 的
+     * default_settings[18]），这里是上游原样，不再硬赋值。
+     *
+     * 为什么必须是 1：esc_serial.c 输出 newinput ∈ [1000, 2000]（µs 标度，
+     * throttle 0..255 缩放而来），而 setInput() 只有在 bi_direction 为真时
+     * 才把这个量纲 map 到 47..2047（上游 docs/ref/AM32/Src/main.c:1030-1062）。
+     * 若为 0，走最后那句 `adjusted_input = newinput;` —— throttle=0 时
+     * newinput=1000 会被当成约 48% 占空比的油门，**上电即飞**。
+     * 双向油门通路本身就是 1000=中位停机、2000=满油，与 throttle 0..255
+     * 正好对应 [停机, 满油]。
+     *
+     * ⚠ 之前是在这里 `bi_direction = 1` 硬赋值（因为参数表当时填 0），
+     *   行为对但真相被分成了两处。审计指出这还掩盖了一个连带影响：
+     *   下面那句 polling_mode_changeover、以及启动期的 min_bemf_counts
+     *   都由它派生 —— 后者是**无感闭环的轮询↔中断切换门限**（契约红线
+     *   里的「状态机判据」）。值本身没被动过（上游的代码逐字保留），
+     *   但它归参数表管更清楚，改参数时也不会漏看连带影响。
+     *   出厂值已改为 1，理由与连带影响都记在 eeprom.c 那一行。 */
 
     if (eepromBuffer.eeppack.bi_direction) {
         polling_mode_changeover = POLLING_MODE_THRESHOLD / 2;
