@@ -2,11 +2,10 @@
 .codegraph/
 
 # Reference copies are kept locally but are not part of the active target.
-# The Seekfree library is the exception: stc8051u_32bit.h was vendored from it
-# into app/Mcu/8051u/Inc/ and bootloader/MCU/8051U/Inc/, so the copy stays tracked
-# to keep that file's provenance verifiable. Nothing builds from it.
+# Nothing builds from docs/ref/. The Seekfree SDK is the base project, but it is
+# vendored (and pinned) into app/libraries/zf_common + zf_driver, so the copy here
+# is only a provenance record.
 docs/ref/*
-!docs/ref/Seekfree_AI8051U_Opensource_Library/
 
 # Keil/uVision generated output and user session files
 app/Objects/
@@ -32,20 +31,7 @@ project/mdk/out_file/
 project/mdk/*.uvgui.*
 project/mdk/*.uvopt
 
-# Bootloader project build output
-bootloader/Objects/
-bootloader/Listings/
-bootloader/**/*.obj
-bootloader/**/*.lst
-bootloader/**/*.hex
-bootloader/**/uvopt*
-bootloader/**/uvgui*
-
 # Python bytecode cache
 __pycache__/
 *.pyc
-# 厂商对照例程的构建产物（app/vendor_blink/ObjVB、ListVB）
-app/vendor_blink/ObjVB/
-app/vendor_blink/ListVB/
-app/ObjVB/
-app/ListVB/
+
