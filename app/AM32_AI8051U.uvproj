@@ -342,6 +342,56 @@
           </Files>
         </Group>
         <Group>
+          <GroupName>Mcu8051u</GroupName>
+          <Files>
+            <File>
+              <FileName>mcu.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\mcu.c</FilePath>
+            </File>
+            <File>
+              <FileName>peripherals.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\peripherals.c</FilePath>
+            </File>
+            <File>
+              <FileName>phaseouts.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\phaseouts.c</FilePath>
+            </File>
+            <File>
+              <FileName>commutate.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\commutate.c</FilePath>
+            </File>
+            <File>
+              <FileName>adc.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\adc.c</FilePath>
+            </File>
+            <File>
+              <FileName>uart.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\uart.c</FilePath>
+            </File>
+            <File>
+              <FileName>input.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\input.c</FilePath>
+            </File>
+            <File>
+              <FileName>eeprom.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\eeprom.c</FilePath>
+            </File>
+            <File>
+              <FileName>stc8051u_it.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\stc8051u_it.c</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
           <GroupName>Lib</GroupName>
           <Files>
             <File>
@@ -353,6 +403,11 @@
               <FileName>AI8051U_32_TFPU.LIB</FileName>
               <FileType>4</FileType>
               <FilePath>.\Mcu\8051u\Lib\AI8051U_32_TFPU.LIB</FilePath>
+            </File>
+            <File>
+              <FileName>AM32HALSTUB.LIB</FileName>
+              <FileType>4</FileType>
+              <FilePath>.\Mcu\8051u\Lib\AM32HALSTUB.LIB</FilePath>
             </File>
           </Files>
         </Group>

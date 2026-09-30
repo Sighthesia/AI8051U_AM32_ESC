@@ -1,0 +1,275 @@
+/*
+ * targets.h —— 本工程的硬件常量（引脚 / 时钟 / 标度 / 换算）
+ *
+ * 硬件唯一权威：docs/Netlist_五寸六旋翼_双路BLDC电调_2026-09-14.tel
+ * 上游蓝本  ：docs/ref/AM32/Inc/targets.h
+ * 参考实现  ：docs/ref/Icey7122_AM32_AI8051U/AM32_AI8051U_2.18/Inc/targets.h
+ *
+ * 归属：代理 A（硬件层）。
+ */
+#ifndef INC_TARGET_H_
+#define INC_TARGET_H_
+
+#include "main.h"   /* 需要 sbit 的 P0/P1/... 与 GPIO_ModePin_x */
+
+#ifndef USE_MAKE
+#define AM32REF_8051U
+#endif
+
+#ifdef AM32REF_8051U
+
+#define STC
+#define MCU_STC
+#define MCU_8051U          1
+
+#define FILE_NAME          "AM32REF_8051U"
+#define FIRMWARE_NAME      "AI8051-REF "
+
+/* ------------------------------------------------------------------ *
+ * 时钟
+ *
+ * AI8051U 的内部 IRC 只有 24M/27M/44M/48M 几档（手册 §6.1），
+ * 之后只能整数 CLKDIV 分频，**到不了 40MHz**。所以走外部 40MHz 晶振：
+ *     XOSCCR = 0xC0  (ENXOSC=1, XITYPE=1 晶体, GAIN=1, XCFILTER=00 → 48~24M)
+ *     CLKSEL = 0x01  (MCKSEL=01 → 外部高速晶振)
+ *     CLKDIV = 0x00  (不分频)
+ * 依据：厂商官方 zf_common_clock.c clock_init() + 手册 §6.6.4。
+ * 编译期备选（不启用）：IRC48M，CLKSEL=0x0C（MCK2SEL=11）+ 48MHz。
+ * ------------------------------------------------------------------ */
+#define CPU_FREQUENCY_MHZ  40
+
+/* 看门狗分频。手册 §8：溢出时间 = 12*32768*2*(PS+1)/SYSclk。
+ * PS=4 → 40MHz 下约 314ms。AM32 自己在 main() 与 tenKhzRoutine() 里喂狗，
+ * 上游还有 signaltimeout（0.5s/2s）软看门狗，所以 314ms 足够宽裕。 */
+#ifndef ESC_WATCHDOG_ENABLE
+#define ESC_WATCHDOG_ENABLE 1
+#endif
+#ifndef ESC_WATCHDOG_PS
+#define ESC_WATCHDOG_PS     4       /* 0..7，见 WDT_CONTR[2:0] */
+#endif
+
+/* ------------------------------------------------------------------ *
+ * PWM
+ *
+ * DEAD_TIME 直接是 PWMA->DTR 的 DTG[7:0]（手册 §27.9.35）：
+ *   DTG[7:5] = 000 → 死区 = DTG[7:0] * tCK_PSC
+ * PSCR = 0 时 tCK_PSC = 1/40MHz = 25ns，所以 35 → 875ns。
+ * DRV8320 六路模式栅极驱动的死区要求在几百 ns 量级，875ns 保守安全。
+ * 代价：24kHz 下每周期两次沿各吃掉 875ns，占空比上限少 4.2%。
+ * ------------------------------------------------------------------ */
+#define DEAD_TIME          35
+
+#define PWM_CLOCK_MHZ      CPU_FREQUENCY_MHZ
+#define PWM_FREQUNCY_HZ    24000UL
+/* ⚠ 全程 32 位。C251 的 int 是 16 位，`40 * 1000000` 不带 UL 会在 16 位里
+ *   回绕成 23040，/24000 得 0、-1 得 65535，于是 ARR=65535、PWM 掉到 610Hz。
+ *   （旧移植就在这里翻过车，见 .specs 设计书 §2.2） */
+#define PWM_AUTORELOAD     ((uint32_t)(PWM_CLOCK_MHZ * 1000000UL / PWM_FREQUNCY_HZ) - 1UL)
+
+/* AM32 的占空比刻度是「ARR 个计数」，duty_cycle_maximum 会被 main.c 改成
+ * TIMER1_MAX_ARR - 50，所以 ARR 只有 1665 是正常的（上游 CH32V203 也只有 1999）。
+ * 凡是拿 0..2000 当「百分比×10」的常量（如 minimum_duty_cycle、startup_power）
+ * 都会在上游 loadEEpromSettings() 里被换算，AM32 移植层负责对齐。 */
+#define NOMINAL_PWM        24000UL
+#define TIM1_AUTORELOAD    ((uint16_t)((CPU_FREQUENCY_MHZ * 1000000UL / NOMINAL_PWM) - 1UL))
+#define TIMER1_MAX_ARR     TIM1_AUTORELOAD
+
+/* 20kHz 主循环（C251 上没有 SysTick，用 TMR4） */
+#define LOOP_FREQUENCY_HZ  20000UL
+#define PID_LOOP_DIVIDER   (LOOP_FREQUENCY_HZ / 1000UL)
+
+/* ------------------------------------------------------------------ *
+ * 采样标度（设计书 §1.2，本板唯一正确的换算）
+ *
+ *   母线：R5 = 33k 上 / R6 = 4.7k 下 → Vbat/Vpin = 37.7/4.7 = 8.021
+ *         VOLTAGE_DIVIDER = 802
+ *   电流：INA180A2（增益 50 V/V）× R4 = 1mΩ → 50 mV/A
+ *         MILLIVOLT_PER_AMP = 50
+ *   ADC 基准：本板 VCC = 5V，**不是上游的 3.3V**
+ *         ADC_MILLIVOLT_REF = 5000
+ * ------------------------------------------------------------------ */
+#define VOLTAGE_DIVIDER      802
+#define TARGET_VOLTAGE_DIVIDER 802
+#define MILLIVOLT_PER_AMP    50
+#define CURRENT_OFFSET       2
+#define ADC_MILLIVOLT_REF    5000UL
+
+/* 6S 25.2V → battery_voltage = 2520（0.01V）→ cell_count = 2520/370 = 6 */
+#ifndef TARGET_STALL_PROTECTION_INTERVAL
+#define TARGET_STALL_PROTECTION_INTERVAL 9000
+#endif
+#define TARGET_MIN_BEMF_COUNTS 2
+#define POLLING_MODE_THRESHOLD  2000
+
+#define SINE_DIVIDER        2
+#define RAMP_SPEED_STARTUP  2
+#define RAMP_SPEED_LOW_RPM  6
+#define RAMP_SPEED_HIGH_RPM 16
+#define DSHOT_PRIORITY_THRESHOLD 70
+
+/* 本板无 DShot/PPM 输入脚，也无 NTC —— 网表确认。
+ * 节流唯一来源是控制串口（见 uart.h），USE_ADC_INPUT 路径由 AM32 移植层启用。 */
+#define USE_ADC
+#define USE_SERIAL_TELEMETRY
+#define USE_INTERNAL_AMP
+
+/* ------------------------------------------------------------------ *
+ * 控制总线（网表：CTRL_RX = U1.3 = P1.6；CTRL_TX = U1.4 = P1.7）
+ *
+ * UART1 重映射表在 **P_SW1**（A2H）的 S1_S[1:0]（手册 §3.1.1）：
+ *     00 → P3.0/P3.1   01 → P3.6/P3.7   10 → P1.6/P1.7   11 → P4.3/P4.4
+ * S1_S = 0b10。
+ *
+ * ⚠ 设计书 §4.5 写的是「P_SW2 的 S1_S 字段」，那是错的：P_SW2（BAH）只有
+ *   CMPO_S / S4_S / S3_S / S2_S，没有 S1_S。app/Src/main.c 阶段 0 骨架里的
+ *   `P_SW2 &= ~0x04; P_SW2 |= 0x08;` 实际动的是 S4_S 和 CMPO_S，
+ *   UART1 一直留在默认的 P3.0/P3.1 —— 换 agent 时留意。
+ *
+ * ⚠ 不用 UART4：手册 §3.1.2，S4_S 只有 P0.2/P0.3 与 P5.2/P5.3 两组，
+ *   而 P0.2/P0.3 是本工程的 B 相栅极驱动，占用冲突。
+ *
+ * 两颗 MCU 并挂同一条总线：RX 直接并联（各串 100Ω R1），
+ * TX 各串 33Ω R2 + BAT54 D1 二极管或。固件不做总线仲裁。
+ * ------------------------------------------------------------------ */
+#define BAUD_RATE           115200UL
+
+/* ------------------------------------------------------------------ *
+ * 三相互补 PWM 栅极输出（网表：AIN_H_1 = U1.40 = P0.0 … CIN_L_1 = U1.35 = P0.5）
+ *
+ * 手册 §27.9.1：PWMA_PS 的 C1PS/C2PS/C3PS = 01 分别选中
+ *   CH1 → P0.0/P0.1、CH2 → P0.2/P0.3、CH3 → P0.4/P0.5
+ * 于是 PWMA_PS = 0x55 正好是本工程的六路栅极驱动。
+ * ------------------------------------------------------------------ */
+#define PHASE_A_GPIO_HIGH         P00
+#define PHASE_A_GPIO_PORT_HIGH    P0
+#define PHASE_A_MODE_GPIO_HIGH    GPIO_ModePin_0
+#define PHASE_A_GPIO_LOW          P01
+#define PHASE_A_GPIO_PORT_LOW     P0
+#define PHASE_A_MODE_GPIO_LOW     GPIO_ModePin_1
+
+#define PHASE_B_GPIO_HIGH         P02
+#define PHASE_B_GPIO_PORT_HIGH    P0
+#define PHASE_B_MODE_GPIO_HIGH    GPIO_ModePin_2
+#define PHASE_B_GPIO_LOW          P03
+#define PHASE_B_GPIO_PORT_LOW     P0
+#define PHASE_B_MODE_GPIO_LOW     GPIO_ModePin_3
+
+#define PHASE_C_GPIO_HIGH         P04
+#define PHASE_C_GPIO_PORT_HIGH    P0
+#define PHASE_C_MODE_GPIO_HIGH    GPIO_ModePin_4
+#define PHASE_C_GPIO_LOW          P05
+#define PHASE_C_GPIO_PORT_LOW     P0
+#define PHASE_C_MODE_GPIO_LOW     GPIO_ModePin_5
+
+/* ------------------------------------------------------------------ *
+ * BEMF 比较器（网表：A_BMEF_1 = U1.32 = P4.6、B_BMEF_1 = U1.25 = P5.1、
+ *   C_BMEF_1 = U1.24 = P5.0、虚拟中点 V_NEUTRAL_1 = U1.30 = P4.5）
+ *
+ * CMPPS[1:0]（手册 §19.3.3）：00 = P4.6、01 = P5.0、10 = P5.1、11 = ADCIN。
+ * 负端用 CMPNS = 0。
+ * ⚠ 待上板核对（硬件项）：手册 §19 的「特别说明」写 LQFP48/LQFP44 没有 P4.4，
+ *   「所以比较器的负端只能选择内部 1.19V 参考电压」；但同一节寄存器表又写
+ *   CMPNS = 0 → P4.4，而块图里的负端多路选择画的是 P4.4 / 内部 REFV。
+ *   Icey7122 在同类硬件上跑通了 BEMF，其 README 明确写
+ *   「CC_BEMF connect to P45/P44 (Note that for this mcu, P45 and P44 are the
+ *   same pins)」，即本芯片 P4.4 与 P4.5 共用同一 pad。
+ *   本工程照 Icey 取 CMPNS = 0（读 P4.5 = 网表的 V_NEUTRAL）。
+ *   上板第一件事：量 P4.5 上的虚拟中点电压，确认比较器在转时能产生过零中断。
+ * ------------------------------------------------------------------ */
+#define PHASE_A_COMP        COMP_P46   /* 0x00 */
+#define PHASE_B_COMP        COMP_P51   /* 0x02 */
+#define PHASE_C_COMP        COMP_P50   /* 0x01 */
+#define PHASE_NEU_COMP_COMP PINIPL      /* 占位：虚拟中点固定接比较器负端 */
+#define COMP_P46            0x00
+#define COMP_P50            0x01
+#define COMP_P51            0x02
+
+/* 比较器输出的外部脚：网表 CMP_O_1 = U1.31 = P4.1 → LED1。
+ * 手册 §19.2：CMPO_S = 1 → 输出到 P4.1。 */
+#define CMP_OUTPUT_PIN      P41
+#define CMP_OUTPUT_PORT     P4
+#define CMP_OUTPUT_MODE_PIN GPIO_ModePin_1
+
+/* BEMF 输入脚（高阻 + 关数字输入，手册 §19 的模拟输入要求） */
+#define PHASE_A_BEMF_PIN    P46
+#define PHASE_C_BEMF_PIN    P50
+#define PHASE_B_BEMF_PIN    P51
+#define PHASE_NEU_BEMF_PIN  P45
+
+/* ------------------------------------------------------------------ *
+ * ADC 通道（网表：ADC_I_1 = U1.34 = P0.6；ADC_VBUS_1 = U1.43 = P1.0）
+ *
+ * 手册 §21.1.1 的 ADC_CHS[3:0] 表：P0.6 = 1110 = 0x0E，P1.0 = 0000 = 0x00。
+ * 厂商枚举 zf_driver_adc.h 的 ADC_CH14_P06 / ADC_CH0_P10 与之一致。
+ *
+ * ⚠ 本工程不用 DMA。Icey 用 DMA_ADC_CFG2 = 0x0D 让 DMA 扫 64 次再只取
+ *   最后一组样本（adc.c:42-43），在 40MHz 上是纯浪费；只有 2 个通道，
+ *   用 ADC_EPWMT + ADC 中断（向量 5）轮换通道即可，每通道 12kHz。
+ * ------------------------------------------------------------------ */
+#define CURRENT_ADC_CHANNEL  0x0EU     /* P0.6 = ADC14 */
+#define CURRENT_ADC_PIN      2U        /* 扫描轮换序号（1 基），仅文档意义 */
+#define CURRENT_ADC_PORT     P0
+#define CURRENT_ADC_MODE_PIN GPIO_ModePin_6
+
+#define VOLTAGE_ADC_CHANNEL  0x00U     /* P1.0 = ADC0  */
+#define VOLTAGE_ADC_PIN      1U
+#define VOLTAGE_ADC_PORT     P1
+#define VOLTAGE_ADC_MODE_PIN GPIO_ModePin_0
+
+/* ------------------------------------------------------------------ *
+ * 栅极驱动硬保护（网表：ENABLE_1 = U1.12 = P3.5；nFAULT_1 = U1.10 = P3.3）
+ *
+ * ⚠ ENABLE_1 经 R17（10k）上拉到 5V，DRV8320 的 EN 是高有效。
+ *   复位后 P3.5 是准双向口（内部弱上拉）= 高 = **驱动器是开的**。
+ *   所以 initCorePeripherals() 的第一条语句就是 driverDisable()，
+ *   而且 configSystemClock() 故意不去碰 P3M0/P3M1，避免把 P3.5 重新
+ *   变成弱上拉态。软件能做的只有把这段窗口压到最短；
+ *   **根治要靠硬件：在 ENABLE_1 上加一个 10k 下拉**（见交付报告）。
+ * ------------------------------------------------------------------ */
+#define DRIVER_ENABLE_PIN       P35
+#define DRIVER_ENABLE_PORT      P3
+#define DRIVER_ENABLE_MODE_PIN  GPIO_ModePin_5
+/* 1 = 释放驱动器；0 = 关断。DRV8320 EN 高有效。 */
+#define DRIVER_ENABLE_ACTIVE    1
+/* 1 = ENABLE 输出为 1；0 = 输出为 0。 */
+#define DRIVER_ENABLE_LEVEL     1
+
+#define DRIVER_FAULT_PIN        P33
+#define DRIVER_FAULT_PORT       P3
+#define DRIVER_FAULT_MODE_PIN   GPIO_ModePin_3
+/* nFAULT 低有效：读到 0 = 有故障。 */
+#define DRIVER_FAULT_ACTIVE     0
+
+/* 上电是否允许固件拉高 ENABLE。
+ * 0 = 保持关断，只能由调试器/命令行显式 driverEnable()；
+ * 1 = initCorePeripherals() 末尾在确认 nFAULT 为高后自动使能。 */
+#ifndef ESC_POWER_STAGE_ENABLE
+#define ESC_POWER_STAGE_ENABLE  0
+#endif
+
+/* 节点地址（1 = 电机 A 路，2 = 电机 B 路）。仅用于状态应答寻址。 */
+#ifndef ESC_NODE_ADDRESS
+#define ESC_NODE_ADDRESS  1
+#endif
+#if ESC_NODE_ADDRESS != 1 && ESC_NODE_ADDRESS != 2
+#error "ESC_NODE_ADDRESS must be 1 or 2"
+#endif
+
+/* ------------------------------------------------------------------ *
+ * 应用地址
+ * 无 bootloader：STC-ISP 直接把 app 烧到 0xFF0000，向量表也在
+ * 0xFF0000（uvproj 的 INTVECTOR(0x0000) 与 ReserveString 0xFF0003-0xFF1003）。
+ * ------------------------------------------------------------------ */
+#define APPLICATION_ADDRESS  (uint32_t)0xFF0000UL
+#define EEPROM_START_ADD     (uint32_t)0xFFF800UL
+
+/* 旧移植留下的平台兜底（上游 common.h / functions.c 会用到） */
+#define NVIC_SystemReset()    while (1)
+
+#endif /* AM32REF_8051U */
+
+#ifndef FIRMWARE_NAME
+#error "Missing defines for target"
+#endif
+
+#endif /* INC_TARGET_H_ */

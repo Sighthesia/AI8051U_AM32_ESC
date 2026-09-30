@@ -1,0 +1,109 @@
+/*
+ * peripherals.h —— 换相定时器 / 20kHz 主循环定时器 / PWM 寄存器宏 + 初始化入口
+ *
+ * 契约形状对齐 docs/ref/AM32/Mcu/v203/Inc/peripherals.h 与 g431 的同名文件。
+ * 实现蓝本：docs/ref/Icey7122_AM32_AI8051U/.../Mcu/8051u/Src/peripherals.c
+ *
+ * 归属：代理 A（硬件层）。
+ */
+#ifndef INC_8051U_PERIPHERALS_H_
+#define INC_8051U_PERIPHERALS_H_
+
+#include "main.h"
+#include "targets.h"
+
+/* ------------------------------------------------------------------ *
+ * 定时器分工（与 Icey 相同，理由见每条的注释）
+ *
+ *  TMR0  → COM_TIMER      换相定时器   中断向量 1
+ *  TMR1  → INTERVAL_TIMER 自由运行计数器 中断向量 3（只被读，不产生中断）
+ *  TMR2  → UART1 波特率发生器           （无中断）
+ *  TMR4  → 20kHz 主循环                中断向量 20
+ *
+ * ⚠ 1µs LSB 是硬要求（设计书 §7 风险 2）。Icey 写的是
+ *   TM0PS = CPU_FREQUENCY_MHZ/2 - 1 且 1T 模式 → tick = 20/40MHz = **0.5µs**，
+ *   而上游 main.c 的换相时间常数全部按 1µs 算 —— 这是旧移植 RPM 差一倍的
+ *   根因。本工程统一 TM0PS/TM1PS = CPU_FREQUENCY_MHZ - 1 且 1T 模式，
+ *   tick = 40/40MHz = **1.000µs**，与上游假设严格一致。
+ * ------------------------------------------------------------------ */
+
+/* COM_TIMER：装入 waitTime+1 µs 后开中断。
+ * 顺带清 TF0 —— 换相间隔最长 65ms < 65536µs，理论上计数器不会二次溢出，
+ * 但清一次只要 1 个时钟，换来「绝不会被残留标志立刻误触发」的确定性。 */
+#define COM_TIMER_COUNT(value)     (TMR0_RELOAD(value))
+#define DISABLE_COM_TIMER_INT()    (ET0 = 0)
+#define ENABLE_COM_TIMER_INT()     (ET0 = 1)
+#define SET_AND_ENABLE_COM_INT(time) \
+    (TF0 = 0, TMR0_RELOAD(time), ET0 = 1)
+
+/* INTERVAL_TIMER：自由运行的 16 位计数器，读它得到「距上次清零过了多少 µs」 */
+#define INTERVAL_TIMER_COUNT()     TMR1_VALUE()
+#define SET_INTERVAL_TIMER_COUNT(intertime)  TMR1_SET(intertime)
+
+#define RELOAD_WATCHDOG_COUNTER()  (CLR_WDT = 1)
+
+/* 固定换相间隔（台架调试用）。0 = 用实测的 commutation_interval。
+ * 上游 2.21 没有这个宏，设计书 §4.3 要求保留占位；置 1 后
+ * SET_AND_ENABLE_COM_INT 会忽略传入值，一律用 COM_TIMER_OVERRIDE_US。 */
+#ifndef COMMUTATION_INTERVAL_OVERRIDE
+#define COMMUTATION_INTERVAL_OVERRIDE  0
+#endif
+#ifndef COM_TIMER_OVERRIDE_US
+#define COM_TIMER_OVERRIDE_US          500U   /* 2kHz 电角频率 */
+#endif
+
+/* ------------------------------------------------------------------ *
+ * PWM 寄存器访问
+ * 上游是宏，Icey 改成了函数（因为 16 位寄存器要写两字节，且需要 far 指针）。
+ * 这里沿用 Icey 的函数形式，名字保持上游大写以便 main.c 直接调用。
+ * ------------------------------------------------------------------ */
+extern void SET_PRESCALER_PWM(uint16_t presc);
+extern void SET_AUTO_RELOAD_PWM(uint16_t relval);
+extern void SET_DUTY_CYCLE_ALL(uint16_t newdc);
+extern void setPWMCompare1(uint16_t compareone);
+extern void setPWMCompare2(uint16_t comparetwo);
+extern void setPWMCompare3(uint16_t comparethree);
+/* 产生一次更新事件（UG）：重装 ARR/CCR 影子并把计数器清 0 */
+extern void generatePwmTimerEvent(void);
+
+/* 上游 main.c 还会调用的复位/使能入口 */
+extern void initAfterJump(void);
+extern void initCorePeripherals(void);
+extern void enableCorePeripherals(void);
+
+/* ------------------------------------------------------------------ *
+ * 分项初始化（initCorePeripherals() 依次调用，也可单独调用便于单测）
+ * ------------------------------------------------------------------ */
+extern void configSystemClock(void);
+extern void GPIO_Init(void);
+extern void CMP_Init(void);
+extern void PWMA_Init(void);
+extern void TMR0_Init(void);   /* COM_TIMER      */
+extern void TMR1_Init(void);   /* INTERVAL_TIMER */
+extern void TMR4_Init(void);   /* 20kHz 主循环    */
+extern void IWDG_Init(void);
+extern void UN_TIM2_Init(void);
+extern void UN_PWMB_Init(void);
+
+/* ------------------------------------------------------------------ *
+ * 栅极驱动硬保护（本板独有，上游与 Icey 都没有）
+ *
+ *  nFAULT_1 低有效（DRV8320 开漏 + R16 10k 上拉到 5V）。
+ *  driverFaultPresent() **不是纯读**：一旦读到低就立刻
+ *      allOff() → driverDisable() → 置锁存位
+ *  并且此后一直返回 1。锁存后不自动重启 —— 理由见 peripherals.c 里的注释。
+ *  从任何地方调用它都是安全的（幂等），所以 AM32 移植层在 20kHz 循环里
+ *  顺手调一次即可，不必记得先判故障。
+ * ------------------------------------------------------------------ */
+extern void   driverEnable(void);
+extern void   driverDisable(void);
+extern uint8_t driverFaultPresent(void);
+extern uint8_t driverFaultLatched(void);   /* 只读锁存状态，不做动作 */
+
+/* 运行期开关功率级。initCorePeripherals() 会按 targets.h 的
+ * ESC_POWER_STAGE_ENABLE 初始化它；之后可随时改，不必重烧。
+ * ⚠ escSetPowerStageEnable(1) 在故障锁存后是**无效**的 ——
+ *   driverEnable() 会检查锁存位并直接返回。 */
+extern void   escSetPowerStageEnable(uint8_t enable);
+
+#endif /* INC_8051U_PERIPHERALS_H_ */

@@ -1,0 +1,106 @@
+/*
+ * adc.c —— 电流（P0.6 / ADC14）与母线电压（P1.0 / ADC0）采样
+ *
+ * 蓝本：docs/ref/Icey7122_AM32_AI8051U/.../Mcu/8051u/Src/adc.c
+ * 寄存器依据：手册 §21（ADC）与 §27.9.6（PWMA_TRGO 触发 ADC）
+ *
+ * 归属：代理 A（硬件层）。
+ */
+#include "adc.h"
+#include "main.h"
+#include "targets.h"
+#include "peripherals.h"
+
+uint16_t ADC_raw_volts    = 0;
+uint16_t ADC_raw_current  = 0;
+volatile uint8_t adc_channel_index = 0;   /* 0 = 电压，1 = 电流 */
+
+void ADC_Init(void)
+{
+    /* 引脚已在 GPIO_Init() 里配成 GPIO_Mode_AIN（P0.6 / P1.0 高阻 + 关数字输入）。
+     * 手册 §21.1.1 特别要求这两点，务必保持。 */
+
+    /* 手册 §21.1.1 ADC_CONTR：
+     *   b7 ADC_POWER = 1  上电 ADC 电源
+     *   b6 ADC_START       软件启动（硬件触发时不用）
+     *   b5 ADC_FLAG        转换完成标志，必须软件清
+     *   b4 ADC_EPWMT = 1   PWM 实时触发
+     *   b3:b0 ADC_CHS      通道选择
+     * ⚠ 手册同处要求：开 ADC 电源后要等约 1ms 内部电源稳定才能工作。 */
+    ADC_CONTR = (unsigned char)(0x80 | 0x10 | ADC_CHANNEL_CURRENT);
+    halDelayMs(2);
+
+    /* 手册 §21.1.2 ADCCFG：b5 RESFMT = 1 → 结果右对齐
+     *   ADC_RES[3:0] = D11..D8，ADC_RESL[7:0] = D7..D0
+     * b3:b0 SPEED = 15 → F_ADC = SYSclk/2/16 = 20MHz/16 = **1.25MHz**
+     *
+     * ⚠⚠ 手册 §21.3.1 建议 12 位 ADC 速度不高于 800kHz。这颗芯片在 40MHz
+     *   下做不到：F_ADC = SYSclk/2/(SPEED+1)，SPEED 最大 15，
+     *   最低就是 40e6/2/16 = 1.25MHz。要压到 800kHz 需要 SYSclk ≤ 25.6MHz。
+     *   这是**芯片 + 40MHz 时钟的硬限制**，不是配置错误。
+     *   缓解办法：靠 AM32 自己的多采样平均（main.c 的 readings[50] 滑动窗口
+     *   + 1kHz PID 读取）压噪声，本工程不再叠加硬件平均。 */
+    ADCCFG = 0x10 | 0x0F;
+
+    /* 手册 §21.1.4 ADCTIM：b7 CSSETUP=0，b6:b5 CSHOLD=01(2)，b4:b0 SMPDUTY=01111(16)
+     * → 0x2F。手册要求 SMPDUTY ≥ 0b01010(10)，本值取 16。
+     * 一次 12 位转换 = 2*(SPEED+1)*[(CSSETUP+1)+(CSHOLD+1)+(SMPDUTY+1)+12]
+     *                = 2*16*(1+2+16+12) = 992 个 SYSclk = **24.8µs**
+     * 一个 PWM 周期是 41.7µs，所以每个周期只能转一次 —— 于是两个通道轮换，
+     * 每通道 12kHz，对 1kHz 的电流环绰绰有余。
+     *
+     * 采样时刻：ADC_EPWMT 触发点 = 更新事件（计数器溢出回绕，见 PWMA_Init
+     * 里 CR2.MMS=010）。回绕瞬间 CNT 归 0，OCnREF 变高、高边刚开通，
+     * 再经 (CSSETUP+SMPDUTY) = 17 个 ADC 时钟 ≈ 13.6µs 才真正取样，
+     * 即 PWM 周期开始后约 15µs 处。占空比低于约 64% 时这个取样点落在
+     * 高边导通区间内，对 50mV/A 的 INA180 读数是有效的。
+     * 若实测电流波形不对，第一个要试的就是把占空比上限压到 60% 以下。 */
+    ADCTIM = 0x2F;
+
+    EADC  = 1;      /* IE[5]，使能 ADC 中断（向量 5） */
+    PADC  = 1;      /* 优先级：PADC 只有 1 位 → 级别 2，会被 20kHz 循环抢占 */
+
+    ADC_FLAG = 0;
+}
+
+/* 由 stc8051u_it.c 的 ADC_IRQHandler（向量 5）调用。
+ *
+ * 手册 §13.5.17 的范例：进中断先 ADC_FLAG = 0 清标志，再读 ADC_RES/ADC_RESL。
+ * 这里是 2 个通道轮换：转完一个就把 ADC_CHS 指向另一个，EPWMT 保持 1，
+ * 于是下一个 PWM 更新事件继续触发。
+ *
+ * ⚠ 写 ADC_CONTR 时 ADC_EPWMT 必须仍为 1，否则后面就不再有触发。
+ *   ADC_FLAG 位写 0 是「无影响」（手册 §21.1.1），所以整字节重写是安全的。 */
+void ADC_IRQHandler_body(void)
+{
+    uint8_t sample;
+    uint8_t next;
+
+    ADC_FLAG = 0;
+
+    /* RESFMT = 1：ADC_RES 的低 4 位是 D11..D8，ADC_RESL 全 8 位是 D7..D0。 */
+    sample = (uint8_t)((((uint8_t)ADC_RES) & 0x0F) << 8);
+    sample = (uint8_t)(sample | (uint8_t)ADC_RESL);
+
+    if (adc_channel_index) {           /* 刚转完电流 */
+        ADC_raw_current = sample;
+        adc_channel_index = 0;
+        next = ADC_CHANNEL_VOLTAGE;
+    } else {                            /* 刚转完电压 */
+        ADC_raw_volts   = sample;
+        adc_channel_index = 1;
+        next = ADC_CHANNEL_CURRENT;
+    }
+
+    ADC_CONTR = (unsigned char)(0x80 | 0x10 | next);
+}
+
+/* 上游 ADC.h 的接口，本板由 ADC 中断直接填变量，这两个是空实现。
+ * 保留是为了让照抄上游的代码能编译。 */
+void ADC_DMA_Callback(void)
+{
+}
+
+void Activate_ADC_DMA(void)
+{
+}
