@@ -1,0 +1,53 @@
+# Spec Contract: AI8051U 普通直烧固件启动修复
+
+- **Created**: 2026-10-01
+- **Status**: Completed
+- **Target Files/Modules**: `app/`, `tools/`, `AGENTS.md`, `.specs/`
+
+## 1. Core Objective
+
+在不引入 AM32 bootloader 的前提下，让 AI8051U 普通直烧镜像能够可靠从
+`0xFF0000` 启动，并用可示波器验证的信号证明固件已经进入 `main()`、完成
+时钟初始化并进入 20kHz 运行态。
+
+## 2. Hard Constraints & Negative Rules
+
+- [x] **C-01**: 保持普通直烧布局：app 入口为 `0xFF0000`，不改为 `0xFF1000`。
+- [x] **C-02**: 本阶段不加入 AM32 bootloader，不改变编译期默认参数策略。
+- [x] **C-03**: AM32 电机控制逻辑不因 bring-up 修复而改变；诊断代码必须有明确编译开关。
+- [x] **C-04**: 参考 `docs/ref/Seekfree_AI8051U_Opensource_Library` 的普通 AI8051U 启动链，参考
+  `docs/ref/Icey7122_AM32_AI8051U` 仅用于区分 bootloader 布局，不改 `docs/ref/**`。
+- [x] **C-05**: 不覆盖用户已有的无关工作区修改；构建产物不入库。
+
+## 3. Atomized Acceptance Criteria
+
+- [x] **AC-01**: 找到并记录当前 P3.0/P3.1 高电平、LED 无闪烁的可证伪根因。
+- [x] **AC-02**: 已使用此前验证正常的普通 AI8051U 对照工程，排除芯片/ISP/普通启动链；本次不重复测试。
+- [x] **AC-03**: AM32 app 普通直烧配置保留正确的复位向量和 `0xFF0000` 相对 HEX 地址。
+- [x] **AC-04**: bring-up 诊断中 P3.1 阶段信标和 P3.0 存活方波在硬件可区分，且不与 ISP 上电条件冲突。
+- [x] **AC-05**: A/B 两个 target 构建通过，`0 Error(s)`，没有新的编译期 C 类 warning。
+- [x] **AC-06**: 默认仓库配置恢复为普通固件，文档明确普通直烧与 AM32 bootloader 镜像不能混用。
+- [x] **AC-07**: 完成一次中文 conventional commit，并保留可复现的验证命令与结果。
+
+## 4. Edge Cases & Boundary Conditions
+
+- 仅看到 P3.0 某一时刻为高不能证明没有心跳，必须观察完整周期；P3.1 在信标结束后本来保持高。
+- 普通直烧镜像若已烧到带 bootloader 的芯片，bootloader 仍可能拦截启动；需明确擦除/替换关系。
+- P3.0/P3.1 是 ISP 排针脚；bring-up 模式下不得连接会主动驱动 P3.0 的 USB 转串口 TX。
+- 外部 40MHz 晶振失败时不得运行期切换到错误时基；诊断必须能区分“未进 main”和“时钟故障”。
+
+## 5. Execution & Verification Log
+
+- [x] 建立最小普通 AI8051U 启动对照
+- [x] 锁定根因并实施修复
+- [x] 构建 A/B 普通与 bring-up 配置
+- [x] 更新文档与烧录说明
+- [x] 提交并审计验收清单
+
+## 6. Verification Evidence
+
+- 根因：AM32 bring-up 在 `initAfterJump()` 前配置 P3/P4，未先设置 `EAXFR`；扩展 GPIO 配置被静默忽略；同时长信标未喂看门狗，会在阶段 2/3/4 中途复位。
+- 修复：`app/Src/main.c` 在 `escHeartbeatInit()` 前设置 `EAXFR = 1`，并在 `beaconDelay()` 外层单位循环中喂狗；均仅诊断编译路径生效。
+- 普通 A/B：`code=14846 const=1366`，`0 Error(s), 30 Warning(s)`，编译期 C 类告警 0。
+- bring-up A/B：`code=15040 const=1372`，`0 Error(s), 30 Warning(s)`，编译期 C 类告警 0。
+- 启动布局：HEX 仍为 `0x0000` 相对地址，由 STC BSL 写入 `0xFF0000`；未引入 bootloader。

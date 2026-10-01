@@ -1700,6 +1700,14 @@ void zcfoundroutine(void)
 int main(void)
 {
 #if ESC_BRINGUP_LED
+    /* initAfterJump() normally 才会把 EAXFR(P_SW2.7) 置 1；但第一个
+     * 信标必须早于 initAfterJump()，因此这里先打开扩展 SFR 访问。
+     * GPIO_Mode_Out_PP() 不只写 PnM0/PnM1，还会写 PnPD/PnPU/PnSR 等
+     * 0x7EFE.. 扩展寄存器。EAXFR 未开时这些写入会被硬件丢弃，代码继续
+     * 执行却没有任何编译错误，P3.0/P3.1/P4.1 就会保持复位态高电平。
+     * 这是 AM32 早期信标路径与 Seekfree 普通 main() 的关键顺序差异。 */
+    EAXFR = 1;
+
     /* P3.0/P3.1 先配好，后面每一处信标都同时驱动 LED 和 P3.1。 */
     escHeartbeatInit();
 

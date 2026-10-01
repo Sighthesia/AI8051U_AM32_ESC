@@ -93,7 +93,7 @@ tools/build-app.sh AM32          # 只建 A 路（节点 1）
 | `AM32` | 1 | `AM32_AI8051U.hex` | U1（A 路） | `0 Error(s), 30 Warning(s)` |
 | `AM32_B` | 2 | `AM32_AI8051U_b.hex` | U5（B 路） | `0 Error(s), 30 Warning(s)` |
 
-两者 code=14846 const=1366（诊断版 ESC_BRINGUP_LED=1 是 15034 / 1372），
+两者 code=14846 const=1366（诊断版 ESC_BRINGUP_LED=1 是 15040 / 1372），
 34KB 程序区用了 44%，余量约 14KB。
 
 30 条 Warning 全是 **L16**（未调用段，删掉的 DroneCAN / 刷机 / 刷子分支 /
@@ -156,8 +156,8 @@ APP_HEX=app/Objects/AM32_AI8051U_b.hex tools/flash-app.sh   # U5
 
 **没有 bootloader**，固件由 STC-ISP 风格的 BSL 直接写进 `0xFF0000`。
 hex 是 `0x0000` 相对寻址（BSL 会整体加 `0xFF0000`），脚本会校验。
-当前镜像落在 `0xFF0000–0xFF4F46`（出厂，载荷 16212 字节）/ `0xFF0000–0xFF5008`
-（诊断版，16406 字节），34KB 程序区还剩约 14KB。
+当前镜像落在 `0xFF0000–0xFF4F46`（出厂，载荷 16212 字节）/ `0xFF0000–0xFF500D`
+（诊断版，16412 字节），34KB 程序区还剩约 14KB。
 
 hex 里的空洞是**向量槽**：`INTVECTOR(0x0000)` 让向量 *n* 落在
 `程序基址 + 8n + 3`，链接器给每个向量留 8 字节槽，`LJMP` 只写 3 字节，
@@ -220,7 +220,7 @@ APP_HEX=app/Objects/bringup/AM32_AI8051U_b_bringup.hex tools/flash-app.sh  # U5
 的 RX 脚，转串口芯片的 TX 也在驱动它，本工程把 P3.0 配成推挽输出，两个
 输出顶在一起会打架。出厂固件（=0）不碰这两个脚。
 
-代价：+188 字节 code（14846 → 15034）。两种配置都是
+代价：+194 字节 code（14846 → 15040）。两种配置都是
 `0 Error(s), 30 Warning(s)`（L16=25 / L30=5）、**编译期零告警**。
 
 ### 这里踩过的坑
@@ -239,6 +239,20 @@ C183 并**把整个延时优化掉**。必须用 `_nop_()` 这种真指令。
 会报 `error C25: syntax error near 'extern'`，并连带报
 `C53: redefinition of 'tenKhzRoutine': different return types`（后者是假象，
 改好前者就没了）。
+
+**④ AM32 的早期信标必须先打开 `EAXFR`。** `initAfterJump()` 正常会把
+`P_SW2.7`（`EAXFR`）置 1，但第一个信标刻意放在它之前；而
+`GPIO_Mode_Out_PP()` 除了直接 SFR 的 `PnM0/PnM1`，还会写 `PnPU/PnPD/PnSR`
+等 `0x7EFE..` 扩展 SFR。EAXFR 没开时这些写入会被硬件静默丢弃，代码没有
+编译错误，P3.0/P3.1/P4.1 就会维持复位态高电平。普通 Seekfree `main()`
+的时钟/端口前导已经先开 EAXFR，所以普通固件正常而 AM32 早期诊断不正常。
+现在 `app/Src/main.c` 在 `escHeartbeatInit()` 前显式执行 `EAXFR = 1`；这段
+只在 `ESC_BRINGUP_LED=1` 时编译，出厂固件路径不变。
+
+**⑤ 阶段信标的长延时必须喂看门狗。** `initCorePeripherals()` 会开启看门狗，
+而阶段 2/3/4 的信标总时长超过看门狗超时；如果 `beaconDelay()` 只忙等不喂狗，
+固件会在信标中途复位，看起来像永远到不了主循环。现在每个外层延时单位都会
+调用 `RELOAD_WATCHDOG_COUNTER()`；阶段 1 尚未开狗，调用也安全。
 
 ## 上电自检报告
 

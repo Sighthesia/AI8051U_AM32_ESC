@@ -279,6 +279,10 @@ static void beaconDelay(uint16_t units)
         for (k = 0; k < 1000u; k++) {
             _nop_();
         }
+        /* initCorePeripherals() 之后看门狗已经开启；阶段 2/3/4 的长信标
+         * 远超约 314ms 超时，不喂狗就会在信标中途复位，永远到不了 P3.0
+         * 存活方波。阶段 1 还没开狗，写 CLR_WDT 也无副作用。 */
+        RELOAD_WATCHDOG_COUNTER();
     }
 }
 
