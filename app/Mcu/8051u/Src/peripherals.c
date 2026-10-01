@@ -92,7 +92,12 @@ void initCorePeripherals(void)
     GPIO_Init();
     driverDisable();            /* GPIO_Init() 整口重配后再确认一次 */
 
+    /* ESC_BRINGUP_LED 打开时**推迟**比较器初始化：P4.1 要留给阶段信标，
+     * 打完信标再由 main() 调 CMP_Init() 把 LED 交还比较器。
+     * 推迟期间零交叉不工作，但 bring-up 阶段本来就不该让电机转。 */
+#if !ESC_BRINGUP_LED
     CMP_Init();
+#endif
     PWMA_Init();
     TMR0_Init();
     TMR1_Init();
@@ -244,6 +249,63 @@ void configSystemClock(void)
 
     __enable_irq();
 }
+
+#if ESC_BRINGUP_LED
+/* 上电阶段信标
+ *
+ * 见 targets.h 的 ESC_BRINGUP_LED 说明。
+ *
+ * 时序用**独立的空转延时**而不是 halDelayMs()：halDelayMs 依赖 TMR3，
+ * 而 stage 1 的信标要在 initCorePeripherals() **之前**打，那会儿 TMR3
+ * 还没配。LED 只要「看起来像」100ms / 800ms 就够，不需要精度 —— 如果
+ * 时钟本身有问题，闪的快慢会变，但「闪几下」这个信息仍然成立。
+ *
+ * LED1 低电平点亮（阴极接 P4.1），所以写 0 = 亮。
+ *
+ * ⚠ 整个实现（含 beaconDelay）都包在 #if 里。出厂固件
+ *   ESC_BRINGUP_LED=0 时这里一个字节都不生成 —— 否则 beaconDelay 会是
+ *   一个没人引用的 static 函数（C174），main() 里那四处调用也会因为
+ *   参数没用到而报 C138/C183，破坏「编译期零 warning」的基线。 */
+static void beaconDelay(uint16_t units)
+{
+    uint16_t i;
+    uint8_t  k;
+
+    /* 内层必须是 `_nop_()` 这种**有真实副作用**的指令，不能写成空循环
+     * `for (j = 0; j < 600; j++) { }`。C251 会把空循环的计数器初始化和
+     * 末次自增都判定为死赋值，直接报 C183 并把整个延时优化掉。
+     * _nop_() 是真指令，优化器删不掉，时序也可预测。 */
+    for (i = 0; i < units; i++) {
+        for (k = 0; k < 200u; k++) {
+            _nop_();
+        }
+    }
+}
+
+void escBringupBeacon(uint8_t stage)
+{
+    uint8_t i;
+
+    gpio_mode_set(CMP_OUTPUT_PORT, CMP_OUTPUT_MODE_PIN, GPIO_Mode_Out_PP);
+
+    for (i = 0; i < stage; i++) {          /* 短闪 ×stage */
+        CMP_OUTPUT_PIN = 0;                 /* 低 = 亮 */
+        beaconDelay(20);
+        CMP_OUTPUT_PIN = 1;
+        beaconDelay(20);
+    }
+    CMP_OUTPUT_PIN = 0;                     /* 长闪 ×1 作分隔 */
+    beaconDelay(160);
+    CMP_OUTPUT_PIN = 1;
+    beaconDelay(60);
+}
+#else
+/* 出厂固件：信标**整个不存在** —— 既不定义函数，也不定义 beaconDelay。
+ * main() 里四处调用点同样被 #if 包住，所以没有任何地方会引用它。
+ * 空函数体的写法会被报 C47（形参未引用）且留下 L16 未调用段，
+ * 破坏「编译期零 warning」的基线。
+ * 声明留在 peripherals.h 里，纯为让 main.c 的调用点在两种配置下都能编过。 */
+#endif
 
 /* 晶振/IRC 起振失败时的唯一出口。
  *

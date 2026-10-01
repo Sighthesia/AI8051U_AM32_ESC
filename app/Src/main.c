@@ -1699,8 +1699,17 @@ void zcfoundroutine(void)
 
 int main(void)
 {
+#if ESC_BRINGUP_LED
+    /* 阶段信标 1：能走到这一行就说明复位向量、START251 启动代码、
+     * main() 入口全对。LED 一个短闪都没有时，这就是唯一的基准点。 */
+    escBringupBeacon(1);
+
+#endif
     initAfterJump();
     initCorePeripherals();
+#if ESC_BRINGUP_LED
+    escBringupBeacon(2);          /* 晶振起振 + 定时器/PWM/ADC/UART 就绪 */
+#endif
     enableCorePeripherals();
     loadEEpromSettings();
 
@@ -1721,6 +1730,9 @@ int main(void)
      * ⚠ 走 CN3 时会和飞控抢线，但 KISS 的 ESC→FC 方向飞控并不解析，
      *   且这行只在开机几毫秒内发一次，之后再也不发。 */
     escSerialBootReport();
+#if ESC_BRINGUP_LED
+    escBringupBeacon(3);          /* 参数载入 + 控制总线自检报告已发出 */
+#endif
 
     /* ⚠ 栅极驱动硬保护（硬件层）：nFAULT(P3.3) 任一时刻为低就
      *   allOff() + 拉低 ENABLE + **锁死不再自动重启**。driverFaultPresent()
@@ -1783,6 +1795,14 @@ int main(void)
 #endif
 
     setInputPullUp();
+
+    /* 阶段信标 4：到这里中断全开、ESC 控制逻辑即将开始跑。打完把 P4.1
+     * 交还比较器，LED 恢复成「比较器输出指示灯」的正常语义（之后静态
+     * 亮或灭都是正常的）。 */
+#if ESC_BRINGUP_LED
+    escBringupBeacon(4);
+    CMP_Init();                   /* 前面被推迟到此刻，见 peripherals.c */
+#endif
 
     while (1) {
         /* e_com_time = 6 个换相间隔之和 / 2。

@@ -165,6 +165,36 @@ hex 是 `0x0000` 相对寻址（BSL 会整体加 `0xFF0000`），脚本会校验
 - **不要传任何 `-o` 选项**：stcgal 会把芯片当前的「类保险丝」选项原样
   写回，不动 `clock_source` / `bsl_pindetect`。
 
+## 上电阶段信标（bring-up LED）
+
+板上唯一的指示灯 LED1 接的是**比较器输出** P4.1（低电平点亮），它
+**不是心跳灯**：「灭」同时兼容「固件没跑（复位弱上拉）」和「固件在跑、
+比较器输出高」两种情况，**无法回答固件到底跑没跑**。
+
+`app/Inc/targets.h` 的 `ESC_BRINGUP_LED`（出厂 0）打开后：开机用 P4.1
+当普通 GPIO 打阶段信标（推迟 `CMP_Init()`），打完再把 LED 交还比较器。
+
+```bash
+# 改一行
+sed -i 's/^#define ESC_BRINGUP_LED  0$/#define ESC_BRINGUP_LED  1/' app/Inc/targets.h
+tools/build-app.sh
+# 用完记得改回 0
+```
+
+**读法：数开机时的短闪次数**
+
+| 闪几下 | 停在哪 |
+| --- | --- |
+| **0** | 固件根本没跑（没烧进去 / 卡在 USB 下载模式 / 复位向量不对） |
+| 1 | `main()` 入口（复位向量 + 启动代码 + 时钟全对） |
+| 2 | `initCorePeripherals` 完成（**晶振起振了** + 定时器/PWM/ADC/UART 就绪） |
+| 3 | 参数载入 + 控制总线自检报告已发出 |
+| 4 | 进入主循环（中断全开，ESC 控制逻辑开始跑） |
+| 之后 | LED 交还比较器，静态亮/灭都正常 |
+
+代价：+118 字节 code（14846 → 14964）。两种配置都是
+`0 Error(s), 30 Warning(s)`、**编译期零告警**。
+
 ## 上电自检报告
 
 `main()` 在 `loadEEpromSettings()` 之后调一次 `escSerialBootReport()`，
