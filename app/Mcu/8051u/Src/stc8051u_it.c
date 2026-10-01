@@ -67,7 +67,31 @@ void ADC_IRQHandler(void) INTERRUPT(ADC_SAMPLE_VECTOR) USING(3)
  * ------------------------------------------------------------------ */
 void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(0)
 {
+    /* ⚠ 必须留在所有语句之前：C251 是严格 C89，函数体内一旦出现语句，
+     *   后面再写声明会报 error C25（顺带把 tenKhzRoutine 的重定义也带出来）。 */
     extern void tenKhzRoutine(void);
+
+#if ESC_BRINGUP_LED
+    /* P3.0 存活心跳：**从 20kHz 中断里**分频出 8Hz 方波。
+     *
+     * 为什么挂在这里而不挂主循环：
+     *   1. 主循环转速取决于电机状态，没法给出可预测的周期；示波器上量出
+     *      一个「不知道多少 Hz」的方波，诊断价值接近零。
+     *   2. 20kHz 是本工程的时基命脉（换相、ADC、PID 全挂在它下面）。
+     *      P3.0 有方波 = 中断确实在跑；周期是 125ms = TMR4 分频对、
+     *      中断没丢。这比「LED 亮着」有信息量得多。
+     *   3. 这个文件是移植层，不是逐字移植契约保护的对象（main.c 才是），
+     *      所以加诊断钩子不违反契约；而且整段被 ESC_BRINGUP_LED 包住，
+     *      出厂固件一个字节都不生成。
+     *
+     * 分频：20kHz ÷ 1250 = 16Hz 翻转率 → 62.5ms 半周期 → **8Hz 方波**。
+     * 计数器必须 volatile，否则会被当成常量折叠掉。 */
+    static volatile uint16_t hb_div = 0;
+    if (++hb_div >= 1250u) {
+        hb_div = 0;
+        HEARTBEAT_LIVE_PIN = !HEARTBEAT_LIVE_PIN;
+    }
+#endif
     tenKhzRoutine();
 }
 

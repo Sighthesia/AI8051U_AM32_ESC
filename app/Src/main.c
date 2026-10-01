@@ -1700,6 +1700,9 @@ void zcfoundroutine(void)
 int main(void)
 {
 #if ESC_BRINGUP_LED
+    /* P3.0/P3.1 先配好，后面每一处信标都同时驱动 LED 和 P3.1。 */
+    escHeartbeatInit();
+
     /* 阶段信标 1：能走到这一行就说明复位向量、START251 启动代码、
      * main() 入口全对。LED 一个短闪都没有时，这就是唯一的基准点。 */
     escBringupBeacon(1);

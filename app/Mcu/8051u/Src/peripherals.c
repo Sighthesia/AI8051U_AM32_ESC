@@ -269,35 +269,79 @@ void configSystemClock(void)
 static void beaconDelay(uint16_t units)
 {
     uint16_t i;
-    uint8_t  k;
+    uint16_t k;
 
     /* 内层必须是 `_nop_()` 这种**有真实副作用**的指令，不能写成空循环
      * `for (j = 0; j < 600; j++) { }`。C251 会把空循环的计数器初始化和
-     * 末次自增都判定为死赋值，直接报 C183 并把整个延时优化掉。
-     * _nop_() 是真指令，优化器删不掉，时序也可预测。 */
+     * 末次自增都判定为死赋值，报 C183 并把整个延时优化掉。
+     * _nop_() 是真指令，优化器删不掉。 */
     for (i = 0; i < units; i++) {
-        for (k = 0; k < 200u; k++) {
+        for (k = 0; k < 1000u; k++) {
             _nop_();
         }
     }
 }
 
+/* 时间常数（bring-up 模式专用，精度不重要，「看得见」才是关键）
+ *
+ *   1 unit ≈ 1000 × (nop + 循环开销 ≈ 3 时钟) ≈ 3000 时钟 ≈ 75µs @40MHz
+ *
+ * ⚠⚠⚠ 上一版的标定**错了两个数量级**：当时内层 200、短闪传 20，单位
+ *   只有 200×20 = 4000 个 nop ≈ 0.1ms，**四个阶段加起来 0.3ms** ——
+ *   肉眼绝不可能看见，于是被误判成「固件没跑」。
+ *   「闪得太快看不见」和「压根没跑」在 LED 上长得一模一样，所以标定必须
+ *   往**保守**偏：宁可慢到数得清，也不要快到看不见。 */
+#define BEACON_SHORT       1300U    /* ≈ 100ms */
+#define BEACON_LONG_ON     8000U    /* ≈ 600ms */
+#define BEACON_LONG_OFF    3000U    /* ≈ 225ms */
+
 void escBringupBeacon(uint8_t stage)
 {
     uint8_t i;
 
+    /* 一次驱动两个脚，避免调用点漏掉：
+     *   P4.1 → LED1（低电平点亮，所以 level 0 = 亮）
+     *   P3.1 → 示波器（同一节奏，低脉冲对应「亮」）
+     * LED 只有一个状态、没有时间轴，看不出长短；P3.1 在示波器上能数出
+     * 短/长，这正是「闪得太快看不见」时唯一还信得过的证据。 */
     gpio_mode_set(CMP_OUTPUT_PORT, CMP_OUTPUT_MODE_PIN, GPIO_Mode_Out_PP);
 
     for (i = 0; i < stage; i++) {          /* 短闪 ×stage */
         CMP_OUTPUT_PIN = 0;                 /* 低 = 亮 */
-        beaconDelay(20);
+        HEARTBEAT_STAGE_PIN = 0;
+        beaconDelay(BEACON_SHORT);
         CMP_OUTPUT_PIN = 1;
-        beaconDelay(20);
+        HEARTBEAT_STAGE_PIN = 1;
+        beaconDelay(BEACON_SHORT);
     }
     CMP_OUTPUT_PIN = 0;                     /* 长闪 ×1 作分隔 */
-    beaconDelay(160);
+    HEARTBEAT_STAGE_PIN = 0;
+    beaconDelay(BEACON_LONG_ON);
     CMP_OUTPUT_PIN = 1;
-    beaconDelay(60);
+    HEARTBEAT_STAGE_PIN = 1;
+    beaconDelay(BEACON_LONG_OFF);
+}
+
+/* P3.0 / P3.1 示波器心跳
+ *
+ * 为什么加这一路：LED1 接的是比较器输出，本来就不是心跳；而且 LED 只有
+ * 两个状态，示波器上什么也看不出来。P3.0/P3.1 是 U4/U8 排针上的 ISP 脚，
+ * **物理上最容易探测**，而固件本来不用它们（UART1 已重映射到 P1.6/P1.7）：
+ *   P3.1 = 开机阶段信标（与 LED 同节奏，示波器单通道能数出短/长）
+ *   P3.0 = 主循环存活心跳，由 main() 反复翻转 → 干净方波
+ *
+ * ⚠⚠ **烧完必须把 U4/U8 上的 USB 转串口线拔掉再上电。**
+ *   P3.0 是 ISP 的 RX 脚，转串口芯片的 TX 也在驱动它。本工程把 P3.0 配成
+ *   推挽输出，两个输出顶在一起会打架。只在 bring-up 模式下有这个问题，
+ *   出厂固件不碰这两个脚。
+ *
+ * ⚠ 初值让 P3.1 为高、P3.0 为低。手册 p.55：上电时 P3.0/P3.1/P3.2 不能
+ *   同时为低，否则进 USB 下载模式。P3.1 给高正是为了避开它。 */
+void escHeartbeatInit(void)
+{
+    gpio_mode_set(HEARTBEAT_PORT, GPIO_ModePin_0 | GPIO_ModePin_1, GPIO_Mode_Out_PP);
+    HEARTBEAT_STAGE_PIN = 1;      /* P3.1 = 静默高 */
+    HEARTBEAT_LIVE_PIN  = 0;      /* P3.0 = 低 */
 }
 #else
 /* 出厂固件：信标**整个不存在** —— 既不定义函数，也不定义 beaconDelay。
