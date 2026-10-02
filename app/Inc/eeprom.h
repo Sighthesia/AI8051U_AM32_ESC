@@ -112,8 +112,9 @@ typedef union EEprom_u {
  *   **三者一致**，否则报 C53 redefinition: different memory spaces。 */
 extern EEprom_t xdata eepromBuffer;
 
-/* 参数是编译期常量（契约 C-02）：读 = 从 default_settings 拷贝，
- * 写 = 空函数。声明与 app/Mcu/8051u/Src/eeprom.c 的定义逐字一致。
+/* AM32 电机参数是编译期常量（契约 C-02）：读 = 从 default_settings 拷贝，
+ * 写 = 空函数。独立 runtime_config 模块负责节点运行配置。声明与
+ * app/Mcu/8051u/Src/eeprom.c 的定义逐字一致。
  * ⚠ 形参名从上游的 `data` 改成 `buf`：`data` 是 C251 的存储类关键字
  *   （near data），写成 `uint8_t *data` 会被解析成「指针 + 存储类」，
  *   紧跟的逗号就报 C25。调用方只看类型，不受影响。 */

@@ -4,7 +4,7 @@
  * 契约：docs/ref/AM32/Inc/eeprom.h（EEprom_t 的字段偏移见那里的逐字段注释）
  * 蓝本：docs/ref/Icey7122_AM32_AI8051U/.../Mcu/8051u/Src/eeprom.c
  *
- * ⚠ 本工程**不做**参数 EEPROM、不做 bootloader（契约 C-02 / 设计书 §4.7）。
+ * ⚠ 本工程不做 AM32 电机参数 EEPROM、不做 bootloader（契约 C-02 的电机参数部分）。
  *   read_flash_bin() 只从这份编译期数组拷贝；save_flash_nolib() 是空函数。
  *   上游 main.c 的 loadEEpromSettings() 自带「越界改写成默认值」的阶梯，
  *   那条路径已被上游测过，直接沿用即可 —— 但下面这份数组本身
@@ -167,9 +167,8 @@ void read_flash_bin(uint8_t *buf, uint32_t add, int out_buff_len)
     }
 }
 
-/* 空函数。参数是编译期常量，改了也无处可存。
- * ⚠ 不要在这里偷偷加 IAP 写 flash —— 契约 C-02 明确不做参数多次烧录，
- *   而且 IAP 写 0xFFF800 会在擦除时把整扇区（含代码尾页）一起抹掉。 */
+/* 空函数。AM32 电机参数是编译期常量；调试配置的 IAP 写入独立在
+ * app/Src/runtime_config.c，避免改变这条上游兼容接口的语义。 */
 void save_flash_nolib(uint8_t *buf, int length, uint32_t add)
 {
     hal_param_sink = (uint32_t)buf;

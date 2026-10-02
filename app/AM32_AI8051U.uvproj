@@ -364,6 +364,11 @@
               <FileType>1</FileType>
               <FilePath>.\Src\esc_serial.c</FilePath>
             </File>
+            <File>
+              <FileName>runtime_config.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\runtime_config.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -810,6 +815,11 @@
               <FileName>esc_serial.c</FileName>
               <FileType>1</FileType>
               <FilePath>.\Src\esc_serial.c</FilePath>
+            </File>
+            <File>
+              <FileName>runtime_config.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\runtime_config.c</FilePath>
             </File>
           </Files>
         </Group>

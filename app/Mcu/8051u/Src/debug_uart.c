@@ -9,6 +9,7 @@
 #include "peripherals.h"
 #include "targets.h"
 #include "common.h"
+#include "runtime_config.h"
 
 #if ESC_DEBUG_UART_ENABLE
 
@@ -45,6 +46,35 @@ static volatile uint8_t tx_bit_count;
 
 static char command_line[24];
 static uint8_t command_length;
+
+static uint8_t debugUartIsSetNode(uint8_t node)
+{
+    return (uint8_t)(command_length == 10U &&
+                     command_line[0] == 's' && command_line[1] == 'e' &&
+                     command_line[2] == 't' && command_line[3] == ' ' &&
+                     command_line[4] == 'n' && command_line[5] == 'o' &&
+                     command_line[6] == 'd' && command_line[7] == 'e' &&
+                     command_line[8] == ' ' && command_line[9] == ('0' + node));
+}
+
+static void debugUartWriteStatus(void)
+{
+    debugUartWriteText("node=");
+    debugUartWriteUint((uint32_t)runtimeConfigNodeAddress());
+    debugUartWriteText(" cfg=");
+    debugUartWriteText(runtimeConfigIsValid() ? "flash" : "default");
+    debugUartWriteText(" armed=");
+    debugUartWriteUint((uint32_t)armed);
+    debugUartWriteText(" run=");
+    debugUartWriteUint((uint32_t)running);
+    debugUartWriteText(" v=");
+    debugUartWriteUint((uint32_t)battery_voltage);
+    debugUartWriteText(" zc=");
+    debugUartWriteUint(zero_crosses);
+    debugUartWriteText(" ok=");
+    debugUartWriteUint((uint32_t)esc_serial_frames_ok);
+    debugUartWriteText("\r\n");
+}
 
 static void debugUartTimerReload(uint16_t micros)
 {
@@ -135,24 +165,36 @@ void debugUartPoll(void)
         }
         command_line[command_length] = '\0';
         if (command_length == 1U && command_line[0] == '?') {
-            debugUartWriteText("commands: status\r\n");
+            debugUartWriteText("commands: status,set node,save,load,defaults\r\n");
+        } else if (debugUartIsSetNode(1U) || debugUartIsSetNode(2U)) {
+            runtimeConfigSetNodeAddress((uint8_t)(command_line[9] - '0'));
+            debugUartWriteText("OK node\r\n");
+        } else if (command_length == 4U && command_line[0] == 's' &&
+                   command_line[1] == 'a' && command_line[2] == 'v' &&
+                   command_line[3] == 'e') {
+            driverDisable();
+            if (runtimeConfigSave()) {
+                debugUartWriteText("OK saved\r\n");
+            } else {
+                debugUartWriteText("ERR save\r\n");
+            }
+        } else if (command_length == 4U && command_line[0] == 'l' &&
+                   command_line[1] == 'o' && command_line[2] == 'a' &&
+                   command_line[3] == 'd') {
+            runtimeConfigLoad();
+            debugUartWriteText(runtimeConfigIsValid() ? "OK loaded\r\n" : "ERR invalid\r\n");
+        } else if (command_length == 8U && command_line[0] == 'd' &&
+                   command_line[1] == 'e' && command_line[2] == 'f' &&
+                   command_line[3] == 'a' && command_line[4] == 'u' &&
+                   command_line[5] == 'l' && command_line[6] == 't' &&
+                   command_line[7] == 's') {
+            runtimeConfigRestoreDefaults();
+            debugUartWriteText("OK defaults\r\n");
         } else if (command_length == 6U &&
                    command_line[0] == 's' && command_line[1] == 't' &&
                    command_line[2] == 'a' && command_line[3] == 't' &&
                    command_line[4] == 'u' && command_line[5] == 's') {
-            debugUartWriteText("node=");
-            debugUartWriteUint((uint32_t)ESC_NODE_ADDRESS);
-            debugUartWriteText(" armed=");
-            debugUartWriteUint((uint32_t)armed);
-            debugUartWriteText(" run=");
-            debugUartWriteUint((uint32_t)running);
-            debugUartWriteText(" v=");
-            debugUartWriteUint((uint32_t)battery_voltage);
-            debugUartWriteText(" zc=");
-            debugUartWriteUint(zero_crosses);
-            debugUartWriteText(" ok=");
-            debugUartWriteUint((uint32_t)esc_serial_frames_ok);
-            debugUartWriteText("\r\n");
+            debugUartWriteStatus();
         } else {
             debugUartWriteText("ERR\r\n");
         }

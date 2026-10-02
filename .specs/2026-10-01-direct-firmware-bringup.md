@@ -61,3 +61,10 @@
 - 软件 UART 使用 P3.0 外部下降沿唤醒和 TMR3 采样/发送，不占用 UART1、TMR0、TMR1、TMR2、TMR4。
 - 默认波特率为 `19200 8N1`；发送启动行 `AM32 debug UART ready`，支持 `?` 和 `status` 命令。
 - 调试串口版构建结果：A/B `code=15974 const=1452`，`0 Error(s), 32 Warning(s)`，编译期 C 类告警 0；新增警告为预期的两个向量槽 L30。
+
+## 8. New Request: Runtime Parameter Write and Motor Test
+
+- **Status**: Awaiting motor-test design decision
+- 通过 P3.0/P3.1 调试串口增加参数写入命令，例如电机节点/编号。
+- 增加受保护的电机启动测试命令，用于台架验证，不得绕过 nFAULT、功率级默认关闭、解锁和信号超时保护。
+- 已确定参数写入 Flash，掉电后仍保留；这会废止当前“参数只来自编译期常量、不做参数 NVM”的约束，需要新增参数页、擦除/写入、校验、版本和恢复默认流程。

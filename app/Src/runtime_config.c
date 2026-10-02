@@ -1,0 +1,187 @@
+/*
+ * runtime_config.c - persistent node address in the last 512-byte IAP page
+ *
+ * The record is intentionally independent from EEprom_t. Motor parameters
+ * still come from the compile-time default_settings[192] image.
+ */
+#include "runtime_config.h"
+#include "main.h"
+#include "targets.h"
+#include "eeprom.h"
+#include "peripherals.h"
+#include "string.h"
+
+/* app/Inc/eeprom.h intentionally shadows the hardware eeprom header. Keep
+ * these IAP commands local so the AM32 compatibility header stays unchanged. */
+#define RUNTIME_IAP_STANDBY()  (IAP_CMD = 0)
+#define RUNTIME_IAP_READ()     (IAP_CMD = 1)
+#define RUNTIME_IAP_WRITE()    (IAP_CMD = 2)
+#define RUNTIME_IAP_ERASE()    (IAP_CMD = 3)
+#define RUNTIME_IAP_ENABLE()   (IAPEN = 1)
+#define RUNTIME_IAP_DISABLE()  (IAP_CONTR = 0, IAP_CMD = 0, IAP_TRIG = 0, IAP_ADDRH = 0xFF, IAP_ADDRL = 0xFF)
+
+uint8_t runtime_config_node = ESC_NODE_ADDRESS;
+uint8_t runtime_config_valid = 0;
+
+static uint16_t runtimeConfigCrc16(const uint8_t *buf, uint8_t length)
+{
+    uint16_t crc = 0;
+    uint8_t i;
+    uint8_t bit_index;
+
+    for (i = 0; i < length; i++) {
+        crc ^= buf[i];
+        for (bit_index = 0; bit_index < 8U; bit_index++) {
+            if (crc & 1U) {
+                crc = (uint16_t)((crc >> 1) ^ 0xA001U);
+            } else {
+                crc >>= 1;
+            }
+        }
+    }
+    return crc;
+}
+
+static void runtimeConfigReadRecord(runtime_config_record_t *record)
+{
+    memcpy(record, (uint8_t volatile far *)RUNTIME_CONFIG_FLASH_ADDRESS,
+           RUNTIME_CONFIG_RECORD_LEN);
+}
+
+static uint8_t runtimeConfigRecordValid(const runtime_config_record_t *record)
+{
+    uint16_t crc;
+
+    if (record->magic0 != RUNTIME_CONFIG_MAGIC0 ||
+        record->magic1 != RUNTIME_CONFIG_MAGIC1 ||
+        record->version != RUNTIME_CONFIG_VERSION ||
+        record->length != RUNTIME_CONFIG_RECORD_LEN ||
+        record->node_address < RUNTIME_CONFIG_NODE_MIN ||
+        record->node_address > RUNTIME_CONFIG_NODE_MAX) {
+        return 0;
+    }
+    crc = runtimeConfigCrc16((const uint8_t *)record, 8U);
+    return (uint8_t)(crc == record->crc16);
+}
+
+void runtimeConfigLoad(void)
+{
+    runtime_config_record_t record;
+
+    runtimeConfigReadRecord(&record);
+    if (runtimeConfigRecordValid(&record)) {
+        runtime_config_node = record.node_address;
+        runtime_config_valid = 1;
+    } else {
+        runtime_config_node = ESC_NODE_ADDRESS;
+        runtime_config_valid = 0;
+    }
+}
+
+void runtimeConfigRestoreDefaults(void)
+{
+    runtime_config_node = ESC_NODE_ADDRESS;
+    runtime_config_valid = 0;
+}
+
+uint8_t runtimeConfigIsValid(void)
+{
+    return runtime_config_valid;
+}
+
+uint8_t runtimeConfigNodeAddress(void)
+{
+    return runtime_config_node;
+}
+
+uint8_t runtimeConfigSetNodeAddress(uint8_t node)
+{
+    if (node < RUNTIME_CONFIG_NODE_MIN || node > RUNTIME_CONFIG_NODE_MAX) {
+        return 0;
+    }
+    runtime_config_node = node;
+    runtime_config_valid = 0;
+    return 1;
+}
+
+uint8_t runtimeConfigSave(void)
+{
+    uint8_t xdata page[RUNTIME_CONFIG_PAGE_SIZE];
+    runtime_config_record_t record;
+    uint32_t i;
+    uint8_t previous_ea;
+
+    if (runtime_config_node < RUNTIME_CONFIG_NODE_MIN ||
+        runtime_config_node > RUNTIME_CONFIG_NODE_MAX) {
+        return 0;
+    }
+
+    for (i = 0; i < RUNTIME_CONFIG_PAGE_SIZE; i++) {
+        page[i] = 0xFFU;
+    }
+
+    record.magic0 = RUNTIME_CONFIG_MAGIC0;
+    record.magic1 = RUNTIME_CONFIG_MAGIC1;
+    record.version = RUNTIME_CONFIG_VERSION;
+    record.length = RUNTIME_CONFIG_RECORD_LEN;
+    record.node_address = runtime_config_node;
+    record.reserved[0] = 0xFFU;
+    record.reserved[1] = 0xFFU;
+    record.reserved[2] = 0xFFU;
+    record.crc16 = runtimeConfigCrc16((const uint8_t *)&record, 8U);
+    memcpy(page, &record, RUNTIME_CONFIG_RECORD_LEN);
+
+    previous_ea = EA;
+    EA = 0;
+    RUNTIME_IAP_ENABLE();
+    CMD_FAIL = 0;
+    RUNTIME_IAP_ERASE();
+    IAP_ADDRE = (uint8_t)(RUNTIME_CONFIG_FLASH_ADDRESS >> 16);
+    IAP_ADDRH = (uint8_t)(RUNTIME_CONFIG_FLASH_ADDRESS >> 8);
+    IAP_ADDRL = (uint8_t)RUNTIME_CONFIG_FLASH_ADDRESS;
+    IAP_TRIG = 0x5A;
+    IAP_TRIG = 0xA5;
+    _nop_(); _nop_(); _nop_(); _nop_();
+    if (CMD_FAIL) {
+        RUNTIME_IAP_DISABLE();
+        EA = previous_ea;
+        return 0;
+    }
+
+    RUNTIME_IAP_WRITE();
+    for (i = 0; i < RUNTIME_CONFIG_PAGE_SIZE; i++) {
+        CMD_FAIL = 0;
+        IAP_ADDRE = (uint8_t)((RUNTIME_CONFIG_FLASH_ADDRESS + i) >> 16);
+        IAP_ADDRH = (uint8_t)((RUNTIME_CONFIG_FLASH_ADDRESS + i) >> 8);
+        IAP_ADDRL = (uint8_t)(RUNTIME_CONFIG_FLASH_ADDRESS + i);
+        IAP_DATA = page[i];
+        IAP_TRIG = 0x5A;
+        IAP_TRIG = 0xA5;
+        _nop_(); _nop_(); _nop_(); _nop_();
+        if (CMD_FAIL) {
+            RUNTIME_IAP_DISABLE();
+            EA = previous_ea;
+            return 0;
+        }
+        if ((i & 0x0FU) == 0x0FU) {
+            RELOAD_WATCHDOG_COUNTER();
+        }
+    }
+    RUNTIME_IAP_DISABLE();
+    EA = previous_ea;
+
+    if (memcmp(page, (uint8_t volatile far *)RUNTIME_CONFIG_FLASH_ADDRESS,
+               RUNTIME_CONFIG_PAGE_SIZE) != 0) {
+        runtime_config_valid = 0;
+        return 0;
+    }
+
+    runtimeConfigReadRecord(&record);
+    if (!runtimeConfigRecordValid(&record)) {
+        runtime_config_valid = 0;
+        return 0;
+    }
+    runtime_config_node = record.node_address;
+    runtime_config_valid = 1;
+    return 1;
+}

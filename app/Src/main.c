@@ -66,6 +66,7 @@
 #include "sounds.h"
 #include "version.h"
 #include "common.h"   /* 必须最后：里面有对 TIMER1_MAX_ARR / VOLTAGE_DIVIDER 的 #undef */
+#include "runtime_config.h"
 #if ESC_DEBUG_UART_ENABLE
 #include "debug_uart.h"
 #endif
@@ -1728,6 +1729,7 @@ int main(void)
     escBringupBeacon(2);          /* 晶振起振 + 定时器/PWM/ADC/UART 就绪 */
 #endif
     enableCorePeripherals();
+    runtimeConfigLoad();
     loadEEpromSettings();
 
     /* 上电自检报告。**不是**调试台的复活 —— 只发一次、几行 ASCII，

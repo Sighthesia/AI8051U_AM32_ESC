@@ -68,6 +68,7 @@
 #include "peripherals.h"   /* driverFaultPresent() */
 #include "targets.h"
 #include "version.h"       /* VERSION_MAJOR / VERSION_MINOR */
+#include "runtime_config.h"
 #include "nstdint.h"
 #include "nstdbool.h"
 
@@ -151,14 +152,13 @@ volatile uint8_t esc_serial_own_erpm = 0;
  * ------------------------------------------------------------------ */
 static uint8_t escSerialOwnErpmByte(void)
 {
-#if ESC_NODE_ADDRESS == 1
-    return rx_buf[RX_OFF_ERPM0 + 0];
-#elif ESC_NODE_ADDRESS == 2
-    return rx_buf[RX_OFF_ERPM0 + 1];
-#else
-    /* targets.h 已经用 #error 挡掉了别的值，这里只是让编译器闭嘴 */
+    if (runtimeConfigNodeAddress() == 1U) {
+        return rx_buf[RX_OFF_ERPM0 + 0];
+    }
+    if (runtimeConfigNodeAddress() == 2U) {
+        return rx_buf[RX_OFF_ERPM0 + 1];
+    }
     return 0;
-#endif
 }
 
 /* ------------------------------------------------------------------ *
@@ -318,7 +318,7 @@ void escSerialBootReport(void)
     escSerialFlushRx();     /* 丢掉 ISP 下载期间可能灌进来的垃圾 */
 
     bootPut("\r\nAM32-AI8051U node=");
-    v[0] = (uint8_t)('0' + ESC_NODE_ADDRESS); bootPut((const char *)v);
+    v[0] = (uint8_t)('0' + runtimeConfigNodeAddress()); bootPut((const char *)v);
 
     bootPut(" clk=");
 #if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC
