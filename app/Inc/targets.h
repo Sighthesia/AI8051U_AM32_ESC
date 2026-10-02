@@ -358,15 +358,20 @@
 #error "ESC_UART_BRINGUP owns P3.0/P3.1 as a hardware UART; turn the other two off"
 #endif
 
-/* 软件 UART（TMR3 + INT4）的**最小环境**二分定位镜像。
- * 与 uartbt 镜像的唯一区别：调试口换成 debug_uart.c 的软件 UART 原样代码，
- * 但仍然**不初始化任何电机外设、不进 20kHz 循环**。
+/* 软件 UART（TMR3 + INT4）的**二分定位**镜像，两级：
  *
- * 它回答的问题只有一个：软件 UART 这条路本身通不通。
- *   · 这里能收到 → 通路没问题，问题出在完整固件里（与 20kHz 循环争 TMR3、
- *                  或某处覆盖寄存器），再逐项加回来定位。
- *   · 这里收不到 → 缺陷就在 debug_uart.c / TMR3 本身，该换实现
- *                  （STC 官方的软件串口是 PCA/CCP，本芯片有 CCON/CMOD）。
+ *   1 = 最小环境。只 debugUartInit()，不初始化任何电机外设、不开 20kHz
+ *       循环、不开看门狗、不初始化 UART1/ADC/PWM/比较器。
+ *       **实测通过**（收到 SOFT ...）⇒ TMR3 + INT4 这条路本身是好的。
+ *   2 = 再加上完整外设初始化（initCorePeripherals() + enableCorePeripherals()，
+ *       即 20kHz 主循环、看门狗、UART1、ADC、PWM、比较器全都在跑），
+ *       但仍然只跑调试循环、**不进 AM32 电机主循环**。
+ *
+ * 默认镜像与级别 2 的差别就只剩「AM32 电机主循环」—— 也就是那段
+ * signaltimeout 判据 + NVIC_SystemReset() 的 2 秒重启逻辑。
+ *
+ *   · 级别 2 也收不到 → 冲突来自 20kHz 循环 / 看门狗 / 外设初始化。
+ *   · 级别 2 能收到   → 缺陷在 AM32 电机主循环里（2 秒重启那条）。
  */
 #ifndef ESC_UART_SOFT_TEST
 #define ESC_UART_SOFT_TEST  0

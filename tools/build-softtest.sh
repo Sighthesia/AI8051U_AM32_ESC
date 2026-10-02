@@ -22,7 +22,9 @@ restore() {
 }
 trap restore EXIT
 
-sed -i 's/^#define ESC_UART_SOFT_TEST  0$/#define ESC_UART_SOFT_TEST  1/' "$TARGETS_H"
+SOFT_LEVEL="${1:-1}"
+
+sed -i "s/^#define ESC_UART_SOFT_TEST  0$/#define ESC_UART_SOFT_TEST  $SOFT_LEVEL/" "$TARGETS_H"
 
 tools/build-app.sh
 
@@ -39,9 +41,14 @@ trap - EXIT
 tools/build-app.sh
 
 echo
-echo "软件 UART 二分镜像:"
+echo "软件 UART 二分镜像（级别 $SOFT_LEVEL）:"
 echo "  $REPO/app/Objects/softtest/AM32_AI8051U_softtest.hex   (U1/A)"
 echo "  $REPO/app/Objects/softtest/AM32_AI8051U_b_softtest.hex (U5/B)"
+if [ "$SOFT_LEVEL" -ge 2 ]; then
+    echo
+    echo "级别 2 含完整外设初始化（20kHz 循环 + 看门狗 + UART1 + ADC + PWM + 比较器）。"
+    echo "默认镜像与它只差「AM32 电机主循环」——也就是 2 秒重启那段逻辑。"
+fi
 echo
 echo "期望: 上电立刻来一行 SOFT begin，之后每秒一行 SOFT AM32-AI8051U ...，"
 echo "      主机发任意字符会回 HS ... echo=..."

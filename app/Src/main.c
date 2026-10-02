@@ -1727,10 +1727,17 @@ int main(void)
 #endif
     initAfterJump();
 #if ESC_UART_SOFT_TEST
-    /* 软件 UART（TMR3+INT4）的最小环境二分测试，永不返回。
-     * 调试口仍是软件 UART，差别只在「不初始化电机外设、不进 20kHz 循环」。 */
+    /* 软件 UART（TMR3+INT4）的二分测试，永不返回。
+     * 调试口仍是软件 UART，唯一差别是不进 AM32 电机主循环。 */
     driverDisable();
     configSystemClock();
+#if ESC_UART_SOFT_TEST >= 2
+    /* 级别 2：把完整外设都装上 —— 20kHz 主循环、看门狗、UART1、ADC、
+     * PWM、比较器全都在跑。这一步和默认镜像的差别就只剩
+     *「AM32 电机主循环」本身（signaltimeout 判据 + 2 秒重启那条）。 */
+    initCorePeripherals();
+    enableCorePeripherals();
+#endif
     softUartTestRun();
 #endif
 #if ESC_UART_BRINGUP

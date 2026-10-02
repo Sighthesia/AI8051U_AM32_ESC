@@ -178,7 +178,10 @@ void softUartTestRun(void)
 {
     uint16_t ms = 0;
 
-    /* 装 TMR4 的 1ms 心跳，给 debugUartTick() 之外再留一个本地毫秒计数。
+    debugUartInit();
+
+#if ESC_UART_SOFT_TEST == 1
+    /* 级别 1 自己装 TMR4 的 1ms 计数：这里没有 20kHz 中断可用。
      * TMR4 与 TMR3 在同一个 T4T3M 里但占不同位（T4R=bit7 / T3R=bit3），
      * debugUartInit() 只清 bit2/bit3，不会动 T4R 和 T4x12。 */
     TM4PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1U);
@@ -187,8 +190,7 @@ void softUartTestRun(void)
     TMR4_RELOAD((uint16_t)1000U);
     T4T3M |= 0x80;
     T4IF = 0;
-
-    debugUartInit();
+#endif
 
     /* 先打一行确定性的：这一行只需要 TMR3 通路，不需要 1Hz 计数。 */
     debugUartWriteText("SOFT begin\r\n");
@@ -196,12 +198,18 @@ void softUartTestRun(void)
     for (;;) {
         debugUartPoll();
 
+#if ESC_UART_SOFT_TEST == 1
         while (!T4IF) {
             ;
         }
         T4IF = 0;
-
         ms++;
+#else
+        /* 级别 2 里 20kHz 中断已经提供毫秒基准：复用 debugUartTick()
+         * 自己的分频计数，不再单独占用 TMR4。 */
+        (void)ms;
+#endif
+
         if (ms >= 1000U) {
             ms = 0;
             debugUartWriteText("SOFT AM32-AI8051U soft=P3.0/P3.1\r\n");
