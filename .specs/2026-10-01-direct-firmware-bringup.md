@@ -64,7 +64,17 @@
 
 ## 8. New Request: Runtime Parameter Write and Motor Test
 
-- **Status**: Awaiting motor-test design decision
+- **Status**: Completed
 - 通过 P3.0/P3.1 调试串口增加参数写入命令，例如电机节点/编号。
 - 增加受保护的电机启动测试命令，用于台架验证，不得绕过 nFAULT、功率级默认关闭、解锁和信号超时保护。
 - 已确定参数写入 Flash，掉电后仍保留；这会废止当前“参数只来自编译期常量、不做参数 NVM”的约束，需要新增参数页、擦除/写入、校验、版本和恢复默认流程。
+- 已确定固定占空比测试使用串口双命令授权：`test arm` 后才能执行 `test run <duty> <duration_ms>`，另有 `test stop`。
+
+验证记录：
+
+- `python3 tools/verify-runtime-config.py`：PASS
+- `python3 tools/test-runtime-config-flow.py`：PASS
+- `python3 tools/test-motor-test-safety.py`：PASS
+- 默认调试串口 A/B：`code=17861 const=1698`，`0 Error(s), 33 Warning(s)`，编译期 C 类告警 0。
+- bench 测试 A/B：`code=18085 const=1698`，`0 Error(s), 30 Warning(s)`，编译期 C 类告警 0；`tools/build-bench.sh` 完成后会恢复默认开关。
+- 当前默认安全镜像仍为 `ESC_MOTOR_TEST_ENABLE=0`，不会放行电机测试；专用 bench 镜像只打开测试能力，不自动上电使能功率级。

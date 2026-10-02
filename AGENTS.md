@@ -93,11 +93,11 @@ tools/build-app.sh AM32          # 只建 A 路（节点 1）
 | `AM32` | 1 | `AM32_AI8051U.hex` | U1（A 路） | `0 Error(s), 32 Warning(s)` |
 | `AM32_B` | 2 | `AM32_AI8051U_b.hex` | U5（B 路） | `0 Error(s), 32 Warning(s)` |
 
-默认调试串口版 code=15974 const=1452（普通直烧、无 P3 波形），
+默认调试串口版 code=17861 const=1698（普通直烧、无 P3 波形），
 关闭调试串口的诊断版 ESC_BRINGUP_LED=1 是 code=15048 const=1372，
 34KB 程序区用了 44%，余量约 14KB。
 
-32 条 Warning 全是 **L16**（未调用段，删掉的 DroneCAN / 刷机 / 刷子分支 /
+33 条 Warning 全是 **L16**（未调用段，删掉的 DroneCAN / 刷机 / 刷子分支 /
 没用的定时器重载桩）和 **L30**（向量槽重叠，调试串口新增 16/19 两个向量槽）。
 都非致命，不要追。
 **编译期零 warning** —— 有新的就说明出问题了。
@@ -311,6 +311,43 @@ status
 `status` 返回节点号、armed/running、电压、过零计数和 UART1 合法 KISS 帧数。
 软件串口使用 INT4 检测起始位、TMR3 逐位定时；T0/T1/T2/T4 仍分别归换相、
 换相间隔、UART1 波特率和 20kHz 主循环使用。
+
+控制台工具：
+
+```bash
+python3 tools/debug-uart-console.py /dev/ttyUSB0
+```
+
+参数配置命令：
+
+```text
+set node 1|2   # 只改当前运行值
+save           # 写入 Flash，掉电保留
+load           # 从 Flash 重载
+defaults       # 恢复编译期默认值，不自动保存
+```
+
+固定占空比台架测试命令：
+
+```text
+test arm
+test run 10 2000
+test stop
+```
+
+测试上限为 20% 占空比、2000ms。`test arm` 只授权，不直接启动；`test run`
+仍要求 AM32 正常解锁，且 `ESC_MOTOR_TEST_ENABLE=1`、nFAULT 正常。到期、
+nFAULT、信号失联或 `test stop` 都会执行全关断。默认安全镜像保持
+`ESC_MOTOR_TEST_ENABLE=0`，会拒绝电机测试命令；实际台架镜像通过：
+
+```bash
+tools/build-bench.sh
+APP_HEX=app/Objects/bench/AM32_AI8051U_bench.hex tools/flash-app.sh       # U1/A
+APP_HEX=app/Objects/bench/AM32_AI8051U_b_bench.hex tools/flash-app.sh     # U5/B
+```
+
+bench 镜像不会上电自动使能功率级，只有合法的 `test run` 在 nFAULT 正常时
+才调用运行期开关；停止、超时和故障都会关闭功率级。
 
 需要重新观察 P3.0/P3.1 波形时，临时把 `ESC_DEBUG_UART_ENABLE` 改为 `0`、
 把 `ESC_BRINGUP_LED` 改为 `1` 后重建；两种镜像不能混烧使用，默认仓库镜像是

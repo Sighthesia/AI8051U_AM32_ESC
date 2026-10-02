@@ -11,6 +11,7 @@ extern void motorTestArm(void);
 extern uint8_t motorTestRun(uint8_t duty_percent, uint16_t duration_ms);
 extern void motorTestStop(void);
 extern void motorTestPoll(void);
+extern void motorTestTick(void);
 extern uint8_t motorTestIsActive(void);
 extern uint8_t motorTestIsArmed(void);
 extern uint16_t motorTestRequestedInput(void);

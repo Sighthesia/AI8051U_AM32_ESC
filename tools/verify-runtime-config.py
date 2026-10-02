@@ -43,7 +43,7 @@ def main():
                  "runtimeConfigSetNodeAddress"):
         require(header, name, "public interface %s" % name)
 
-    require(source, "crc16", "CRC16 implementation")
+    require(source, "Crc16", "CRC16 implementation")
     require(source, "0xA001U", "CRC16 polynomial")
     require(source, "runtimeConfigLoad", "load implementation")
     require(source, "runtimeConfigSave", "save implementation")
@@ -51,6 +51,7 @@ def main():
     require(source, "IAP_WRITE", "page write")
     require(source, "0xFFU", "erased-page fill")
     require(source, "memcmp", "write verification")
+    require(header, "bytes[RUNTIME_CONFIG_RECORD_LEN]", "byte-stable record")
     require(eeprom, "default_settings[192]", "default settings length")
 
     print("runtime-config static checks: PASS")

@@ -341,6 +341,11 @@
 #error "ESC_DEBUG_UART_ENABLE and ESC_BRINGUP_LED both use P3.0/P3.1"
 #endif
 
+/* 只允许专用 bench 镜像打开固定占空比测试；默认安全镜像始终为 0。 */
+#ifndef ESC_MOTOR_TEST_ENABLE
+#define ESC_MOTOR_TEST_ENABLE  0
+#endif
+
 /* 上电是否允许固件拉高 ENABLE。
  * 0 = 保持关断，只能由调试器/命令行显式 driverEnable()；
  * 1 = initCorePeripherals() 末尾在确认 nFAULT 为高后自动使能。 */

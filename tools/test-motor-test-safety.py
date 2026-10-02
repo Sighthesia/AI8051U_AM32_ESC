@@ -16,7 +16,7 @@ def main():
     assert "MOTOR_TEST_MAX_DUTY_PERCENT 20U" in header
     assert "MOTOR_TEST_MAX_DURATION_MS  2000U" in header
     assert "!test_armed" in module
-    assert "ESC_POWER_STAGE_ENABLE" in module
+    assert "ESC_MOTOR_TEST_ENABLE" in module
     assert "driverFaultPresent" in module and "driverFaultLatched" in module
     assert "motorTestStop();" in module
     assert "allOff();" in module and "driverDisable();" in module
@@ -24,6 +24,7 @@ def main():
     assert "motorTestRun" in debug
     assert "motorTestStop" in debug
     assert "motorTestPoll" in main
+    assert "motorTestTick" in module
     print("motor-test safety checks: PASS")
 
 

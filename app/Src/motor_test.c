@@ -23,13 +23,15 @@ static volatile uint8_t test_active;
 static volatile uint8_t test_duty_percent;
 static volatile uint16_t test_remaining_ticks;
 static volatile uint16_t motor_test_disabled_sink;
+static volatile uint8_t test_expired;
 
 void motorTestArm(void)
 {
     test_armed = 0;
     test_active = 0;
+    test_expired = 0;
 
-#if ESC_POWER_STAGE_ENABLE
+#if ESC_MOTOR_TEST_ENABLE
     if (!driverFaultPresent()) {
         test_armed = 1;
         newinput = 1000U;       /* explicit test authorization holds zero throttle */
@@ -41,7 +43,7 @@ void motorTestArm(void)
 
 uint8_t motorTestRun(uint8_t duty_percent, uint16_t duration_ms)
 {
-#if ESC_POWER_STAGE_ENABLE
+#if ESC_MOTOR_TEST_ENABLE
     if (!test_armed || test_active || driverFaultPresent() || driverFaultLatched()) {
         return 0;
     }
@@ -55,10 +57,16 @@ uint8_t motorTestRun(uint8_t duty_percent, uint16_t duration_ms)
         return 0;
     }
 
+    escSetPowerStageEnable(1);
+    if (driverFaultPresent() || driverFaultLatched()) {
+        escSetPowerStageEnable(0);
+        return 0;
+    }
     test_duty_percent = duty_percent;
     test_remaining_ticks = (uint16_t)((uint32_t)duration_ms *
                                       (LOOP_FREQUENCY_HZ / 1000UL));
     test_active = 1;
+    test_expired = 0;
     signaltimeout = 0;
     return 1;
 #else
@@ -75,6 +83,7 @@ void motorTestStop(void)
     test_armed = 0;
     test_duty_percent = 0;
     test_remaining_ticks = 0;
+    test_expired = 0;
     duty_cycle_setpoint = 0;
     newinput = 1000U;
     input_ready = 1;
@@ -88,15 +97,19 @@ void motorTestPoll(void)
         return;
     }
     if (driverFaultPresent() || driverFaultLatched() ||
-        signaltimeout > (LOOP_FREQUENCY_HZ >> 1)) {
+        signaltimeout > (LOOP_FREQUENCY_HZ >> 1) || test_expired) {
         motorTestStop();
         return;
     }
-    if (test_remaining_ticks != 0U) {
+}
+
+void motorTestTick(void)
+{
+    if (test_active && test_remaining_ticks != 0U) {
         test_remaining_ticks--;
-    }
-    if (test_remaining_ticks == 0U) {
-        motorTestStop();
+        if (test_remaining_ticks == 0U) {
+            test_expired = 1;
+        }
     }
 }
 

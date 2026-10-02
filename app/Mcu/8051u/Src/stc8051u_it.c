@@ -23,6 +23,7 @@
 #if ESC_DEBUG_UART_ENABLE
 #include "debug_uart.h"
 #endif
+#include "motor_test.h"
 
 /* ------------------------------------------------------------------ *
  * TMR0 —— 换相定时器（COM_TIMER），向量 1，寄存器组 1
@@ -88,6 +89,7 @@ void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(0)
      *   后面再写声明会报 error C25（顺带把 tenKhzRoutine 的重定义也带出来）。 */
     extern void tenKhzRoutine(void);
 
+    motorTestTick();
 #if ESC_BRINGUP_LED
     /* P3.0 存活心跳：**从 20kHz 中断里**分频出 8Hz 方波。
      *

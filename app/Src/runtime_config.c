@@ -52,16 +52,17 @@ static uint8_t runtimeConfigRecordValid(const runtime_config_record_t *record)
 {
     uint16_t crc;
 
-    if (record->magic0 != RUNTIME_CONFIG_MAGIC0 ||
-        record->magic1 != RUNTIME_CONFIG_MAGIC1 ||
-        record->version != RUNTIME_CONFIG_VERSION ||
-        record->length != RUNTIME_CONFIG_RECORD_LEN ||
-        record->node_address < RUNTIME_CONFIG_NODE_MIN ||
-        record->node_address > RUNTIME_CONFIG_NODE_MAX) {
+    if (record->bytes[0] != RUNTIME_CONFIG_MAGIC0 ||
+        record->bytes[1] != RUNTIME_CONFIG_MAGIC1 ||
+        record->bytes[2] != RUNTIME_CONFIG_VERSION ||
+        record->bytes[3] != RUNTIME_CONFIG_RECORD_LEN ||
+        record->bytes[4] < RUNTIME_CONFIG_NODE_MIN ||
+        record->bytes[4] > RUNTIME_CONFIG_NODE_MAX) {
         return 0;
     }
     crc = runtimeConfigCrc16((const uint8_t *)record, 8U);
-    return (uint8_t)(crc == record->crc16);
+    return (uint8_t)(crc == (uint16_t)(record->bytes[8] |
+                                       ((uint16_t)record->bytes[9] << 8)));
 }
 
 void runtimeConfigLoad(void)
@@ -70,7 +71,7 @@ void runtimeConfigLoad(void)
 
     runtimeConfigReadRecord(&record);
     if (runtimeConfigRecordValid(&record)) {
-        runtime_config_node = record.node_address;
+        runtime_config_node = record.bytes[4];
         runtime_config_valid = 1;
     } else {
         runtime_config_node = ESC_NODE_ADDRESS;
@@ -120,15 +121,19 @@ uint8_t runtimeConfigSave(void)
         page[i] = 0xFFU;
     }
 
-    record.magic0 = RUNTIME_CONFIG_MAGIC0;
-    record.magic1 = RUNTIME_CONFIG_MAGIC1;
-    record.version = RUNTIME_CONFIG_VERSION;
-    record.length = RUNTIME_CONFIG_RECORD_LEN;
-    record.node_address = runtime_config_node;
-    record.reserved[0] = 0xFFU;
-    record.reserved[1] = 0xFFU;
-    record.reserved[2] = 0xFFU;
-    record.crc16 = runtimeConfigCrc16((const uint8_t *)&record, 8U);
+    record.bytes[0] = RUNTIME_CONFIG_MAGIC0;
+    record.bytes[1] = RUNTIME_CONFIG_MAGIC1;
+    record.bytes[2] = RUNTIME_CONFIG_VERSION;
+    record.bytes[3] = RUNTIME_CONFIG_RECORD_LEN;
+    record.bytes[4] = runtime_config_node;
+    record.bytes[5] = 0xFFU;
+    record.bytes[6] = 0xFFU;
+    record.bytes[7] = 0xFFU;
+    {
+        uint16_t crc = runtimeConfigCrc16((const uint8_t *)&record, 8U);
+        record.bytes[8] = (uint8_t)crc;
+        record.bytes[9] = (uint8_t)(crc >> 8);
+    }
     memcpy(page, &record, RUNTIME_CONFIG_RECORD_LEN);
 
     previous_ea = EA;
@@ -181,7 +186,7 @@ uint8_t runtimeConfigSave(void)
         runtime_config_valid = 0;
         return 0;
     }
-    runtime_config_node = record.node_address;
+    runtime_config_node = record.bytes[4];
     runtime_config_valid = 1;
     return 1;
 }

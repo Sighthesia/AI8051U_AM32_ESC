@@ -91,7 +91,11 @@ static uint8_t debugUartHandleMotorTest(void)
         command_line[4] == ' ' && command_line[5] == 'a' &&
         command_line[6] == 'r' && command_line[7] == 'm') {
         motorTestArm();
-        return motorTestIsArmed() ? 1U : 4U;
+#if !ESC_MOTOR_TEST_ENABLE
+        return 6U;
+#else
+        return motorTestIsArmed() ? 1U : (driverFaultPresent() ? 7U : 4U);
+#endif
     }
     if (command_length == 9U &&
         command_line[0] == 't' && command_line[1] == 'e' &&
@@ -123,7 +127,21 @@ static uint8_t debugUartHandleMotorTest(void)
     if (!ok) {
         return 3U;
     }
+    if (duty == 0U || duty > MOTOR_TEST_MAX_DUTY_PERCENT ||
+        duration == 0U || duration > MOTOR_TEST_MAX_DURATION_MS) {
+        return 3U;
+    }
+#if !ESC_MOTOR_TEST_ENABLE
+    return 6U;
+#else
+    if (!motorTestIsArmed()) {
+        return 4U;
+    }
+    if (driverFaultPresent() || driverFaultLatched()) {
+        return 7U;
+    }
     return motorTestRun((uint8_t)duty, duration) ? 5U : 4U;
+#endif
 }
 
 static void debugUartWriteStatus(void)
@@ -243,7 +261,7 @@ void debugUartPoll(void)
         } else if (command_length == 4U && command_line[0] == 's' &&
                    command_line[1] == 'a' && command_line[2] == 'v' &&
                    command_line[3] == 'e') {
-            driverDisable();
+            motorTestStop();
             if (runtimeConfigSave()) {
                 debugUartWriteText("OK saved\r\n");
             } else {
@@ -252,6 +270,7 @@ void debugUartPoll(void)
         } else if (command_length == 4U && command_line[0] == 'l' &&
                    command_line[1] == 'o' && command_line[2] == 'a' &&
                    command_line[3] == 'd') {
+            motorTestStop();
             runtimeConfigLoad();
             debugUartWriteText(runtimeConfigIsValid() ? "OK loaded\r\n" : "ERR invalid\r\n");
         } else if (command_length == 8U && command_line[0] == 'd' &&
@@ -259,6 +278,7 @@ void debugUartPoll(void)
                    command_line[3] == 'a' && command_line[4] == 'u' &&
                    command_line[5] == 'l' && command_line[6] == 't' &&
                    command_line[7] == 's') {
+            motorTestStop();
             runtimeConfigRestoreDefaults();
             debugUartWriteText("OK defaults\r\n");
         } else if (test_result == 1U) {
@@ -268,7 +288,13 @@ void debugUartPoll(void)
         } else if (test_result == 5U) {
             debugUartWriteText("OK running\r\n");
         } else if (test_result == 4U) {
-            debugUartWriteText("ERR test\r\n");
+            debugUartWriteText("ERR not-armed\r\n");
+        } else if (test_result == 3U) {
+            debugUartWriteText("ERR range\r\n");
+        } else if (test_result == 6U) {
+            debugUartWriteText("ERR power-disabled\r\n");
+        } else if (test_result == 7U) {
+            debugUartWriteText("ERR fault\r\n");
         } else if (command_length == 6U &&
                    command_line[0] == 's' && command_line[1] == 't' &&
                    command_line[2] == 'a' && command_line[3] == 't' &&

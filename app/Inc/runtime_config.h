@@ -19,14 +19,10 @@
 #define RUNTIME_CONFIG_PAGE_SIZE    512U
 #define RUNTIME_CONFIG_RECORD_LEN   10U
 
+/* Byte array deliberately avoids C251 natural-alignment differences. Offsets:
+ * 0/1 magic, 2 version, 3 length, 4 node, 5..7 reserved, 8/9 CRC16 LE. */
 typedef struct runtime_config_record {
-    uint8_t magic0;
-    uint8_t magic1;
-    uint8_t version;
-    uint8_t length;
-    uint8_t node_address;
-    uint8_t reserved[3];
-    uint16_t crc16;
+    uint8_t bytes[RUNTIME_CONFIG_RECORD_LEN];
 } runtime_config_record_t;
 
 extern uint8_t runtime_config_node;
