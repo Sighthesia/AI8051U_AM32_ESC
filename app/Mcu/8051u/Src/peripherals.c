@@ -162,6 +162,30 @@ void enableCorePeripherals(void)
     EA = 1;
 }
 
+void escSoftwareReset(void)
+{
+    /* 先关总中断：复位指令本身是几条机器周期，期间若有 ISR 进来
+     * （尤其 20kHz 循环和换相链）可能把 P_SW2 / 看门狗状态搅乱。 */
+    EA = 0;
+
+    /* IAP_CONTR bit5 = SWRST，bit6 = SWBS。
+     * SWBS 保持 0 → 复位后从用户程序启动；置 1 会复位进 ISP 下载模式，
+     * 那样串口就永远只有 BSL 的握手、没有固件输出了。
+     *
+     * EAXFR 必须已开才能写 IAP_CONTR 之外的部分，但 IAP_CONTR 是普通 SFR
+     * （0xC7），不受 EAXFR 影响。这里仍然显式打开，避免调用点在
+     * configSystemClock() 之前就走到这里。 */
+    EAXFR = 1;
+    IAP_CONTR = 0x20;               /* SWRST = 1, SWBS = 0 */
+
+    /* 理论上到不了这里。若硬件/手册有出入，也不要静默卡死：
+     * 故意不复位回去，停在这一行等看门狗兜底（RELOAD_WATCHDOG_COUNTER
+     * 不会喂狗，超时约 314ms 后必然复位）。这样至少行为可预期。 */
+    for (;;) {
+        ;
+    }
+}
+
 /* 上游 main() 在 initCorePeripherals() 前后都调它。
  * 本工程没有 bootloader，也就没有「跳转到 app 后重置 SFR」的需要，
  * 只把 IAP 的等待周期设对（万一将来有人用 IAP 也不会写坏 flash）。 */

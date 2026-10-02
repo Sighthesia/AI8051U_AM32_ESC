@@ -71,6 +71,11 @@ extern void initAfterJump(void);
 extern void initCorePeripherals(void);
 extern void enableCorePeripherals(void);
 
+/* NVIC_SystemReset() 的真实实现：STC 用 IAP_CONTR.SWRST 触发软件复位。
+ * 原来是 targets.h 里的 `while (1)`（从 ARM 移植残留），那会让调试口在
+ * 「信号超时」后永久安静。详见 targets.h 里那段注释。 */
+extern void escSoftwareReset(void);
+
 /* ------------------------------------------------------------------ *
  * 分项初始化（initCorePeripherals() 依次调用，也可单独调用便于单测）
  * ------------------------------------------------------------------ */

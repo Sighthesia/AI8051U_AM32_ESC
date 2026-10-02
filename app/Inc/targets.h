@@ -404,8 +404,26 @@
 #define APPLICATION_ADDRESS  (uint32_t)0xFF0000UL
 #define EEPROM_START_ADD     (uint32_t)0xFFF800UL
 
-/* 旧移植留下的平台兜底（上游 common.h / functions.c 会用到） */
-#define NVIC_SystemReset()    while (1)
+/* ------------------------------------------------------------------ *
+ * NVIC_SystemReset()
+ *
+ * ⚠⚠ 原来是 `while (1)`，而 **STC 根本没有 NVIC**（那是 ARM 的名字），
+ * 参考工程 Icey 那边也是同一句 `while (1)`
+ * （docs/ref/Icey7122_AM32_AI8051U/AM32_AI8051U_2.18/Inc/targets.h:148）。
+ * 那不是一个「兜底」，那是一条**死路**：
+ *
+ *   上游在「信号超时 / 失步 / 拒绝启动」时调它，语义是「复位 ESC 让它重新
+ *   握手」。`while (1)` 把它变成永久挂死 —— CPU 停在原地，但 20kHz 中断
+ *   还在跑，电机虽然已被 allOff() 关断，**调试口也从此不再有任何输出**。
+ *   台架上无飞控帧时必然触发（signaltimeout 一直涨），于是表现为
+ *   「串口说两秒然后彻底安静」，很容易被误判成串口坏了或固件挂了。
+ *
+ * 现在用 STC 真正的软件复位：置 IAP_CONTR.SWRST（bit5）。
+ * SWBS（bit6）保持 0 = 复位后从**用户程序**启动，不是回 ISP 下载模式 ——
+ * 这点必须确认，写成 0x60 就变成复位进下载模式了。
+ * ------------------------------------------------------------------ */
+extern void escSoftwareReset(void);
+#define NVIC_SystemReset()    escSoftwareReset()
 
 #endif /* AM32REF_8051U */
 
