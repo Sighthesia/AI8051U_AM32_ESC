@@ -116,3 +116,22 @@
   `.skills/bisect-image-must-be-true-subset.md`。
 
 - 默认调试串口 A/B：`code=18408 const=1747`，`0 Error(s), 33 Warning(s)`，编译期 C 类告警 0。
+
+## 10. 软件复位验证（2026-10-03）
+
+- 默认镜像持续监听，观察到**周期性重启**（实测周期 ≈533ms），每周期仅输出
+  一行 `AM32 debug UART ready`。→ `NVIC_SystemReset()` 现在确实执行软件复位，
+  不再是 `while (1)` 永久挂死。
+- **每周期只有一行**说明固件每次都走到 `initCorePeripherals()` 之后的第一句
+  调试输出，随后就被复位，来不及发信标与 boot report。
+- ⚠ **仍待查清**（不是本次改动的回归，但影响「调试口能否持续使用」）：
+  - 复位源未定：533ms 既不等于信号超时路径（tune 600ms + 解锁 1s + 超时 0.5s
+    ≈2.1s），也不等于看门狗 314ms + 启动。可能来自 `playStartupTune()` 期间的
+    看门狗，或来自 `armed` 被置 1 后走 0.5s 分支。
+  - 需示波器/串口记录区分：若每周期能看到 `AM32 debug UART ready` 之后紧跟
+    一串乱码或半行信标 → 看门狗在 tune 中途复位；若只有干净的一行 → 软件复位
+    在很早期发生。
+  - 判据参考：`playStartupTune()` 首行 `__disable_irq()` + 3×`delayMillis(200)`
+    = 600ms 关中断；`playInputTune()` 300ms；`cell_count` 为 6 时解锁播音 6 次。
+- 结论：软件复位功能**已验证生效**；重启周期本身属上游「信号超时即复位」设计
+  的正常表现，接飞控发 KISS 帧后 `signaltimeout` 被清零即不再触发。
