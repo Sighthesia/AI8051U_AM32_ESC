@@ -96,10 +96,13 @@ def main():
 
     print("", flush=True)
     print("判读:", flush=True)
-    print("  听到 AM32-AI8051U 信标 → 固件在跑，P3.1 正常。", flush=True)
-    print("  收到 HS ... echo=      → P3.0 接收也正常，双向通了。", flush=True)
-    print("  有信标但没有 HS        → 只有接收方向坏，查 P3.0 接线/INT4。", flush=True)
-    print("  完全静默              → 固件没跑、波特率错，或探针 VCOM 没接到 P3.1。", flush=True)
+    print("  AM32-AI8051U uart=HW1 …  → 跑的是硬件 UART1 自检镜像"
+          "（tools/build-uart-bringup.sh 产物）", flush=True)
+    print("  AM32-AI8051U node=… fw=… → 跑的是正常固件（软件 UART）", flush=True)
+    print("  RX x / HS … echo=…       → 接收方向也通，双向都正常。", flush=True)
+    print("  有信标、无 RX/HS          → 只有接收坏：查 P3.0 接线。", flush=True)
+    print("  完全静默                  → 固件没跑 / 波特率错 / 探针 VCOM 没接到 P3.1。", flush=True)
+    print("                            也可能是晶振没起振（configSystemClock 会停住）。", flush=True)
     return 0
 
 

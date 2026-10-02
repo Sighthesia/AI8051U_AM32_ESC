@@ -1,0 +1,151 @@
+/*
+ * uart_bringup.c —— 最小串口自检固件（ESC_UART_BRINGUP=1 时启用）
+ *
+ * 为什么单独做一个镜像：
+ *   软件 UART 一次排掉 TMR3、INT4、TM3PS 扩展 SFR、中断优先级、波特率标定
+ *   五个变量，任何一个错了都表现为「主机收不到」。本文件全部绕开：
+ *
+ *   1. 用**硬件 UART1**，不是 TMR3 手动移位。SDK 的引脚表
+ *      （libraries/zf_driver/zf_driver_uart.h 的 uart_pin_enum）证实
+ *      P3.0/P3.1 就是 UART1 的原生映射 S1_S = 0b00，而且**只有 UART1**
+ *      能落在这两个脚上 —— UART2/3/4 分别在 P1.2/P1.3、P0.0/P0.1、P0.2/P0.3。
+ *   2. 波特率发生器仍是 TMR2，与飞控镜像同一条路径、同一个公式，
+ *      只是软件 UART 那套 TMR3 逐位定时整个不参与了。
+ *   3. 收发都是**轮询**，不开放 ES 中断，因此不与换相链、20kHz 循环
+ *      争寄存器组，也不依赖任何中断优先级配置。
+ *
+ * ⚠ 代价（刻意接受）：本镜像**不初始化任何电机外设**，也不接收 KISS
+ *   油门帧，所以它只能验串口，不能飞、不能解锁、不能转电机。
+ *   验完就换回正常镜像。
+ *
+ * 抄的寄存器写法来自 app/Mcu/8051u/Src/uart.c 的 UART1_Init()，
+ * 唯一改动是 P_SW1 的 S1_S 从 0b10（P1.6/P1.7）换成 0b00（P3.0/P3.1）。
+ */
+#include "uart_bringup.h"
+#include "targets.h"
+#include "version.h"       /* VERSION_MAJOR / VERSION_MINOR */
+
+#if ESC_UART_BRINGUP
+
+/* BRT = 65536 - (FOSC/baud + 2)/4，和 uart.c 里 UART1_Init() 同一条公式。
+ * 40MHz / 19200 → (2083+2)/4 = 521 → BRT = 65015 = 0xFE0F，
+ * 实际波特率 40e6/(4*521) = 19193.9，误差 -0.03%。 */
+#define UART_BT_BAUD     19200UL
+#define UART_BT_BRT      ((uint16_t)(65536UL - ((40000000UL / UART_BT_BAUD) + 2UL) / 4UL))
+
+static void uartBringupWriteByte(uint8_t b)
+{
+    /* 8051 模式 0：必须先清 TI 再写 SBUF，否则会漏掉最后一个字节。 */
+    while (!TI) {
+        ;
+    }
+    TI = 0;
+    SBUF = b;
+}
+
+static void uartBringupWriteText(const char *s)
+{
+    while (*s != '\0') {
+        uartBringupWriteByte((uint8_t)*s);
+        s++;
+    }
+}
+
+static void uartBringupWriteVersion(void)
+{
+    /* volatile 阻断常量折叠：VERSION_MINOR = 21 时编译器会把
+     * `if (VERSION_MINOR < 10)` 判成恒假并删掉补零分支
+     * （warning C183 + C177）。见 debug_uart.c 里的同一处处理。 */
+    volatile uint16_t minor;
+
+    uartBringupWriteText("fw=");
+    uartBringupWriteByte((uint8_t)('0' + (uint8_t)VERSION_MAJOR));
+    uartBringupWriteText(".");
+    minor = (uint16_t)VERSION_MINOR;
+    if (minor < 10U) {
+        uartBringupWriteText("0");
+    }
+    uartBringupWriteByte((uint8_t)('0' + (uint8_t)(minor / 10U)));
+    uartBringupWriteByte((uint8_t)('0' + (uint8_t)(minor % 10U)));
+}
+
+static void uartBringupInit(void)
+{
+    /* GPIO_Mode_*() 会写 0x7EFE.. 扩展 SFR，EAXFR 没开时被硬件静默丢弃
+     * 且**没有任何编译错误**。uartBringupRun() 虽然在 initAfterJump() 之后
+     * 调用（那里已经开过），这里再显式写一次，不依赖调用顺序。 */
+    EAXFR = 1;
+
+    /* S1_S 在 P_SW1 的 b7:b6。复位值 0b00 就是 P3.0/P3.1，
+     * 这里显式清零，不依赖「复位值恰好对」。 */
+    P_SW1 = (uint8_t)(P_SW1 & 0x3F);
+
+    SCON = 0x50;                 /* 模式 0 = 8N1，REN=1。不开 ES：全部轮询。 */
+
+    AUXR |= 0x01;                /* S1BRT = 1 → TMR2 做波特率发生器 */
+    T2_CT = 0;
+    AUXR |= 0x04;                /* T2x12 = 1 → 1T 模式 */
+    T2H  = (uint8_t)(UART_BT_BRT >> 8);
+    T2L  = (uint8_t)(UART_BT_BRT & 0xFF);
+    T2R  = 1;
+
+    P3_MODE_OUT_PP(GPIO_ModePin_1);
+    P3_PULL_UP_DISABLE(GPIO_ModePin_1);
+    P3_SPEED_HIGH(GPIO_ModePin_1);
+    P31 = 1;                     /* 空闲高 */
+
+    P3_MODE_IN_HIZ(GPIO_ModePin_0);
+    P3_PULL_UP_ENABLE(GPIO_ModePin_0);
+    P3_ST_ENABLE(GPIO_ModePin_0);
+    P3_DIGIT_IN_ENABLE(GPIO_ModePin_0);
+
+    TI = 0;
+    RI = 0;
+
+    /* 1ms 心跳定时器（只做计数，不开中断）。TMR4 的 1T 配置和
+     * TMR4_Init() 完全一致，那套已经在板上验过 8Hz 方波。 */
+    TM4PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1U);   /* 1µs/tick */
+    T4T3M |= 0x20;                                /* T4x12 = 0 → 1T */
+    T4T3M &= 0x7F;                                /* T4R = 0 */
+    TMR4_RELOAD((uint16_t)1000U);                 /* 1000µs = 1ms */
+    T4T3M |= 0x80;                                /* T4R = 1 */
+    T4IF = 0;
+}
+
+void uartBringupRun(void)
+{
+    uint16_t ms = 0;
+    uint8_t  ch;
+
+    uartBringupInit();
+
+    uartBringupWriteText("\r\nAM32-AI8051U uart=HW1 pins=P3.0/P3.1 baud=19200\r\n");
+
+    for (;;) {
+        while (!T4IF) {
+            ;
+        }
+        T4IF = 0;
+
+        if (RI) {
+            RI = 0;
+            ch = SBUF;
+            uartBringupWriteText("RX ");
+            if (ch < 0x20U || ch > 0x7EU) {
+                ch = (uint8_t)'.';
+            }
+            uartBringupWriteByte(ch);
+            uartBringupWriteText("\r\n");
+        }
+
+        ms++;
+        if (ms >= 1000U) {
+            ms = 0;
+            uartBringupWriteText("AM32-AI8051U ");
+            uartBringupWriteVersion();
+            uartBringupWriteText(" uart=HW1 P3.0/P3.1\r\n");
+        }
+    }
+}
+
+#endif /* ESC_UART_BRINGUP */

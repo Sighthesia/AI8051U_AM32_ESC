@@ -346,6 +346,18 @@
 #define ESC_MOTOR_TEST_ENABLE  0
 #endif
 
+/* 硬件 UART1 归位 P3.0/P3.1 的最小串口自检镜像。
+ * 1 = 整个 main() 在 initAfterJump() 之后就地跑 uartBringupRun()，
+ *     **不初始化任何电机外设**、不收 KISS 油门帧，只验串口收发。
+ * 用来把软件 UART 的 TMR3/INT4/TM3PS 扩展 SFR/中断优先级全部排除掉。 */
+#ifndef ESC_UART_BRINGUP
+#define ESC_UART_BRINGUP  0
+#endif
+
+#if ESC_UART_BRINGUP && (ESC_DEBUG_UART_ENABLE || ESC_BRINGUP_LED)
+#error "ESC_UART_BRINGUP owns P3.0/P3.1 as a hardware UART; turn the other two off"
+#endif
+
 /* 上电是否允许固件拉高 ENABLE。
  * 0 = 保持关断，只能由调试器/命令行显式 driverEnable()；
  * 1 = initCorePeripherals() 末尾在确认 nFAULT 为高后自动使能。 */

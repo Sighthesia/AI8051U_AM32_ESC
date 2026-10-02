@@ -68,6 +68,7 @@
 #include "common.h"   /* 必须最后：里面有对 TIMER1_MAX_ARR / VOLTAGE_DIVIDER 的 #undef */
 #include "runtime_config.h"
 #include "motor_test.h"
+#include "uart_bringup.h"
 #if ESC_DEBUG_UART_ENABLE
 #include "debug_uart.h"
 #endif
@@ -1725,6 +1726,29 @@ int main(void)
 
 #endif
     initAfterJump();
+#if ESC_UART_BRINGUP
+    /* 硬件 UART1 归位 P3.0/P3.1 的最小自检，永不返回。
+     *
+     * ⚠⚠ 必须自己调 configSystemClock()：它平时是在 initCorePeripherals()
+     *   里面调的，而 initAfterJump() 只设了 IAP_TPS。跳过
+     *   initCorePeripherals() 就等于跳过时钟配置，CPU 会停在复位默认的
+     *   内部时钟上 —— 那时 TM4PS=39 算出来的 1ms 不是 1ms，
+     *   按 40MHz 算出来的 UART 波特率也是错的，整个自检就没有意义。
+     *   configSystemClock() 内部在晶振起不来时会停住不进主循环，
+     *   所以「一个字都没收到」也能顺带说明晶振没振。
+     *
+     * driverDisable() 同样保留：功率级的 EN 经 R17 下拉，但先把 P3.5
+     * 切成推挽输出低，压缩「固件还没跑到」这段窗口。
+     *
+     * 看门狗不需要喂：IWDG_Init() 也在 initCorePeripherals() 里面，
+     * 本镜像根本没走到那一步。
+     *
+     * 不初始化 PWM/ADC/比较器/换相定时器，也不开放任何中断，
+     * 所以本镜像只能验串口，不能飞、不能解锁、不能转电机。 */
+    driverDisable();
+    configSystemClock();
+    uartBringupRun();
+#endif
     initCorePeripherals();
 #if ESC_DEBUG_UART_ENABLE
     debugUartWriteText("AM32 debug UART ready\r\n");

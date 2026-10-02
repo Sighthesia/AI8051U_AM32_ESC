@@ -439,6 +439,11 @@
               <FileType>1</FileType>
               <FilePath>.\Mcu\8051u\Src\debug_uart.c</FilePath>
             </File>
+            <File>
+              <FileName>uart_bringup.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\uart_bringup.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -895,6 +900,11 @@
               <FileName>debug_uart.c</FileName>
               <FileType>1</FileType>
               <FilePath>.\Mcu\8051u\Src\debug_uart.c</FilePath>
+            </File>
+            <File>
+              <FileName>uart_bringup.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\uart_bringup.c</FilePath>
             </File>
           </Files>
         </Group>

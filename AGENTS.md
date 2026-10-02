@@ -386,6 +386,45 @@ bench 镜像不会上电自动使能功率级，只有合法的 `test run` 在 n
 把 `ESC_BRINGUP_LED` 改为 `1` 后重建；两种镜像不能混烧使用，默认仓库镜像是
 调试串口版。
 
+## 串口不通时的第一件事：跑硬件 UART 自检镜像
+
+软件 UART 一次要串起 TMR3 逐位定时、INT4 起始边沿、`TM3PS`（**扩展
+SFR `0x7EFEA3`**，`EAXFR` 没开就被硬件静默丢弃且不报错）、中断优先级、
+波特率标定五个变量。只要「主机收不到」，这五个都挨个可疑。
+
+**专用镜像一次性全部绕开**：把 UART1 用 `S1_S = 0b00` 切回**原生 P3.0/P3.1**
+（飞控镜像设的是 `0b10` → P1.6/P1.7，波特率发生器仍是 TMR2，同一条公式），
+收发全轮询、不开任何中断、不初始化 PWM/ADC/比较器/换相定时器。
+
+SDK 引脚表（`zf_driver_uart.h` 的 `uart_pin_enum`）证实**只有 UART1** 能落在
+P3.0/P3.1 上；UART2/3/4 分别在 P1.2/P1.3、P0.0/P0.1、P0.2/P0.3。
+
+```bash
+tools/build-uart-bringup.sh
+APP_HEX=app/Objects/uartbt/AM32_AI8051U_uartbt.hex   tools/flash-app.sh   # U1
+APP_HEX=app/Objects/uartbt/AM32_AI8051U_b_uartbt.hex tools/flash-app.sh   # U5
+python3 tools/debug-uart-smoke.py /dev/ttyACM0
+```
+
+上电先来一行、之后每秒一行、收到字符回一行：
+
+```text
+AM32-AI8051U uart=HW1 pins=P3.0/P3.1 baud=19200
+AM32-AI8051U fw=2.21 uart=HW1 P3.0/P3.1
+RX a
+```
+
+⚠ 该镜像**不能飞、不能解锁、不能转电机**，也收不到 KISS 油门帧
+（UART1 已被挪到 P3.0/P3.1，不再是 P1.6/P1.7）。验完换回正常镜像。
+`build-uart-bringup.sh` 结束会把源码开关恢复成默认（`ESC_UART_BRINGUP=0`、
+`ESC_DEBUG_UART_ENABLE=1`）。
+
+⚠ 这个镜像在 `initAfterJump()` 之后必须自己调 `configSystemClock()`：
+它平时是在 `initCorePeripherals()` 里面调的，而 `initAfterJump()` 只设
+`IAP_TPS`。不补这一步就等于跳过时钟配置，CPU 停在复位默认内部时钟上，
+波特率和 1ms 节拍全是错的。晶振起不来时 `configSystemClock()` 会停住不进
+主循环，所以「一个字都没收到」也能顺带说明晶振没振。
+
 ## 串口油门
 
 节流唯一来源是控制总线，**收 KISS 协议 FC→ESC 方向 10 字节帧**：
