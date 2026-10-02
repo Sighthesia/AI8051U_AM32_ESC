@@ -369,6 +369,11 @@
               <FileType>1</FileType>
               <FilePath>.\Src\runtime_config.c</FilePath>
             </File>
+            <File>
+              <FileName>motor_test.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\motor_test.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -820,6 +825,11 @@
               <FileName>runtime_config.c</FileName>
               <FileType>1</FileType>
               <FilePath>.\Src\runtime_config.c</FilePath>
+            </File>
+            <File>
+              <FileName>motor_test.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Src\motor_test.c</FilePath>
             </File>
           </Files>
         </Group>

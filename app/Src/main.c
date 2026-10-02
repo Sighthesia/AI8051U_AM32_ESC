@@ -67,6 +67,7 @@
 #include "version.h"
 #include "common.h"   /* 必须最后：里面有对 TIMER1_MAX_ARR / VOLTAGE_DIVIDER 的 #undef */
 #include "runtime_config.h"
+#include "motor_test.h"
 #if ESC_DEBUG_UART_ENABLE
 #include "debug_uart.h"
 #endif
@@ -918,6 +919,9 @@ void startMotor(void)
 
 void setInput(void)
 {
+    if (motorTestIsActive()) {
+        newinput = motorTestRequestedInput();
+    }
     if (eepromBuffer.eeppack.bi_direction) {
         if (dshot == 0) {
             if (eepromBuffer.eeppack.rc_car_reverse) {
@@ -1827,6 +1831,7 @@ int main(void)
 #if ESC_DEBUG_UART_ENABLE
         debugUartPoll();
 #endif
+        motorTestPoll();
         /* e_com_time = 6 个换相间隔之和 / 2。
          * ⚠ C209 现场之六：六个 uint16_t 在 C251 里先提升到 16 位 int 再相加，
          *   6 × 2000µs = 12000 勉强够，6 × 9000µs = 54000 直接回绕。
@@ -1845,6 +1850,9 @@ int main(void)
             input_ready = 0;
         }
 #endif
+        if (motorTestIsActive()) {
+            setInput();
+        }
         if (zero_crosses < 5) {
             if (eepromBuffer.eeppack.bi_direction) {
                 min_bemf_counts_up = (uint8_t)(TARGET_MIN_BEMF_COUNTS + 1);

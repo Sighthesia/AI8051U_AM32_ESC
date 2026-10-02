@@ -10,6 +10,7 @@
 #include "targets.h"
 #include "common.h"
 #include "runtime_config.h"
+#include "motor_test.h"
 
 #if ESC_DEBUG_UART_ENABLE
 
@@ -55,6 +56,74 @@ static uint8_t debugUartIsSetNode(uint8_t node)
                      command_line[4] == 'n' && command_line[5] == 'o' &&
                      command_line[6] == 'd' && command_line[7] == 'e' &&
                      command_line[8] == ' ' && command_line[9] == ('0' + node));
+}
+
+static uint16_t debugUartParseNumber(uint8_t start, uint8_t *ok)
+{
+    uint16_t value = 0;
+    uint8_t i = start;
+
+    *ok = 0;
+    while (i < command_length && command_line[i] == ' ') {
+        i++;
+    }
+    if (i >= command_length || command_line[i] < '0' || command_line[i] > '9') {
+        return 0;
+    }
+    *ok = 1;
+    while (i < command_length && command_line[i] >= '0' && command_line[i] <= '9') {
+        value = (uint16_t)(value * 10U + (uint16_t)(command_line[i] - '0'));
+        i++;
+    }
+    return value;
+}
+
+static uint8_t debugUartHandleMotorTest(void)
+{
+    uint8_t ok;
+    uint16_t duty;
+    uint16_t duration;
+    uint8_t separator;
+
+    if (command_length == 8U &&
+        command_line[0] == 't' && command_line[1] == 'e' &&
+        command_line[2] == 's' && command_line[3] == 't' &&
+        command_line[4] == ' ' && command_line[5] == 'a' &&
+        command_line[6] == 'r' && command_line[7] == 'm') {
+        motorTestArm();
+        return motorTestIsArmed() ? 1U : 4U;
+    }
+    if (command_length == 9U &&
+        command_line[0] == 't' && command_line[1] == 'e' &&
+        command_line[2] == 's' && command_line[3] == 't' &&
+        command_line[4] == ' ' && command_line[5] == 's' &&
+        command_line[6] == 't' && command_line[7] == 'o' &&
+        command_line[8] == 'p') {
+        motorTestStop();
+        return 2U;
+    }
+    if (command_length < 10U || command_line[0] != 't' ||
+        command_line[1] != 'e' || command_line[2] != 's' ||
+        command_line[3] != 't' || command_line[4] != ' ' ||
+        command_line[5] != 'r' || command_line[6] != 'u' ||
+        command_line[7] != 'n' || command_line[8] != ' ') {
+        return 0;
+    }
+
+    duty = debugUartParseNumber(9U, &ok);
+    if (!ok) {
+        return 3U;
+    }
+    separator = 9U;
+    while (separator < command_length && command_line[separator] >= '0' &&
+           command_line[separator] <= '9') {
+        separator++;
+    }
+    duration = debugUartParseNumber((uint8_t)(separator + 1U), &ok);
+    if (!ok) {
+        return 3U;
+    }
+    return motorTestRun((uint8_t)duty, duration) ? 5U : 4U;
 }
 
 static void debugUartWriteStatus(void)
@@ -154,6 +223,7 @@ void debugUartInit(void)
 void debugUartPoll(void)
 {
     uint8_t byte;
+    uint8_t test_result;
 
     if (!debugUartRead(&byte)) {
         return;
@@ -164,8 +234,9 @@ void debugUartPoll(void)
             return;
         }
         command_line[command_length] = '\0';
+        test_result = debugUartHandleMotorTest();
         if (command_length == 1U && command_line[0] == '?') {
-            debugUartWriteText("commands: status,set node,save,load,defaults\r\n");
+            debugUartWriteText("commands: status,set node,save,load,defaults,test arm|run|stop\r\n");
         } else if (debugUartIsSetNode(1U) || debugUartIsSetNode(2U)) {
             runtimeConfigSetNodeAddress((uint8_t)(command_line[9] - '0'));
             debugUartWriteText("OK node\r\n");
@@ -190,6 +261,14 @@ void debugUartPoll(void)
                    command_line[7] == 's') {
             runtimeConfigRestoreDefaults();
             debugUartWriteText("OK defaults\r\n");
+        } else if (test_result == 1U) {
+            debugUartWriteText("OK armed\r\n");
+        } else if (test_result == 2U) {
+            debugUartWriteText("OK stopped\r\n");
+        } else if (test_result == 5U) {
+            debugUartWriteText("OK running\r\n");
+        } else if (test_result == 4U) {
+            debugUartWriteText("ERR test\r\n");
         } else if (command_length == 6U &&
                    command_line[0] == 's' && command_line[1] == 't' &&
                    command_line[2] == 'a' && command_line[3] == 't' &&
