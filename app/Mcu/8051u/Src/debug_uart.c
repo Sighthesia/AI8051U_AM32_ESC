@@ -23,6 +23,8 @@ extern volatile uint16_t esc_serial_frames_ok;
 
 #define DEBUG_UART_RX_MASK       0x0FU
 #define DEBUG_UART_RX_SIZE       16U
+#define DEBUG_UART_TX_MASK       0x3FU
+#define DEBUG_UART_TX_SIZE       64U
 #define DEBUG_UART_BIT_US       ((uint16_t)((1000000UL + (DEBUG_UART_BAUD / 2UL)) / DEBUG_UART_BAUD))
 #define DEBUG_UART_HALF_US      ((uint16_t)(DEBUG_UART_BIT_US / 2U))
 #define DEBUG_UART_T3_1T         0x02U
@@ -45,6 +47,8 @@ static volatile uint8_t rx_shift;
 static volatile uint8_t tx_state;
 static volatile uint8_t tx_shift;
 static volatile uint8_t tx_bit_count;
+static volatile uint8_t tx_head;
+static volatile uint8_t tx_tail;
 
 static char command_line[24];
 static uint8_t command_length;
@@ -302,8 +306,18 @@ void debugUartInit(void)
     TM3PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1U);
     T3IF = 0;
     ET3 = 1;
-    PS3 = 1;
-    PS3H = 0;                  /* level 1: debug traffic stays below TMR4 */
+    /* 优先级：级别 2（PS3H=1, PS3=0）。
+     *
+     * 手册 §13.4.3：位对写作 (PxH, Px)，00→0 级、01→1 级、**10→2 级**、
+     * 11→3 级。TMR3 的位周期只有 52µs，而 20kHz 循环最坏要占 27~55µs
+     * （AGENTS.md 的估算），两者都是 50µs 量级 —— 同级时低优先级的那一个
+     * 要等对方跑完，TMR3 会被推迟超过一个位周期，直接错位。
+     *
+     * 排成级别 2 的理由：能抢占 20kHz 主循环（那个循环抖几微秒无所谓），
+     * 但仍低于换相链（CMP 与 TMR0 都是级别 3），不碰零交叉时刻。
+     * TMR3 的 ISR 每 52µs 才进一次、每次只移一个位，代价极小。 */
+    PS3H = 1;
+    PS3  = 0;
 
     EA = previous_ea;
 }
@@ -465,27 +479,66 @@ uint8_t debugUartRead(uint8_t *byte)
     return got;
 }
 
+/* ------------------------------------------------------------------ *
+ * 发送环形缓冲
+ *
+ * 为什么要改掉原来「一个字节自旋 521µs」那套：
+ *   1. debugUartWriteByte() 原来是**阻塞**的，每字节自旋到 TMR3 把 10 位
+ *      全移完。19200 下是 521µs，一行 40 字符就是主循环停 21ms。
+ *   2. 更糟的是它在整字节期间 `EX4 = 0` —— **RX 是聋的**。每秒一次信标
+ *      就意味着每秒有 19ms 的接收盲区，主机在这窗口里发的命令被静默
+ *      丢掉，且主机完全看不出发生了什么。
+ *   3. 缓冲化之后主循环不再被拖住，RX 只在「当前那一帧」期间让路。
+ *
+ * 代价：tx_buffer 64 字节进 IRAM（IRAM 总共只有 2KB，见 AGENTS.md）。
+ * ------------------------------------------------------------------ */
+static volatile uint8_t tx_buffer[DEBUG_UART_TX_SIZE];
+static volatile uint8_t tx_head;
+static volatile uint8_t tx_tail;
+
+/* 启动发送下一字节。必须在 EA=0 的临界区里调用（它读 rx_state，
+ * 而 rx_state 会被 INT4 中断改）。 */
+static void debugUartTxKick(void)
+{
+    if (tx_state != DEBUG_UART_TX_IDLE || rx_state != DEBUG_UART_RX_IDLE) {
+        return;
+    }
+    if (tx_tail == tx_head) {
+        return;
+    }
+    tx_shift = tx_buffer[tx_tail];
+    tx_tail = (uint8_t)((tx_tail + 1U) & DEBUG_UART_TX_MASK);
+    tx_bit_count = 0;
+    tx_state = DEBUG_UART_TX_ACTIVE;
+    EX4 = 0;                  /* 本帧期间不让 RX 进来：TMR3 收发共用 */
+    P31 = 0;                  /* 起始位 */
+    debugUartTimerStart(DEBUG_UART_BIT_US);
+}
+
 void debugUartWriteByte(uint8_t byte)
 {
     uint8_t previous_ea = EA;
+    uint8_t next = (uint8_t)((tx_head + 1U) & DEBUG_UART_TX_MASK);
 
-    while (tx_state != DEBUG_UART_TX_IDLE) {
-        EA = 1;
+    EA = 0;
+    if (next != tx_tail) {
+        tx_buffer[tx_head] = byte;
+        tx_head = next;
+        debugUartTxKick();
+        EA = previous_ea;
+        return;
+    }
+    EA = previous_ea;
+
+    /* 缓冲满。信标只有 37 字符、握手 43 字符，64 字节的缓冲正常走不到
+     * 这里；真走到了也只能等 ISR 腾位置，不能丢字节。 */
+    while ((uint8_t)((tx_head + 1U) & DEBUG_UART_TX_MASK) == tx_tail) {
+        RELOAD_WATCHDOG_COUNTER();
     }
     EA = 0;
-    EX4 = 0;                  /* half-duplex: ignore RX while driving P3.1 */
-    tx_shift = byte;
-    tx_bit_count = 0;
-    tx_state = DEBUG_UART_TX_ACTIVE;
-    P31 = 0;                  /* start bit */
-    debugUartTimerStart(DEBUG_UART_BIT_US);
-    EA = 1;
-
-    while (tx_state != DEBUG_UART_TX_IDLE) {
-        ;
-    }
-    INT4IF = 0;
-    EX4 = 1;
+    tx_buffer[tx_head] = byte;
+    tx_head = next;
+    debugUartTxKick();
     EA = previous_ea;
 }
 
@@ -528,8 +581,20 @@ void DEBUG_UART_TIMER_IRQHandler(void)
             debugUartTimerReload(DEBUG_UART_BIT_US);
             return;
         }
-        tx_state = DEBUG_UART_TX_IDLE;
+        /* 一帧发完。缓冲里还有就紧接着发下一帧，期间保持 EX4 = 0；
+         * 只有缓冲空了才交还 RX 并停掉 TMR3。 */
         RELOAD_WATCHDOG_COUNTER();
+        if (tx_tail != tx_head) {
+            tx_shift = tx_buffer[tx_tail];
+            tx_tail = (uint8_t)((tx_tail + 1U) & DEBUG_UART_TX_MASK);
+            tx_bit_count = 0;
+            P31 = 0;
+            debugUartTimerReload(DEBUG_UART_BIT_US);
+            return;
+        }
+        tx_state = DEBUG_UART_TX_IDLE;
+        EX4 = 1;
+        INT4IF = 0;
         debugUartTimerStop();
         return;
     }
@@ -568,6 +633,13 @@ void DEBUG_UART_TIMER_IRQHandler(void)
     }
     rx_state = DEBUG_UART_RX_IDLE;
     debugUartTimerStop();
+
+    /* 接收刚空闲：如果发送缓冲里还压着字节，现在就接着发。
+     * 不这么做的话，一次 RX 会把缓冲里的 TX 一直卡住到下一次
+     * debugUartWriteByte() 才发得出去。 */
+    if (tx_tail != tx_head) {
+        debugUartTxKick();
+    }
 }
 
 #endif /* ESC_DEBUG_UART_ENABLE */

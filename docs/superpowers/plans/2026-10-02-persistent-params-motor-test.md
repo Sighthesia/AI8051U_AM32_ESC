@@ -332,3 +332,12 @@ The software debug UART never produced a byte on the Horco probe. Rather than gu
 `tools/build-uart-bringup.sh` builds it and restores the checked-in defaults afterwards. One non-obvious requirement: `configSystemClock()` must be called explicitly, because it normally lives inside `initCorePeripherals()` and `initAfterJump()` only sets `IAP_TPS`.
 
 Result: `code=16221 const=1479`, `0 Error(s), 38 Warning(s)`, zero compile-time C warnings. Default image unchanged at `code=18239 const=1747`, `0 Error(s), 33 Warning(s)`.
+
+## Follow-up: Software UART TX Ring Buffer and Interrupt Priority
+
+The hardware UART1 bring-up image proved P3.0/P3.1, the probe VCOM and the host side are all fine, isolating the failure to the software UART. Two structural defects were fixed:
+
+1. `debugUartWriteByte()` was blocking (521 us per byte at 19200, 21 ms for a 40-char line) and held `EX4 = 0` for the whole byte, so the device was deaf for ~19 ms every second. TX now goes through a 64-byte ring buffer drained by the TMR3 ISR; RX only yields for the frame in flight.
+2. TMR3 and the 20 kHz loop were both at interrupt level 1, so neither could preempt the other and a 52 us bit period could be overrun. TMR3 is now level 2 (`PS3H=1, PS3=0`): it preempts the 20 kHz loop but stays below the commutation chain (level 3).
+
+Result: `code=18414 const=1747`, `0 Error(s), 33 Warning(s)`, zero compile-time C warnings.
