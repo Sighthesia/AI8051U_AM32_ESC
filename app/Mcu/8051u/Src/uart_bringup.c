@@ -25,6 +25,7 @@
 #include "targets.h"
 #include "version.h"       /* VERSION_MAJOR / VERSION_MINOR */
 #include "debug_uart.h"   /* ESC_UART_SOFT_TEST 分支用 */
+#include "peripherals.h"  /* RELOAD_WATCHDOG_COUNTER() */
 
 #if ESC_UART_BRINGUP
 
@@ -196,7 +197,15 @@ void softUartTestRun(void)
     debugUartWriteText("SOFT begin\r\n");
 
     for (;;) {
+        /* ⚠⚠ 看门狗必须喂。级别 2 里 initCorePeripherals() 调了 IWDG_Init()
+         * （超时约 314ms），而这个循环里没有任何 AM32 主循环的代码去喂它 ——
+         * 漏喂的后果是板子每 314ms 被复位一次，表现为「完全收不到」。
+         * 第一版级别 2 就是栽在这里：脚手架自己的缺陷被误判成了
+         * 「软件 UART 与 20kHz 循环冲突」。这个坑记在这里，别再踩。 */
+        RELOAD_WATCHDOG_COUNTER();
+
         debugUartPoll();
+        debugUartService();
 
 #if ESC_UART_SOFT_TEST == 1
         while (!T4IF) {
@@ -204,16 +213,15 @@ void softUartTestRun(void)
         }
         T4IF = 0;
         ms++;
-#else
-        /* 级别 2 里 20kHz 中断已经提供毫秒基准：复用 debugUartTick()
-         * 自己的分频计数，不再单独占用 TMR4。 */
-        (void)ms;
-#endif
-
         if (ms >= 1000U) {
             ms = 0;
             debugUartWriteText("SOFT AM32-AI8051U soft=P3.0/P3.1\r\n");
         }
+#else
+        /* 级别 2 里 20kHz 中断已经提供时基，debugUartService() 会按
+         * debugUartTick() 的 1Hz 分频发信标，不需要自己再数毫秒。 */
+        (void)ms;
+#endif
     }
 }
 
