@@ -35,12 +35,21 @@
 
 static void uartBringupWriteByte(uint8_t b)
 {
-    /* 8051 模式 0：必须先清 TI 再写 SBUF，否则会漏掉最后一个字节。 */
+    /* ⚠⚠ 顺序必须是「清 TI → 写 SBUF → 等 TI」。
+     *
+     * 8051 模式 0 里 TI 是「一帧发完」的硬件置位标志，**只有 SBUF 被写入
+     * 才会启动发送**。第一版这里写成了「等 TI → 清 TI → 写 SBUF」，
+     * 而 uartBringupInit() 刚把 TI 清零，于是第一个字符就永远卡在
+     * while (!TI) 上，一次发送都没启动过。
+     * 症状是 P3.1 停在 init 里设的空闲高电平一动不动 —— 和「硬件没接、
+     * 固件没跑」长得一模一样，白查了很久。
+     *
+     * TI 用完不清也没关系：下一轮发之前一定会先清。 */
+    TI = 0;
+    SBUF = b;
     while (!TI) {
         ;
     }
-    TI = 0;
-    SBUF = b;
 }
 
 static void uartBringupWriteText(const char *s)

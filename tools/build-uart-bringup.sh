@@ -36,10 +36,24 @@ mkdir -p "$REPO/app/Objects/uartbt"
 cp "$REPO/app/Objects/AM32_AI8051U.hex"   "$REPO/app/Objects/uartbt/AM32_AI8051U_uartbt.hex"
 cp "$REPO/app/Objects/AM32_AI8051U_b.hex" "$REPO/app/Objects/uartbt/AM32_AI8051U_b_uartbt.hex"
 
+# ⚠ 上面这次构建把 app/Objects/AM32_AI8051U.hex **原地覆盖成了 uartbt 镜像**。
+#   tools/flash-app.sh 不带 APP_HEX= 时用的就是那个默认路径，于是「不显式指定
+#   就烧进了一个完全不初始化电机外设的镜像」—— 这个坑已经踩过一次。
+#
+#   ⚠ 恢复开关必须**先于**这次构建：restore() 挂在 EXIT trap 上，脚本没退出
+#   前开关一直是 1，直接再构建一次出来的还是 uartbt 镜像（已经踩过一次）。
+echo
+echo "恢复默认开关并重建默认镜像..."
+restore
+trap - EXIT
+tools/build-app.sh
+
 echo
 echo "uart bring-up 镜像（UART1 已在 P3.0/P3.1，不是飞控那组引脚）:"
 echo "  $REPO/app/Objects/uartbt/AM32_AI8051U_uartbt.hex   (U1/A)"
 echo "  $REPO/app/Objects/uartbt/AM32_AI8051U_b_uartbt.hex (U5/B)"
+echo
+echo "烧 uartbt 镜像**必须**显式指定 APP_HEX，否则烧进去的是默认调试串口版。"
 echo
 echo "期望输出: 上电先来一行 uart=HW1 ...，之后每秒一行 AM32-AI8051U ...；"
 echo "          主机发任意字符会看到 RX x。"
