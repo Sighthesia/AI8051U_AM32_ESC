@@ -11,6 +11,7 @@
 #include "common.h"
 #include "runtime_config.h"
 #include "motor_test.h"
+#include "version.h"       /* VERSION_MAJOR / VERSION_MINOR */
 
 #if ESC_DEBUG_UART_ENABLE
 
@@ -47,6 +48,73 @@ static volatile uint8_t tx_bit_count;
 
 static char command_line[24];
 static uint8_t command_length;
+
+/* ------------------------------------------------------------------ *
+ * 每秒设备信息信标
+ *
+ * 存在的理由：这是唯一能把「固件没跑 / P3.1 没驱动 / 接线错 / 波特率错」
+ * 四种情况一次分开的手段 —— 上电后不看任何东西也会自己开口。
+ *
+ * ⚠ 信标必须很短。debugUartWriteByte() 是**自旋阻塞**的：发一个字节要
+ *   自旋到 TMR3 把 10 位全移完，19200 下是 521µs。所以每多一个字符
+ *   就是主循环多停 0.52ms，而且整个发送期间 EX4=0，**RX 是聋的**。
+ *   下面这行 37 个字符 ≈ 19ms、1Hz，占空比约 2%，可接受；
+ *   要是把 status 全字段塞进来就会变成 40ms+，并且把主机命令整段吃掉。
+ * ------------------------------------------------------------------ */
+#define DEBUG_UART_BEACON_TICKS  20000UL      /* 20kHz × 1s */
+
+static volatile uint16_t beacon_div;
+static volatile uint8_t beacon_due;
+
+static void debugUartWriteVersion(void)
+{
+    /* ⚠ minor 必须是 volatile：VERSION_MINOR 是编译期常量 21，直接写
+     *   `if (VERSION_MINOR < 10U)` 会被常量折叠掉，然后报
+     *   warning C183: dead assignment eliminated + C177: unreachable code。
+     *   （这版固件恰好不触发，但改版本号到 8/9 时补零逻辑会被悄悄删掉。）
+     *   走一次 volatile 变量，折叠就断了。 */
+    volatile uint16_t minor;
+
+    debugUartWriteUint((uint32_t)VERSION_MAJOR);
+    debugUartWriteText(".");
+    minor = (uint16_t)VERSION_MINOR;
+    if (minor < 10U) {
+        debugUartWriteText("0");
+    }
+    debugUartWriteUint((uint32_t)minor);
+}
+
+/* 设备标识：编号 + 版本 + 时钟源。三个字段都是「这块板子是谁」的关键信息，
+ * 且都能在不用接飞控的情况下读出来。 */
+static void debugUartWriteInfo(void)
+{
+    debugUartWriteText("node=");
+    debugUartWriteUint((uint32_t)runtimeConfigNodeAddress());
+    debugUartWriteText(" fw=");
+    debugUartWriteVersion();
+    debugUartWriteText(" clk=");
+#if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC
+    debugUartWriteText("48M");
+#else
+    debugUartWriteText("40M");
+#endif
+}
+
+/* 回显主机发来的原始字节。非可打印字符换成 '.'，免得收到乱码时
+ * 回包里再出现乱码，两边都读不下去。 */
+static void debugUartWriteEcho(const char *text, uint8_t length)
+{
+    uint8_t i;
+    uint8_t ch;
+
+    for (i = 0; i < length; i++) {
+        ch = (uint8_t)text[i];
+        if (ch < 0x20U || ch > 0x7EU) {
+            ch = (uint8_t)'.';
+        }
+        debugUartWriteByte(ch);
+    }
+}
 
 static uint8_t debugUartIsSetNode(uint8_t node)
 {
@@ -218,6 +286,8 @@ void debugUartInit(void)
     tx_shift = 0;
     tx_bit_count = 0;
     command_length = 0;
+    beacon_div = 0;
+    beacon_due = 0;
 
     /* INT4 is the dedicated falling-edge input on P3.0. */
     INT4IF = 0;
@@ -252,6 +322,18 @@ void debugUartPoll(void)
             return;
         }
         command_line[command_length] = '\0';
+
+        /* 握手：主机发来任何一行，先无条件回一条 HS。
+         * 这一条同时证明两件事 —— RX 真的收到了（P3.0 / INT4 / TMR3），
+         * 且 TX 真的发得出去（P3.1）。只有信标的话，RX 坏了完全看不出来。 */
+        debugUartWriteText("HS ");
+        debugUartWriteInfo();
+        debugUartWriteText(" rx=");
+        debugUartWriteUint((uint32_t)command_length);
+        debugUartWriteText(" echo=");
+        debugUartWriteEcho(command_line, command_length);
+        debugUartWriteText("\r\n");
+
         test_result = debugUartHandleMotorTest();
         if (command_length == 1U && command_line[0] == '?') {
             debugUartWriteText("commands: status,set node,save,load,defaults,test arm|run|stop\r\n");
@@ -313,6 +395,39 @@ void debugUartPoll(void)
     } else {
         command_length = 0;
     }
+}
+
+void debugUartTick(void)
+{
+    if (beacon_div < (uint16_t)DEBUG_UART_BEACON_TICKS) {
+        beacon_div++;
+    } else {
+        beacon_div = 0;
+        beacon_due = 1;
+    }
+}
+
+void debugUartService(void)
+{
+    uint8_t previous_ea = EA;
+
+    if (!beacon_due) {
+        return;
+    }
+    EA = 0;
+    beacon_due = 0;
+    EA = previous_ea;
+
+    /* 电机在转的时候不发信标。19ms 的阻塞发送会拖慢主循环的
+     * setInput()/PID，而那正是最不该被诊断功能打扰的时候。
+     * 空闲时 armed 一直是 0，信标就每秒稳定出现。 */
+    if (armed || running) {
+        return;
+    }
+
+    debugUartWriteText("AM32-AI8051U ");
+    debugUartWriteInfo();
+    debugUartWriteText("\r\n");
 }
 
 void debugUartWriteUint(uint32_t value)

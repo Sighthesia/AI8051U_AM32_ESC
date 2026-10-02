@@ -1830,6 +1830,7 @@ int main(void)
     while (1) {
 #if ESC_DEBUG_UART_ENABLE
         debugUartPoll();
+        debugUartService();
 #endif
         motorTestPoll();
         /* e_com_time = 6 个换相间隔之和 / 2。

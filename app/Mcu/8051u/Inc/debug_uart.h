@@ -13,6 +13,11 @@
 
 extern void debugUartInit(void);
 extern void debugUartPoll(void);
+/* 20kHz 中断调用：累计 1s 后置位，由主循环的 debugUartService() 实际发送。
+ * 为什么不直接在中断里发：debugUartWriteByte() 是自旋阻塞的。 */
+extern void debugUartTick(void);
+/* 主循环调用：到点的每秒设备信息在这里发出。 */
+extern void debugUartService(void);
 extern uint8_t debugUartRead(uint8_t *byte);
 extern void debugUartWriteByte(uint8_t byte);
 extern void debugUartWriteText(const char *text);

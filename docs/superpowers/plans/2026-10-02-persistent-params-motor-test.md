@@ -316,3 +316,11 @@ Final commits:
 - `a70bbba feat(config): 支持调试串口修改并持久化节点号`
 - `342e892 feat(test): 增加受保护的固定占空比电机测试`
 - `88f96e9 feat(test): 增加持久化节点配置与台架测试镜像`
+
+## Follow-up: Self-announcing Debug UART
+
+`debug_uart.c` now emits `AM32-AI8051U node=.. fw=.. clk=..` once per second while the motor is idle, and echoes every received line back as `HS ... rx=N echo=<text>`. The two directions are now separately diagnosable. Timing count happens in the 20 kHz ISR (`debugUartTick()`); transmission happens in the main loop (`debugUartService()`), because `debugUartWriteByte()` spins.
+
+Host-side one-shot check: `python3 tools/debug-uart-smoke.py /dev/ttyACM0`.
+
+Default debug-UART A/B: `code=18239 const=1747`, `0 Error(s), 33 Warning(s)`, zero compile-time C warnings.

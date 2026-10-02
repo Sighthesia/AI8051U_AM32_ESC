@@ -90,6 +90,11 @@ void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(0)
     extern void tenKhzRoutine(void);
 
     motorTestTick();
+#if ESC_DEBUG_UART_ENABLE
+    /* 只做计数和置位，不发送：debugUartWriteByte() 是自旋阻塞的，
+     * 放进换相链里会直接毁掉零交叉时刻。 */
+    debugUartTick();
+#endif
 #if ESC_BRINGUP_LED
     /* P3.0 存活心跳：**从 20kHz 中断里**分频出 8Hz 方波。
      *

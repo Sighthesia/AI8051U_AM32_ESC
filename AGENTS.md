@@ -93,7 +93,7 @@ tools/build-app.sh AM32          # 只建 A 路（节点 1）
 | `AM32` | 1 | `AM32_AI8051U.hex` | U1（A 路） | `0 Error(s), 32 Warning(s)` |
 | `AM32_B` | 2 | `AM32_AI8051U_b.hex` | U5（B 路） | `0 Error(s), 32 Warning(s)` |
 
-默认调试串口版 code=17861 const=1698（普通直烧、无 P3 波形），
+默认调试串口版 code=18239 const=1747（普通直烧、无 P3 波形），
 关闭调试串口的诊断版 ESC_BRINGUP_LED=1 是 code=15048 const=1372，
 34KB 程序区用了 44%，余量约 14KB。
 
@@ -295,11 +295,44 @@ AM32-AI8051U node=1 clk=XTAL40MHz pw=0 nf=0 fw=2.21 ep=00
 `ESC_BRINGUP_LED=1` 与 `ESC_DEBUG_UART_ENABLE=1` 不能同时编译。
 
 上位机连接 U4/U8：USB-UART TX 接 P3.0，USB-UART RX 接 P3.1，GND 共地。
-上电后固件发送：
+
+### 自检信标与握手（不按任何键也会出声）
+
+上电后固件**每秒自己发一次**设备信息（电机空闲时）：
 
 ```text
-AM32 debug UART ready
+AM32-AI8051U node=1 fw=2.21 clk=40M
 ```
+
+主机发**任意一行**，固件先无条件回一条握手，再回该命令自己的应答：
+
+```text
+HS node=1 fw=2.21 clk=40M rx=5 echo=hello
+```
+
+这一条同时证明两个方向：`rx=`/`echo=` 说明 P3.0 收到且回显一致，
+`node=/fw=/clk=` 说明 P3.1 确实在驱动。**只有信标没有握手 = 接收方向坏。**
+
+一键自检（先只听 3s，再发一行 `hello`）：
+
+```bash
+python3 tools/debug-uart-smoke.py /dev/ttyACM0
+python3 tools/debug-uart-smoke.py /dev/ttyACM0 --baud-probe   # 顺带排波特率
+```
+
+| 现象 | 结论 |
+| --- | --- |
+| 听到 `AM32-AI8051U ...` | 固件在跑，P3.1 正常 |
+| 又收到 `HS ... echo=hello` | 双向都通 |
+| 有信标、无 `HS` | 只有接收坏：查 P3.0 接线 / INT4 |
+| 完全静默 | 固件没跑、波特率错，或探针 VCOM 没接到 P3.1 |
+
+⚠ `debugUartWriteByte()` 是**自旋阻塞**的（每字节自旋到 10 位移完，
+19200 下 521µs），且发送期间 `EX4=0`，**整行发完之前 RX 完全聋**。
+所以信标刻意只有 37 字符（≈19ms、1Hz、占空比 2%），且电机一旦
+`armed/running` 就停止发送，绝不用它去挤占换相和 PID 的时间。
+计数在 20kHz 中断里做（`debugUartTick()`），发送在主循环里做
+（`debugUartService()`）。
 
 可发送：
 

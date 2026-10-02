@@ -75,6 +75,6 @@
 - `python3 tools/verify-runtime-config.py`：PASS
 - `python3 tools/test-runtime-config-flow.py`：PASS
 - `python3 tools/test-motor-test-safety.py`：PASS
-- 默认调试串口 A/B：`code=17861 const=1698`，`0 Error(s), 33 Warning(s)`，编译期 C 类告警 0。
+- 默认调试串口 A/B：`code=18239 const=1747`，`0 Error(s), 33 Warning(s)`，编译期 C 类告警 0。
 - bench 测试 A/B：`code=18085 const=1698`，`0 Error(s), 30 Warning(s)`，编译期 C 类告警 0；`tools/build-bench.sh` 完成后会恢复默认开关。
 - 当前默认安全镜像仍为 `ESC_MOTOR_TEST_ENABLE=0`，不会放行电机测试；专用 bench 镜像只打开测试能力，不自动上电使能功率级。
