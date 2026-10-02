@@ -358,6 +358,24 @@
 #error "ESC_UART_BRINGUP owns P3.0/P3.1 as a hardware UART; turn the other two off"
 #endif
 
+/* 软件 UART（TMR3 + INT4）的**最小环境**二分定位镜像。
+ * 与 uartbt 镜像的唯一区别：调试口换成 debug_uart.c 的软件 UART 原样代码，
+ * 但仍然**不初始化任何电机外设、不进 20kHz 循环**。
+ *
+ * 它回答的问题只有一个：软件 UART 这条路本身通不通。
+ *   · 这里能收到 → 通路没问题，问题出在完整固件里（与 20kHz 循环争 TMR3、
+ *                  或某处覆盖寄存器），再逐项加回来定位。
+ *   · 这里收不到 → 缺陷就在 debug_uart.c / TMR3 本身，该换实现
+ *                  （STC 官方的软件串口是 PCA/CCP，本芯片有 CCON/CMOD）。
+ */
+#ifndef ESC_UART_SOFT_TEST
+#define ESC_UART_SOFT_TEST  0
+#endif
+
+#if ESC_UART_SOFT_TEST && (ESC_BRINGUP_LED || ESC_UART_BRINGUP)
+#error "ESC_UART_SOFT_TEST needs ESC_DEBUG_UART_ENABLE=1 and nothing else"
+#endif
+
 /* 上电是否允许固件拉高 ENABLE。
  * 0 = 保持关断，只能由调试器/命令行显式 driverEnable()；
  * 1 = initCorePeripherals() 末尾在确认 nFAULT 为高后自动使能。 */

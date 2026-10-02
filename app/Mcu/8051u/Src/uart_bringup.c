@@ -24,6 +24,7 @@
 #include "uart_bringup.h"
 #include "targets.h"
 #include "version.h"       /* VERSION_MAJOR / VERSION_MINOR */
+#include "debug_uart.h"   /* ESC_UART_SOFT_TEST 分支用 */
 
 #if ESC_UART_BRINGUP
 
@@ -158,3 +159,54 @@ void uartBringupRun(void)
 }
 
 #endif /* ESC_UART_BRINGUP */
+
+#if ESC_UART_SOFT_TEST
+/* ------------------------------------------------------------------ *
+ * 软件 UART 最小环境二分测试
+ *
+ * 与 uartbt 镜像的差别只有一处：调试口用 debug_uart.c 的软件 UART
+ * （TMR3 逐位 + INT4 起始边沿），而不是硬件 UART1。**其余全部不变** ——
+ * 同样不初始化 PWM/ADC/比较器/换相定时器，同样不进 20kHz 循环，
+ * 同样轮询输出。所以两者的差别就是「软件 UART vs 硬件 UART」。
+ *
+ * 为什么值得单独做一个镜像：完整固件里软件 UART 收不到，原因可能是
+ *   (a) TMR3 通路本身坏了，或者
+ *   (b) 它和 20kHz 循环 / 其它初始化互相踩了。
+ * 分成这个最小环境就能一次分开：这里能收到 = (b)，这里收不到 = (a)。
+ * ------------------------------------------------------------------ */
+void softUartTestRun(void)
+{
+    uint16_t ms = 0;
+
+    /* 装 TMR4 的 1ms 心跳，给 debugUartTick() 之外再留一个本地毫秒计数。
+     * TMR4 与 TMR3 在同一个 T4T3M 里但占不同位（T4R=bit7 / T3R=bit3），
+     * debugUartInit() 只清 bit2/bit3，不会动 T4R 和 T4x12。 */
+    TM4PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1U);
+    T4T3M |= 0x20;
+    T4T3M &= 0x7F;
+    TMR4_RELOAD((uint16_t)1000U);
+    T4T3M |= 0x80;
+    T4IF = 0;
+
+    debugUartInit();
+
+    /* 先打一行确定性的：这一行只需要 TMR3 通路，不需要 1Hz 计数。 */
+    debugUartWriteText("SOFT begin\r\n");
+
+    for (;;) {
+        debugUartPoll();
+
+        while (!T4IF) {
+            ;
+        }
+        T4IF = 0;
+
+        ms++;
+        if (ms >= 1000U) {
+            ms = 0;
+            debugUartWriteText("SOFT AM32-AI8051U soft=P3.0/P3.1\r\n");
+        }
+    }
+}
+
+#endif /* ESC_UART_SOFT_TEST */

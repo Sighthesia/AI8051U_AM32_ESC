@@ -1726,6 +1726,13 @@ int main(void)
 
 #endif
     initAfterJump();
+#if ESC_UART_SOFT_TEST
+    /* 软件 UART（TMR3+INT4）的最小环境二分测试，永不返回。
+     * 调试口仍是软件 UART，差别只在「不初始化电机外设、不进 20kHz 循环」。 */
+    driverDisable();
+    configSystemClock();
+    softUartTestRun();
+#endif
 #if ESC_UART_BRINGUP
     /* 硬件 UART1 归位 P3.0/P3.1 的最小自检，永不返回。
      *
