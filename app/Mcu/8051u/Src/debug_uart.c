@@ -295,9 +295,30 @@ void debugUartInit(void)
 
     /* INT4 is the dedicated falling-edge input on P3.0. */
     INT4IF = 0;
+
+    /* ⚠⚠ 这里**原来**写的是 `PX4 = 1; PX4H = 0;`，是错的。
+     *
+     * PX4/PX4H 是 IP2^4 / IP2H^4，也就是 **TMR4（20kHz 主循环）** 的优先级位
+     * —— 厂商头 stc8051u_32bit.h:225/235 写得明明白白。而 INT4 的优先级位
+     * 在整份头文件里**根本没有被定义**（IP3/IP3H 只有 PI2S/PRTC/PS4/PS3，
+     * 见 :391-395 / :430-434；IP/IPH/IP2/IP2H 里也没有任何 INTn 位）。
+     *
+     * 所以那两行的实际效果是：
+     *   1. 把 20kHz 主循环的优先级改成 1 级（覆盖 TMR4_Init() 设的值）；
+     *   2. INT4 自己的优先级**仍留在复位值 0（最低）**。
+     *
+     * 后果：INT4 是级别 0，而 ADC 是 `PADC = 1`（adc.c:61，单 bit → 级别 2）
+     * —— INT4 会**被 ADC 抢占**，而两者**共用寄存器组 3**
+     * （stc8051u_it.c：ADC_IRQHandler USING(3)、DEBUG_UART_EXTI USING(3)）。
+     * 不同优先级的两个中断共用一个寄存器组，会把被抢占者的寄存器踩烂。
+     *
+     * 修法：INT4 没有独立的优先级位，只能靠**寄存器组隔离**。ADC 已挪到
+     * 独占的 bank 1（stc8051u_it.c 的 USING(1)），INT4 与 TMR3 留在 bank 3。
+     * ⚠ INT4 自身的优先级无法设置，仍是复位值 0 —— 所以 INT4 与 TMR3 之间
+     *   也**不能**出现 TMR3 抢占 INT4 的情况。TMR3 的 ISR 全程只做寄存器
+     *   操作、不调任何会开中断的函数，INT4 的 ISR 也是立即返回，不存在
+     *   TMR3 跑到一半被 INT4 打断的窗口（INT4 级别更低，抢占不了 TMR3）。 */
     EX4 = 1;
-    PX4 = 1;
-    PX4H = 0;                  /* level 1: never preempts the commutation chain */
 
     /* TMR3 uses the reference project's 1T setup: T3x12=1 and T3R=bit3.
      * TM3PS=39 makes one timer tick equal 1us at 40MHz. */

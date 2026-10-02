@@ -36,7 +36,35 @@
  *   反过来，SET_AND_ENABLE_COM_INT() 里显式清了 TF0 —— 那一侧才是需要清的
  *   地方（装值与开中断之间不能留着一个待处理的溢出）。
  * ------------------------------------------------------------------ */
-void COM_TIMER_IRQHandler(void) INTERRUPT(COM_TIMER_VECTOR) USING(1)
+/* 寄存器组分配原则（每次改动都要重新核对这张表）：
+ *
+ *   8051 只在中断进入/返回时压栈/弹栈保存寄存器组，因此**共用一个寄存器组
+ *   的中断必须同级**。优先级不同就会互相踩烂被抢占者的寄存器。
+ *   本工程有 7 个 ISR、只有 4 个寄存器组，所以「全部独占」做不到，
+ *   只能靠**把同组的中断调到同一级**来保证安全。
+ *   优先级位（手册 §13.4.3，位对写作 (PxH, Px)：10→2 级、11→3 级）：
+ *
+ *     ISR              向量  bank  优先级   同组说明
+ *     ----------------  ----  ----  -------  --------------------------------
+ *     CMP_IRQ          21    2     3        与 TMR4 同组
+ *     COM_TIMER_IRQ    1     0     3        独占（换相链，与零交叉同级）
+ *     TWENTY_KHZ_IRQ   20    2     3        与 CMP 同组
+ *     ADC_IRQ          5     1     2        与 UART1 同组
+ *     CONTROL_UART_IRQ 4     1     2        与 ADC 同组
+ *     DEBUG_UART_TIMER 19    3     2        与 INT4 同组
+ *     DEBUG_UART_EXTI  16    3     0        ⚠ INT4 优先级位厂商头未定义，
+ *                                               复位值 0，无法调整
+ *
+ *   ⚠ bank 3 是唯一的例外：INT4 固定 0 级、TMR3 是 2 级，不同级。
+ *     之所以仍然安全：8051 里低优先级**抢占不了**高优先级，所以只可能是
+ *     TMR3 打断 INT4；两者都不调用任何会开中断的函数、不存在被打断到一半的
+ *     窗口。反过来（INT4 打断 TMR3）不可能发生。
+ *
+ *   ⚠ 同组同级的代价：换相链（CMP+TMR0）与 20kHz 循环现在同为 3 级 ——
+ *     意味着零交叉**会**被 20kHz 循环抢占。反过来 20kHz 循环被换相链打断，
+ *     这正是设计书 §7 要的（换相时刻优先，见 TMR4_Init 的注释）。
+ */
+void COM_TIMER_IRQHandler(void) INTERRUPT(COM_TIMER_VECTOR) USING(0)
 {
     /* PeriodElapsedCallback() 由 AM32 移植代理定义在 app/Src/main.c。
      * 声明放在这里，避免把上游 main.c 的头拉进本翻译单元。 */
@@ -55,7 +83,7 @@ void CONTROL_UART_IRQHandler(void) INTERRUPT(CONTROL_UART_VECTOR) USING(1)
 /* ------------------------------------------------------------------ *
  * ADC —— 电流 / 母线电压，向量 5，寄存器组 3
  * ------------------------------------------------------------------ */
-void ADC_IRQHandler(void) INTERRUPT(ADC_SAMPLE_VECTOR) USING(3)
+void ADC_IRQHandler(void) INTERRUPT(ADC_SAMPLE_VECTOR) USING(1)
 {
     ADC_IRQHandler_body();
 }
@@ -83,7 +111,7 @@ void DEBUG_UART_TIMER_VECTOR_IRQHandler(void) INTERRUPT(DEBUG_UART_TIMER_VECTOR)
  *   实测超标时**只能**加大 PID_LOOP_DIVIDER（降 PID 频率），
  *   不得改 PID 增益。
  * ------------------------------------------------------------------ */
-void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(0)
+void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(2)
 {
     /* ⚠ 必须留在所有语句之前：C251 是严格 C89，函数体内一旦出现语句，
      *   后面再写声明会报 error C25（顺带把 tenKhzRoutine 的重定义也带出来）。 */
