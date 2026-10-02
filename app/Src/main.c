@@ -1726,18 +1726,32 @@ int main(void)
 
 #endif
     initAfterJump();
-#if ESC_UART_SOFT_TEST
-    /* 软件 UART（TMR3+INT4）的二分测试，永不返回。
-     * 调试口仍是软件 UART，唯一差别是不进 AM32 电机主循环。 */
+#if ESC_UART_SOFT_TEST == 1
+    /* 级别 1：最小环境。只装时钟 + 调试口，不初始化任何其它外设。 */
     driverDisable();
     configSystemClock();
-#if ESC_UART_SOFT_TEST >= 2
-    /* 级别 2：把完整外设都装上 —— 20kHz 主循环、看门狗、UART1、ADC、
-     * PWM、比较器全都在跑。这一步和默认镜像的差别就只剩
-     *「AM32 电机主循环」本身（signaltimeout 判据 + 2 秒重启那条）。 */
-    initCorePeripherals();
-    enableCorePeripherals();
+    softUartTestRun();
 #endif
+#if ESC_UART_SOFT_TEST >= 2
+    /* 级别 2：默认镜像启动序列的**忠实子集** —— 从 initAfterJump() 一直
+     * 走到 escSerialBootReport()，一步不差；唯一差别是之后不进
+     * AM32 电机主循环，改跑调试循环。
+     *
+     * ⚠⚠ 这里必须**逐行照抄**下面的默认启动序列，不要图省事只写
+     *   initCorePeripherals()。第二版就是只调了它就被误判成「软件 UART
+     *   与 20kHz 循环冲突」：20kHz 中断一开就会跑 tenKhzRoutine()，
+     *   而它要读 eepromBuffer —— loadEEpromSettings() 还没跑，
+     *   读的是未初始化数据。脚手架缺陷，不是被测代码的缺陷。
+     *
+     *   教训：二分镜像必须是目标镜像的真子集，否则测的是脚手架。 */
+    initCorePeripherals();
+#if ESC_DEBUG_UART_ENABLE
+    debugUartWriteText("AM32 debug UART ready\r\n");
+#endif
+    enableCorePeripherals();
+    runtimeConfigLoad();
+    loadEEpromSettings();
+    escSerialBootReport();
     softUartTestRun();
 #endif
 #if ESC_UART_BRINGUP
