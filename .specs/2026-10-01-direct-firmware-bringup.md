@@ -54,7 +54,7 @@
 
 ## 7. Follow-up: P3.0/P3.1 Debug UART
 
-- **Status**: Implemented, pending hardware verification
+- **Status**: Implemented, **hardware verified 2026-10-03**
 - 保留 UART1 `P1.6/P1.7` 作为飞控控制总线。
 - P3.0/P3.1 新增独立软件 UART，目标为 `19200 8N1`。
 - P3.0 的 8Hz 心跳和 P3.1 阶段信标在调试串口启用时关闭。
@@ -78,3 +78,41 @@
 - 默认调试串口 A/B：`code=18239 const=1747`，`0 Error(s), 33 Warning(s)`，编译期 C 类告警 0。
 - bench 测试 A/B：`code=18085 const=1698`，`0 Error(s), 30 Warning(s)`，编译期 C 类告警 0；`tools/build-bench.sh` 完成后会恢复默认开关。
 - 当前默认安全镜像仍为 `ESC_MOTOR_TEST_ENABLE=0`，不会放行电机测试；专用 bench 镜像只打开测试能力，不自动上电使能功率级。
+
+## 9. Software UART debug console: root cause and verification
+
+- **Status**: Implemented, **hardware verified 2026-10-03**
+- 上电自检信标与握手（`AM32-AI8051U node=.. fw=.. clk=..` / `HS ... echo=..`）已在真实硬件上收到。
+- 排查过程（三个真实缺陷，全部由硬件验证确认，非推测）：
+
+  1. **发送顺序反了**（`app/Mcu/8051u/Src/uart_bringup.c`）。8051 模式 0 必须是
+     「清 TI → 写 SBUF → 等 TI」，原写成「等 TI → 清 TI → 写 SBUF」，而 init 刚把
+     `TI` 清零，第一个字符就永久卡在 `while(!TI)`，一次都没启动发送。症状是 TX 脚
+     停在空闲高电平，和「硬件没接/固件没跑」完全一样。
+
+  2. **INT4 优先级写错寄存器**（`app/Mcu/8051u/Src/debug_uart.c`）。`PX4/PX4H` 是
+     `IP2^4/IP2H^4`，即 **TMR4（20kHz 主循环）** 的优先级位；厂商头
+     `stc8051u_32bit.h` 全文**没有定义 INT4 的优先级位**（`IP3/IP3H` 只有
+     `PI2S/PRTC/PS4/PS3`）。原来开 INT4 时写 `PX4 = 1; PX4H = 0;`，等于每次开调试
+     串口都改 20kHz 循环的优先级，而 INT4 自己停在复位值 0 级。
+
+  3. **不同优先级的中断共用寄存器组**（`app/Mcu/8051u/Src/stc8051u_it.c`）。8051 只在
+     中断进入/返回时压栈/弹栈保存寄存器组，所以共用一组的中断必须同级。原先
+     ADC（级别 2）/INT4（级别 0）/TMR3（级别 2）都在 bank 3 → INT4 被 ADC 抢占时
+     寄存器被踩烂，起始边沿检测彻底失效。已重排为「同组同级」。
+
+- 顺带修掉：软件 UART 发送改环形缓冲（原先每字节自旋 521µs 且期间 `EX4=0`，
+  一行 40 字符 = 主循环停 21ms、接收全聋）；`build-bench.sh` /
+  `build-uart-bringup.sh` 收尾会覆盖默认 hex（已改为先恢复开关再重建）。
+
+- **方法论教训**（连错三次，已沉淀为 `.skills/bisect-image-must-be-true-subset.md`）：
+  二分镜像必须是目标镜像的**真子集**。三次「二分结论」都源于脚手架自身缺陷 ——
+  级别 2 漏喂看门狗（板子每 314ms 复位）、漏调 `loadEEpromSettings()`（20kHz 循环
+  读到未初始化的 `eepromBuffer`）。测的是脚手架，不是被测代码。
+
+- 经验沉淀：`.skills/8051-uart-send-order.md`、
+  `.skills/8051-isr-register-bank-sharing.md`、
+  `.skills/stc-ai8051u-verify-irq-priority-register.md`、
+  `.skills/bisect-image-must-be-true-subset.md`。
+
+- 默认调试串口 A/B：`code=18408 const=1747`，`0 Error(s), 33 Warning(s)`，编译期 C 类告警 0。
