@@ -303,3 +303,16 @@ git diff --check
 ```
 
 Expected: all scripts PASS; both targets `0 Error(s)`; default flags are `ESC_DEBUG_UART_ENABLE=1`, `ESC_BRINGUP_LED=0`; no `.codegraph` or generated build artifacts staged.
+
+## Execution Result
+
+- [x] Task 1: Flash runtime-node record with CRC16, page erase/write/readback verification.
+- [x] Task 2: Runtime node loading, KISS eRPM selection, and `set node/save/load/defaults/status` commands.
+- [x] Task 3: Guarded fixed-duty test commands with 20%/2000ms limits, normal AM32 arming requirement, nFAULT/timeout stop, and dedicated bench build switch.
+- [x] Task 4: Debug console helper, AGENTS documentation, static checks, A/B build verification, and bench image generation.
+
+Final commits:
+
+- `a70bbba feat(config): 支持调试串口修改并持久化节点号`
+- `342e892 feat(test): 增加受保护的固定占空比电机测试`
+- `88f96e9 feat(test): 增加持久化节点配置与台架测试镜像`
