@@ -1312,6 +1312,44 @@ void setInput(void)
     }
 }
 
+/* ------------------------------------------------------------------ *
+ * 复位诊断（ESC_RESET_DIAG_ENABLE，仅调试串口启用时有输出）
+ *
+ * 用途：台架实测每 ≈533ms 就重启一次，但信号超时路径按代码算出来是
+ * 4.5s（600ms startup tune + 1s 解锁门槛 + 6×400ms input tune + 0.5s 超时），
+ * 两者差 8 倍 —— 靠算时序无法判定复位源。这个函数在每次触发复位前把
+ * 关键状态打出来，一烧就能看到是哪条判据、signaltimeout 当时多大。
+ *
+ * 输出形如：
+ *   RST idle-timeout st=21000 armed=0 cell=0 vin=0 zc=0 tenk=12345
+ *
+ * 判读：
+ *   reason=armed-timeout → 走了「已解锁 + 0.5s 无信号」分支（说明 armed 曾被置 1）
+ *   reason=idle-timeout  → 走了「未解锁 + 2s 无信号」分支
+ *   ⚠ 若**完全没有** RST 行但仍在重启 → 复位不是从这里发的（看门狗），
+ *     这行不存在本身就是结论。
+ * ------------------------------------------------------------------ */
+#if ESC_RESET_DIAG_ENABLE && ESC_DEBUG_UART_ENABLE
+static void escResetDiagDump(const char *reason)
+{
+    debugUartWriteText("RST ");
+    debugUartWriteText(reason);
+    debugUartWriteText(" st=");
+    debugUartWriteUint((uint32_t)signaltimeout);
+    debugUartWriteText(" armed=");
+    debugUartWriteUint((uint32_t)armed);
+    debugUartWriteText(" cell=");
+    debugUartWriteUint((uint32_t)cell_count);
+    debugUartWriteText(" vin=");
+    debugUartWriteUint((uint32_t)battery_voltage);
+    debugUartWriteText(" tenk=");
+    debugUartWriteUint((uint32_t)tenkhzcounter);
+    debugUartWriteText("\r\n");
+}
+#else
+#define escResetDiagDump(reason)    ((void)(reason))
+#endif
+
 /*===========================================================================
  *=========================== tenKhzRoutine =============================
  * 上游 docs/ref/AM32/Src/main.c:1353-1572（注释写的是 20kHz）
@@ -1967,6 +2005,7 @@ int main(void)
         }
         if (signaltimeout > (LOOP_FREQUENCY_HZ >> 1)) { /* half second timeout when armed; */
             if (armed) {
+                escResetDiagDump("armed-timeout");
                 allOff();
                 armed = 0;
                 input = 0;
@@ -1977,6 +2016,7 @@ int main(void)
                 NVIC_SystemReset();
             }
             if (signaltimeout > (LOOP_FREQUENCY_HZ << 1)) { /* 2 second when not armed */
+                escResetDiagDump("idle-timeout");
                 allOff();
                 armed = 0;
                 input = 0;

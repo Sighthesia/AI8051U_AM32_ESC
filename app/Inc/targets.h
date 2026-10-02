@@ -425,6 +425,13 @@
 extern void escSoftwareReset(void);
 #define NVIC_SystemReset()    escSoftwareReset()
 
+/* 复位诊断：把触发复位时的关键状态通过调试口发出来，再复位。
+ * 目的：一次性判定复位源（看门狗 / signaltimeout / armed 超时），
+ * 取代靠算时长发呆。只在调试串口启用时输出。 */
+#ifndef ESC_RESET_DIAG_ENABLE
+#define ESC_RESET_DIAG_ENABLE  1
+#endif
+
 #endif /* AM32REF_8051U */
 
 #ifndef FIRMWARE_NAME
