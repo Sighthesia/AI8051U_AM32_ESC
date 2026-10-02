@@ -20,6 +20,9 @@
 #include "targets.h"
 #include "adc.h"
 #include "uart.h"
+#if ESC_DEBUG_UART_ENABLE
+#include "debug_uart.h"
+#endif
 
 /* ------------------------------------------------------------------ *
  * TMR0 —— 换相定时器（COM_TIMER），向量 1，寄存器组 1
@@ -54,6 +57,20 @@ void CONTROL_UART_IRQHandler(void) INTERRUPT(CONTROL_UART_VECTOR) USING(1)
 void ADC_IRQHandler(void) INTERRUPT(ADC_SAMPLE_VECTOR) USING(3)
 {
     ADC_IRQHandler_body();
+}
+
+void DEBUG_UART_EXTI_VECTOR_IRQHandler(void) INTERRUPT(DEBUG_UART_EXTI_VECTOR) USING(3)
+{
+#if ESC_DEBUG_UART_ENABLE
+    DEBUG_UART_EXTI_IRQHandler();
+#endif
+}
+
+void DEBUG_UART_TIMER_VECTOR_IRQHandler(void) INTERRUPT(DEBUG_UART_TIMER_VECTOR) USING(3)
+{
+#if ESC_DEBUG_UART_ENABLE
+    DEBUG_UART_TIMER_IRQHandler();
+#endif
 }
 
 /* ------------------------------------------------------------------ *

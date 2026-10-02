@@ -66,6 +66,9 @@
 #include "sounds.h"
 #include "version.h"
 #include "common.h"   /* 必须最后：里面有对 TIMER1_MAX_ARR / VOLTAGE_DIVIDER 的 #undef */
+#if ESC_DEBUG_UART_ENABLE
+#include "debug_uart.h"
+#endif
 
 void zcfoundroutine(void);
 
@@ -1718,6 +1721,9 @@ int main(void)
 #endif
     initAfterJump();
     initCorePeripherals();
+#if ESC_DEBUG_UART_ENABLE
+    debugUartWriteText("AM32 debug UART ready\r\n");
+#endif
 #if ESC_BRINGUP_LED
     escBringupBeacon(2);          /* 晶振起振 + 定时器/PWM/ADC/UART 就绪 */
 #endif
@@ -1816,6 +1822,9 @@ int main(void)
 #endif
 
     while (1) {
+#if ESC_DEBUG_UART_ENABLE
+        debugUartPoll();
+#endif
         /* e_com_time = 6 个换相间隔之和 / 2。
          * ⚠ C209 现场之六：六个 uint16_t 在 C251 里先提升到 16 位 int 再相加，
          *   6 × 2000µs = 12000 勉强够，6 × 9000µs = 54000 直接回绕。

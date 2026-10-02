@@ -13,6 +13,9 @@
 #include "adc.h"
 #include "uart.h"
 #include "phaseouts.h"
+#if ESC_DEBUG_UART_ENABLE
+#include "debug_uart.h"
+#endif
 
 /* 栅极驱动故障锁存。1 = 已因 nFAULT 拉低而永久关断，不再自动重启。
  * 理由：DRV8320 的 nFAULT 可能来自过流 / 过温 / 欠压 / 栅极驱动欠压，
@@ -106,6 +109,10 @@ void initCorePeripherals(void)
     UN_PWMB_Init();
     ADC_Init();
     UART1_Init();
+
+#if ESC_DEBUG_UART_ENABLE
+    debugUartInit();
+#endif
 
 #if ESC_WATCHDOG_ENABLE
     IWDG_Init();
@@ -435,7 +442,10 @@ void GPIO_Init(void)
      * 配成准双向即可（SFR 复位值），这里明确写一遍以防 clock_init 改过。 */
     P1_MODE_IO_PU(GPIO_ModePin_6 | GPIO_ModePin_7);
 
-    /* P3.0/P3.1 是 STC-ISP 的 RXD_1/TXD_1，固件不用，保持准双向。 */
+    /* P3.0/P3.1 的最终用途由编译开关决定：
+     *   ESC_DEBUG_UART_ENABLE=1 -> debug_uart.c 接管为软件 UART；
+     *   ESC_BRINGUP_LED=1       -> main() 随后接管为示波器信标；
+     *   两者同时打开由 targets.h 拒绝。这里先不改变它们，交给对应模块。 */
 
     /* 再确认一次 ENABLE 为低（上面整口 Out_REST 之后引脚是准双向态）。 */
     DRIVER_ENABLE_PIN = 0;

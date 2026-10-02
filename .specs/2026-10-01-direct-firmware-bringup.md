@@ -48,6 +48,16 @@
 
 - 根因：AM32 bring-up 在 `initAfterJump()` 前配置 P3/P4，未先设置 `EAXFR`；扩展 GPIO 配置被静默忽略；同时长信标未喂看门狗，会在阶段 2/3/4 中途复位。
 - 修复：`app/Src/main.c` 在 `escHeartbeatInit()` 前设置 `EAXFR = 1`，并在 `beaconDelay()` 外层单位循环中喂狗；均仅诊断编译路径生效。
-- 普通 A/B：`code=14846 const=1366`，`0 Error(s), 30 Warning(s)`，编译期 C 类告警 0。
-- bring-up A/B：`code=15040 const=1372`，`0 Error(s), 30 Warning(s)`，编译期 C 类告警 0。
+- 默认调试串口 A/B：`code=15974 const=1452`，`0 Error(s), 32 Warning(s)`，编译期 C 类告警 0，HEX 载荷 17426 字节。
+- 关闭调试串口的 bring-up A/B：`code=15048 const=1372`，`0 Error(s), 32 Warning(s)`，编译期 C 类告警 0，HEX 载荷 16420 字节。
 - 启动布局：HEX 仍为 `0x0000` 相对地址，由 STC BSL 写入 `0xFF0000`；未引入 bootloader。
+
+## 7. Follow-up: P3.0/P3.1 Debug UART
+
+- **Status**: Implemented, pending hardware verification
+- 保留 UART1 `P1.6/P1.7` 作为飞控控制总线。
+- P3.0/P3.1 新增独立软件 UART，目标为 `19200 8N1`。
+- P3.0 的 8Hz 心跳和 P3.1 阶段信标在调试串口启用时关闭。
+- 软件 UART 使用 P3.0 外部下降沿唤醒和 TMR3 采样/发送，不占用 UART1、TMR0、TMR1、TMR2、TMR4。
+- 默认波特率为 `19200 8N1`；发送启动行 `AM32 debug UART ready`，支持 `?` 和 `status` 命令。
+- 调试串口版构建结果：A/B `code=15974 const=1452`，`0 Error(s), 32 Warning(s)`，编译期 C 类告警 0；新增警告为预期的两个向量槽 L30。

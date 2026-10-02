@@ -9,7 +9,7 @@
  *   核对方法：编译后 `grep '?PR?IV?' app/Listings/AM32_AI8051U.map`，
  *   每个 ISR 的入口应等于 0xFF0000 + 8n + 3。
  *
- * 优先级与寄存器组（C251 只有 4 级优先级，5 个 ISR 必须有一对共用）：
+ * 优先级与寄存器组（C251 只有 4 级优先级，调试 UART 使用低速软件时基）：
  *
  *   级别 3（最高）CMP   零交叉              bank 2
  *                 TMR0  换相定时 COM_TIMER  bank 1 ┐ 同级 → 换相链内部
@@ -17,6 +17,7 @@
  *   级别 2        TMR4  20kHz 主循环        bank 0（独占）
  *   级别 1        UART1 控制总线接收        bank 3
  *                 ADC   电流/电压            bank 1 ┘ 与 TMR0 共用 1 是安全的
+ *                 INT4/TMR3 调试 UART        bank 3（仅 P3.0/P3.1 有数据时活动）
  *
  *   **为什么换相链必须在 20kHz 循环之上**（2026-09-30 修正，原先排反了）：
  *   20kHz 循环干的是累加 5 个计数器、1kHz 门控跑 PID、爬升门控、占空比
@@ -51,6 +52,8 @@
 #define ADC_SAMPLE_VECTOR       ADC_VECTOR         /* 5  */
 #define TWENTY_KHZ_VECTOR       TMR4_VECTOR        /* 20 */
 #define BEMF_COMP_VECTOR        CMP_VECTOR         /* 21 */
+#define DEBUG_UART_EXTI_VECTOR  INT4_VECTOR        /* 16, P3.0 */
+#define DEBUG_UART_TIMER_VECTOR TMR3_VECTOR        /* 19, TMR3 */
 
 /* ISR 名（与 Icey 一致，便于对照） */
 extern void COM_TIMER_IRQHandler(void);
@@ -58,5 +61,7 @@ extern void CONTROL_UART_IRQHandler(void);
 extern void ADC_IRQHandler(void);
 extern void TWENTY_KHZ_IRQHandler(void);
 extern void CMP_IRQHandler(void);
+extern void DEBUG_UART_EXTI_VECTOR_IRQHandler(void);
+extern void DEBUG_UART_TIMER_VECTOR_IRQHandler(void);
 
 #endif /* INC_8051U_STC8051U_IT_H_ */

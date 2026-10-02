@@ -1,0 +1,311 @@
+/*
+ * debug_uart.c - P3.0/P3.1 software UART, 19200 8N1
+ *
+ * P1.6/P1.7 remain UART1/KISS for the flight controller. P3.0/P3.1 are a
+ * separate bench channel. INT4 detects the falling start edge and TMR3 fires
+ * once per bit, so the idle motor-control path pays no software-UART cost.
+ */
+#include "debug_uart.h"
+#include "peripherals.h"
+#include "targets.h"
+#include "common.h"
+
+#if ESC_DEBUG_UART_ENABLE
+
+extern volatile char armed;
+extern uint8_t running;
+extern uint16_t battery_voltage;
+extern volatile uint32_t zero_crosses;
+extern volatile uint16_t esc_serial_frames_ok;
+
+#define DEBUG_UART_RX_MASK       0x0FU
+#define DEBUG_UART_RX_SIZE       16U
+#define DEBUG_UART_BIT_US       ((uint16_t)((1000000UL + (DEBUG_UART_BAUD / 2UL)) / DEBUG_UART_BAUD))
+#define DEBUG_UART_HALF_US      ((uint16_t)(DEBUG_UART_BIT_US / 2U))
+#define DEBUG_UART_T3_1T         0x02U
+#define DEBUG_UART_T3_RUN        0x08U
+#define DEBUG_UART_T3_RELOAD(us) ((uint16_t)(0x10000UL - (uint32_t)(us)))
+
+#define DEBUG_UART_RX_IDLE       0U
+#define DEBUG_UART_RX_START      1U
+#define DEBUG_UART_RX_DATA       2U
+#define DEBUG_UART_TX_IDLE       0U
+#define DEBUG_UART_TX_ACTIVE     1U
+
+static volatile uint8_t rx_buffer[DEBUG_UART_RX_SIZE];
+static volatile uint8_t rx_head;
+static volatile uint8_t rx_tail;
+static volatile uint8_t rx_state;
+static volatile uint8_t rx_bit_count;
+static volatile uint8_t rx_shift;
+
+static volatile uint8_t tx_state;
+static volatile uint8_t tx_shift;
+static volatile uint8_t tx_bit_count;
+
+static char command_line[24];
+static uint8_t command_length;
+
+static void debugUartTimerReload(uint16_t micros)
+{
+    uint16_t reload = DEBUG_UART_T3_RELOAD(micros);
+
+    T3H = (uint8_t)(reload >> 8);
+    T3L = (uint8_t)(reload & 0xFFU);
+}
+
+static void debugUartTimerStart(uint16_t micros)
+{
+    debugUartTimerReload(micros);
+    T3R = 1;
+}
+
+static void debugUartTimerStop(void)
+{
+    T3R = 0;
+}
+
+static void debugUartPushRx(uint8_t byte)
+{
+    uint8_t next = (uint8_t)((rx_head + 1U) & DEBUG_UART_RX_MASK);
+
+    if (next != rx_tail) {
+        rx_buffer[rx_head] = byte;
+        rx_head = next;
+    }
+}
+
+void debugUartInit(void)
+{
+    uint8_t previous_ea = EA;
+
+    EA = 0;
+    EAXFR = 1;
+
+    /* P3.0 input with pull-up, P3.1 push-pull idle high. */
+    P3_MODE_IN_HIZ(GPIO_ModePin_0);
+    P3_PULL_UP_ENABLE(GPIO_ModePin_0);
+    P3_ST_ENABLE(GPIO_ModePin_0);
+    P3_DIGIT_IN_ENABLE(GPIO_ModePin_0);
+    P3_MODE_OUT_PP(GPIO_ModePin_1);
+    P3_PULL_UP_DISABLE(GPIO_ModePin_1);
+    P3_SPEED_HIGH(GPIO_ModePin_1);
+    P31 = 1;
+
+    rx_head = 0;
+    rx_tail = 0;
+    rx_state = DEBUG_UART_RX_IDLE;
+    rx_bit_count = 0;
+    rx_shift = 0;
+    tx_state = DEBUG_UART_TX_IDLE;
+    tx_shift = 0;
+    tx_bit_count = 0;
+    command_length = 0;
+
+    /* INT4 is the dedicated falling-edge input on P3.0. */
+    INT4IF = 0;
+    EX4 = 1;
+    PX4 = 1;
+    PX4H = 0;                  /* level 1: never preempts the commutation chain */
+
+    /* TMR3 uses the reference project's 1T setup: T3x12=1 and T3R=bit3.
+     * TM3PS=39 makes one timer tick equal 1us at 40MHz. */
+    T4T3M &= (uint8_t)~(DEBUG_UART_T3_RUN | 0x04U);
+    T4T3M |= DEBUG_UART_T3_1T;
+    TM3PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1U);
+    T3IF = 0;
+    ET3 = 1;
+    PS3 = 1;
+    PS3H = 0;                  /* level 1: debug traffic stays below TMR4 */
+
+    EA = previous_ea;
+}
+
+void debugUartPoll(void)
+{
+    uint8_t byte;
+
+    if (!debugUartRead(&byte)) {
+        return;
+    }
+
+    if (byte == '\r' || byte == '\n') {
+        if (command_length == 0U) {
+            return;
+        }
+        command_line[command_length] = '\0';
+        if (command_length == 1U && command_line[0] == '?') {
+            debugUartWriteText("commands: status\r\n");
+        } else if (command_length == 6U &&
+                   command_line[0] == 's' && command_line[1] == 't' &&
+                   command_line[2] == 'a' && command_line[3] == 't' &&
+                   command_line[4] == 'u' && command_line[5] == 's') {
+            debugUartWriteText("node=");
+            debugUartWriteUint((uint32_t)ESC_NODE_ADDRESS);
+            debugUartWriteText(" armed=");
+            debugUartWriteUint((uint32_t)armed);
+            debugUartWriteText(" run=");
+            debugUartWriteUint((uint32_t)running);
+            debugUartWriteText(" v=");
+            debugUartWriteUint((uint32_t)battery_voltage);
+            debugUartWriteText(" zc=");
+            debugUartWriteUint(zero_crosses);
+            debugUartWriteText(" ok=");
+            debugUartWriteUint((uint32_t)esc_serial_frames_ok);
+            debugUartWriteText("\r\n");
+        } else {
+            debugUartWriteText("ERR\r\n");
+        }
+        command_length = 0;
+        return;
+    }
+
+    if (command_length < (uint8_t)(sizeof(command_line) - 1U)) {
+        command_line[command_length] = (char)byte;
+        command_length++;
+    } else {
+        command_length = 0;
+    }
+}
+
+void debugUartWriteUint(uint32_t value)
+{
+    char digits[11];
+    uint8_t count = 0;
+
+    if (value == 0UL) {
+        debugUartWriteByte((uint8_t)'0');
+        return;
+    }
+    while (value != 0UL && count < 10U) {
+        digits[count] = (char)('0' + (uint8_t)(value % 10UL));
+        value /= 10UL;
+        count++;
+    }
+    while (count != 0U) {
+        count--;
+        debugUartWriteByte((uint8_t)digits[count]);
+    }
+}
+
+uint8_t debugUartRead(uint8_t *byte)
+{
+    uint8_t previous_ea = EA;
+    uint8_t got = 0;
+
+    EA = 0;
+    if (rx_tail != rx_head) {
+        *byte = rx_buffer[rx_tail];
+        rx_tail = (uint8_t)((rx_tail + 1U) & DEBUG_UART_RX_MASK);
+        got = 1;
+    }
+    EA = previous_ea;
+    return got;
+}
+
+void debugUartWriteByte(uint8_t byte)
+{
+    uint8_t previous_ea = EA;
+
+    while (tx_state != DEBUG_UART_TX_IDLE) {
+        EA = 1;
+    }
+    EA = 0;
+    EX4 = 0;                  /* half-duplex: ignore RX while driving P3.1 */
+    tx_shift = byte;
+    tx_bit_count = 0;
+    tx_state = DEBUG_UART_TX_ACTIVE;
+    P31 = 0;                  /* start bit */
+    debugUartTimerStart(DEBUG_UART_BIT_US);
+    EA = 1;
+
+    while (tx_state != DEBUG_UART_TX_IDLE) {
+        ;
+    }
+    INT4IF = 0;
+    EX4 = 1;
+    EA = previous_ea;
+}
+
+void debugUartWriteText(const char *text)
+{
+    while (*text != '\0') {
+        debugUartWriteByte((uint8_t)*text);
+        text++;
+    }
+}
+
+void DEBUG_UART_EXTI_IRQHandler(void)
+{
+    INT4IF = 0;
+    if (rx_state != DEBUG_UART_RX_IDLE || P30) {
+        return;
+    }
+
+    rx_state = DEBUG_UART_RX_START;
+    rx_bit_count = 0;
+    rx_shift = 0;
+    debugUartTimerStart(DEBUG_UART_HALF_US);
+}
+
+void DEBUG_UART_TIMER_IRQHandler(void)
+{
+    T3IF = 0;
+
+    if (tx_state == DEBUG_UART_TX_ACTIVE) {
+        if (tx_bit_count < 8U) {
+            P31 = (uint8_t)(tx_shift & 1U);
+            tx_shift >>= 1;
+            tx_bit_count++;
+            debugUartTimerReload(DEBUG_UART_BIT_US);
+            return;
+        }
+        if (tx_bit_count == 8U) {
+            P31 = 1;          /* stop bit */
+            tx_bit_count++;
+            debugUartTimerReload(DEBUG_UART_BIT_US);
+            return;
+        }
+        tx_state = DEBUG_UART_TX_IDLE;
+        RELOAD_WATCHDOG_COUNTER();
+        debugUartTimerStop();
+        return;
+    }
+
+    if (rx_state == DEBUG_UART_RX_IDLE) {
+        debugUartTimerStop();
+        return;
+    }
+
+    if (rx_state == DEBUG_UART_RX_START) {
+        if (P30) {
+            rx_state = DEBUG_UART_RX_IDLE;
+            debugUartTimerStop();
+        } else {
+            /* Middle of start bit is valid; next event is bit 0 center. */
+            rx_state = DEBUG_UART_RX_DATA;
+            rx_bit_count = 0;
+            rx_shift = 0;
+            debugUartTimerReload(DEBUG_UART_BIT_US);
+        }
+        return;
+    }
+
+    if (rx_bit_count < 8U) {
+        if (P30) {
+            rx_shift |= (uint8_t)(1U << rx_bit_count);
+        }
+        rx_bit_count++;
+        debugUartTimerReload(DEBUG_UART_BIT_US);
+        return;
+    }
+
+    /* Stop bit must be high. */
+    if (P30) {
+        debugUartPushRx(rx_shift);
+    }
+    rx_state = DEBUG_UART_RX_IDLE;
+    debugUartTimerStop();
+}
+
+#endif /* ESC_DEBUG_UART_ENABLE */

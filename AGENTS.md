@@ -90,14 +90,16 @@ tools/build-app.sh AM32          # 只建 A 路（节点 1）
 
 | target | 节点 | OutputName | 烧到 | 基线 |
 | --- | --- | --- | --- | --- |
-| `AM32` | 1 | `AM32_AI8051U.hex` | U1（A 路） | `0 Error(s), 30 Warning(s)` |
-| `AM32_B` | 2 | `AM32_AI8051U_b.hex` | U5（B 路） | `0 Error(s), 30 Warning(s)` |
+| `AM32` | 1 | `AM32_AI8051U.hex` | U1（A 路） | `0 Error(s), 32 Warning(s)` |
+| `AM32_B` | 2 | `AM32_AI8051U_b.hex` | U5（B 路） | `0 Error(s), 32 Warning(s)` |
 
-两者 code=14846 const=1366（诊断版 ESC_BRINGUP_LED=1 是 15040 / 1372），
+默认调试串口版 code=15974 const=1452（普通直烧、无 P3 波形），
+关闭调试串口的诊断版 ESC_BRINGUP_LED=1 是 code=15048 const=1372，
 34KB 程序区用了 44%，余量约 14KB。
 
-30 条 Warning 全是 **L16**（未调用段，删掉的 DroneCAN / 刷机 / 刷子分支 /
-没用的定时器重载桩）和 **L30**（向量槽重叠）。都非致命，不要追。
+32 条 Warning 全是 **L16**（未调用段，删掉的 DroneCAN / 刷机 / 刷子分支 /
+没用的定时器重载桩）和 **L30**（向量槽重叠，调试串口新增 16/19 两个向量槽）。
+都非致命，不要追。
 **编译期零 warning** —— 有新的就说明出问题了。
 
 `ESC_NODE_ADDRESS` 走 `app/target/{A,B}/esc_node.h` 而不是编译宏：
@@ -131,6 +133,8 @@ C251 命令行不接受 `-D`（试过 `INTVECTOR(0x0000) ESC_NODE_ADDRESS=2`，
 | `COM_TIMER_IRQHandler` | TMR0 换相定时 | 1 | `0xFF000B` | **3**（最高） |
 | `CONTROL_UART_IRQHandler` | UART1 收油门帧 | 4 | `0xFF0023` | 1 |
 | `ADC_IRQHandler` | 电流/电压采样 | 5 | `0xFF002B` | 1 |
+| `DEBUG_UART_EXTI_VECTOR_IRQHandler` | P3.0 起始位 | 16 | `0xFF0083` | 1 |
+| `DEBUG_UART_TIMER_VECTOR_IRQHandler` | TMR3 软件串口 | 19 | `0xFF009B` | 1 |
 | `TWENTY_KHZ_IRQHandler` | TMR4 20kHz 主循环 | 20 | `0xFF00A3` | 2 |
 | `CMP_IRQHandler` | BEMF 零交叉 | 21 | `0xFF00AB` | **3**（最高） |
 
@@ -156,8 +160,9 @@ APP_HEX=app/Objects/AM32_AI8051U_b.hex tools/flash-app.sh   # U5
 
 **没有 bootloader**，固件由 STC-ISP 风格的 BSL 直接写进 `0xFF0000`。
 hex 是 `0x0000` 相对寻址（BSL 会整体加 `0xFF0000`），脚本会校验。
-当前镜像落在 `0xFF0000–0xFF4F46`（出厂，载荷 16212 字节）/ `0xFF0000–0xFF500D`
-（诊断版，16412 字节），34KB 程序区还剩约 14KB。
+当前镜像落位随构建选项变化：无调试串口普通版约 `0xFF0000–0xFF4F46`，
+P3 调试串口版 `0xFF0000–0xFF53FD`（载荷 17426 字节），关闭调试串口的
+诊断波形版 `0xFF0000–0xFF500F`（载荷 16420 字节）；34KB 程序区仍有余量。
 
 hex 里的空洞是**向量槽**：`INTVECTOR(0x0000)` 让向量 *n* 落在
 `程序基址 + 8n + 3`，链接器给每个向量留 8 字节槽，`LJMP` 只写 3 字节，
@@ -220,8 +225,9 @@ APP_HEX=app/Objects/bringup/AM32_AI8051U_b_bringup.hex tools/flash-app.sh  # U5
 的 RX 脚，转串口芯片的 TX 也在驱动它，本工程把 P3.0 配成推挽输出，两个
 输出顶在一起会打架。出厂固件（=0）不碰这两个脚。
 
-代价：+194 字节 code（14846 → 15040）。两种配置都是
-`0 Error(s), 30 Warning(s)`（L16=25 / L30=5）、**编译期零告警**。
+调试串口版 `code=15974 const=1452`；诊断波形版在关闭调试串口后为
+`code=15048 const=1372`。两种配置都是
+`0 Error(s), 32 Warning(s)`（L16=25 / L30=7）、**编译期零告警**。
 
 ### 这里踩过的坑
 
@@ -274,6 +280,41 @@ AM32-AI8051U node=1 clk=XTAL40MHz pw=0 nf=0 fw=2.21 ep=00
 串口，所以这行**在 U4/U8 上听不到**（那两脚是 ISP 口）。要看它得用调试器，
 或者临时把 UART1 映回 P3.0/P3.1。它能区分 2/4/5，但不能单独回答
 「固件到底在不在」—— 那要看 LED（正常静止 vs 两短一长故障码）。
+
+## P3.0/P3.1 独立调试串口
+
+当前默认 `ESC_DEBUG_UART_ENABLE=1`：
+
+| 脚 | 角色 |
+| --- | --- |
+| **P3.0** | 软件 UART RX |
+| **P3.1** | 软件 UART TX |
+
+参数为 **19200 8N1**。UART1 仍保持在 P1.6/P1.7，飞控 KISS 控制总线不变。
+调试串口启用后，P3.0/P3.1 不再输出 8Hz 心跳或阶段信标；
+`ESC_BRINGUP_LED=1` 与 `ESC_DEBUG_UART_ENABLE=1` 不能同时编译。
+
+上位机连接 U4/U8：USB-UART TX 接 P3.0，USB-UART RX 接 P3.1，GND 共地。
+上电后固件发送：
+
+```text
+AM32 debug UART ready
+```
+
+可发送：
+
+```text
+?
+status
+```
+
+`status` 返回节点号、armed/running、电压、过零计数和 UART1 合法 KISS 帧数。
+软件串口使用 INT4 检测起始位、TMR3 逐位定时；T0/T1/T2/T4 仍分别归换相、
+换相间隔、UART1 波特率和 20kHz 主循环使用。
+
+需要重新观察 P3.0/P3.1 波形时，临时把 `ESC_DEBUG_UART_ENABLE` 改为 `0`、
+把 `ESC_BRINGUP_LED` 改为 `1` 后重建；两种镜像不能混烧使用，默认仓库镜像是
+调试串口版。
 
 ## 串口油门
 

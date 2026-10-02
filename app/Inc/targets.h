@@ -331,6 +331,16 @@
 #define ESC_BRINGUP_LED  0
 #endif
 
+/* 独立调试串口：P3.0 RX / P3.1 TX，保留 UART1(P1.6/P1.7) 给飞控。
+ * 19200 8N1，软件 UART；打开后 P3.0/P3.1 不再输出 bring-up 波形。 */
+#ifndef ESC_DEBUG_UART_ENABLE
+#define ESC_DEBUG_UART_ENABLE  1
+#endif
+
+#if ESC_DEBUG_UART_ENABLE && ESC_BRINGUP_LED
+#error "ESC_DEBUG_UART_ENABLE and ESC_BRINGUP_LED both use P3.0/P3.1"
+#endif
+
 /* 上电是否允许固件拉高 ENABLE。
  * 0 = 保持关断，只能由调试器/命令行显式 driverEnable()；
  * 1 = initCorePeripherals() 末尾在确认 nFAULT 为高后自动使能。 */

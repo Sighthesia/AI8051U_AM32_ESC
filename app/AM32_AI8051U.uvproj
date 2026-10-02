@@ -424,6 +424,11 @@
               <FileType>1</FileType>
               <FilePath>.\Mcu\8051u\Src\stc8051u_it.c</FilePath>
             </File>
+            <File>
+              <FileName>debug_uart.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\debug_uart.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -865,6 +870,11 @@
               <FileName>stc8051u_it.c</FileName>
               <FileType>1</FileType>
               <FilePath>.\Mcu\8051u\Src\stc8051u_it.c</FilePath>
+            </File>
+            <File>
+              <FileName>debug_uart.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\debug_uart.c</FilePath>
             </File>
           </Files>
         </Group>
