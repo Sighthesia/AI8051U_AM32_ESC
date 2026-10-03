@@ -135,3 +135,29 @@
     = 600ms 关中断；`playInputTune()` 300ms；`cell_count` 为 6 时解锁播音 6 次。
 - 结论：软件复位功能**已验证生效**；重启周期本身属上游「信号超时即复位」设计
   的正常表现，接飞控发 KISS 帧后 `signaltimeout` 被清零即不再触发。
+
+## 11. 重启周期排查进展（2026-10-03）
+
+现象演进（默认镜像，持续监听）：
+- 533ms/周期，**无 `RST` 诊断行** → 诊断代码确已编入镜像（HEX 内含 `RST `/`armed-timeout`/
+  `idle-timeout` 字符串），故复位不来自 `NVIC_SystemReset()` 的两条判据。
+- 修正看门狗分频注释（`PS=4` 实为 **98.3ms** 而非 314ms，公式少乘一次 2）并在
+  `delayMicros()` 每轮末尾喂狗后 → 周期变成 **2740ms**，仍无 `RST` 行。
+
+已排除：
+- ❌ 看门狗在长延时窗口内溢出：`delayMicros`(@0x4B9D) 内含喂狗指令 @0x4BBE，
+  `delayMillis`(@0x554B) 内含 @0x5558，`IWDG_Init` 内含 @0x5787（`SETB 0xC1.4`）。
+  17 处喂狗点全部落在预期函数内（main/tenKhzRoutine/sounds/debugUart/delay*）。
+  ⚠ 编码是 C251 的 `A9 D4 C1`，不是 8051 常用的 `D2 C4` —— 按后��搜索会得出
+  「喂狗从未生成代码」的错误结论。
+- ❌ `armed=1` 异常：无飞控帧时 `adjusted_input` 恒 0，1 秒后解锁是**上游设计**
+  （台架零油门静置），`main.c:1373` 处。
+- ❌ `playStartupTune` 走 600ms 分支：出厂 tune 表全 0 → `tune[0]=0 != 0xFF` →
+  实际走 `playBlueJayTune()`，而它从 i=4 起读到 `tune[4]==0` 立刻 break，几乎不耗时。
+
+未决：
+- 2740ms 与两条判据的时间线（A=1800ms / B=3900ms）都不吻合，且**无 RST 行**，
+  说明复位源仍未确定。候选：`playInputTune()` 期间 300ms 关中断窗口、
+  `playStartupTune` 结尾到主循环之间的窗口、或 BSL/ISP 相关复位。
+- 下一步需要一次能区分「软件复位」与「看门狗复位」的测量：读 `WDT_FLAG`
+  （`WDT_CONTR.7`，复位原因位）在每次启动后立刻上报。
