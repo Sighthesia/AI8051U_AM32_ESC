@@ -12,6 +12,7 @@
 #include "runtime_config.h"
 #include "motor_test.h"
 #include "version.h"       /* VERSION_MAJOR / VERSION_MINOR */
+#include "adc.h"           /* status 里的 ADC 原始量诊断 */
 
 #if ESC_DEBUG_UART_ENABLE
 
@@ -232,6 +233,18 @@ static void debugUartWriteStatus(void)
     debugUartWriteUint(zero_crosses);
     debugUartWriteText(" ok=");
     debugUartWriteUint((uint32_t)esc_serial_frames_ok);
+    /* ADC 原始量：直接读硬件返回了什么，不必从 battery_voltage 反推。
+     * adh/adl 是 ADC_RES/ADC_RESL 快照，cfg 是 ADCCFG 回读（看 RESFMT）。 */
+    debugUartWriteText(" rawv=");
+    debugUartWriteUint((uint32_t)ADC_raw_volts);
+    debugUartWriteText(" rawi=");
+    debugUartWriteUint((uint32_t)ADC_raw_current);
+    debugUartWriteText(" adh=");
+    debugUartWriteUint((uint32_t)adc_dbg_res_hi);
+    debugUartWriteText(" adl=");
+    debugUartWriteUint((uint32_t)adc_dbg_res_lo);
+    debugUartWriteText(" cfg=");
+    debugUartWriteUint((uint32_t)adc_dbg_cfgfmt);
     debugUartWriteText("\r\n");
 }
 

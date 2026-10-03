@@ -25,6 +25,14 @@ extern uint16_t ADC_raw_current;
 /* 本次 ADC 中断处理的是哪个通道（诊断用；0 = 电压，1 = 电流） */
 extern volatile uint8_t adc_channel_index;
 
+/* 原始 ADC 寄存器快照（调试用）。有了它就能直接判别对齐方式：
+ *   右对齐 → ADC_RES 的高 4 位恒为 0，ADC_RESL 低 8 位是 D7..D0
+ *   左对齐 → ADC_RESL 的低 4 位恒为 0
+ * adc_dbg_cfgfmt 是 ADCCFG 回读，用来看 RESFMT(bit5) 写进去到底生效没有。 */
+extern volatile uint8_t adc_dbg_res_hi;
+extern volatile uint8_t adc_dbg_res_lo;
+extern volatile uint8_t adc_dbg_cfgfmt;
+
 extern void ADC_Init(void);
 
 /* ADC 中断服务体的实体（真正的 `interrupt 5` 包装在 stc8051u_it.c）。
