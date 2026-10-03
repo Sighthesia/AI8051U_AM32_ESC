@@ -449,6 +449,30 @@ extern void escSoftwareReset(void);
 #define ESC_RESET_DIAG_ENABLE  1
 #endif
 
+/* ------------------------------------------------------------------ *
+ * 启动轨迹标记（ESC_BOOT_TRACE，仅调试串口启用时有输出）
+ *
+ * 每完成一个启动步骤就吐一个单字符，不换行，主机看到的就是一串
+ * 「走到了哪一步」：
+ *   1 = initCorePeripherals 完成   2 = enableCorePeripherals 完成
+ *   3 = runtimeConfigLoad 完成     4 = loadEEpromSettings 完成
+ *   5 = escSerialBootReport 完成   6 = 进入主循环前的参数修正完成
+ *   7 = playStartupTune 完成       8 = 主循环第一圈跑完 poll+service
+ *
+ * 用途：实测「关掉看门狗后只输出一次启动信息、LED 常亮、**没有每秒信标**」
+ * 说明主循环根本没在转，即固件卡在启动序列某处。轨迹一次定位到步骤：
+ * 停在 5 → escSerialBootReport()（UART1 忙等）；停在 7 → playStartupTune()。
+ * ------------------------------------------------------------------ */
+#ifndef ESC_BOOT_TRACE
+#define ESC_BOOT_TRACE  1
+#endif
+
+#if ESC_BOOT_TRACE && ESC_DEBUG_UART_ENABLE
+#define ESC_BOOT_STEP(ch)    debugUartWriteByte((uint8_t)(ch))
+#else
+#define ESC_BOOT_STEP(ch)    ((void)(ch))
+#endif
+
 #endif /* AM32REF_8051U */
 
 #ifndef FIRMWARE_NAME

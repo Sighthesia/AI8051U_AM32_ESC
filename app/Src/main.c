@@ -1830,8 +1830,11 @@ int main(void)
     escBringupBeacon(2);          /* 晶振起振 + 定时器/PWM/ADC/UART 就绪 */
 #endif
     enableCorePeripherals();
+    ESC_BOOT_STEP('2');
     runtimeConfigLoad();
+    ESC_BOOT_STEP('3');
     loadEEpromSettings();
+    ESC_BOOT_STEP('4');
 
     /* 上电自检报告。**不是**调试台的复活 —— 只发一次、几行 ASCII，
      * 目的是把「烧进去跑没跑」和「跑起来但哪一步不对」区分开。
@@ -1850,6 +1853,7 @@ int main(void)
      * ⚠ 走 CN3 时会和飞控抢线，但 KISS 的 ESC→FC 方向飞控并不解析，
      *   且这行只在开机几毫秒内发一次，之后再也不发。 */
     escSerialBootReport();
+    ESC_BOOT_STEP('5');
 #if ESC_BRINGUP_LED
     escBringupBeacon(3);          /* 参数载入 + 控制总线自检报告已发出 */
 #endif
@@ -1902,7 +1906,9 @@ int main(void)
         min_startup_duty = (uint16_t)(min_startup_duty + 50);
     }
 
+    ESC_BOOT_STEP('6');
     playStartupTune();
+    ESC_BOOT_STEP('7');
     zero_input_count = 0;
     RELOAD_WATCHDOG_COUNTER();
 
@@ -1929,6 +1935,7 @@ int main(void)
         debugUartPoll();
         debugUartService();
 #endif
+        ESC_BOOT_STEP('8');
         motorTestPoll();
         /* e_com_time = 6 个换相间隔之和 / 2。
          * ⚠ C209 现场之六：六个 uint16_t 在 C251 里先提升到 16 位 int 再相加，
