@@ -73,14 +73,27 @@ void ADC_Init(void)
  *   ADC_FLAG 位写 0 是「无影响」（手册 §21.1.1），所以整字节重写是安全的。 */
 void ADC_IRQHandler_body(void)
 {
-    uint8_t sample;
+    /* ⚠⚠ sample 必须是 uint16_t。12 位 ADC 结果需要 12 位，原先写成
+     *   uint8_t → 下面 `<< 8` 得到的 0xA00 被截成 0x00，**D11..D8 全丢**，
+     *   读到的只剩低 8 位（约实际值的 1/16）。
+     *
+     *   实测症状：母线 25.2V、引脚 3.21V（分压比 8.021 完全正确），
+     *   而 battery_voltage 读成 108（即 1.08V，差 ~23 倍）。
+     *   连带后果（全部是静默的）：
+     *     · cell_count = battery_voltage/370 = 0 → 解锁时那串播音不执行
+     *       → signaltimeout 无人清零 → 2.7 秒一次软件复位；
+     *     · cell_count=0 让 `battery_voltage < cell_count * low_cell_volt_cutoff`
+     *       恒不成立 → **低压保护被静默关掉**；
+     *     · ADC_raw_current 同样只剩 8 位 → 电流采样全错、限流失效。
+     *
+     *   12 位结果右对齐：ADC_RES 低 4 位 = D11..D8，ADC_RESL 全 8 位 = D7..D0。 */
+    uint16_t sample;
     uint8_t next;
 
     ADC_FLAG = 0;
 
-    /* RESFMT = 1：ADC_RES 的低 4 位是 D11..D8，ADC_RESL 全 8 位是 D7..D0。 */
-    sample = (uint8_t)((((uint8_t)ADC_RES) & 0x0F) << 8);
-    sample = (uint8_t)(sample | (uint8_t)ADC_RESL);
+    sample = (uint16_t)((((uint8_t)ADC_RES) & 0x0F) << 8);
+    sample = (uint16_t)(sample | (uint16_t)ADC_RESL);
 
     if (adc_channel_index) {           /* 刚转完电流 */
         ADC_raw_current = sample;
