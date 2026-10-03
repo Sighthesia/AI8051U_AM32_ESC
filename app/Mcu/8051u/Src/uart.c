@@ -140,6 +140,7 @@ void escSerialFlushRx(void)
 void escSerialWrite(const uint8_t *buf, uint16_t len)
 {
     uint16_t i;
+    uint16_t guard;
 
     /* 关接收机，杜绝回环 */
     SCON &= 0xEF;                 /* REN = 0（SCON[4]） */
@@ -147,8 +148,27 @@ void escSerialWrite(const uint8_t *buf, uint16_t len)
 
     for (i = 0; i < len; i++) {
         SBUF = buf[i];
-        while (TI == 0) {
-            _nop_();
+        /* ⚠⚠ 必须有界，且等待期间必须喂狗。
+         *
+         * 原先是 `while (TI == 0) { _nop_(); }` —— 无界、且不喂狗。
+         * 只要 UART1 的 TI 不置位（波特率发生器 TMR2 没跑、控制总线
+         * 没接、SBUF 写入被忽略…），整块板子就**永久卡死在这里**。
+         *
+         * 实测症状：上电只打出 `AM32 debug UART ready` + `RSTCAUSE`，
+         * 然后**再也没有每秒信标**（信标在主循环里发，主循环根本没走到），
+         * LED 常亮。关掉看门狗就不重启 —— 证实就是卡死而非复位。
+         * 开看门狗时则是「卡住 → 不喂狗 → 157ms 后看门狗复位」的循环。
+         *
+         * guard 上限 60000 次自旋：40MHz 1T 下约 0.25µs/次 ≈ 15ms，
+         * 而一字节 @115200 只需 87µs，超时已足够宽松。 */
+        guard = 60000U;
+        while ((TI == 0) && (guard != 0U)) {
+            guard--;
+            RELOAD_WATCHDOG_COUNTER();
+        }
+        if (TI == 0) {
+            /* UART1 没在移位。放弃本帧，不要把整块板子挂死。 */
+            break;
         }
         TI = 0;
     }
