@@ -1746,6 +1746,12 @@ void zcfoundroutine(void)
 
 int main(void)
 {
+    /* ⚠ 必须声明在所有语句之前：C251 是严格 C89，函数体内一旦出现语句，
+     *   后面再写声明会报 error C25（并连带报出一串假的 C53 重定义）。
+     *   启动轨迹的「主循环已转一圈」标记 —— 只在第一圈置位，
+     *   曾经误放在循环体里每圈发，实测直接刷出满屏 '888888…'。 */
+    static uint8_t boot_step8_done = 0U;
+
 #if ESC_BRINGUP_LED
     /* initAfterJump() normally 才会把 EAXFR(P_SW2.7) 置 1；但第一个
      * 信标必须早于 initAfterJump()，因此这里先打开扩展 SFR 访问。
@@ -1935,7 +1941,14 @@ int main(void)
         debugUartPoll();
         debugUartService();
 #endif
-        ESC_BOOT_STEP('8');
+        /* ⚠⚠ 步骤 8 只在主循环**第一圈**发。
+         * 原来它放在循环体里每圈都发，实测直接刷出满屏 '888888…'，
+         * 把调试口彻底堵死、还严重拖慢主循环 —— 而它本来的用途只是
+         * 「确认主循环转起来了」，第一圈之后就完全没意义了。 */
+        if (boot_step8_done == 0U) {
+            boot_step8_done = 1U;
+            ESC_BOOT_STEP('8');
+        }
         motorTestPoll();
         /* e_com_time = 6 个换相间隔之和 / 2。
          * ⚠ C209 现场之六：六个 uint16_t 在 C251 里先提升到 16 位 int 再相加，
