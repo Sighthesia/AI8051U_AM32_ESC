@@ -344,7 +344,7 @@ void escSerialSendTelemetry(void)
 #endif
 
 /* ------------------------------------------------------------------ *
- * 上电自检报告
+ * 上电自检报告 —— **2026-10-04：改成填 RAM 缓冲，不再发总线**
  *
  * 为什么需要：本工程没有 bootloader，STC-ISP 直烧 0xFF0000，板上也没有
  * bootloader 状态脚。烧完一片空白板子，「什么都没发生」至少有五种可能：
@@ -353,33 +353,60 @@ void escSerialSendTelemetry(void)
  *   3. 晶振没起振（configSystemClock 会停在那刷故障灯，进不到这里）
  *   4. nFAULT 上电即低，功率级锁死
  *   5. 进了主循环但控制总线上收不到飞控帧
- * 这一行 ASCII 一次把 2/4/5 分开。1 和 3 靠「串口有没有输出」和
- * 「LED 是不是两短一长」判断。
+ * 主机发 `@1 report` 拿到这一段，一次把 2/4/5 分开；1 和 3 靠
+ * 「`@1 ping` 有没有应答」和「LED 是不是两短一长」判断。
  *
- * ⚠ 现在这行走**控制总线 UART1 的 P1.6/P1.7**，也就是 CN3 —— 和调试控制台、
- *   飞控 KISS 帧同一条线。所以它可以在台架上直接用 USB-UART 接 CN3 听到
- *   （2026-10-03 之前它只能靠调试器看，因为那时 P1.6/P1.7 是「飞控专用」的
- *   假设）。接 CN3 时**两颗 MCU 都会发这行**，两路经 BAT54 二极管或叠加，
- *   主机看到的是两行交叠的波形 —— 这是单线双节点结构的固有限制，不是 bug。
+ * ⚠⚠ **为什么必须改成 RAM**：CN3 上两颗 MCU 的 RX 并联、TX 经 BAT54 二极管或
+ *   到同一根线。这份报告以前是**每次复位无条件发**的，两颗一起发就叠加成
+ *   乱码，主机连「固件在不在」都判断不了 —— 也就是说它想证明的事情，恰恰
+ *   被它自己的发送方式毁掉了。现在它只在 `@1 report` 应答里出现，
+ *   而那条命令本身已经带 `@n` 点名，拿到的是**这一片**的答案。
  *
- * 只在开机发一次，之后不再发。ESC→FC 方向飞控不解析 ASCII，
- *   且这行在几毫秒内发完，不影响 KISS 收发。
+ * ⚠ 缓冲**不是**普通全局变量：C251 的 START251.A51 在每次启动时把
+ *   EDATA/XDATA/HDATA 全清一遍。这里其实**不需要**跨复位存活（每次上电都会
+ *   重新填一遍），所以放在链接器分配的 xdata 里没问题；但要知道这条规矩，
+ *   否则哪天有人把 escResetDiagGet() 也改成普通变量就会静默失效
+ *   （那里**确实**需要跨复位，所以它用了绝对地址 0x7000）。
  * ------------------------------------------------------------------ */
-/* 只入队，不等排空。
- *
- * ⚠⚠ 原来这里是 `escSerialWrite(s, 1)` —— 每写一个字符就把整条 TX 环
- *   等到排空。传输层改成「TX 环 + TI 中断」之后，那样做有两个问题：
- *     1. 每个字节都会触发一次「突发结束 → 等一个字节时间 → 开 REN」，
- *        一行 70 字符就是 70 个 REN 窗口，而不是一个。回环抑制被切得
- *        稀碎，而且 KISS 帧在这 70 段时间里全丢。
- *     2. 等排空本身就把主循环按住整行的时间。
- *   现在 bootPut 只入队，整行由末尾的一次 escSerialWaitTxIdle() 收尾。 */
+
+/* 报告缓冲 128 字节。当前内容约 70 字符（`AM32-AI8051U node=1 clk=XTAL40MHz
+ * pw=0 nf=0 fw=2.21 ep=00` + 第二行注释），留一倍余量。
+ * ⚠ 放在 xdata 而不是 edata：IRAM 只有 2KB 且已用掉约 0x4BC（见 .map），
+ *   这里没必要跟寄存器组和栈抢。 */
+#define ESC_BOOT_REPORT_MAX  128U
+
+static char xdata boot_report[ESC_BOOT_REPORT_MAX];
+static uint8_t boot_report_len;
+
+/* 只往缓冲里追加，**不碰 TX 环**。
+ * ⚠ 满时静默丢弃尾部剩余字符（不再追加），但保持 NUL 结尾 ——
+ *   宁可少几个字符，也不能让缓冲溢出踩到相邻的变量。 */
 static void bootPut(const char *s)
 {
-    while (*s) {
-        escSerialWriteByte((uint8_t)*s);
+    while (*s != '\0') {
+        if (boot_report_len < (ESC_BOOT_REPORT_MAX - 1U)) {
+            boot_report[boot_report_len] = *s;
+            boot_report_len++;
+        }
         s++;
     }
+    boot_report[boot_report_len] = '\0';
+}
+
+const char *escBootReportText(uint8_t *len)
+{
+    /* 空缓冲（理论上不会发生：main() 一定会调一次）也返回合法指针，
+     * 调用方不必判空。 */
+    if (boot_report_len == 0U) {
+        if (len != (uint8_t *)0) {
+            *len = 0U;
+        }
+        return "";
+    }
+    if (len != (uint8_t *)0) {
+        *len = boot_report_len;
+    }
+    return (const char *)boot_report;
 }
 
 void escSerialBootReport(void)
@@ -389,7 +416,7 @@ void escSerialBootReport(void)
     static const char hexd[] = "0123456789ABCDEF";
     /* ⚠ v[1] 必须显式置 0：bootPut() 按 '\0' 收尾，而 C251 不保证未初始化
      *   的局部数组是 0。原来写的是 `uint8_t v[2];` 只赋 v[0]，v[1] 是栈上
-     *   的残留 —— 一旦非 0 就会把随机字节当字符串发上总线。 */
+     *   的残留 —— 一旦非 0 就会把随机字节当字符串填进缓冲。 */
     uint8_t  v[2] = { 0, 0 };
     /* nf 是运行期量（读 nFAULT 引脚），必须用变量。
      * pw 是编译期策略宏，不能先赋给变量 —— 赋了会报
@@ -397,17 +424,21 @@ void escSerialBootReport(void)
      * 这次赋值是死的），用 #if 直接写字符串。 */
     uint8_t  nf = (uint8_t)(driverFaultPresent() ? 1 : 0);
 
-    /* ⚠ 独占发言过滤。这一行是**每次复位都会发**的，而 CN3 上两颗 MCU 的 RX
-     * 并联、TX 经 BAT54 二极管或 —— 两颗都发就叠加成乱码，主机连「固件在不在」
-     * 都判断不了。`@1` / `@2` 独占之后只有那颗发。
-     * ⚠ 归一化保证坏值会落到 0（广播），所以这里**不会**出现两颗都不发、
-     *   整条总线彻底安静的情况。 */
-    if ((runtimeConfigConsoleNode() != RUNTIME_CONFIG_CONSOLE_BROADCAST) &&
-        (runtimeConfigConsoleNode() != runtimeConfigNodeAddress())) {
-        return;
-    }
+    /* ⚠ 2026-10-04 **删掉了两件事**：
+     *   1. 独占发言过滤（runtimeConfigConsoleNode() 判断）—— 现在这份报告
+     *      只在 `@1 report` 应答里出现，而那条命令已经带 @n 点名，再按
+     *      Flash 里的独占状态过滤一遍只会让「@2 report」在 @1 独占时拿不到
+     *      答案，属于两个机制打架。@n 点名已经解决了叠加问题。
+     *   2. escSerialFlushRx() 与 escSerialWaitTxIdle() —— 前者是「发之前
+     *      清掉 ISP 垃圾」，后者是「发完等排空」。现在**根本不发**，这两个
+     *      调用都失去了意义，而且 FlushRx 会把主机刚发来的一行命令吃掉。
+     *
+     * ⚠ 顺带一提：现在**任何**主动发言都没了，所以 `ESC_SERIAL_TELEMETRY_ENABLE`
+     *   打开时它是唯一的例外 —— 那正是 debug_uart.c 里那个「独占 latch」
+     *   仍然要保留的原因（见那里的注释）。 */
 
-    escSerialFlushRx();     /* 丢掉 ISP 下载期间可能灌进来的垃圾 */
+    boot_report_len = 0U;
+    boot_report[0] = '\0';
 
     bootPut("\r\nAM32-AI8051U node=");
     v[0] = (uint8_t)('0' + runtimeConfigNodeAddress()); bootPut((const char *)v);
@@ -439,8 +470,4 @@ void escSerialBootReport(void)
     v[0] = hexd[esc_serial_own_erpm >> 4]; bootPut((const char *)v);
     v[0] = hexd[esc_serial_own_erpm & 0x0F]; bootPut((const char *)v);
     bootPut("\r\n# no-signal = no KISS frame on CN3 yet\r\n");
-
-    /* 唯一一次「等排空 + 交还 REN」。返回时这一行已经真的上了线，
-     * 接收机也已经交还给 KISS 解析器。 */
-    escSerialWaitTxIdle();
 }

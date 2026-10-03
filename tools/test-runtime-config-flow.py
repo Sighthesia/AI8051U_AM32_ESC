@@ -19,7 +19,14 @@ def main():
     assert "runtimeConfigRestoreDefaults()" in debug_text
     assert "set node" in debug_text
     assert "OK saved" in debug_text
-    assert "commands: status,set node,save,load,defaults" in debug_text
+    # 2026-10-04：'? ' 帮助文本改成应答式（前面多了 ping,report，且开头
+    # 多了一行 REPLY-ONLY 声明），所以不能再钉死整行前缀。改为**逐个命令**
+    # 断言 —— 意图不变（帮助里必须列出这些命令），但不再被措辞绑死。
+    help_text = debug_text[debug_text.index("commands:"):]
+    help_text = help_text[:help_text.index("\\r\\n")]
+    for command in ("ping", "report", "status", "set node", "save", "load",
+                    "defaults", "test"):
+        assert command in help_text, "help text is missing %r" % command
     print("runtime-config flow checks: PASS")
 
 

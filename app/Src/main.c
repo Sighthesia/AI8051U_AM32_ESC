@@ -79,6 +79,81 @@ void zcfoundroutine(void);
 extern void escSerialPoll(void);
 extern void escSerialBootReport(void);
 
+/* ------------------------------------------------------------------ *
+ * 启动轨迹（ESC_BOOT_TRACE）—— **2026-10-04：改成记进 RAM，不再发串口**
+ *
+ * 用途不变：实测「只输出一次启动信息、LED 常亮、没有每秒信标」说明主循环
+ * 根本没在转，即固件卡在启动序列某处。轨迹字符一次定位到步骤：
+ * 停在 5 → escSerialBootReport()；停在 7 → playStartupTune()。
+ *
+ * ⚠ 以前是每步吐一个单字符**直接上总线**。CN3 上两颗 MCU 的 TX 经 BAT54
+ *   二极管或，两颗同时吐就叠加成乱码，主机连「卡在哪一步」都读不出来。
+ *   现在记进 RAM，主机用 `@1 status` 的 `trace=` 字段或 `@1 report` 来问。
+ *
+ * ⚠⚠ 为什么这个数组也**不是普通全局变量**：与上面的 esc_reset_diag_t
+ *   同理 —— C251 的 START251.A51 在每次启动时把 EDATA/XDATA/HDATA 全清一遍，
+ *   而软复位之后**上一次**的轨迹正是我们要看的东西。所以同样用绝对地址。
+ *   ⚠ 两条记录区刻意分开（0x7000 / 0x7040），互不覆盖。
+ *
+ * `esc_boot_trace_len` 用递增计数而不是「找末尾的 '\0'」：上电时这块 RAM
+ * 是随机的，靠 '\0' 判断会读到垃圾长度。
+ * ------------------------------------------------------------------ */
+#define ESC_BOOT_TRACE_ADDR   0x7040UL
+#define ESC_BOOT_TRACE_MAGIC  0x5AU
+#define ESC_BOOT_TRACE_MAX    8U      /* '2'..'8' 七个步，留一位余量 */
+
+/* ⚠ 宏名刻意**不叫** ESC_BOOT_TRACE —— targets.h 里那个名字已经是「开关」
+ *   （0/1），重定义会报 `warning C317: attempt to redefine macro`。 */
+#define ESC_BOOT_TRACE_BUF    ((char xdata *)ESC_BOOT_TRACE_ADDR)
+#define ESC_BOOT_TRACE_MAGIC_P  ((uint8_t xdata *)ESC_BOOT_TRACE_ADDR)
+#define ESC_BOOT_TRACE_LEN    (*((uint8_t xdata *)(ESC_BOOT_TRACE_ADDR + 32U)))
+
+/* ⚠⚠ C251 **不允许对指针 cast 的结果直接取下标**：
+ *   `((char xdata *)0x7040)[i] = c;` 报 `error C71: subscript requires
+ *   array or non-void pointer type`。必须先落进一个**指针变量**再用下标。
+ *   （试过 `char xdata p[]` 之类的写法，C251 同样不接受。）
+ *   这是本文件里所有对绝对地址区下标访问都必须遵守的写法。 */
+void escBootTraceMark(uint8_t step)
+{
+    char xdata *trace = ESC_BOOT_TRACE_BUF;
+
+    if (ESC_BOOT_TRACE_LEN == 0U || ESC_BOOT_TRACE_LEN > ESC_BOOT_TRACE_MAX) {
+        /* 长度非法 = 上电时的随机数（本次上电还没记过任何一步），
+         * 或者已经记满。两种情况都从 0 重新开始。 */
+        ESC_BOOT_TRACE_LEN = 0U;
+        *ESC_BOOT_TRACE_MAGIC_P = ESC_BOOT_TRACE_MAGIC;
+    }
+    if (ESC_BOOT_TRACE_LEN < ESC_BOOT_TRACE_MAX) {
+        trace[ESC_BOOT_TRACE_LEN] = (char)step;
+        ESC_BOOT_TRACE_LEN++;
+        trace[ESC_BOOT_TRACE_LEN] = '\0';
+    }
+}
+
+/* 主机侧读用。返回长度（0 = 本次上电还没记过任何一步，或 magic 不对）。 */
+uint8_t escBootTraceLength(void)
+{
+    if (*ESC_BOOT_TRACE_MAGIC_P != ESC_BOOT_TRACE_MAGIC) {
+        return 0U;
+    }
+    if (ESC_BOOT_TRACE_LEN > ESC_BOOT_TRACE_MAX) {
+        return 0U;
+    }
+    return ESC_BOOT_TRACE_LEN;
+}
+
+/* 取第 i 个轨迹字符。i >= 长度时返回 '.'（于是 `trace=` 长度固定、
+ * 一眼看出停在哪）。绝不返回 '\0'，否则状态行会被截断。 */
+char escBootTraceChar(uint8_t i)
+{
+    char xdata *trace = ESC_BOOT_TRACE_BUF;
+
+    if (i >= escBootTraceLength()) {
+        return '.';
+    }
+    return trace[i];
+}
+
 /* 上游 C++ 风格的 _Static_assert（C251 是 C90，没有这个关键字）。
  * 目的：FIRMWARE_NAME 最长 12 个字符 + '\0'。 */
 typedef char firmware_name_fits[(sizeof(FIRMWARE_NAME) <= 13) ? 1 : -1];
@@ -1313,38 +1388,124 @@ void setInput(void)
 }
 
 /* ------------------------------------------------------------------ *
- * 复位诊断（ESC_RESET_DIAG_ENABLE，仅调试串口启用时有输出）
+ * 复位诊断（ESC_RESET_DIAG_ENABLE）—— **2026-10-04：改成存进 RAM，不再发串口**
  *
  * 用途：台架实测每 ≈533ms 就重启一次，但信号超时路径按代码算出来是
  * 4.5s（600ms startup tune + 1s 解锁门槛 + 6×400ms input tune + 0.5s 超时），
  * 两者差 8 倍 —— 靠算时序无法判定复位源。这个函数在每次触发复位前把
- * 关键状态打出来，一烧就能看到是哪条判据、signaltimeout 当时多大。
+ * 关键状态**记进 RAM**，主机复位后发 `status` / `report` 来问。
  *
- * 输出形如：
- *   RST idle-timeout st=21000 armed=0 cell=0 vin=0 zc=0 tenk=12345
+ * ⚠⚠ 2026-10-04 **不再主动发串口**：CN3 上两颗 MCU 的 RX 并联、TX 经 BAT54
+ *   二极管或，两颗都发就叠加成乱码。应答式固件的原则是「没收到请求就不发
+ *   一个字节」。以前这里是「先发出去再复位」，两头都不可靠：
+ *     · 两颗同时发 → 主机读到的是交叠波形；
+ *     · 复位赶不上 → 这一行一个字节都没上线（2026-10-03 踩过，见
+ *       peripherals.c 的 escSoftwareReset()）。
+ *   存 RAM 让它变得**完整**：报的是上一次复位的真实状态，而不是「输出赶
+ *   不赶得及」。
  *
- * 判读：
- *   reason=armed-timeout → 走了「已解锁 + 0.5s 无信号」分支（说明 armed 曾被置 1）
- *   reason=idle-timeout  → 走了「未解锁 + 2s 无信号」分支
- *   ⚠ 若**完全没有** RST 行但仍在重启 → 复位不是从这里发的（看门狗），
- *     这行不存在本身就是结论。
+ * ⚠⚠⚠ **为什么这个结构体不能是普通全局变量**（这是本条最容易被推翻的假设）：
+ *
+ *   任务书的前提是「STC 软复位（SWRST）不清内部 RAM，所以复位前写进去就能
+ *   在复位后读回来」。**硬件那半句是对的**（只有上电复位才清 RAM），但
+ *   **Keil C251 的启动代码会把它全清一遍**。厂商启动文件
+ *   `C251/LIB/START251.A51` 的 `STARTUP1:`（第 187-220 行）在**任何**入口
+ *   —— 上电复位、软复位、看门狗复位都一样 —— 无条件执行：
+ *
+ *       IF EDATALEN <> 0
+ *           MOV WR8,#EDATALEN - 1 / CLR A
+ *       EDATALOOP: MOV @WR8,R11          ; 清 EDATA[0 .. EDATALEN-1]
+ *       IF XDATALEN <> 0
+ *           MOV DPTR,#WORD0 XDATASTART
+ *       XDATALOOP: MOVX @DPTR,A          ; 清 XDATA[XDATASTART .. +XDATALEN)
+ *       IF HDATALEN <> 0
+ *       HDATALOOP: MOV @DR12,R11         ; 清 HDATA[HDATASTART .. +HDATALEN)
+ *
+ *   所以**任何由链接器分配的对象**（`static` / 全局 / xdata / edata）在
+ *   `main()` 第一条语句之前就已经是 0 了 —— 无论那之前是软复位还是上电。
+ *   这就是为什么本结构体要用**绝对地址 + 指针 cast**：
+ *
+ *       #define ESC_RESET_DIAG  ((esc_reset_diag_t xdata *)0x7000UL)
+ *
+ *   0x7000 这个位置**不在** START251 的清理范围内，也不与链接器分配的任何
+ *   段重叠。当前 XDATA 只用了 0x415 字节（见 app/Listings/*.map 的
+ *   `010415H  FEFFFFH  FDFBEBH  **GAP**`），0x7000 远在其上。
+ *   ⚠ 核对方法：`grep 'XDATA' app/Listings/AM32_AI8051U.map`，确认 USED 仍然
+ *     远小于 0x7000。若将来 XDATA 用量涨到 0x7000，必须改地址并重新核对。
+ *
+ *   ⚠ C251 **不支持** `__at`（试过 `diag_t xdata __at(0x7000)`，报
+ *     `error C77: invalid or conflicting memory space` + `C25 syntax error`；
+ *     也试过 `at 0x7000` 和 `#pragma absolute_addressing`，同样不通）。
+ *     指针 cast 是这里唯一可行的写法，实测 0 error 0 warning。
+ *
+ * `magic` 字段是**必需**的：断电上电时这块 RAM 的内容是随机的，靠 `valid`
+ * 一个字节无法区分「上次复位留的记录」和「上电时的随机数」。magic 让两者
+ * 无歧义，而且顺带就是「软复位到底保不保留 RAM」的实测判据。
+ *
+ * 判读（`@1 status` 的 `rst=` 字段）：
+ *   rst=1 armed-timeout → 走了「已解锁 + 0.5s 无信号」分支
+ *   rst=1 idle-timeout  → 走了「未解锁 + 2s 无信号」分支
+ *   rst=0               → 本次上电还没有触发过软复位（或 RAM 没跨复位保留）
  * ------------------------------------------------------------------ */
-#if ESC_RESET_DIAG_ENABLE && ESC_DEBUG_UART_ENABLE
+/* 上电后用来核对「0x7000 有没有被链接器占掉」，见上面的核对方法。
+ * ⚠ 这不是编译期检查 —— C251 的 L251 段名是链接期才知道的，映射不到
+ *   #error 上。改地址时必须自己看一眼 .map。 */
+#define ESC_RESET_DIAG_ADDR   0x7000UL
+#define ESC_RESET_DIAG_MAGIC  0xA5U
+
+/* ⚠ 类型与 getter **无条件编译**，只有 escResetDiagDump() 的**记录动作**
+ *   受 ESC_RESET_DIAG_ENABLE 门控。理由：debug_uart.c 的 `status` 命令
+ *   无条件调用 escResetDiagGet() 并按 `rst=0` 打印；开关关掉时 getter
+ *   自然永远返回「没有记录」，不需要调用方写 #if。 */
+typedef struct {
+    uint8_t  magic;           /* = ESC_RESET_DIAG_MAGIC 才认下面那些字段 */
+    uint8_t  valid;           /* 1 = 记着一次真实的软复位 */
+    char     reason[20];
+    uint16_t signaltimeout;
+    uint8_t  armed;
+    uint8_t  cell_count;
+    uint16_t battery_voltage;
+    uint16_t tenkhzcounter;
+} esc_reset_diag_t;
+
+#define ESC_RESET_DIAG    ((esc_reset_diag_t xdata *)ESC_RESET_DIAG_ADDR)
+
+const esc_reset_diag_t *escResetDiagGet(void)
+{
+    /* magic 不对 = 这块 RAM 里是上电时的随机数（或被链接器占了），
+     * 一律按「没有记录」处理，绝不把随机字节当 reason 打到总线上。 */
+    if (ESC_RESET_DIAG->magic != ESC_RESET_DIAG_MAGIC) {
+        return (const esc_reset_diag_t *)0;
+    }
+    if (ESC_RESET_DIAG->valid == 0U) {
+        return (const esc_reset_diag_t *)0;
+    }
+    return ESC_RESET_DIAG;
+}
+
+#if ESC_RESET_DIAG_ENABLE
 static void escResetDiagDump(const char *reason)
 {
-    debugUartWriteText("RST ");
-    debugUartWriteText(reason);
-    debugUartWriteText(" st=");
-    debugUartWriteUint((uint32_t)signaltimeout);
-    debugUartWriteText(" armed=");
-    debugUartWriteUint((uint32_t)armed);
-    debugUartWriteText(" cell=");
-    debugUartWriteUint((uint32_t)cell_count);
-    debugUartWriteText(" vin=");
-    debugUartWriteUint((uint32_t)battery_voltage);
-    debugUartWriteText(" tenk=");
-    debugUartWriteUint((uint32_t)tenkhzcounter);
-    debugUartWriteText("\r\n");
+    uint8_t i;
+
+    ESC_RESET_DIAG->magic = ESC_RESET_DIAG_MAGIC;
+    ESC_RESET_DIAG->signaltimeout = signaltimeout;
+    ESC_RESET_DIAG->armed = (uint8_t)armed;
+    ESC_RESET_DIAG->cell_count = (uint8_t)cell_count;
+    ESC_RESET_DIAG->battery_voltage = battery_voltage;
+    ESC_RESET_DIAG->tenkhzcounter = tenkhzcounter;
+
+    /* ⚠ 手工拷贝并**强制补 '\0'**：reason 传进来的是字符串字面量，
+     *   长度必须夹在 19 字节内。下面那次显式赋值保证数组里一定有一个
+     *   '\0'，哪怕 reason 正好 19 字节且无结尾。 */
+    for (i = 0; i < 19U; i++) {
+        ESC_RESET_DIAG->reason[i] = (char)reason[i];
+        if (reason[i] == '\0') {
+            break;
+        }
+    }
+    ESC_RESET_DIAG->reason[19] = '\0';
+    ESC_RESET_DIAG->valid = 1U;
 }
 #else
 #define escResetDiagDump(reason)    ((void)(reason))
@@ -1789,12 +1950,16 @@ int main(void)
      *
      *   教训：二分镜像必须是目标镜像的真子集，否则测的是脚手架。 */
     initCorePeripherals();
-#if ESC_DEBUG_UART_ENABLE
-    debugUartWriteText("AM32 debug UART ready\r\n");
-#endif
     enableCorePeripherals();
     runtimeConfigLoad();
     loadEEpromSettings();
+    /* ⚠ 2026-10-04：原来这里有一句 `debugUartWriteText("AM32 debug UART
+     * ready\r\n")`，**删掉了**。它原来的作用是「不用主机做任何事就能证明
+     * 固件跑了」，但 CN3 上两颗 MCU 的 TX 经 BAT54 二极管或，两颗都发就叠加
+     * 成乱码，主机一行也读不出来 —— 正好把要证明的事情又证明不了。
+     * 现在由主机发一行命令、拿到应答来证明同样的事（`HS ... echo=`
+     * 同时证明 RX 收到且 TX 真的在驱动），而且是**点名某一片**的，
+     * 不存在叠加。 */
     escSerialBootReport();
     softUartTestRun();
 #endif
@@ -1822,16 +1987,12 @@ int main(void)
     uartBringupRun();
 #endif
     initCorePeripherals();
-#if ESC_DEBUG_UART_ENABLE
-    debugUartWriteText("AM32 debug UART ready\r\n");
-#if ESC_RESET_DIAG_ENABLE
-    /* 复位原因：wdt=1 → 上电/看门狗复位；wdt=0 → 软件复位（SWRST）。
-     * 台架上持续重启时，这一行能一次分开两种成因，不用再靠时序猜。 */
-    debugUartWriteText("RSTCAUSE wdt=");
-    debugUartWriteUint((uint32_t)escResetCauseWdtFlag());
-    debugUartWriteText("\r\n");
-#endif
-#endif
+    /* ⚠ 2026-10-04 删掉了两行**每次上电无条件发出**的输出：
+     *     debugUartWriteText("AM32 debug UART ready\r\n");
+     *     debugUartWriteText("RSTCAUSE wdt="); ... escResetCauseWdtFlag()
+     *   理由同上：CN3 是两颗 MCU 共享的，任何无条件发出的字节都会与另一片
+     *   叠加成乱码。复位原因（wdt=0 软件复位 / wdt=1 看门狗或上电）改由
+     *   `@1 ping` 的 `rst=` 字段回答 —— 主机点名问，拿到的是**这一片**的答案。 */
 #if ESC_BRINGUP_LED
     escBringupBeacon(2);          /* 晶振起振 + 定时器/PWM/ADC/UART 就绪 */
 #endif
@@ -1842,7 +2003,8 @@ int main(void)
     loadEEpromSettings();
     ESC_BOOT_STEP('4');
 
-    /* 上电自检报告。**不是**调试台的复活 —— 只发一次、几行 ASCII，
+    /* 上电自检报告。**2026-10-04：不再发总线，改为填进 RAM 缓冲**，
+     * 主机用 `@1 report` 来问（实现见 app/Src/esc_serial.c）。
      * 目的是把「烧进去跑没跑」和「跑起来但哪一步不对」区分开。
      *
      * 为什么需要：本工程没有 bootloader（STC-ISP 直烧 0xFF0000），
@@ -1853,11 +2015,13 @@ int main(void)
      *   3. 晶振没起振（configSystemClock 会在那停住刷故障灯，不进到这里）
      *   4. nFAULT 上电即低，功率级锁死
      *   5. 进了主循环但控制总线上没收到飞控帧
-     * 这行 ASCII 一次把 2/4/5 分开，剩下 1/3 靠串口有无输出和
-     * LED 闪烁判断。接 U4/U8（P3.0/P3.1）就能看，CN3 不行。
+     * 这一行一次把 2/4/5 分开，剩下 1/3 靠 `@1 ping` 有没有应答和
+     * LED 闪烁判断。
      *
-     * ⚠ 走 CN3 时会和飞控抢线，但 KISS 的 ESC→FC 方向飞控并不解析，
-     *   且这行只在开机几毫秒内发一次，之后再也不发。 */
+     * ⚠⚠ 存 RAM 比「发出去」还有一个好处：它报的是**本次上电**的真实状态。
+     *   以前那行是开机几毫秒内抢着发的，两颗 MCU 的 TX 经 BAT54 二极管或
+     *   叠加，主机在 CN3 上根本读不出来；改成应答式之后，主机发 `@1 report`
+     *   拿到的是**点名那一片**的答案，不可能被另一片污染。 */
     escSerialBootReport();
     ESC_BOOT_STEP('5');
 #if ESC_BRINGUP_LED
@@ -1938,8 +2102,13 @@ int main(void)
 
     while (1) {
 #if ESC_DEBUG_UART_ENABLE
+        /* ⚠ 2026-10-04：这一圈原来还有 `debugUartService()`（1 Hz 信标的发送
+         *   端），**删掉了**。信标本身就是「没收到请求就发字节」，与应答式
+         *   固件的前提直接冲突。同一文件里的 debugUartTick()（20kHz 中断里的
+         *   1 Hz 计数器）也一并删除，见 stc8051u_it.c。
+         *   现在这一圈是固件**唯一**可能发出字节的地方，而且只在
+         *   debugUartPoll() 真的收到一行命令时。 */
         debugUartPoll();
-        debugUartService();
 #endif
         /* ⚠⚠ 步骤 8 只在主循环**第一圈**发。
          * 原来它放在循环体里每圈都发，实测直接刷出满屏 '888888…'，

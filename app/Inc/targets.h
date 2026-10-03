@@ -471,19 +471,26 @@
 extern void escSoftwareReset(void);
 #define NVIC_SystemReset()    escSoftwareReset()
 
-/* 复位诊断（仅调试串口启用时有输出）：
- *   1. 启动横幅后多一行 `RSTCAUSE wdt=<0|1>` —— 一次分开「软件复位」与
- *      「看门狗复位」，见 peripherals.c 的 escResetCauseWdtFlag()。
- *   2. 每次触发软件复位前一行 `RST <reason> st=.. armed=.. cell=.. vin=.. tenk=..`。 */
+/* 复位诊断（ESC_RESET_DIAG_ENABLE）：
+ *   1. 每次触发软件复位前把 `reason / st / armed / cell / vin / tenk`
+ *      **记进 RAM 的绝对地址区**，主机用 `@1 status` 的 `rst=` 字段问。
+ *      见 app/Src/main.c 的 escResetDiagDump()。
+ *   2. ⚠ 2026-10-04：启动横幅后那一行 `RSTCAUSE wdt=<0|1>` **也删了** ——
+ *      它同样是每次上电无条件发出去的单向输出，两颗 MCU 会叠加。
+ *      复位原因改由 `@1 ping` 的 `rst=` / `boot=` 字段回答。
+ *
+ * ⚠ 开关保留，语义从「控制输出」改成「控制记录到 RAM」。
+ *   关掉时 escResetDiagDump() 展开成 `((void)(reason))`，escResetDiagGet()
+ *   永远返回「没有记录」，`status` 就打 `rst=0`。 */
 #ifndef ESC_RESET_DIAG_ENABLE
 #define ESC_RESET_DIAG_ENABLE  1
 #endif
 
 /* ------------------------------------------------------------------ *
- * 启动轨迹标记（ESC_BOOT_TRACE，仅调试串口启用时有输出）
+ * 启动轨迹标记（ESC_BOOT_TRACE）
  *
- * 每完成一个启动步骤就吐一个单字符，不换行，主机看到的就是一串
- * 「走到了哪一步」：
+ * 每完成一个启动步骤就记一个单字符，主机用 `@1 status` 的 `trace=` 字段
+ * 或 `@1 report` 来问，得到的就是一串「走到了哪一步」：
  *   1 = initCorePeripherals 完成   2 = enableCorePeripherals 完成
  *   3 = runtimeConfigLoad 完成     4 = loadEEpromSettings 完成
  *   5 = escSerialBootReport 完成   6 = 进入主循环前的参数修正完成
@@ -491,14 +498,24 @@ extern void escSoftwareReset(void);
  *
  * 用途：实测「关掉看门狗后只输出一次启动信息、LED 常亮、**没有每秒信标**」
  * 说明主循环根本没在转，即固件卡在启动序列某处。轨迹一次定位到步骤：
- * 停在 5 → escSerialBootReport()（UART1 忙等）；停在 7 → playStartupTune()。
+ * 停在 5 → escSerialBootReport()；停在 7 → playStartupTune()。
+ *
+ * ⚠⚠ 2026-10-04：宏从 `debugUartWriteByte()` 改成 `escBootTraceMark()` ——
+ *   **记录进 RAM，不再发串口**。CN3 上两颗 MCU 的 RX 并联、TX 经 BAT54 二极管
+ *   或，两颗同时吐就叠加成乱码。应答式固件「没收到请求就不发一个字节」。
+ *   实现见 app/Src/main.c 的 escBootTraceMark()（绝对地址，理由同
+ *   esc_reset_diag_t：C251 的 START251.A51 每次启动都清空 EDATA/XDATA/HDATA）。
+ *
+ * ⚠ 门控结构与 `((void)(ch))` 分支保持原样：ESC_BOOT_TRACE=0 时
+ *   `ESC_DEBUG_UART_ENABLE=0` 的配置会出现 9 条 main.c 的 C138，那是
+ *   `((void)(ch))` 的既有现象，不是回归（见 AGENTS.md）。
  * ------------------------------------------------------------------ */
 #ifndef ESC_BOOT_TRACE
 #define ESC_BOOT_TRACE  1
 #endif
 
 #if ESC_BOOT_TRACE && ESC_DEBUG_UART_ENABLE
-#define ESC_BOOT_STEP(ch)    debugUartWriteByte((uint8_t)(ch))
+#define ESC_BOOT_STEP(ch)    escBootTraceMark((uint8_t)(ch))
 #else
 #define ESC_BOOT_STEP(ch)    ((void)(ch))
 #endif

@@ -1,7 +1,25 @@
 /*
- * debug_uart.c —— 调试控制台：命令解析 + 每秒信标 + 握手 + status + test/set
+ * debug_uart.c —— 调试控制台：**应答式**命令解析 + ping/report/status/test/set
  *
- * 传输层（收发）**不再是本文件的事**：2026-10-03 之前这里是 P3.0/P3.1 的
+ * ⚠⚠⚠ **2026-10-04：改成严格应答式 —— 固件在没收到请求时不发一个字节。**
+ *
+ * 物理原因：CN3（P1.6/P1.7）上**两颗 MCU 的 RX 并联**，TX 各自经 BAT54
+ * 二极管或到同一根线。两片都在发 → 两路信号叠加 → 主机收到 `0x3F 0xFF …`
+ * 这类非法位模式，什么都读不出来。给命令加 `@<n>` 前缀只解决了「回话」
+ * 方向；**主动发言**（1 Hz 信标、上电自检报告、启动轨迹、复位诊断）仍然
+ * 会撞。所以这次把一切主动发言全部取消：
+ *
+ *   · 1 Hz 信标          → 删除（本文件 / stc8051u_it.c / main.c 三处）
+ *   · `AM32 debug UART ready` → 删除（main.c，两处）
+ *   · `RSTCAUSE wdt=`    → 删除（main.c），改由 `ping` 的 `boot=` 回答
+ *   · 上电自检报告        → 填 RAM，主机用 `report` 问
+ *   · 启动轨迹 `ESC_BOOT_STEP` → 记 RAM，主机用 `status`/`report` 的 `trace=` 问
+ *   · 复位诊断 `RST <reason> …` → 记 RAM，主机用 `status` 的 `rst=` 问
+ *
+ * 现在全工程「固件发出字节」只剩 debugUartPoll() 这一条路径，而它只在
+ * 真的收到一行命令时才走到发送分支（验收方式见 AGENTS.md）。
+ *
+ * 传输层（收发）**不是本文件的事**：2026-10-03 之前这里是 P3.0/P3.1 的
  * 软件 UART（INT4 检测起始边沿 + TMR3 逐位移位，19200 8N1），现在整条线
  * 搬到控制总线 UART1（P1.6 RX / P1.7 TX，115200 8N1），与飞控 KISS 帧同线。
  * 字节收发一律转发给 app/Mcu/8051u/Src/uart.c：
@@ -21,7 +39,7 @@
  *   于是软件 UART 的两个中断（INT4 起始边沿、TMR3 位采样）**都固定 0 级**，
  *   和同样固定 0 级的 TMR4（20kHz 主循环，占每 50µs 中的 27~55µs）**彼此
  *   无法抢占**：起始边沿最多被压掉一整个 ISR 时长，而起始位只有 52µs；
- *   位采样同样排队错位。**TMR3 的饥饿没有任何寄存器位能修**，软件 UART 在
+ *   位采样同样排队错位。**TMR3 的饥饿没有任何寄存器位可修**，软件 UART 在
  *   结构上就不可用 —— 症状正是「信标发得出去、一条命令都不回」。
  *
  * 归属：控制台逻辑归本文件；字节传输归 uart.c。
@@ -33,6 +51,7 @@
 #include "common.h"
 #include "runtime_config.h"
 #include "motor_test.h"
+#include "eeprom.h"        /* eepromBuffer.eeppack.telemetry_on_interval */
 #include "version.h"       /* VERSION_MAJOR / VERSION_MINOR */
 #include "adc.h"           /* status 里的 ADC 原始量诊断 */
 
@@ -43,6 +62,46 @@ extern uint8_t running;
 extern uint16_t battery_voltage;
 extern volatile uint32_t zero_crosses;
 extern volatile uint16_t esc_serial_frames_ok;
+
+/* ---- 2026-10-04 应答式：以下三个来自 app/Src，跨文件接口 ----
+ * ⚠ 与 app/Src/main.c / esc_serial.c 的接口沿用本文件既有做法：直接在 .c
+ *   里 extern 声明（那两个文件也一样），不新建头 —— 见 esc_serial.c 顶部
+ *   「与 app/Src/main.c 的接口」那段注释。
+ *   ⚠ 这三个符号**只在 ESC_DEBUG_UART_ENABLE 时被引用**，所以用同样的 #if
+ *   包住；关掉调试控制台的配置（build-bench 之外的诊断镜像）不会因为缺声明
+ *   而报错。 */
+
+/* 上电自检报告文本（app/Src/esc_serial.c 的 escSerialBootReport() 填的）。
+ * ⚠ 返回的是**内部缓冲的指针**，不是拷贝 —— 不要保存它，下次 report
+ *   会重填。 */
+extern const char *escBootReportText(uint8_t *len);
+
+/* 启动轨迹（app/Src/main.c 的 ESC_BOOT_STEP 宏 → escBootTraceMark()）。
+ * ⚠ 这两个函数读的是**绝对地址区**（0x7040），不是链接器分配的对象 ——
+ *   因为 C251 的 START251.A51 每次启动都清空 EDATA/XDATA/HDATA，而轨迹
+ *   恰恰要跨软复位存活。理由见 main.c 的注释。 */
+extern uint8_t escBootTraceLength(void);
+extern char    escBootTraceChar(uint8_t i);
+
+/* 复位诊断（app/Src/main.c，同样在绝对地址区 0x7000）。
+ * 返回 0（NULL）= 本次上电还没触发过软复位，或 RAM 没跨复位保留。 */
+typedef struct {
+    uint8_t  magic;
+    uint8_t  valid;
+    char     reason[20];
+    uint16_t signaltimeout;
+    uint8_t  armed;
+    uint8_t  cell_count;
+    uint16_t battery_voltage;
+    uint16_t tenkhzcounter;
+} esc_reset_diag_t;
+extern const esc_reset_diag_t *escResetDiagGet(void);
+
+/* 复位原因（WDT_FLAG 采样，peripherals.c 的 initAfterJump 里做的）。
+ * 1 = 上电/看门狗复位，0 = 软件复位（SWRST）。
+ * ⚠ 以前这个值是开机无条件发一行 `RSTCAUSE wdt=` 的，那一行 2026-10-04
+ *   删掉了（两片叠加），现在改成在这里按需回答。 */
+extern uint8_t escResetCauseWdtFlag(void);
 
 /* ------------------------------------------------------------------ *
  * 控制台自己的 16 字节接收小环
@@ -78,20 +137,25 @@ static char command_line[32];
 static uint8_t command_length;
 
 /* ------------------------------------------------------------------ *
- * 每秒设备信息信标
+ * 每秒设备信息信标 —— **2026-10-04 整段删除**
  *
- * 存在的理由：这是唯一能把「固件没跑 / TX 没驱动 / 接线错 / 波特率错」
- * 四种情况一次分开的手段 —— 上电后不看任何东西也会自己开口。
+ * 它存在的理由（2026-10-03）是「这是唯一能把『固件没跑 / TX 没驱动 / 接线错
+ * / 波特率错』四种情况一次分开的手段 —— 上电后不看任何东西也会自己开口」。
  *
- * ⚠ 信标必须很短。115200 下一字节 87µs，加上 REN 回环抑制窗口
- *   （突发结束后再等一个字节时间），一行 37 字符 ≈ 3.3ms、占空比约 0.3%。
- *   要是把 status 全字段塞进来会变成约 7ms，并且这段窗口里 KISS 帧会丢。
- *   调试控制台和飞控现在同线，所以信标的**长度**也是有代价的。
+ * ⚠⚠ 但这个理由在 CN3 是**两颗 MCU 共享**的线面前不成立：两颗都发信标时，
+ *   两路信号经 BAT54 二极管或叠加成乱码，主机一行也读不出来 —— 它想区分的
+ *   那几种情况里，「固件没跑」这一种反而变成了「收到乱码」，无法区分。
+ *   换句话说：**主动发言在这个拓扑下是自毁的诊断手段**。
+ *
+ * 所以现在改成纯应答式：主机发 `@1 ping`，收到 `PONG ...` 说明固件在跑、
+ * P1.7 在驱动；带 `@n` 点名保证拿到的是**这一片**的答案，天然没有叠加。
+ * 代价是「什么都不做就听不到任何东西」—— 但那本来也是唯一能同时听清
+ * 两片的办法。
+ *
+ * 被删掉的东西：beacon_div / beacon_due / DEBUG_UART_BEACON_TICKS /
+ * debugUartTick() / debugUartService()，以及 stc8051u_it.c 里 20kHz 中断
+ * 中对 debugUartTick() 的那一行调用、main.c 主循环里的 debugUartService()。
  * ------------------------------------------------------------------ */
-#define DEBUG_UART_BEACON_TICKS  20000UL      /* 20kHz × 1s */
-
-static volatile uint16_t beacon_div;
-static volatile uint8_t beacon_due;
 
 static void debugUartWriteVersion(void)
 {
@@ -239,12 +303,71 @@ static uint8_t debugUartHandleMotorTest(void)
 #endif
 }
 
+/* ------------------------------------------------------------------ *
+ * `trace=` 字段（启动轨迹）
+ *
+ * ⚠ 长度固定 = ESC_BOOT_TRACE_SLOTS 个字符，没走到的步骤补 '.'，于是
+ *   「停在哪」一眼能看出来，不必数位置：
+ *     trace=2345678   走完了
+ *     trace=2345..    停在 playStartupTune() 之前（'6' 之后）
+ *     trace=........  一步都没走到（main() 开头就挂了）
+ *
+ * ⚠ escBootTraceChar() 在越界时返回 '.' 而不是 '\0'，所以状态行不会被
+ *   截断 —— 这也正是它与普通「按 '\0' 收尾的字符串」不同的地方。
+ *   步数见 targets.h 的 ESC_BOOT_TRACE 注释（'1'..'8'）。
+ * ------------------------------------------------------------------ */
+#define ESC_BOOT_TRACE_SLOTS  7U      /* 实际发出的步是 '2'..'8' */
+
+static void debugUartWriteBootTrace(void)
+{
+    uint8_t i;
+
+    debugUartWriteText(" trace=");
+    for (i = 0; i < ESC_BOOT_TRACE_SLOTS; i++) {
+        debugUartWriteByte((uint8_t)escBootTraceChar(i));
+    }
+}
+
+/* ------------------------------------------------------------------ *
+ * `rst=` 字段（复位诊断）
+ *
+ * 打印上一次软复位的记录。⚠ `rst=0` 时**不打后面那些字段** —— 那些值在
+ * 「本次上电还没软复位过」时是没有意义的（全是本次上电刚跑起来的初始值，
+ * 读出来只会误导人）。
+ * ------------------------------------------------------------------ */
+static void debugUartWriteResetDiag(void)
+{
+    const esc_reset_diag_t *d = escResetDiagGet();
+
+    debugUartWriteText(" rst=");
+    if (d == (const esc_reset_diag_t *)0) {
+        debugUartWriteText("0");
+        return;
+    }
+    debugUartWriteText("1 ");
+    debugUartWriteText(d->reason);
+    debugUartWriteText(" st=");
+    debugUartWriteUint((uint32_t)d->signaltimeout);
+    debugUartWriteText(" armed=");
+    debugUartWriteUint((uint32_t)d->armed);
+    debugUartWriteText(" cell=");
+    debugUartWriteUint((uint32_t)d->cell_count);
+    debugUartWriteText(" vin=");
+    debugUartWriteUint((uint32_t)d->battery_voltage);
+    debugUartWriteText(" tenk=");
+    debugUartWriteUint((uint32_t)d->tenkhzcounter);
+}
+
 static void debugUartWriteStatus(void)
 {
     debugUartWriteText("node=");
     debugUartWriteUint((uint32_t)runtimeConfigNodeAddress());
     /* console= 0 = 广播（两颗都发言）；1/2 = 只有该节点发言。
-     * 它存在 Flash 里，所以扛得住 armed-timeout 的周期软复位。 */
+     * ⚠ 2026-10-04：应答式之后**已经没有常态的主动发言了**（信标、上电
+     *   自检报告、启动轨迹、复位诊断全部改成「存 RAM 等主机来问」），
+     *   这个 latch 现在只掐**遥测**（ESC_SERIAL_TELEMETRY_ENABLE=1 时
+     *   escSerialWrite() 是唯一的主动发言）。机制保留，理由见
+     *   runtime_config.h 里 byte 5 的注释。 */
     debugUartWriteText(" console=");
     debugUartWriteUint((uint32_t)runtimeConfigConsoleNode());
     debugUartWriteText(" cfg=");
@@ -271,12 +394,95 @@ static void debugUartWriteStatus(void)
     debugUartWriteUint((uint32_t)adc_dbg_res_lo);
     debugUartWriteText(" cfg=");
     debugUartWriteUint((uint32_t)adc_dbg_cfgfmt);
+    /* ⚠ 追加在最后，不动任何现有字段 —— 老的解析脚本不会被打断。 */
+    debugUartWriteBootTrace();
+    debugUartWriteResetDiag();
+    debugUartWriteText("\r\n");
+}
+
+/* ------------------------------------------------------------------ *
+ * `ping` 命令 —— 应答式固件的「我活着，而且我是谁」
+ *
+ * 这一条替代了 2026-10-04 删掉的 1 Hz 信标和开机横幅：
+ *   · 收到 PONG           → 固件在跑、P1.7 在驱动、这一片就是它
+ *   · 发了 `ping` 没回音  → 接收方向不通（查 P1.6 接线 / RX-TX 接反 /
+ *                          GND 没共地），或者固件没跑
+ * 带 `@1` 前缀时拿到的是 node=1 的答案，**不会**被另一片的 TX 污染。
+ *
+ * `boot=` 是复位原因：0 = 软件复位（SWRST，即信号超时那条路），1 = 上电或
+ * 看门狗。它替代了以前开机无条件发的 `RSTCAUSE wdt=` 那一行。
+ * ------------------------------------------------------------------ */
+static void debugUartWritePong(void)
+{
+    debugUartWriteText("PONG ");
+    debugUartWriteInfo();
+    debugUartWriteText(" nf=");
+    debugUartWriteUint((uint32_t)(driverFaultPresent() ? 1U : 0U));
+    debugUartWriteText(" armed=");
+    debugUartWriteUint((uint32_t)armed);
+    debugUartWriteText(" run=");
+    debugUartWriteUint((uint32_t)running);
+    debugUartWriteText(" v=");
+    debugUartWriteUint((uint32_t)battery_voltage);
+    debugUartWriteText(" zc=");
+    debugUartWriteUint(zero_crosses);
+    debugUartWriteText(" ok=");
+    debugUartWriteUint((uint32_t)esc_serial_frames_ok);
+    debugUartWriteText(" boot=");
+    debugUartWriteUint((uint32_t)escResetCauseWdtFlag());
+    /* ⚠ `tele=` 是「**唯一还可能主动发言的开关**」的可观测值。
+     *   telemetry_on_interval = 0（出厂值，eeprom.c 的 byte 31）时，
+     *   main.c 的 `if (send_telemetry)` 永远不会成立，固件就是纯应答式。
+     *   一旦有人把它改成非 0，主循环会**无条件**周期性发 10 字节遥测帧
+     *   （设计书 §5b），两颗 MCU 同时发则线上叠加 —— 那时 `tele=` 就能
+     *   在上板前一眼看出来，不必等到输出变成乱码才发现。
+     *   ⚠ 它属于上游遥测机制，本次改动**没有**碰它（见 AGENTS.md）。 */
+    debugUartWriteText(" tele=");
+    debugUartWriteUint((uint32_t)eepromBuffer.eeppack.telemetry_on_interval);
+}
+
+/* ------------------------------------------------------------------ *
+ * `report` 命令 —— 把「存进 RAM 的上电自检 + 启动轨迹」一次交出来
+ *
+ * 这两样东西以前都是**每次上电无条件发**的（分别来自
+ * `escSerialBootReport()` 和 `ESC_BOOT_STEP()`），在 CN3 这个两颗 MCU
+ * 共享的拓扑下必然叠加。现在它们记在 RAM 里，只有主机点名问的时候才出现：
+ *   1. 上电自检行（node / clk / pw / nf / fw / ep）+ 那行 no-signal 注释
+ *   2. `trace=` 启动轨迹
+ *
+ * ⚠ 用 debugUartWriteText() 原样转发 escBootReportText() 的内容，而不是
+ *   自己重新格式化：那份文本的**格式**只有一个来源（esc_serial.c），
+ *   两处各写一遍必然漂移。
+ * ------------------------------------------------------------------ */
+static void debugUartWriteReport(void)
+{
+    uint8_t len = 0U;
+    const char *text = escBootReportText(&len);
+
+    if (len > 0U) {
+        /* ⚠ 逐字节发而不是 debugUartWriteText(text)：那份文本以 \r\n 开头，
+         *   按 '\0' 收尾，语义上可以直接转发，但**必须**确认它没有内嵌
+         *   '\0'。esc_serial.c 的 bootPut() 是按 '\0' 追加的，所以内嵌
+         *   '\0' 不可能存在 —— 逐字节发还能顺手把非可打印字符挡掉，
+         *   防止上电时那块 RAM 的随机内容变成控制字符打到总线上。 */
+        uint8_t i;
+        uint8_t ch;
+
+        for (i = 0; i < len; i++) {
+            ch = (uint8_t)text[i];
+            if (ch < 0x20U || ch > 0x7EU) {
+                ch = (uint8_t)'.';
+            }
+            debugUartWriteByte(ch);
+        }
+    }
+    debugUartWriteBootTrace();
     debugUartWriteText("\r\n");
 }
 
 void debugUartInit(void)
 {
-    /* ⚠⚠ 只复位解析器与信标状态，**一个引脚都不碰**。
+    /* ⚠⚠ 只复位解析器状态，**一个引脚都不碰**。
      *
      * 2026-10-03 之前这里配的是 P3.0（输入带上拉）+ P3.1（推挽空闲高），
      * 因为那是软件 UART 的 RX/TX。现在控制台走 UART1 的 P1.6/P1.7，
@@ -294,12 +500,13 @@ void debugUartInit(void)
      *     不是 TMR4 的。写它等于每次开调试口都改 INT4 的优先级。
      *   · `PS3H = 1; PS3 = 0;` —— 错。PS3/PS3H 是 IP3^0/IP3H^0，属于
      *     **UART3**（向量 17），不是 Timer3。TMR3 在手册里**没有优先级位**，
-     *     硬件固定 0 级。 */
+     *     硬件固定 0 级。
+     *
+     * ⚠ 2026-10-04：这里原来的 `beacon_div = 0; beacon_due = 0;` 也删了
+     *   —— 1 Hz 信标整个取消（见文件里那段被删掉的信标注释）。 */
     rx_head = 0;
     rx_tail = 0;
     command_length = 0;
-    beacon_div = 0;
-    beacon_due = 0;
 }
 
 void debugUartPushRx(uint8_t byte)
@@ -326,16 +533,23 @@ void debugUartPushRx(uint8_t byte)
  *      不带 `@` 前缀 = 广播 = 旧行为（单片台架最方便）。
  *
  *   2. **独占发言 `@<n>` 单独一行（持久）** —— 让 node=n 成为这台总线上**唯一**
- *      发言者：每秒信标、上电自检报告、以及**所有**回话都只由它发出，另一片彻底
- *      安静。存 Flash（`runtime_config.c` 的 byte 5），所以**扛得住那块板子
+ *      主动发言者。存 Flash（`runtime_config.c` 的 byte 5），所以**扛得住那块板子
  *      1.8 秒一次的 armed-timeout 软复位**。
  *
  *      `@*` 或 `@0` 解除独占 —— 这两条**不产生任何回执**（两颗都会执行，都回话
- *      就又撞一起了）；解除成功的证据是**两颗的信标同时回来**。
+ *      就又撞一起了）。
  *
- * ⚠ 独占只管**主动发言**（信标、自检报告），不管命令寻址：`@1` 之后仍然可以用
- *   `@2 status` 去问另一片。要区分这两件事，是因为「主动发言」撞车会毁掉整条
- *   输出的可读性，而「显式寻址」撞不撞车由主机自己控制。
+ * ⚠⚠ 2026-10-04：**应答式之后，这个 latch 现在只掐遥测。**
+ *   常态的主动发言（信标、上电自检报告、启动轨迹、复位诊断）已经全部取消，
+ *   所以「独占发言」在默认镜像下**没有任何可见效果** —— 这一点必须说清楚，
+ *   否则会以为「不发声是因为被 latch 掐了」，实际是应答式本身就不发声。
+ *   机制**保留**而不是删掉，理由：`ESC_SERIAL_TELEMETRY_ENABLE=1` 时
+ *   `escSerialWrite()` 是**唯一**的主动发言，而两颗同时驱动 TX 会让帧变成
+ *   不可解析的垃圾（设计书 §5b）。latch 就是为它准备的。
+ *
+ * ⚠ latch 只管**主动发言**，不管命令寻址：`@1` 之后仍然可以用 `@2 status`
+ *   去问另一片。要区分这两件事，是因为「主动发言」撞车会毁掉整条输出的
+ *   可读性，而「显式寻址」撞不撞车由主机自己控制。
  * ------------------------------------------------------------------ */
 #define DEBUG_ADDR_NONE       0U   /* 不给我，静默丢弃 */
 #define DEBUG_ADDR_BROADCAST  1U   /* 无前缀 / 广播 */
@@ -459,10 +673,14 @@ void debugUartPoll(void)
 
         test_result = debugUartHandleMotorTest();
         if (command_length == 1U && command_line[0] == '?') {
-            debugUartWriteText("commands: status,set node,save,load,defaults,test arm|run|stop\r\n");
-            debugUartWriteText("addressing: @1 <cmd> runs on node 1 only;\r\n");
-            debugUartWriteText("            @1 (alone) makes this node the only talker;\r\n");
-            debugUartWriteText("            @* or @0 releases it (no reply; two beacons resume)\r\n");
+            debugUartWriteText("REPLY-ONLY: this firmware sends nothing until you send.\r\n");
+            debugUartWriteText("commands: ping,report,status,set node,save,load,defaults,test arm|run|stop\r\n");
+            debugUartWriteText("  ping    PONG node=.. fw=.. clk=.. nf=.. boot=..  (is it alive)\r\n");
+            debugUartWriteText("  report  boot self-check line + trace=  (last power-on)\r\n");
+            debugUartWriteText("  status  node/armed/run/v/zc/ok + trace= + rst=\r\n");
+            debugUartWriteText("addressing: @1 <cmd> runs on node 1 only (no reply from the other);\r\n");
+            debugUartWriteText("            @1 (alone) makes this node the sole talker (telemetry latch);\r\n");
+            debugUartWriteText("            @* or @0 releases it (no reply; it is silent either way)\r\n");
         } else if (debugUartIsSetNode(1U) || debugUartIsSetNode(2U)) {
             runtimeConfigSetNodeAddress((uint8_t)(command_line[9] - '0'));
             debugUartWriteText("OK node\r\n");
@@ -508,6 +726,20 @@ void debugUartPoll(void)
                    command_line[2] == 'a' && command_line[3] == 't' &&
                    command_line[4] == 'u' && command_line[5] == 's') {
             debugUartWriteStatus();
+        } else if (command_length == 4U &&
+                   command_line[0] == 'p' && command_line[1] == 'i' &&
+                   command_line[2] == 'n' && command_line[3] == 'g') {
+            /* 应答式固件的「我活着」。带 `@n` 前缀时拿到的是**这一片**的
+             * 答案，不会被另一片的 TX 叠加污染。 */
+            debugUartWritePong();
+        } else if (command_length == 6U &&
+                   command_line[0] == 'r' && command_line[1] == 'e' &&
+                   command_line[2] == 'p' && command_line[3] == 'o' &&
+                   command_line[4] == 'r' && command_line[5] == 't') {
+            /* 上面已经无条件回过一条 HS 握手了，这里再把「存进 RAM 的
+             * 上电自检报告 + 启动轨迹」交出来 —— 它们以前是每次上电
+             * 无条件发出去的，现在只在被问到时才出现。 */
+            debugUartWriteReport();
         } else {
             debugUartWriteText("ERR\r\n");
         }
@@ -523,47 +755,15 @@ void debugUartPoll(void)
     }
 }
 
-void debugUartTick(void)
-{
-    if (beacon_div < (uint16_t)DEBUG_UART_BEACON_TICKS) {
-        beacon_div++;
-    } else {
-        beacon_div = 0;
-        beacon_due = 1;
-    }
-}
-
-void debugUartService(void)
-{
-    uint8_t previous_ea = EA;
-
-    if (!beacon_due) {
-        return;
-    }
-    EA = 0;
-    beacon_due = 0;
-    EA = previous_ea;
-
-    /* 电机在转的时候不发信标。3.3ms 的发送会拖慢主循环的
-     * setInput()/PID，而那正是最不该被诊断功能打扰的时候；
-     * 更重要的是这段 REN 抑制窗口里会丢 KISS 帧。
-     * 空闲时 armed 一直是 0，信标就每秒稳定出现。 */
-    if (armed || running) {
-        return;
-    }
-
-    /* ⚠ 独占发言：CN3 上两颗 MCU 的 RX 并联，两颗都发信标时两路信号经 BAT54
-     *   二极管或叠加成乱码，主机一行也读不出来。`@1` / `@2` 独占之后只有那颗发。
-     *   广播（0 = 默认）时两颗都发 —— 单片台架下就是原来的行为。 */
-    if ((runtimeConfigConsoleNode() != RUNTIME_CONFIG_CONSOLE_BROADCAST) &&
-        (runtimeConfigConsoleNode() != runtimeConfigNodeAddress())) {
-        return;
-    }
-
-    debugUartWriteText("AM32-AI8051U ");
-    debugUartWriteInfo();
-    debugUartWriteText("\r\n");
-}
+/* ⚠ 2026-10-04：debugUartTick() 与 debugUartService() **整段删除**。
+ *   它们是 1 Hz 信标的计数器与发送端；信标是「没收到请求就发字节」，与
+ *   应答式固件的前提直接冲突。同一次改动还删掉了：
+ *     · stc8051u_it.c 里 20kHz 中断对 debugUartTick() 的调用；
+ *     · main.c 主循环里的 debugUartService()；
+ *     · debug_uart.h 里这两个函数的声明。
+ *   于是「固件发出字节」这件事在全工程只剩 debugUartPoll() 一条路径，
+ *   而它只在真的收到一行命令时才走到发送分支。
+ *   核对方法见 AGENTS.md「验收 6」的调用点清单。 */
 
 void debugUartWriteUint(uint32_t value)
 {

@@ -90,20 +90,29 @@ tools/build-app.sh AM32          # 只建 A 路（节点 1）
 
 | target | 节点 | OutputName | 烧到 | 基线 |
 | --- | --- | --- | --- | --- |
-| `AM32` | 1 | `AM32_AI8051U.hex` | U1（A 路） | `0 Error(s), 31 Warning(s)` |
-| `AM32_B` | 2 | `AM32_AI8051U_b.hex` | U5（B 路） | `0 Error(s), 31 Warning(s)` |
+| `AM32` | 1 | `AM32_AI8051U.hex` | U1（A 路） | `0 Error(s), 32 Warning(s)` |
+| `AM32_B` | 2 | `AM32_AI8051U_b.hex` | U5（B 路） | `0 Error(s), 32 Warning(s)` |
 
-默认调试控制台版（走 UART1，与 KISS 同线）code=18508 const=1902，
-关闭调试控制台的普通版 ESC_DEBUG_UART_ENABLE=0 是 code=16300 const=1450，
-bench 版（ESC_MOTOR_TEST_ENABLE=1）code=18732 const=1902，
-34KB 程序区用了 57%，余量约 12.5KB。
+默认调试控制台版（走 UART1，与 KISS 同线）
+`Program Size: data=24.1 edata+hdata=929 xdata=1173 const=2395 code=19604`，
+34KB 程序区用了 60%。
+bench 版（ESC_MOTOR_TEST_ENABLE=1）
+`Program Size: data=24.1 edata+hdata=929 xdata=1173 const=2395 code=19828`。
+**关闭调试控制台的普通版**（ESC_DEBUG_UART_ENABLE=0）基线已失效，
+需要时重新构建再记。
 
-31 条 Warning 全是 **L16**（未调用段，删掉的 DroneCAN / 刷机 / 刷子分支 /
-没用的定时器重载桩，26 条）和 **L30**（向量槽重叠，5 条）。
+32 条 Warning 全是 **L16**（未调用段，27 条）和 **L30**（向量槽重叠，5 条）。
 都非致命，不要追。
-**编译期零 warning** —— 有新的就说明出问题了。
-（`ESC_DEBUG_UART_ENABLE=0` 的配置会出现 9 条 main.c 的 C138，是
-`ESC_BOOT_STEP(ch)` 展开成 `((void)(ch))` 的既有现象，不是回归。）
+其中 1 条 L16 是 `escSerialFlushRx` —— 2026-10-04 应答式改造后
+`escSerialBootReport()` 不再调它（不再需要「发之前清 ISP 垃圾」，
+而且它会把主机刚发来的一行命令吃掉），所以它变成了真的未调用。
+**编译期零 C 告警** —— `grep -cE 'warning C' <日志>` 必须是 0。
+（`ESC_DEBUG_UART_ENABLE=0` 的配置会出现 **7** 条 main.c 的 C138，是
+`ESC_BOOT_STEP(ch)` 展开成 `((void)(ch))` 的既有现象，不是回归。
+原来是 9 条：2026-10-04 把 `escResetDiagDump` 的门控从
+`ESC_RESET_DIAG_ENABLE && ESC_DEBUG_UART_ENABLE` 放宽成只看
+`ESC_RESET_DIAG_ENABLE`，于是关掉调试口时它**照样记录**（只是没人来问），
+少掉的那 2 条 C138 是真的修掉了。）
 
 `ESC_NODE_ADDRESS` 走 `app/target/{A,B}/esc_node.h` 而不是编译宏：
 C251 命令行不接受 `-D`（试过 `INTVECTOR(0x0000) ESC_NODE_ADDRESS=2`，
@@ -337,12 +346,12 @@ INT4 级别更低、**抢不到 ADC**，所以那次的根因不是寄存器组�
 
 以上四条已沉淀为 `.skills/` 下的四个技能文件。
 
-## 上电自检报告
+## 上电自检报告（**2026-10-04 起不再自动发出**）
 
-`main()` 在 `loadEEpromSettings()` 之后调一次 `escSerialBootReport()`，
-在控制总线上发一行 ASCII：
+`main()` 在 `loadEEpromSettings()` 之后调一次 `escSerialBootReport()`。
+它现在**只填 RAM 缓冲**，主机用 `@1 report` 来取：
 
-```
+```text
 AM32-AI8051U node=1 clk=XTAL40MHz pw=0 nf=0 fw=2.21 ep=00
 # no-signal = no KISS frame on CN3 yet
 ```
@@ -353,17 +362,129 @@ AM32-AI8051U node=1 clk=XTAL40MHz pw=0 nf=0 fw=2.21 ep=00
 之后「什么都没发生」至少有五种可能 —— 没烧进去 / BSL 卡在 USB 下载模式 /
 晶振没起振 / nFAULT 上电即低 / 总线收不到帧。这一行把后三种一次分开。
 
-**局限（重要）**：这一行走**控制总线 UART1 的 P1.6/P1.7**（= CN3），
-所以台架上直接接 CN3 就能听到（2026-10-03 之前只能靠调试器）。
-⚠ 但 CN3 是**两颗 MCU 共享**的，两个节点会同时发这一行，TX 经 BAT54 二极管或
-后两路信号在线上叠加 —— 看到交叠的波形是正常的，不是故障。
+⚠⚠ **以前它是开机几毫秒内无条件发到 CN3 的，两颗 MCU 一起发就叠加成
+乱码** —— 也就是说它想证明的事情被自己的发送方式毁掉了。现在 `@1 report`
+带 `@n` 点名，拿到的是**这一片**的答案，不可能被另一片污染。
+配套的「1 是不是烧进去了」现在靠 `@1 ping` 有没有 `PONG` 回答。
 
-## 调试控制台（与飞控 KISS 共用 UART1）
+## 调试控制台（与飞控 KISS 共用 UART1）—— **应答式**
 
-当前默认 `ESC_DEBUG_UART_ENABLE=1`，参数 **115200 8N1**，参数与 KISS 帧
+当前默认 `ESC_DEBUG_UART_ENABLE=1`，参数 **115200 8N1**，与 KISS 帧
 完全一致。USB-UART 接 **CN3（P1.6 RX / P1.7 TX）**。
 
-⚠⚠ **2026-10-03：控制台从 P3.0/P3.1 的软件 UART 迁到了 UART1。**
+⚠⚠⚠ **2026-10-04：改成严格应答式 —— 固件在没收到请求时不发一个字节。**
+
+### 为什么
+
+CN3 上**两颗 MCU 的 RX 并联**，TX 各自经 BAT54 二极管或到同一根线。
+两片都在发 → 两路信号叠加 → 主机收到 `0x3F 0xFF …` 这类非法位模式，
+什么都读不出来。`@<n>` 前缀只解决了「回话」方向；**主动发言**仍然会撞。
+
+### 被取消的主动发言（全部清单）
+
+| 原来在哪 | 内容 | 原来频率 |
+| --- | --- | --- |
+| `debug_uart.c` 的 `debugUartService()` | 1 Hz 信标 `AM32-AI8051U node=…` | 每秒 |
+| `main.c`（两处） | `AM32 debug UART ready` | 每次上电 |
+| `main.c` | `RSTCAUSE wdt=<0|1>` | 每次上电 |
+| `main.c` 的 `ESC_BOOT_STEP('2'..'8')` | 启动轨迹单字符 | 每次上电 |
+| `esc_serial.c` 的 `escSerialBootReport()` | 上电自检报告 | 每次上电 |
+| `main.c` 的 `escResetDiagDump()` | `RST <reason> …` | **无飞控时每 ~1.8 秒** |
+
+现在全工程「固件发出字节」只剩 `debugUartPoll()` 一条路径，
+而它只在真的收到一行命令时才走到发送分支。
+
+### 改成了什么：存 RAM 等主机来问
+
+| 命令 | 返回 |
+| --- | --- |
+| `@1 ping` | `HS …` + `PONG node=1 fw=2.21 clk=40M nf=0 armed=0 run=0 v=2550 zc=0 ok=0 boot=0 tele=0` |
+| `@1 report` | `HS …` + 上电自检行 + `trace=2345678` |
+| `@1 status` | 原有字段 + `trace=` + `rst=` |
+
+- **`trace=`** 是启动轨迹，长度固定 7 字符，没走到的步骤补 `.`：
+  `2345678` = 走完了；`2345..` = 停在 `playStartupTune()` 之前。
+- **`rst=`** 是**上一次软复位**的记录（`ESC_RESET_DIAG_ENABLE` 门控）：
+  `rst=1 armed-timeout st=10001 armed=1 cell=6 vin=2550 tenk=100`。
+  `rst=0` = 本次上电还没触发过软复位，后面那些字段不打印。
+- **`boot=`** 是复位原因：0 = 软件复位（SWRST，即信号超时那条路），
+  1 = 上电或看门狗。它顶替了删掉的 `RSTCAUSE wdt=`。
+- **`tele=`** 是 `telemetry_on_interval`。**这是唯一还可能主动发言的开关**
+  （上游遥测机制，本次没碰）。出厂值 0 → 永远不发；非 0 → 主循环会
+  周期性无条件发 10 字节遥测帧，两颗同时发就叠加。做成可观测字段，
+  就是为了上板前一眼看出「这条唯一的主动发言路径是否被打开」。
+
+### ⚠⚠⚠ 存 RAM 的位置必须是绝对地址（C251 的坑，最容易再犯一次）
+
+**Keil C251 的启动代码在每次启动时把 EDATA / XDATA / HDATA 全清一遍** ——
+不只是上电复位，**软复位、看门狗复位一样清**。厂商启动文件
+`C251/LIB/START251.A51` 的 `STARTUP1:`（第 187-220 行）无条件执行：
+
+```asm
+IF EDATALEN <> 0
+    MOV  WR8,#EDATALEN - 1 / CLR A
+EDATALOOP: MOV @WR8,R11            ; 清 EDATA[0 .. EDATALEN-1]
+IF XDATALEN <> 0
+    MOV  DPTR,#WORD0 XDATASTART
+XDATALOOP: MOVX @DPTR,A             ; 清 XDATA[XDATASTART .. +XDATALEN)
+IF HDATALEN <> 0
+HDATALOOP: MOV @DR12,R11           ; 清 HDATA[HDATASTART .. +HDATALEN)
+```
+
+所以**任何由链接器分配的对象**（`static` / 全局 / `xdata` / `edata`）在
+`main()` 第一条语句之前就已经是 0 了。`esc_reset_diag_t` 和
+`esc_boot_trace[]` 恰恰要**跨软复位**存活，用普通变量必然失效。
+
+现行做法 —— **绝对地址 + 指针 cast**：
+
+| 用途 | 地址 | 状态 |
+| --- | --- | --- |
+| `esc_reset_diag_t` | XDATA `0x7000` | 跨软复位存活 |
+| `esc_boot_trace[]` + 长度 | XDATA `0x7040` / `0x7060` | 跨软复位存活 |
+| `boot_report[128]` | 链接器分配 | 不需要跨复位，每次上电重填 |
+
+⚠ **C251 不支持 `__at`**：试过 `diag_t xdata __at (0x7000)`，报
+`error C77: invalid or conflicting memory space` + `C25 syntax error`；
+`at 0x7000` 与 `#pragma absolute_addressing` 同样不通。指针 cast 是
+唯一可行写法，实测 0 error 0 warning。
+
+⚠ **C251 不允许对指针 cast 的结果直接取下标**：
+`((char xdata *)0x7040)[i] = c;` 报
+`error C71: subscript requires array or non-void pointer type`。
+必须先落进一个指针变量：`char xdata *trace = ESC_BOOT_TRACE_BUF;`。
+
+⚠ **宏名不要叫 `ESC_BOOT_TRACE`** —— `targets.h` 里那个名字已经是开关
+（0/1），重定义报 `warning C317: attempt to redefine macro`。
+
+**这套绝对地址已经被反汇编核对过**（`app/Objects/AM32_AI8051U.hex`）：
+
+- `MOV DPTR,#0x7000`（opcode `90 70 00`）出现在 `escResetDiagDump` 里，
+  紧跟 `F0`（`MOVX @DPTR,A`）—— 地址正确。
+- `MOV DPTR,#0x7040`（`90 70 40`）出现在轨迹访问处。
+- `MOV DPXL,#01`（`75 84 01`，DPXL 在 SFR `0x84`）在**整个映像里只出现
+  一次**，位于 hex 偏移 `0x45FD`（= 入口 `02 45 FD` 的 LJMP 目标，
+  即 `STARTUP1`）。也就是说 **DPXL 只在启动时被设成 1，之后再没被写过**，
+  于是 `DPTR=0x7000` 落在绝对地址 `0x10000+0x7000 = 0x17000`。
+
+**0x17000 安全吗**：XRAM 是 `XRAM(0x10000-0x17FFF)`（32KB），
+`0x17000` 在里面；链接器只用到 `0x495`（见 `.map` 的
+`010495H  FEFFFFH  FDF6EBH **GAP**`），离 0x7000 差 29KB。
+**改地址或加变量后必须重新核对**：
+
+```bash
+grep -E 'XDATA ' app/Listings/AM32_AI8051U.map | tail -6
+```
+
+⚠ **验证「软复位保不保留 XRAM」怎么做**：`@1 status` 的 `rst=` 就是判据。
+让板子无飞控空转（会每 ~1.8 秒软复位一次），发一次 `@1 status`，
+若看到 `rst=1 armed-timeout …` 就说明 0x17000 跨软复位存活；
+一直 `rst=0` 则说明芯片连 XRAM 一起清了 —— **那时不要改用 Flash**
+（每 1.8 秒擦写一页，几天就把 flash 写废），改成「不依赖跨复位」：
+判据改用 `WDT_FLAG`（`escResetCauseWdtFlag()`，硬件寄存器，跨复位有效）
+加上 `boot=`。`magic` 字段是必需的：断电上电时这块 RAM 是随机的，
+只靠 `valid` 一个字节区分不了「上次的记录」和「随机数」。
+
+⚠⚠ 2026-10-03：控制台从 P3.0/P3.1 的软件 UART 迁到了 UART1。**
 P3.0/P3.1 现在**完全交还给 ISP**，固件不再把它们配成输出 —— 也就是说
 **U4/U8 上什么都不用接**。迁移理由见上面「这里踩过的坑 ②」：
 软件 UART 的 INT4 + TMR3 都是硬件固定 0 级，与同样固定 0 级的 20kHz 循环
@@ -414,28 +535,32 @@ kick 时会进一次「假完成」ISR，把 `tx_busy` 提前清掉并往正在�
 
 **CN3 上两颗 MCU 的 RX 是并联的**，主机发一行命令两片都收到、都回话，而 TX
 各自经 BAT54 二极管或到同一根线 —— **两路信号在线上叠加**，物理波形既不是
-字节 1 的也不是字节 2 的，主机一行也读不出来。开机自检报告、每秒信标、任何
-命令应答都会撞车。
+字节 1 的也不是字节 2 的，主机一行也读不出来。
+
+⚠⚠ 2026-10-04 之后，**常态的主动发言已经全部取消**（应答式），所以
+「不带 `@` 发一条命令」造成的叠加是现在**唯一**的撞车来源。台架读 console
+务必带 `@n`。
 
 两层解法，**分工不同、别混用**：
 
 | 写法 | 作用范围 | 持久 | 回执 |
 | --- | --- | --- | --- |
 | `@1 status` | **只这一条命令**在 node=1 上执行 | 否 | 只有 node=1 回 |
-| `@1`（单独一行） | node=1 成为总线上**唯一发言者** | **是（Flash）** | `OK console=1 saved` |
+| `@1`（单独一行） | node=1 成为总线上**唯一主动发言者** | **是（Flash）** | `OK console=1 saved` |
 | `@*` 或 `@0` | 解除独占 | 是 | **无回执** |
 
-- **不带 `@` = 广播 = 旧行为**，单片台架最方便。
-- 独占只管**主动发言**（信标、上电自检报告）。`@1` 之后仍然可以用 `@2 status`
-  去问另一片 —— 「主动发言撞车」会毁掉整条输出的可读性，「显式寻址」撞不撞车
-  由主机自己控制，两者必须分开。
-- `@*` 不产生回执是因为**两颗都会执行、都回话就又撞了**。解除成功的证据是
-  **两颗的信标同时回来**。
+- **不带 `@` = 广播 = 旧行为**，单片台架最方便，但两片会同时回话。
+- ⚠ **独占（console latch）在默认镜像下现在没有可见效果** —— 常态主动发言
+  已经没有了，它只掐**遥测**（`telemetry_on_interval` 非 0 时）。
+  别把「固件安静」误判成「被 latch 掐了」，那是应答式本身。
+  `@1` 之后仍然可以用 `@2 status` 去问另一片 —— latch 不管命令寻址。
+- `@*` 不产生回执是因为**两颗都会执行、都回话就又撞了**。
 - 写给别人的命令**必须完全静默**（连 `HS` 握手都不发）—— 回一句 `ERR` 就等于
   又制造一次叠加。
 
 ⚠ **独占状态存在 Flash**（`runtime_config.c` 的 record byte 5），因为无飞控时
-板子每 1.8 秒软复位一次，RAM 里的状态扛不住。
+板子每 1.8 秒软复位一次，RAM 里的状态扛不住 —— 而且 C251 的启动代码本来
+就会清空 RAM（见上面「存 RAM 的位置必须是绝对地址」）。
 
 ⚠ byte 5 原本就在「5..7 reserved」里，而 CRC16 覆盖 bytes 0..7，所以
 **没有改 `RECORD_LEN`、也没有改 `VERSION`**。旧记录读出来 byte5 = `0xFF`
@@ -445,67 +570,67 @@ kick 时会进一次「假完成」ISR，把 `tx_busy` 提前清掉并往正在�
 台架推荐流程：
 
 ```text
-@1          让 node=1 独占（之后信标干净、命令不回车）
+@1 ping            双向都通？
+@1 report          上电自检行 + trace=
+@1 status          实时状态 + trace= + rst=
 @1 test arm
 @1 test run 15 1000
-@1 status
-@2 status    想看另一片时，随时可以显式寻址
-@*          收工，恢复两颗都发声
+@2 status          想看另一片时，显式寻址（不会叠加）
 ```
 
-### 自检信标与握手（不按任何键也会出声）
+### 自检：`ping` 与握手（**应答式：不发命令就没有任何输出**）
 
-上电后固件**每秒自己发一次**设备信息（电机空闲时）：
+主机发 `@1 ping`，固件先无条件回一条握手，再回 `PONG`：
 
 ```text
-AM32-AI8051U node=1 fw=2.21 clk=40M
+HS node=1 fw=2.21 clk=40M rx=4 echo=ping
+PONG node=1 fw=2.21 clk=40M nf=0 armed=0 run=0 v=2550 zc=0 ok=0 boot=0 tele=0
 ```
 
-主机发**任意一行**，固件先无条件回一条握手，再回该命令自己的应答：
+这两条同时证明两个方向：`rx=`/`echo=` 说明 P1.6 收到且回显一致，
+`node=/fw=/clk=` 说明 P1.7 确实在驱动。
 
-```text
-HS node=1 fw=2.21 clk=40M rx=5 echo=hello
-```
+⚠ **只听不发的阶段现在是「必然静默」，那是正常的、不是故障** ——
+应答式固件在没收到请求时不发一个字节。
 
-这一条同时证明两个方向：`rx=`/`echo=` 说明 P1.6 收到且回显一致，
-`node=/fw=/clk=` 说明 P1.7 确实在驱动。**只有信标没有握手 = 接收方向坏。**
-
-一键自检（先只听 3s，再发一行 `hello`）：
+一键自检：
 
 ```bash
-python3 tools/debug-uart-smoke.py /dev/ttyACM0
-python3 tools/debug-uart-smoke.py /dev/ttyACM0 --baud-probe   # 顺带排波特率
+python3 tools/debug-uart-smoke.py /dev/ttyACM0           # 发 @1 ping，期望 PONG
+python3 tools/debug-uart-smoke.py /dev/ttyACM0 --sweep   # 排波特率
 ```
 
 | 现象 | 结论 |
 | --- | --- |
-| 听到 `AM32-AI8051U ...` | 固件在跑，P1.7 正常 |
-| 又收到 `HS ... echo=hello` | 双向都通 |
-| 有信标、无 `HS` | 只有接收坏：查 P1.6 接线（RX 经 R1 100Ω 到 CN3.2） |
-| 完全静默 | 固件没跑、波特率错，或探针 VCOM 没接到 P1.7 |
+| 第 1 步静默、第 2 步有 `PONG` | **正常**，双向都通 |
+| 完全没回音 | 接收方向不通：查 P1.6 接线（RX 经 R1 100Ω 到 CN3.2）/ RX-TX 接反 / GND 没共地；也可能固件没跑、波特率错、探针 VCOM 没接到 P1.7、晶振没起振 |
+| 只有 `HS`、没有 `PONG` | 命令收到了但没匹配上，检查命令拼写（`ping` 必须正好 4 个字符） |
+| `trace=2345678` | 启动轨迹走完了 |
+| `trace=2345..` | 卡在 `playStartupTune()` 之前 |
+| `rst=1 armed-timeout …` | 上一次软复位的记录（说明 XRAM 跨软复位保留） |
+| `rst=0` 但板子明显在周期性重启 | XRAM 没跨软复位保留 → 见上面「验证软复位」那条 |
 
-⚠⚠ **两颗 MCU 的应答会在线上叠加。** 主机接 CN3 时两片都会收到命令、各自
-回话，而 TX 经 BAT54 二极管或，两路信号叠成不可解析的波形。台架上要读
-console 输出，**一次只接一颗板子**。这不影响飞行：飞控只发不收
-（ESC→FC 遥测默认关闭）。
+⚠⚠ **不要发不带 `@` 前缀的命令去读 console**：主机发一行，两片都回话，
+而 TX 经 BAT54 二极管或，两路信号叠成不可解析的波形。带 `@1` 就只有
+node=1 回话。台架上要读 console 输出，**一次只接一颗板子**。
 
 ⚠ T0/T1/T2/T4 分别归换相、换相间隔、UART1 波特率和 20kHz 主循环使用。
 **TMR3 与 INT4 现在完全空闲** —— 2026-10-03 起没有任何代码碰它们
 （`main.h` 的 `TMR3_VALUE()` / `TMR3_SET()` 是历史遗留的通用宏，无人调用）。
 
-计数在 20kHz 中断里做（`debugUartTick()`），发送在主循环里做
-（`debugUartService()`）。
+⚠ 2026-10-04：20kHz 中断里那个 `debugUartTick()` 也删了，所以中断里
+**再没有任何调试口的动作**，换相链与诊断彻底解耦。
 
 可发送：
 
 ```text
-?
-status
+?  ping  report  status
+set node 1|2 / save / load / defaults
+test arm / test run <d> <ms> / test stop
 ```
 
-`status` 返回节点号、armed/running、电压、过零计数和 UART1 合法 KISS 帧数。
-软件串口使用 INT4 检测起始位、TMR3 逐位定时；T0/T1/T2/T4 仍分别归换相、
-换相间隔、UART1 波特率和 20kHz 主循环使用。
+`status` 返回节点号、armed/running、电压、过零计数、UART1 合法 KISS 帧数，
+外加 `trace=`（启动轨迹）与 `rst=`（上次软复位记录）。
 
 控制台工具：
 
@@ -677,7 +802,21 @@ Icey 那边也是这句）。上游在信号超时/失步时调它,语义是「�
 现改为 STC 真正的软件复位 `IAP_CONTR = 0x20`(SWRST=1,SWBS=0 —— SWBS 必须
 为 0,否则复位进 ISP 下载模式,串口只剩 BSL 握手没有固件输出)。
 
-⚠ 台架验证判据:烧默认镜像,**持续听 30s**。若反复听到周期性 `AM32 debug UART
-ready` + `AM32-AI8051U node=..` 信标(周期 ≈2.3s),说明信号超时在触发软件复位
-——这是**上游设计的行为**,不是 bug,只是现在能看见了。接上飞控发 KISS 帧后
-不再触发。
+⚠ 台架验证判据（2026-10-04 改）：烧默认镜像，**不要只听** —— 应答式固件
+不主动发言，只听永远是静默。改成**反复发命令**：
+
+```bash
+python3 - <<'PY'
+import serial, time
+s = serial.Serial('/dev/ttyACM0', 115200, timeout=0.5)
+for i in range(20):                       # 约 20 × 2.5s = 50s，覆盖多个复位周期
+    s.write(b'@1 status\r\n'); s.flush()
+    print(s.readline().decode('ascii','replace').strip())
+    time.sleep(2.5)
+PY
+```
+
+若 `rst=` 在 0 和 1 之间反复变化、`reason` 是 `idle-timeout` /
+`armed-timeout`，说明信号超时在触发软件复位 —— 这是**上游设计的行为**，
+不是 bug。`boot=0` 同时印证那是 SWRST 而不是看门狗。
+接上飞控发 KISS 帧后不再触发（`rst` 会一直是 0，因为再不复位）。

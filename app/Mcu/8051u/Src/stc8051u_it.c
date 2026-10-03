@@ -129,11 +129,14 @@ void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(2)
 #endif
 
     motorTestTick();
-#if ESC_DEBUG_UART_ENABLE
-    /* 只做计数和置位，不发送：debugUartWriteByte() 在 TX 环满时会自旋，
-     * 放进换相链里会直接毁掉零交叉时刻。 */
-    debugUartTick();
-#endif
+    /* ⚠ 2026-10-04：这里原来有一句 `debugUartTick()`（1 Hz 信标的计数器），
+     *   **删掉了**。它是「没收到请求就发字节」这条主动发言路径的一环，
+     *   而 CN3 上两颗 MCU 的 TX 经 BAT54 二极管或，两片都发就叠加成乱码。
+     *   删掉之后本 ISR 里再没有任何调试口的动作 —— 换相链与诊断彻底解耦。
+     *
+     * ⚠ 上面 hb_div 那段注释提到的「只要上面多出任何一个语句，static 声明
+     *   就会变成『语句之后的声明』并报 error C25」这个坑，现在少了一个触发
+     *   源，但 hb_div 本身**必须**继续留在所有语句之前（C251 是严格 C89）。 */
 #if ESC_BRINGUP_LED
     /* P3.0 存活心跳：**从 20kHz 中断里**分频出 8Hz 方波。
      *

@@ -41,16 +41,25 @@ def main():
 
     thread = threading.Thread(target=reader, daemon=True)
     thread.start()
-    print("已连接 %s @ %d 8N1（控制总线 P1.6/P1.7，与飞控 KISS 同线）；"
-          "不会自动发送电机命令。" % (args.port, args.baud))
-    print("提示：命令 ? / status / set node 1|2 / save / load / defaults / "
-          "test arm|run|stop")
-    print("⚠ CN3 上两颗 MCU 的 RX 并联，TX 经 BAT54 二极管或 —— 两颗同时回话"
-          "会叠加成乱码。")
-    print("  @1 <cmd>  只在 node=1 上执行并回话（只影响这一条）")
-    print("  @1        让 node=1 成为唯一发言者（信标+自检报告），存 Flash")
-    print("  @*        解除独占（无回执；两颗信标同时回来就是成功）")
-    print("  不带 @    = 广播，两颗都回话（单片台架时最方便）")
+    print("已连接 %s @ %d 8N1（控制总线 P1.6/P1.7，与飞控 KISS 同线）"
+          % (args.port, args.baud))
+    print("⚠ **应答式控制台**：固件在没收到请求时不发一个字节，"
+          "所以刚连上时一片安静是正常的。敲一行命令才会有输出。")
+    print("⚠ 不会自动发送电机命令。")
+    print()
+    print("建议先敲这两条：")
+    print("  @1 ping     → PONG node=1 fw=… clk=… nf=… boot=…  "
+          "（证明双向都通）")
+    print("  @1 report   → 上电自检行 + trace= 启动轨迹")
+    print()
+    print("命令：? / ping / report / status / set node 1|2 / save / load / "
+          "defaults / test arm|run|stop")
+    print("⚠ CN3 上两颗 MCU 的 RX 并联，TX 经 BAT54 二极管或 —— **不带 @ 前缀**"
+          "时两颗都回话，会叠加成乱码。")
+    print("  @1 <cmd>  只在 node=1 上执行并回话（只影响这一条，不叠加）")
+    print("  @1        让 node=1 成为唯一**主动发言**者（掐遥测），存 Flash")
+    print("  @*        解除（无回执）")
+    print("  不带 @    = 广播，两颗都回话（单片台架时最方便，但输出可能交叠）")
     try:
         while True:
             line = input()
