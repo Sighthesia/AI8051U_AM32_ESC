@@ -347,13 +347,35 @@
 #define ESC_BRINGUP_LED  0
 #endif
 
-/* 独立调试串口：P3.0 RX / P3.1 TX，保留 UART1(P1.6/P1.7) 给飞控。
- * 19200 8N1，软件 UART；打开后 P3.0/P3.1 不再输出 bring-up 波形。 */
+/* 调试控制台：走**控制总线 UART1 的 P1.6 RX / P1.7 TX**，115200 8N1。
+ *
+ * ⚠ 2026-10-03：从 P3.0/P3.1 的软件 UART（19200）迁到硬件 UART1。
+ *   迁移理由是硬性的：手册 §13.3 查询次序表 + §13.4.3 优先级寄存器给出
+ *     PX4/PX4H = IP2^4/IP2H^4  → 属于 **INT4**，不是 Timer4
+ *     PS3/PS3H = IP3^0/IP3H^0  → 属于 **UART3**，不是 Timer3
+ *     PS4/PS4H = IP3^1/IP3H^1  → 属于 **UART4**，不是 Timer4
+ *     **Timer3 / Timer4 / INT2 / INT3 / Timer2 没有优先级位，硬件固定 0 级**
+ *   于是软件 UART 的 INT4（起始边沿）与 TMR3（位采样）**都固定 0 级**，
+ *   与同样固定 0 级的 TMR4（20kHz 循环，占每 50µs 中的 27~55µs）**彼此
+ *   无法抢占**：起始边沿最多被压掉一整个 ISR 时长，而起始位只有 52µs。
+ *   **TMR3 的饥饿没有任何寄存器位能修**，软件 UART 结构上不可用。
+ *
+ * ⚠ 与飞控 KISS 帧**同线同波特率**（都是 BAUD_RATE = 115200）。两者靠字符集
+ *   不相交分流：KISS 帧头恒为 0x0F（ASCII 的 SI 控制字符，主机命令行里
+ *   不会出现），控制台命令全是 0x20..0x7E。分流点见 app/Src/esc_serial.c 的
+ *   escSerialPoll()。代价：控制台发信标/应答时那段 REN 回环抑制窗口里会丢
+ *   KISS 帧（一条 37 字符信标 @115200 ≈ 3.2ms ≈ 4 帧）。
+ *
+ * ⚠ P3.0/P3.1 现在**完全交还给 ISP**（U4/U8 的 BSL 口），固件不再把它们配成
+ *   输出。USB-UART 接 CN3（P1.6/P1.7 那一侧）而不是接 U4/U8。
+ */
 #ifndef ESC_DEBUG_UART_ENABLE
 #define ESC_DEBUG_UART_ENABLE  1
 #endif
 
 #if ESC_DEBUG_UART_ENABLE && ESC_BRINGUP_LED
+/* ⚠ 两者互斥的理由是**都把 P3.0/P3.1 当输出用**：ESC_BRINGUP_LED 用它们做
+ *   示波器阶段信标（P3.1）与 8Hz 存活心跳（P3.0），都是推挽输出。 */
 #error "ESC_DEBUG_UART_ENABLE and ESC_BRINGUP_LED both use P3.0/P3.1"
 #endif
 
@@ -365,7 +387,14 @@
 /* 硬件 UART1 归位 P3.0/P3.1 的最小串口自检镜像。
  * 1 = 整个 main() 在 initAfterJump() 之后就地跑 uartBringupRun()，
  *     **不初始化任何电机外设**、不收 KISS 油门帧，只验串口收发。
- * 用来把软件 UART 的 TMR3/INT4/TM3PS 扩展 SFR/中断优先级全部排除掉。 */
+ * 用来把软件 UART 的 TMR3/INT4/TM3PS 扩展 SFR/中断优先级全部排除掉。
+ *
+ * ⚠ 这个镜像把 UART1 用 S1_S = 0b00 挪到原生 P3.0/P3.1，与正常固件的
+ *   uart.c（S1_S = 0b10 → P1.6/P1.7）**直接冲突**，所以它必须与
+ *   ESC_DEBUG_UART_ENABLE / ESC_BRINGUP_LED 互斥。它**不删**：
+ *   它是「P3.0/P3.1 上的 UART1 通路本身是好的」这条历史证据，
+ *   而且它和默认镜像的差别只有「引脚切换 + 全轮询」，是排查
+ *   P1.6/P1.7 那侧问题时唯一的对照组。 */
 #ifndef ESC_UART_BRINGUP
 #define ESC_UART_BRINGUP  0
 #endif
@@ -374,27 +403,28 @@
 #error "ESC_UART_BRINGUP owns P3.0/P3.1 as a hardware UART; turn the other two off"
 #endif
 
-/* 软件 UART（TMR3 + INT4）的**二分定位**镜像，两级：
+/* 软件 UART（TMR3 + INT4）二分定位镜像的历史遗留开关，两级：
  *
- *   1 = 最小环境。只 debugUartInit()，不初始化任何电机外设、不开 20kHz
- *       循环、不开看门狗、不初始化 UART1/ADC/PWM/比较器。
- *       **实测通过**（收到 SOFT ...）⇒ TMR3 + INT4 这条路本身是好的。
- *   2 = 再加上完整外设初始化（initCorePeripherals() + enableCorePeripherals()，
- *       即 20kHz 主循环、看门狗、UART1、ADC、PWM、比较器全都在跑），
- *       但仍然只跑调试循环、**不进 AM32 电机主循环**。
+ *   ⚠⚠ 2026-10-03：**软件 UART 已经不存在了。**
+ *   调试控制台已迁到硬件 UART1（P1.6/P1.7，115200），debug_uart.c 里的
+ *   INT4 + TMR3 位采样通路全部删除 —— 因为手册说得很清楚：Timer3 没有
+ *   优先级位（PS3/PS3H 是 UART3 的），INT4 与 TMR4 同为硬件固定 0 级，
+ *   起始边沿会被 20kHz 循环压掉超过一个起始位，**无寄存器位可修**。
  *
- * 默认镜像与级别 2 的差别就只剩「AM32 电机主循环」—— 也就是那段
- * signaltimeout 判据 + NVIC_SystemReset() 的 2 秒重启逻辑。
+ *   保留这个开关只是为了让 tools/build-softtest.sh 仍能构建出一个
+ *   「UART1 落在 P3.0/P3.1 + 全轮询」的镜像。它现在的行为与
+ *   ESC_UART_BRINGUP 镜像基本一致，只是多了完整外设初始化（级别 2）。
  *
- *   · 级别 2 也收不到 → 冲突来自 20kHz 循环 / 看门狗 / 外设初始化。
- *   · 级别 2 能收到   → 缺陷在 AM32 电机主循环里（2 秒重启那条）。
+ *   1 = 最小环境，不初始化任何电机外设、不开 20kHz 循环、不开看门狗。
+ *   2 = 加上完整外设初始化（initCorePeripherals() + enableCorePeripherals()），
+ *       但仍然只跑串口轮询循环、**不进 AM32 电机主循环**。
  */
 #ifndef ESC_UART_SOFT_TEST
 #define ESC_UART_SOFT_TEST  0
 #endif
 
 #if ESC_UART_SOFT_TEST && (ESC_BRINGUP_LED || ESC_UART_BRINGUP)
-#error "ESC_UART_SOFT_TEST needs ESC_DEBUG_UART_ENABLE=1 and nothing else"
+#error "ESC_UART_SOFT_TEST uses P3.0/P3.1 as a hardware UART; turn the other two off"
 #endif
 
 /* 上电是否允许固件拉高 ENABLE。

@@ -2123,8 +2123,9 @@ int main(void)
             makeTelemPackage((int8_t)degrees_celsius, battery_voltage, actual_current,
                              (uint16_t)(consumed_current >> 16), e_rpm);
             /* ⚠⚠ 设计书 §5b：绝不能在 20kHz 循环里调 escSerialWrite()
-             *   （8 字节 @115200 = 694µs 阻塞）。这里是 main() 的 while(1)，
-             *   不是中断，阻塞是允许的 —— 但两块板的 TX 是二极管或的，
+             *   （入队 10 字节后要**等到 TX 环排空**才返回，@115200 约
+             *   0.87ms + 一个 REN 回环抑制窗口 0.1ms）。这里是 main() 的
+             *   while(1)，不是中断，阻塞是允许的 —— 但两块板的 TX 是二极管或的，
              *   同时发会在线上叠加，所以 telemetry_on_interval 出厂为 0。 */
             escSerialWrite(aTxBuffer, 10);
             send_telemetry = 0;

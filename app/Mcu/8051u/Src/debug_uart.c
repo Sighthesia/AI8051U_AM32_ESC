@@ -1,11 +1,33 @@
 /*
- * debug_uart.c - P3.0/P3.1 software UART, 19200 8N1
+ * debug_uart.c —— 调试控制台：命令解析 + 每秒信标 + 握手 + status + test/set
  *
- * P1.6/P1.7 remain UART1/KISS for the flight controller. P3.0/P3.1 are a
- * separate bench channel. INT4 detects the falling start edge and TMR3 fires
- * once per bit, so the idle motor-control path pays no software-UART cost.
+ * 传输层（收发）**不再是本文件的事**：2026-10-03 之前这里是 P3.0/P3.1 的
+ * 软件 UART（INT4 检测起始边沿 + TMR3 逐位移位，19200 8N1），现在整条线
+ * 搬到控制总线 UART1（P1.6 RX / P1.7 TX，115200 8N1），与飞控 KISS 帧同线。
+ * 字节收发一律转发给 app/Mcu/8051u/Src/uart.c：
+ *     debugUartRead()     → escSerialRead()
+ *     debugUartWriteByte()→ escSerialWriteByte()（TX 环 + TI 中断，非阻塞）
+ *     debugUartTxIdle()   → escSerialTxIdle()
+ *
+ * ⚠⚠ **为什么必须离开软件 UART**（不是风格问题，是硬件事实）：
+ *   手册 §13.3 向量/优先级查询次序表 + §13.4.3 优先级寄存器：
+ *     PX4/PX4H  = IP2^4/IP2H^4  → 属于 **INT4**
+ *     PS3/PS3H  = IP3^0/IP3H^0  → 属于 **UART3**，不是 Timer3
+ *     PS4/PS4H  = IP3^1/IP3H^1  → 属于 **UART4**，不是 Timer4
+ *     Timer3、Timer4、INT2、INT3、Timer2 **没有优先级位，硬件固定 0 级**
+ *   厂商头 stc8051u_32bit.h:225/235 确实声明了 `sbit PX4 = IP2^4;`
+ *   `sbit PX4H = IP2H^4;`，但只给了地址没写归属 —— 之前误读成 TMR4 的。
+ *
+ *   于是软件 UART 的两个中断（INT4 起始边沿、TMR3 位采样）**都固定 0 级**，
+ *   和同样固定 0 级的 TMR4（20kHz 主循环，占每 50µs 中的 27~55µs）**彼此
+ *   无法抢占**：起始边沿最多被压掉一整个 ISR 时长，而起始位只有 52µs；
+ *   位采样同样排队错位。**TMR3 的饥饿没有任何寄存器位能修**，软件 UART 在
+ *   结构上就不可用 —— 症状正是「信标发得出去、一条命令都不回」。
+ *
+ * 归属：控制台逻辑归本文件；字节传输归 uart.c。
  */
 #include "debug_uart.h"
+#include "uart.h"
 #include "peripherals.h"
 #include "targets.h"
 #include "common.h"
@@ -22,34 +44,26 @@ extern uint16_t battery_voltage;
 extern volatile uint32_t zero_crosses;
 extern volatile uint16_t esc_serial_frames_ok;
 
-#define DEBUG_UART_RX_MASK       0x0FU
-#define DEBUG_UART_RX_SIZE       16U
-#define DEBUG_UART_TX_MASK       0x3FU
-#define DEBUG_UART_TX_SIZE       64U
-#define DEBUG_UART_BIT_US       ((uint16_t)((1000000UL + (DEBUG_UART_BAUD / 2UL)) / DEBUG_UART_BAUD))
-#define DEBUG_UART_HALF_US      ((uint16_t)(DEBUG_UART_BIT_US / 2U))
-#define DEBUG_UART_T3_1T         0x02U
-#define DEBUG_UART_T3_RUN        0x08U
-#define DEBUG_UART_T3_RELOAD(us) ((uint16_t)(0x10000UL - (uint32_t)(us)))
-
-#define DEBUG_UART_RX_IDLE       0U
-#define DEBUG_UART_RX_START      1U
-#define DEBUG_UART_RX_DATA       2U
-#define DEBUG_UART_TX_IDLE       0U
-#define DEBUG_UART_TX_ACTIVE     1U
+/* ------------------------------------------------------------------ *
+ * 控制台自己的 16 字节接收小环
+ *
+ * 为什么不直接读 escSerialRead()：那条环归 KISS 解析器
+ * （app/Src/esc_serial.c 的 escSerialPoll）所有，它在等帧头时把可打印
+ * ASCII 转发到这里。两个消费者必须各有一份缓冲，否则一行命令的后半段
+ * 会被 KISS 状态机当成帧内容吞掉。
+ *
+ * ⚠ 16 字节够用：最长的命令是 `set node 1`（10 字节）和
+ *   `test run 20 2000`（15 字节），加上 \r\n 在 16 字节内。
+ *   溢出的字节直接丢（命令本来就超长，丢尾字符等于主机没打完）。
+ *   单写者 = escSerialPoll()，单读者 = debugUartPoll()，两者都在主循环，
+ *   不需要关中断。
+ * ------------------------------------------------------------------ */
+#define DEBUG_UART_RX_MASK   0x0FU
+#define DEBUG_UART_RX_SIZE   16U
 
 static volatile uint8_t rx_buffer[DEBUG_UART_RX_SIZE];
 static volatile uint8_t rx_head;
 static volatile uint8_t rx_tail;
-static volatile uint8_t rx_state;
-static volatile uint8_t rx_bit_count;
-static volatile uint8_t rx_shift;
-
-static volatile uint8_t tx_state;
-static volatile uint8_t tx_shift;
-static volatile uint8_t tx_bit_count;
-static volatile uint8_t tx_head;
-static volatile uint8_t tx_tail;
 
 static char command_line[24];
 static uint8_t command_length;
@@ -57,14 +71,13 @@ static uint8_t command_length;
 /* ------------------------------------------------------------------ *
  * 每秒设备信息信标
  *
- * 存在的理由：这是唯一能把「固件没跑 / P3.1 没驱动 / 接线错 / 波特率错」
+ * 存在的理由：这是唯一能把「固件没跑 / TX 没驱动 / 接线错 / 波特率错」
  * 四种情况一次分开的手段 —— 上电后不看任何东西也会自己开口。
  *
- * ⚠ 信标必须很短。debugUartWriteByte() 是**自旋阻塞**的：发一个字节要
- *   自旋到 TMR3 把 10 位全移完，19200 下是 521µs。所以每多一个字符
- *   就是主循环多停 0.52ms，而且整个发送期间 EX4=0，**RX 是聋的**。
- *   下面这行 37 个字符 ≈ 19ms、1Hz，占空比约 2%，可接受；
- *   要是把 status 全字段塞进来就会变成 40ms+，并且把主机命令整段吃掉。
+ * ⚠ 信标必须很短。115200 下一字节 87µs，加上 REN 回环抑制窗口
+ *   （突发结束后再等一个字节时间），一行 37 字符 ≈ 3.3ms、占空比约 0.3%。
+ *   要是把 status 全字段塞进来会变成约 7ms，并且这段窗口里 KISS 帧会丢。
+ *   调试控制台和飞控现在同线，所以信标的**长度**也是有代价的。
  * ------------------------------------------------------------------ */
 #define DEBUG_UART_BEACON_TICKS  20000UL      /* 20kHz × 1s */
 
@@ -248,26 +261,35 @@ static void debugUartWriteStatus(void)
     debugUartWriteText("\r\n");
 }
 
-static void debugUartTimerReload(uint16_t micros)
+void debugUartInit(void)
 {
-    uint16_t reload = DEBUG_UART_T3_RELOAD(micros);
-
-    T3H = (uint8_t)(reload >> 8);
-    T3L = (uint8_t)(reload & 0xFFU);
+    /* ⚠⚠ 只复位解析器与信标状态，**一个引脚都不碰**。
+     *
+     * 2026-10-03 之前这里配的是 P3.0（输入带上拉）+ P3.1（推挽空闲高），
+     * 因为那是软件 UART 的 RX/TX。现在控制台走 UART1 的 P1.6/P1.7，
+     * 由 uart.c 的 UART1_Init() 负责。
+     *
+     * P3.0/P3.1 现在**完全交还给 ISP**（U4/U8 的 BSL 口）：把它们配成推挽
+     * 输出会和 USB 转串口芯片的 TX 顶在一起打架，而它们同时还是 BSL 检测
+     * 脚（手册 p.55：上电时 P3.0/P3.1/P3.2 不能同时为低，否则进 USB 下载
+     * 模式）。ESC_BRINGUP_LED=1 的诊断镜像会另行走示波器信标路径，
+     * 两者由 targets.h 的互斥检查隔开。
+     *
+     * 之前这里写过的两处中断优先级配置也已删除，因为对应的中断本身没了：
+     *   · `PX4 = 1; PX4H = 0;` —— 错。PX4/PX4H 是 IP2^4/IP2H^4，属于
+     *     **INT4**（手册 §13.3 表里 INT4 向量 16、优先级位 PX4/PX4H），
+     *     不是 TMR4 的。写它等于每次开调试口都改 INT4 的优先级。
+     *   · `PS3H = 1; PS3 = 0;` —— 错。PS3/PS3H 是 IP3^0/IP3H^0，属于
+     *     **UART3**（向量 17），不是 Timer3。TMR3 在手册里**没有优先级位**，
+     *     硬件固定 0 级。 */
+    rx_head = 0;
+    rx_tail = 0;
+    command_length = 0;
+    beacon_div = 0;
+    beacon_due = 0;
 }
 
-static void debugUartTimerStart(uint16_t micros)
-{
-    debugUartTimerReload(micros);
-    T3R = 1;
-}
-
-static void debugUartTimerStop(void)
-{
-    T3R = 0;
-}
-
-static void debugUartPushRx(uint8_t byte)
+void debugUartPushRx(uint8_t byte)
 {
     uint8_t next = (uint8_t)((rx_head + 1U) & DEBUG_UART_RX_MASK);
 
@@ -275,85 +297,6 @@ static void debugUartPushRx(uint8_t byte)
         rx_buffer[rx_head] = byte;
         rx_head = next;
     }
-}
-
-void debugUartInit(void)
-{
-    uint8_t previous_ea = EA;
-
-    EA = 0;
-    EAXFR = 1;
-
-    /* P3.0 input with pull-up, P3.1 push-pull idle high. */
-    P3_MODE_IN_HIZ(GPIO_ModePin_0);
-    P3_PULL_UP_ENABLE(GPIO_ModePin_0);
-    P3_ST_ENABLE(GPIO_ModePin_0);
-    P3_DIGIT_IN_ENABLE(GPIO_ModePin_0);
-    P3_MODE_OUT_PP(GPIO_ModePin_1);
-    P3_PULL_UP_DISABLE(GPIO_ModePin_1);
-    P3_SPEED_HIGH(GPIO_ModePin_1);
-    P31 = 1;
-
-    rx_head = 0;
-    rx_tail = 0;
-    rx_state = DEBUG_UART_RX_IDLE;
-    rx_bit_count = 0;
-    rx_shift = 0;
-    tx_state = DEBUG_UART_TX_IDLE;
-    tx_shift = 0;
-    tx_bit_count = 0;
-    command_length = 0;
-    beacon_div = 0;
-    beacon_due = 0;
-
-    /* INT4 is the dedicated falling-edge input on P3.0. */
-    INT4IF = 0;
-
-    /* ⚠⚠ 这里**原来**写的是 `PX4 = 1; PX4H = 0;`，是错的。
-     *
-     * PX4/PX4H 是 IP2^4 / IP2H^4，也就是 **TMR4（20kHz 主循环）** 的优先级位
-     * —— 厂商头 stc8051u_32bit.h:225/235 写得明明白白。而 INT4 的优先级位
-     * 在整份头文件里**根本没有被定义**（IP3/IP3H 只有 PI2S/PRTC/PS4/PS3，
-     * 见 :391-395 / :430-434；IP/IPH/IP2/IP2H 里也没有任何 INTn 位）。
-     *
-     * 所以那两行的实际效果是：
-     *   1. 把 20kHz 主循环的优先级改成 1 级（覆盖 TMR4_Init() 设的值）；
-     *   2. INT4 自己的优先级**仍留在复位值 0（最低）**。
-     *
-     * 后果：INT4 是级别 0，而 ADC 是 `PADC = 1`（adc.c:61，单 bit → 级别 2）
-     * —— INT4 会**被 ADC 抢占**，而两者**共用寄存器组 3**
-     * （stc8051u_it.c：ADC_IRQHandler USING(3)、DEBUG_UART_EXTI USING(3)）。
-     * 不同优先级的两个中断共用一个寄存器组，会把被抢占者的寄存器踩烂。
-     *
-     * 修法：INT4 没有独立的优先级位，只能靠**寄存器组隔离**。ADC 已挪到
-     * 独占的 bank 1（stc8051u_it.c 的 USING(1)），INT4 与 TMR3 留在 bank 3。
-     * ⚠ INT4 自身的优先级无法设置，仍是复位值 0 —— 所以 INT4 与 TMR3 之间
-     *   也**不能**出现 TMR3 抢占 INT4 的情况。TMR3 的 ISR 全程只做寄存器
-     *   操作、不调任何会开中断的函数，INT4 的 ISR 也是立即返回，不存在
-     *   TMR3 跑到一半被 INT4 打断的窗口（INT4 级别更低，抢占不了 TMR3）。 */
-    EX4 = 1;
-
-    /* TMR3 uses the reference project's 1T setup: T3x12=1 and T3R=bit3.
-     * TM3PS=39 makes one timer tick equal 1us at 40MHz. */
-    T4T3M &= (uint8_t)~(DEBUG_UART_T3_RUN | 0x04U);
-    T4T3M |= DEBUG_UART_T3_1T;
-    TM3PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1U);
-    T3IF = 0;
-    ET3 = 1;
-    /* 优先级：级别 2（PS3H=1, PS3=0）。
-     *
-     * 手册 §13.4.3：位对写作 (PxH, Px)，00→0 级、01→1 级、**10→2 级**、
-     * 11→3 级。TMR3 的位周期只有 52µs，而 20kHz 循环最坏要占 27~55µs
-     * （AGENTS.md 的估算），两者都是 50µs 量级 —— 同级时低优先级的那一个
-     * 要等对方跑完，TMR3 会被推迟超过一个位周期，直接错位。
-     *
-     * 排成级别 2 的理由：能抢占 20kHz 主循环（那个循环抖几微秒无所谓），
-     * 但仍低于换相链（CMP 与 TMR0 都是级别 3），不碰零交叉时刻。
-     * TMR3 的 ISR 每 52µs 才进一次、每次只移一个位，代价极小。 */
-    PS3H = 1;
-    PS3  = 0;
-
-    EA = previous_ea;
 }
 
 void debugUartPoll(void)
@@ -372,8 +315,8 @@ void debugUartPoll(void)
         command_line[command_length] = '\0';
 
         /* 握手：主机发来任何一行，先无条件回一条 HS。
-         * 这一条同时证明两件事 —— RX 真的收到了（P3.0 / INT4 / TMR3），
-         * 且 TX 真的发得出去（P3.1）。只有信标的话，RX 坏了完全看不出来。 */
+         * 这一条同时证明两件事 —— RX 真的收到了（UART1 P1.6），
+         * 且 TX 真的发得出去（P1.7）。只有信标的话，RX 坏了完全看不出来。 */
         debugUartWriteText("HS ");
         debugUartWriteInfo();
         debugUartWriteText(" rx=");
@@ -466,8 +409,9 @@ void debugUartService(void)
     beacon_due = 0;
     EA = previous_ea;
 
-    /* 电机在转的时候不发信标。19ms 的阻塞发送会拖慢主循环的
-     * setInput()/PID，而那正是最不该被诊断功能打扰的时候。
+    /* 电机在转的时候不发信标。3.3ms 的发送会拖慢主循环的
+     * setInput()/PID，而那正是最不该被诊断功能打扰的时候；
+     * 更重要的是这段 REN 抑制窗口里会丢 KISS 帧。
      * 空闲时 armed 一直是 0，信标就每秒稳定出现。 */
     if (armed || running) {
         return;
@@ -498,6 +442,14 @@ void debugUartWriteUint(uint32_t value)
     }
 }
 
+/* ------------------------------------------------------------------ *
+ * 传输层转发
+ *
+ * 字节收发的唯一实现在 app/Mcu/8051u/Src/uart.c：UART1 的 RX 环 + TX 环，
+ * 收发都由向量 4 的 ISR 驱动，主循环只入队/出队，不再自旋等 TI。
+ * 两个使用者（KISS 帧解析器 esc_serial.c、调试控制台本文件）共用同一套
+ * 发送状态机，不存在第二套。
+ * ------------------------------------------------------------------ */
 uint8_t debugUartRead(uint8_t *byte)
 {
     uint8_t previous_ea = EA;
@@ -513,74 +465,9 @@ uint8_t debugUartRead(uint8_t *byte)
     return got;
 }
 
-/* ------------------------------------------------------------------ *
- * 发送环形缓冲
- *
- * 为什么要改掉原来「一个字节自旋 521µs」那套：
- *   1. debugUartWriteByte() 原来是**阻塞**的，每字节自旋到 TMR3 把 10 位
- *      全移完。19200 下是 521µs，一行 40 字符就是主循环停 21ms。
- *   2. 更糟的是它在整字节期间 `EX4 = 0` —— **RX 是聋的**。每秒一次信标
- *      就意味着每秒有 19ms 的接收盲区，主机在这窗口里发的命令被静默
- *      丢掉，且主机完全看不出发生了什么。
- *   3. 缓冲化之后主循环不再被拖住，RX 只在「当前那一帧」期间让路。
- *
- * 代价：tx_buffer 64 字节进 IRAM（IRAM 总共只有 2KB，见 AGENTS.md）。
- * ⚠ tx_head / tx_tail 已在上方与 rx_* 一起声明，**不要在这里重复声明** ——
- *   之前重复过一份，C251 容忍但属于隐患。
- * ------------------------------------------------------------------ */
-static volatile uint8_t tx_buffer[DEBUG_UART_TX_SIZE];
-
-uint8_t debugUartTxIdle(void)
-{
-    /* 缓冲空且当前没有正在移位的字节 = 全部输出完毕。 */
-    return (uint8_t)((tx_tail == tx_head) &&
-                     (tx_state == DEBUG_UART_TX_IDLE));
-}
-
-/* 启动发送下一字节。必须在 EA=0 的临界区里调用（它读 rx_state，
- * 而 rx_state 会被 INT4 中断改）。 */
-static void debugUartTxKick(void)
-{
-    if (tx_state != DEBUG_UART_TX_IDLE || rx_state != DEBUG_UART_RX_IDLE) {
-        return;
-    }
-    if (tx_tail == tx_head) {
-        return;
-    }
-    tx_shift = tx_buffer[tx_tail];
-    tx_tail = (uint8_t)((tx_tail + 1U) & DEBUG_UART_TX_MASK);
-    tx_bit_count = 0;
-    tx_state = DEBUG_UART_TX_ACTIVE;
-    EX4 = 0;                  /* 本帧期间不让 RX 进来：TMR3 收发共用 */
-    P31 = 0;                  /* 起始位 */
-    debugUartTimerStart(DEBUG_UART_BIT_US);
-}
-
 void debugUartWriteByte(uint8_t byte)
 {
-    uint8_t previous_ea = EA;
-    uint8_t next = (uint8_t)((tx_head + 1U) & DEBUG_UART_TX_MASK);
-
-    EA = 0;
-    if (next != tx_tail) {
-        tx_buffer[tx_head] = byte;
-        tx_head = next;
-        debugUartTxKick();
-        EA = previous_ea;
-        return;
-    }
-    EA = previous_ea;
-
-    /* 缓冲满。信标只有 37 字符、握手 43 字符，64 字节的缓冲正常走不到
-     * 这里；真走到了也只能等 ISR 腾位置，不能丢字节。 */
-    while ((uint8_t)((tx_head + 1U) & DEBUG_UART_TX_MASK) == tx_tail) {
-        RELOAD_WATCHDOG_COUNTER();
-    }
-    EA = 0;
-    tx_buffer[tx_head] = byte;
-    tx_head = next;
-    debugUartTxKick();
-    EA = previous_ea;
+    escSerialWriteByte(byte);
 }
 
 void debugUartWriteText(const char *text)
@@ -591,96 +478,9 @@ void debugUartWriteText(const char *text)
     }
 }
 
-void DEBUG_UART_EXTI_IRQHandler(void)
+uint8_t debugUartTxIdle(void)
 {
-    INT4IF = 0;
-    if (rx_state != DEBUG_UART_RX_IDLE || P30) {
-        return;
-    }
-
-    rx_state = DEBUG_UART_RX_START;
-    rx_bit_count = 0;
-    rx_shift = 0;
-    debugUartTimerStart(DEBUG_UART_HALF_US);
-}
-
-void DEBUG_UART_TIMER_IRQHandler(void)
-{
-    T3IF = 0;
-
-    if (tx_state == DEBUG_UART_TX_ACTIVE) {
-        if (tx_bit_count < 8U) {
-            P31 = (uint8_t)(tx_shift & 1U);
-            tx_shift >>= 1;
-            tx_bit_count++;
-            debugUartTimerReload(DEBUG_UART_BIT_US);
-            return;
-        }
-        if (tx_bit_count == 8U) {
-            P31 = 1;          /* stop bit */
-            tx_bit_count++;
-            debugUartTimerReload(DEBUG_UART_BIT_US);
-            return;
-        }
-        /* 一帧发完。缓冲里还有就紧接着发下一帧，期间保持 EX4 = 0；
-         * 只有缓冲空了才交还 RX 并停掉 TMR3。 */
-        RELOAD_WATCHDOG_COUNTER();
-        if (tx_tail != tx_head) {
-            tx_shift = tx_buffer[tx_tail];
-            tx_tail = (uint8_t)((tx_tail + 1U) & DEBUG_UART_TX_MASK);
-            tx_bit_count = 0;
-            P31 = 0;
-            debugUartTimerReload(DEBUG_UART_BIT_US);
-            return;
-        }
-        tx_state = DEBUG_UART_TX_IDLE;
-        EX4 = 1;
-        INT4IF = 0;
-        debugUartTimerStop();
-        return;
-    }
-
-    if (rx_state == DEBUG_UART_RX_IDLE) {
-        debugUartTimerStop();
-        return;
-    }
-
-    if (rx_state == DEBUG_UART_RX_START) {
-        if (P30) {
-            rx_state = DEBUG_UART_RX_IDLE;
-            debugUartTimerStop();
-        } else {
-            /* Middle of start bit is valid; next event is bit 0 center. */
-            rx_state = DEBUG_UART_RX_DATA;
-            rx_bit_count = 0;
-            rx_shift = 0;
-            debugUartTimerReload(DEBUG_UART_BIT_US);
-        }
-        return;
-    }
-
-    if (rx_bit_count < 8U) {
-        if (P30) {
-            rx_shift |= (uint8_t)(1U << rx_bit_count);
-        }
-        rx_bit_count++;
-        debugUartTimerReload(DEBUG_UART_BIT_US);
-        return;
-    }
-
-    /* Stop bit must be high. */
-    if (P30) {
-        debugUartPushRx(rx_shift);
-    }
-    rx_state = DEBUG_UART_RX_IDLE;
-    debugUartTimerStop();
-
-    /* 接收刚空闲：如果发送缓冲里还压着字节，现在就接着发。
-     * 不这么做的话，一次 RX 会把缓冲里的 TX 一直卡住到下一次
-     * debugUartWriteByte() 才发得出去。 */
-    if (tx_tail != tx_head) {
-        debugUartTxKick();
-    }
+    return escSerialTxIdle();
 }
 
 #endif /* ESC_DEBUG_UART_ENABLE */

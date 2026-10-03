@@ -1,18 +1,31 @@
 /*
- * uart_bringup.c —— 最小串口自检固件（ESC_UART_BRINGUP=1 时启用）
+ * uart_bringup.c —— 最小串口自检固件（ESC_UART_BRINGUP=1 或 ESC_UART_SOFT_TEST!=0 时启用）
  *
  * 为什么单独做一个镜像：
- *   软件 UART 一次排掉 TMR3、INT4、TM3PS 扩展 SFR、中断优先级、波特率标定
- *   五个变量，任何一个错了都表现为「主机收不到」。本文件全部绕开：
+ *   2026-10-03 之前调试控制台用的是 P3.0/P3.1 上的**软件 UART**（TMR3 逐位
+ *   移位 + INT4 起始边沿，19200），一次要排掉 TMR3、INT4、TM3PS 扩展 SFR、
+ *   中断优先级、波特率标定五个变量，任何一个错了都表现为「主机收不到」。
+ *   本文件全部绕开：
  *
  *   1. 用**硬件 UART1**，不是 TMR3 手动移位。SDK 的引脚表
  *      （libraries/zf_driver/zf_driver_uart.h 的 uart_pin_enum）证实
  *      P3.0/P3.1 就是 UART1 的原生映射 S1_S = 0b00，而且**只有 UART1**
  *      能落在这两个脚上 —— UART2/3/4 分别在 P1.2/P1.3、P0.0/P0.1、P0.2/P0.3。
- *   2. 波特率发生器仍是 TMR2，与飞控镜像同一条路径、同一个公式，
- *      只是软件 UART 那套 TMR3 逐位定时整个不参与了。
+ *   2. 波特率发生器仍是 TMR2，与飞控镜像同一条路径、同一个公式。
  *   3. 收发都是**轮询**，不开放 ES 中断，因此不与换相链、20kHz 循环
  *      争寄存器组，也不依赖任何中断优先级配置。
+ *
+ * ⚠⚠ **和 uart.c 的关系（2026-10-03 之后）**：
+ *   调试控制台已经迁到 UART1 的 P1.6/P1.7（115200），而本文件把 UART1 用
+ *   `S1_S = 0b00` 挪到 P3.0/P3.1、波特率也是 19200 —— 与 uart.c **直接冲突**。
+ *   所以 targets.h 用 #error 把 ESC_UART_BRINGUP / ESC_UART_SOFT_TEST 与
+ *   ESC_DEBUG_UART_ENABLE / ESC_BRINGUP_LED 隔开，两者不能同时编。
+ *   ⚠ 本镜像**不删**：它是「P3.0/P3.1 上的 UART1 通路本身是好的」这条历史
+ *     证据，也是排查 P1.6/P1.7 那侧问题时唯一的对照组。
+ *   ⚠ 本镜像里**不能**调 debug_uart.c 的任何函数 —— 那些函数现在转发给
+ *     uart.c 的 UART1（P1.6/P1.7、TX 环 + TI 中断），而这里 ES=0 且 UART1 被
+ *     挪到了另一组脚上，调过去只会「发得出去但主机在 P3.1 上什么都收不到」。
+ *     所以本文件自带一套全轮询收发，两个镜像各自独立。
  *
  * ⚠ 代价（刻意接受）：本镜像**不初始化任何电机外设**，也不接收 KISS
  *   油门帧，所以它只能验串口，不能飞、不能解锁、不能转电机。
@@ -24,10 +37,9 @@
 #include "uart_bringup.h"
 #include "targets.h"
 #include "version.h"       /* VERSION_MAJOR / VERSION_MINOR */
-#include "debug_uart.h"   /* ESC_UART_SOFT_TEST 分支用 */
 #include "peripherals.h"  /* RELOAD_WATCHDOG_COUNTER() */
 
-#if ESC_UART_BRINGUP
+#if ESC_UART_BRINGUP || ESC_UART_SOFT_TEST
 
 /* BRT = 65536 - (FOSC/baud + 2)/4，和 uart.c 里 UART1_Init() 同一条公式。
  * 40MHz / 19200 → (2083+2)/4 = 521 → BRT = 65015 = 0xFE0F，
@@ -50,7 +62,7 @@ static void uartBringupWriteByte(uint8_t b)
     TI = 0;
     SBUF = b;
     while (!TI) {
-        ;
+        RELOAD_WATCHDOG_COUNTER();
     }
 }
 
@@ -91,7 +103,13 @@ static void uartBringupInit(void)
      * 这里显式清零，不依赖「复位值恰好对」。 */
     P_SW1 = (uint8_t)(P_SW1 & 0x3F);
 
-    SCON = 0x50;                 /* 模式 0 = 8N1，REN=1。不开 ES：全部轮询。 */
+    SCON = 0x50;                 /* 模式 0 = 8N1，REN=1。默认不开 ES：全部轮询。 */
+
+    /* ⚠ 必须显式关 ES。ESC_UART_BRINGUP=1 时它本来就是复位值 0；级别 2 的
+     *   ESC_UART_SOFT_TEST 里 uart.c 的 UART1_Init() 已经开过 ES，此时若还
+     *   开着，UART1 的 ISR 会把 RI/TI 抢走（收进 KISS 的 RX 环、发到那个
+     *   我们根本不查的 TX 环），本文件的轮询就永远等不到字节。 */
+    ES = 0;
 
     AUXR |= 0x01;                /* S1BRT = 1 → TMR2 做波特率发生器 */
     T2_CT = 0;
@@ -123,16 +141,19 @@ static void uartBringupInit(void)
     T4IF = 0;
 }
 
-void uartBringupRun(void)
+/* 共用的轮询循环。每秒打一行 `prefix + 版本 + suffix`。
+ * ⚠ `while (!T4IF) { }` 是 8051 等标志位的标准写法：这里读的是 sbit 标志、
+ *   循环体没有任何赋值，C251 的 C183（死赋值）判不出来，实测不产生告警。
+ *   真正会被优化掉的是「计数 i 只写不读」那类（见 peripherals.c 的
+ *   beaconDelay 注释，那里必须用 _nop_()）。 */
+static void uartBringupLoop(const char *prefix, const char *suffix)
 {
     uint16_t ms = 0;
     uint8_t  ch;
 
-    uartBringupInit();
-
-    uartBringupWriteText("\r\nAM32-AI8051U uart=HW1 pins=P3.0/P3.1 baud=19200\r\n");
-
     for (;;) {
+        RELOAD_WATCHDOG_COUNTER();
+
         while (!T4IF) {
             ;
         }
@@ -152,77 +173,53 @@ void uartBringupRun(void)
         ms++;
         if (ms >= 1000U) {
             ms = 0;
-            uartBringupWriteText("AM32-AI8051U ");
+            uartBringupWriteText(prefix);
             uartBringupWriteVersion();
-            uartBringupWriteText(" uart=HW1 P3.0/P3.1\r\n");
+            uartBringupWriteText(suffix);
         }
     }
 }
 
+#if ESC_UART_BRINGUP
+void uartBringupRun(void)
+{
+    uartBringupInit();
+
+    uartBringupWriteText("\r\nAM32-AI8051U uart=HW1 pins=P3.0/P3.1 baud=19200\r\n");
+
+    uartBringupLoop("AM32-AI8051U ", " uart=HW1 P3.0/P3.1\r\n");
+}
 #endif /* ESC_UART_BRINGUP */
 
 #if ESC_UART_SOFT_TEST
 /* ------------------------------------------------------------------ *
- * 软件 UART 最小环境二分测试
+ * 历史二分镜像的入口
  *
- * 与 uartbt 镜像的差别只有一处：调试口用 debug_uart.c 的软件 UART
- * （TMR3 逐位 + INT4 起始边沿），而不是硬件 UART1。**其余全部不变** ——
- * 同样不初始化 PWM/ADC/比较器/换相定时器，同样不进 20kHz 循环，
- * 同样轮询输出。所以两者的差别就是「软件 UART vs 硬件 UART」。
+ * ⚠⚠ **名字和「SOFT」都是历史**：它原本跑 debug_uart.c 的软件 UART
+ *   （TMR3 逐位 + INT4 起始边沿）。软件 UART 已于 2026-10-03 删除 ——
+ *   手册 §13.3 + §13.4.3 说得很清楚：Timer3 没有优先级位（PS3/PS3H 是
+ *   **UART3** 的），INT4 与 Timer4 都是硬件固定 0 级，于是起始边沿会被
+ *   20kHz 循环压掉超过一个起始位（52µs）—— 没有任何寄存器位能修。
+ *   调试控制台已改走硬件 UART1 的 P1.6/P1.7。
  *
- * 为什么值得单独做一个镜像：完整固件里软件 UART 收不到，原因可能是
- *   (a) TMR3 通路本身坏了，或者
- *   (b) 它和 20kHz 循环 / 其它初始化互相踩了。
- * 分成这个最小环境就能一次分开：这里能收到 = (b)，这里收不到 = (a)。
+ *   所以这里**不再调 debug_uartInit/Poll/Service**：那些函数现在转发给
+ *   uart.c 的 UART1（P1.6/P1.7 + TX 环 + TI 中断），而本镜像把 UART1 挪到了
+ *   P3.0/P3.1、波特率 19200、ES=0 全轮询 —— 调过去只会「发得出去但主机在
+ *   P3.1 上什么都收不到」，比不调更难查。
+ *
+ *   改为复用本文件自带的全轮询收发。保留 SOFT 字样的横幅是为了让历史
+ *   日志还能对上（那个坑记在 .skills/bisect-image-must-be-true-subset.md
+ *   里：脚手架自己的缺陷会被误判成被测代码的缺陷）。
  * ------------------------------------------------------------------ */
 void softUartTestRun(void)
 {
-    uint16_t ms = 0;
+    uartBringupInit();
 
-    debugUartInit();
+    /* 先打一行确定性的。 */
+    uartBringupWriteText("SOFT begin\r\n");
 
-#if ESC_UART_SOFT_TEST == 1
-    /* 级别 1 自己装 TMR4 的 1ms 计数：这里没有 20kHz 中断可用。
-     * TMR4 与 TMR3 在同一个 T4T3M 里但占不同位（T4R=bit7 / T3R=bit3），
-     * debugUartInit() 只清 bit2/bit3，不会动 T4R 和 T4x12。 */
-    TM4PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1U);
-    T4T3M |= 0x20;
-    T4T3M &= 0x7F;
-    TMR4_RELOAD((uint16_t)1000U);
-    T4T3M |= 0x80;
-    T4IF = 0;
-#endif
-
-    /* 先打一行确定性的：这一行只需要 TMR3 通路，不需要 1Hz 计数。 */
-    debugUartWriteText("SOFT begin\r\n");
-
-    for (;;) {
-        /* ⚠⚠ 看门狗必须喂。级别 2 里 initCorePeripherals() 调了 IWDG_Init()
-         * （超时约 314ms），而这个循环里没有任何 AM32 主循环的代码去喂它 ——
-         * 漏喂的后果是板子每 314ms 被复位一次，表现为「完全收不到」。
-         * 第一版级别 2 就是栽在这里：脚手架自己的缺陷被误判成了
-         * 「软件 UART 与 20kHz 循环冲突」。这个坑记在这里，别再踩。 */
-        RELOAD_WATCHDOG_COUNTER();
-
-        debugUartPoll();
-        debugUartService();
-
-#if ESC_UART_SOFT_TEST == 1
-        while (!T4IF) {
-            ;
-        }
-        T4IF = 0;
-        ms++;
-        if (ms >= 1000U) {
-            ms = 0;
-            debugUartWriteText("SOFT AM32-AI8051U soft=P3.0/P3.1\r\n");
-        }
-#else
-        /* 级别 2 里 20kHz 中断已经提供时基，debugUartService() 会按
-         * debugUartTick() 的 1Hz 分频发信标，不需要自己再数毫秒。 */
-        (void)ms;
-#endif
-    }
+    uartBringupLoop("SOFT AM32-AI8051U soft=", " soft=P3.0/P3.1\r\n");
 }
-
 #endif /* ESC_UART_SOFT_TEST */
+
+#endif /* ESC_UART_BRINGUP || ESC_UART_SOFT_TEST */

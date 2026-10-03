@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Interactive console for the P3.0/P3.1 19200 8N1 debug UART.
+"""Interactive console for the debug UART (UART1 on P1.6/P1.7, 115200 8N1).
+
+⚠ 2026-10-03: this is the **control bus**, shared with the flight
+   controller's KISS frames — same wire, same baud rate.  Plug into CN3
+   (P1.6 RX / P1.7 TX), NOT into U4/U8 (those are the ISP pins P3.0/P3.1,
+   which the firmware no longer drives).
+   ⚠ Both MCUs on the board answer on the same wire, so their replies
+     overlap.  Talking to one board at a time keeps the transcript readable.
 
 This tool never sends a motor command on startup. It only forwards lines typed
 by the operator, so `test arm` and `test run` are always explicit actions.
@@ -10,9 +17,10 @@ import threading
 
 
 def main():
-    parser = argparse.ArgumentParser(description="AM32 AI8051U P3 debug UART console")
+    parser = argparse.ArgumentParser(
+        description="AM32 AI8051U debug console (UART1 P1.6/P1.7 @115200)")
     parser.add_argument("port")
-    parser.add_argument("--baud", type=int, default=19200)
+    parser.add_argument("--baud", type=int, default=115200)
     args = parser.parse_args()
 
     try:
@@ -33,7 +41,10 @@ def main():
 
     thread = threading.Thread(target=reader, daemon=True)
     thread.start()
-    print("已连接 %s @ %d 8N1；不会自动发送电机命令。" % (args.port, args.baud))
+    print("已连接 %s @ %d 8N1（控制总线 P1.6/P1.7，与飞控 KISS 同线）；"
+          "不会自动发送电机命令。" % (args.port, args.baud))
+    print("提示：命令 ? / status / set node 1|2 / save / load / defaults / "
+          "test arm|run|stop")
     try:
         while True:
             line = input()

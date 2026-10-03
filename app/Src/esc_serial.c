@@ -61,6 +61,29 @@
  * ⚠ 遥测默认关闭（ESC_SERIAL_TELEMETRY_ENABLE，见文件尾）。TX 是二极管或的，
  *   两颗 MCU 同时驱动同一根线不会损坏硬件，但两路信号会在线上叠加，
  *   帧会变得无法解析。需要回话时由编译开关打开，并接受这个事实。
+ *
+ * ==================================================================== *
+ * 这条线现在同时跑两种协议（2026-10-03）
+ * ==================================================================== *
+ *
+ *   控制总线 UART1（P1.6 RX / P1.7 TX，115200 8N1）上现在同时有：
+ *     1. KISS ESC 帧（飞控 → 电调），二进制，帧头恒为 0x0F
+ *     2. 调试控制台的 ASCII 命令（主机 → 电调），见
+ *        app/Mcu/8051u/Src/debug_uart.c
+ *
+ *   两者靠「字符集不相交」分流，而不是靠时间片或方向：
+ *
+ *     · KISS 帧头恒为 **0x0F**，它**不是**可打印 ASCII。
+ *     · 主机发的命令行由字母、数字、空格、CR/LF 组成，**永远不会出现
+ *       0x0F**（那是 ASCII 的 SI 控制字符，主机不会主动发）。
+ *
+ *   所以本文件在「等帧头」状态下遇到 0x20..0x7E / CR / LF 就把它转交给
+ *   debugUartPushRx()，遇到其他字节才算线路垃圾。详见 RX_STATE_SYNC 分支。
+ *
+ * ⚠ 方向是单向各自的：飞控只发不收（ESC→FC 遥测默认关闭），主机发命令、
+ *   收 ASCII 应答。两者的 TX 经 BAT54 二极管或到同一条线，两颗 MCU 的
+ *   应答会**叠加**（各自看得见自己那一份的字符流但线上物理波形是错的）。
+ *   台架上接主机时这是一条已知限制，见 debug_uart.c 的说明。
  */
 #include "uart.h"
 #include "functions.h"
@@ -69,6 +92,9 @@
 #include "targets.h"
 #include "version.h"       /* VERSION_MAJOR / VERSION_MINOR */
 #include "runtime_config.h"
+#if ESC_DEBUG_UART_ENABLE
+#include "debug_uart.h"    /* debugUartPushRx() —— ASCII 命令分流 */
+#endif
 #include "nstdint.h"
 #include "nstdbool.h"
 
@@ -219,6 +245,26 @@ static void escSerialHandleFrame(void)
 }
 
 /* ------------------------------------------------------------------ *
+ * 这个字节是不是「调试控制台的 ASCII」，也就是该不该转交给 debug_uart.c
+ *
+ * 判定范围：0x20..0x7E（可打印 ASCII）+ 0x0D (CR) / 0x0A (LF)。
+ * ⚠ 刻意**不**收 0x08 (BS) 和 0x7F (DEL)：它们虽然是 ASCII 控制字符，
+ *   但既不是主机正常敲的东西，也更容易和二进制垃圾混淆。宁可漏掉一次
+ *   主机按退格，也不放宽分流判据。
+ * ⚠ 绝对不能收 0x0F —— 那是 KISS 帧头，收了就把整条协议废掉了。
+ * ------------------------------------------------------------------ */
+static uint8_t escSerialIsConsoleByte(uint8_t b)
+{
+    if (b >= 0x20U && b <= 0x7EU) {
+        return 1;
+    }
+    if (b == 0x0DU || b == 0x0AU) {
+        return 1;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ *
  * escSerialPoll —— 主循环里调，收完一帧就赋值 newinput
  *
  * ⚠ 必须放主循环，**不能**放 UART 接收中断：
@@ -244,8 +290,30 @@ void escSerialPoll(void)
                 rx_buf[RX_OFF_HEADER] = b;
                 rx_state = RX_STATE_PAYLOAD;
                 rx_index = 1;
+            } else if (escSerialIsConsoleByte(b)) {
+                /* ---- 可打印 ASCII：这是主机在发调试命令，转交控制台 ----
+                 *
+                 * 为什么可打印 ASCII 一定不是 KISS 帧的一部分：
+                 *   能走到这个分支说明状态机**没有**在收帧，也就是这个字节
+                 *   处于「两帧之间的空档」。KISS 帧头恒为 0x0F，而 0x0F 是
+                 *   ASCII 的 SI 控制字符、**不在** 0x20..0x7E 里；反过来说，
+                 *   主机敲的命令行里也不会出现 0x0F。所以两种协议在同一条线
+                 *   上互不干扰，分流是无损的。
+                 *
+                 * ⚠ 真混进一帧 ASCII 也不致命：那种情况下 KISS 状态机处在
+                 *   RX_STATE_PAYLOAD，ASCII 会被当成帧内容，校验（csum 与
+                 *   CRC8）必然失败、整帧丢掉，然后状态机退回 SYNC，下一个
+                 *   0x0F 重新同步。所以最坏后果是**丢一帧油门**，不是解析
+                 *   出乱七八糟的油门值。1kHz 的飞控流下一帧 1ms 后就到。 */
+#if ESC_DEBUG_UART_ENABLE
+                debugUartPushRx(b);
+#else
+                /* 控制台没编进来就没有 ASCII 消费者。仍然**不**计 resyncs：
+                 * resyncs 的语义是「飞控那边来的东西对不上」，把主机敲的
+                 * 命令算进去会让这个诊断量彻底没法用。 */
+#endif
             } else {
-                /* 线路上的垃圾/回环字节。不必逐字节重扫 —— 下一个
+                /* 线路上的垃圾/回环/二进制残留。不必逐字节重扫 —— 下一个
                  * 0x0F 自己会重新同步（这是重同步流解析器的定义）。 */
                 esc_serial_resyncs++;
             }
@@ -266,8 +334,9 @@ void escSerialPoll(void)
  * ------------------------------------------------------------------ */
 #if ESC_SERIAL_TELEMETRY_ENABLE
 /* 帧体由 app/Src/kiss_telemetry.c 的 makeTelemPackage() 填进 aTxBuffer[0..9]。
- * ⚠ escSerialWrite() 是**阻塞**轮询（10 字节 @115200 = 0.87ms），
- *   绝不能在 20kHz 中断里调。这里只在主循环里由 main() 调。 */
+ * ⚠ escSerialWrite() 内部会**等到 TX 环排空**才返回（10 字节 @115200
+ *   ≈ 0.87ms + 一个 REN 抑制窗口 100µs），绝不能在 20kHz 中断里调。
+ *   这里只在主循环里由 main() 调。 */
 void escSerialSendTelemetry(void)
 {
     escSerialWrite(aTxBuffer, 10);
@@ -287,18 +356,28 @@ void escSerialSendTelemetry(void)
  * 这一行 ASCII 一次把 2/4/5 分开。1 和 3 靠「串口有没有输出」和
  * 「LED 是不是两短一长」判断。
  *
- * ⚠ 只能在 U4/U8（P3.0/P3.1）上听。CN3 是共享油门总线，串口
- *   重映射到 P1.6/P1.7 之后，UART1 的原生脚 P3.0/P3.1 已经不接串口了
- *   —— 所以这个报告**只能用调试器或把它挪到 P1.6 才能看到**。
- *   这是本报告最大的局限：它能区分 2/4/5，但不能替代「固件在不在」。
+ * ⚠ 现在这行走**控制总线 UART1 的 P1.6/P1.7**，也就是 CN3 —— 和调试控制台、
+ *   飞控 KISS 帧同一条线。所以它可以在台架上直接用 USB-UART 接 CN3 听到
+ *   （2026-10-03 之前它只能靠调试器看，因为那时 P1.6/P1.7 是「飞控专用」的
+ *   假设）。接 CN3 时**两颗 MCU 都会发这行**，两路经 BAT54 二极管或叠加，
+ *   主机看到的是两行交叠的波形 —— 这是单线双节点结构的固有限制，不是 bug。
  *
  * 只在开机发一次，之后不再发。ESC→FC 方向飞控不解析 ASCII，
  *   且这行在几毫秒内发完，不影响 KISS 收发。
  * ------------------------------------------------------------------ */
+/* 只入队，不等排空。
+ *
+ * ⚠⚠ 原来这里是 `escSerialWrite(s, 1)` —— 每写一个字符就把整条 TX 环
+ *   等到排空。传输层改成「TX 环 + TI 中断」之后，那样做有两个问题：
+ *     1. 每个字节都会触发一次「突发结束 → 等一个字节时间 → 开 REN」，
+ *        一行 70 字符就是 70 个 REN 窗口，而不是一个。回环抑制被切得
+ *        稀碎，而且 KISS 帧在这 70 段时间里全丢。
+ *     2. 等排空本身就把主循环按住整行的时间。
+ *   现在 bootPut 只入队，整行由末尾的一次 escSerialWaitTxIdle() 收尾。 */
 static void bootPut(const char *s)
 {
     while (*s) {
-        escSerialWrite((const uint8_t *)s, 1);
+        escSerialWriteByte((uint8_t)*s);
         s++;
     }
 }
@@ -308,7 +387,10 @@ void escSerialBootReport(void)
     /* 手动格式化而不是 printf：C251 的 printf 会拉进 2KB 以上的浮点
      * 格式化代码（TFPU 库 + 2.4KB code），这里只需要几十个字节。 */
     static const char hexd[] = "0123456789ABCDEF";
-    uint8_t  v[2];
+    /* ⚠ v[1] 必须显式置 0：bootPut() 按 '\0' 收尾，而 C251 不保证未初始化
+     *   的局部数组是 0。原来写的是 `uint8_t v[2];` 只赋 v[0]，v[1] 是栈上
+     *   的残留 —— 一旦非 0 就会把随机字节当字符串发上总线。 */
+    uint8_t  v[2] = { 0, 0 };
     /* nf 是运行期量（读 nFAULT 引脚），必须用变量。
      * pw 是编译期策略宏，不能先赋给变量 —— 赋了会报
      * warning C183: dead assignment eliminated（初值是常量，编译器认定
@@ -347,4 +429,8 @@ void escSerialBootReport(void)
     v[0] = hexd[esc_serial_own_erpm >> 4]; bootPut((const char *)v);
     v[0] = hexd[esc_serial_own_erpm & 0x0F]; bootPut((const char *)v);
     bootPut("\r\n# no-signal = no KISS frame on CN3 yet\r\n");
+
+    /* 唯一一次「等排空 + 交还 REN」。返回时这一行已经真的上了线，
+     * 接收机也已经交还给 KISS 解析器。 */
+    escSerialWaitTxIdle();
 }

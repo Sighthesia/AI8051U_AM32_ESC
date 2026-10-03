@@ -1,41 +1,83 @@
 ---
 name: 8051-isr-register-bank-sharing
-description: 8051 ISRs sharing a register bank MUST have the same interrupt priority level; different levels corrupt each other because the bank is only pushed/popped on interrupt entry/exit.
+description: 8051 nested ISRs sharing a register bank is SAFE (the hardware saves the bank on entry and restores it on RETI). On the AI8051U ESC a whole debugging round was lost by believing otherwise - the real fault was interrupt priority starvation, not bank sharing.
 ---
 
-# 8051: shared register banks require equal interrupt priority
+# 8051: nested ISRs may share a register bank
 
-## Context & Symptoms
-- **Failure Cue**: Intermittent or total corruption that appears only when a *second* interrupt source is active. On the AI8051U ESC this manifested as a software UART whose start-bit edge detection never fired, so not even the first output byte went out — while the identical code worked with that other interrupt left uninitialised.
-- **Trigger Scenario**: Any 8051/80251 project with more ISRs than register banks (classic: 4 banks, several interrupt sources). Keil C251 expresses this via `INTERRUPT(n) USING(bank)`.
+## ⚠ This skill previously asserted the OPPOSITE - read this first
 
-## The Gotcha (Root Cause)
-The 8051 pushes R0–R7 of the *currently selected* bank on interrupt entry and pops them on exit. That bracket makes same-bank nesting appear safe, but it does **not** save the interrupted ISR: when a higher-priority ISR that uses the *same* bank runs, it overwrites the very registers the lower-priority ISR is still using, and the pop on return restores garbage-derived values. Sharing a bank is safe **only** between ISRs of equal priority (where preemption cannot happen).
+The earlier version of this file claimed:
 
-## Prescribed Pattern (Solution)
-- **Do**: when N ISRs > 4 banks, assign banks so that **each bank holds only same-level ISRs**, promoting/demoting priorities as needed. Document the resulting table next to the ISR table.
-- **Don't**: assume `USING(2)` twice means "it's fine because the hardware saves it".
+> "sharing a bank is safe **only** between ISRs of equal priority ... the pop on
+> return restores garbage-derived values"
 
-```c
-/* Example: 7 ISRs, 4 banks -> force same-level grouping, not arbitrary reuse. */
-COM_TIMER_IRQHandler   USING(0)   /* level 3, alone                 */
-ADC_IRQHandler         USING(1)   /* level 2                          */
-CONTROL_UART_IRQHandler USING(1)  /* level 2 (same as ADC -> safe)  */
-CMP_IRQHandler         USING(2)   /* level 3                          */
-TWENTY_KHZ_IRQHandler  USING(2)   /* level 3 (same as CMP -> safe)   */
-DEBUG_UART_TIMER_IRQHandler USING(3) /* level 2                       */
-DEBUG_UART_EXTI_IRQHandler  USING(3) /* level 0 (see caveat below)    */
-```
+**That is wrong.** It was written while debugging the AI8051U ESC's silent
+debug console, and it sent the investigation down the wrong path for several
+rounds. It also recommended a concrete code change (`USING(2)` → `USING(3)`)
+that would have been an unmotivated change to the motor-control path.
 
-**Known exception**: on the STC AI8051U, `INT4` has **no priority bit defined** in
-the vendor header (`stc8051u_32bit.h`), so it is stuck at its reset level 0 and
-cannot be aligned with `TMR3` (level 2). This is only safe because a *lower*
-priority ISR cannot preempt a higher one — so preemption can only run TMR3-over-INT4,
-and both handlers are short, non-nesting, and never re-enable interrupts mid-handler.
+If you find a note anywhere claiming "shared register banks corrupt each
+other", **discard it** and check `AGENTS.md` for the current statement.
+
+## The mechanism (why nesting is safe)
+
+On 8051/80251 interrupt entry the hardware pushes, in order:
+
+1. the return address,
+2. `PSW` (which carries `RS1:RS0`, i.e. the register-bank selection),
+3. `R0–R7` **of the bank that was active at the moment of the interrupt**.
+
+`RETI` pops them in reverse. So if ISR *A* (bank 2) is running and ISR *B*
+(bank 2, higher priority) preempts it, *B*'s entry saves *A*'s live `R0–R7`,
+and *B*'s `RETI` restores them. Keil C251/C51 additionally emits an explicit
+`PUSH`/`POP` group in the ISR prologue, so the guarantee is doubled.
+
+Different priorities, same bank, nested → **correct**.
+
+## What actually caused the AI8051U console failure
+
+`TWENTY_KHZ_IRQHandler` (`USING(2)`) and `CMP_IRQHandler` (`USING(2)`) share a
+bank at different levels. That is **not** a bug and needs no change.
+
+The real fault was **priority starvation**:
+
+- `INT4` (software-UART start edge) and `TMR3` (software-UART bit sampling) have
+  **no settable priority bit** on the AI8051U — the manual fixes them at level 0.
+- `TMR4` (the 20 kHz loop) is **also** hardware-fixed at level 0.
+- None of the three can preempt another, and the 20 kHz ISR occupies 27–55 µs of
+  every 50 µs. The start edge was therefore delayed longer than one start bit
+  (52 µs) → the console transmitted fine and **never received a byte**.
+
+See `stc-ai8051u-verify-irq-priority-register` for the bit→source ownership
+table, and `AGENTS.md` "Interrupt vectors" for the full 5-ISR table.
+
+Two pieces of on-hardware evidence that bank 2 sharing is harmless: the
+20 kHz loop's own counters increment monotonically (`tenk=1000`, `st=10001`)
+while the comparator fires at zero-crossing rate, and battery voltage / cell
+count read correctly.
+
+## Prescribed pattern
+
+- **Do** verify every `PxH`/`Px` priority bit against the **manual's**
+  source→bit table. Bit *names* are misleading: `PX4/PX4H` is INT4's,
+  `PS3/PS3H` is UART3's, `PS4/PS4H` is UART4's, and Timer2/3/4 + INT2/INT3
+  have no priority bit at all. The vendor header gives the address, never the
+  owner.
+- **Do** keep the ISR table (vector, level, bank) written next to the code, and
+  re-check it whenever an ISR is added or a priority changes.
+- **Don't** move ISRs between register banks "for safety" — it is not a safety
+  measure and it touches code paths you may not be able to test.
+- **Do** care about a different, real hazard: an ISR that calls a function which
+  enables interrupts. That re-entrancy window is worth auditing. (Upstream
+  AM32's `playInputTune()` is safe precisely because its first line is
+  `__disable_irq()`.)
 
 ## Verification
-Cross-check every `USING(n)` against every interrupt's priority bits
-(`PxH`/`Px`, e.g. `PX4`/`PX4H` for TMR4, `PS3`/`PS3H` for TMR3, `PADC` for ADC).
-For each bank, assert all members share a level — or that any mismatch is provably
-one-directional (only higher-priority-over-lower can happen) and both handlers are
-leaf routines. Re-verify whenever an ISR is added or a priority changes.
+
+For each ISR record: vector number, priority bits and their **manual-verified**
+owner, resulting level, and `USING(n)` bank. Then check only the two things
+that can actually bite:
+
+1. Does any ISR depend on a priority bit that does not exist (→ starvation)?
+2. Does any ISR call a function that can enable interrupts?

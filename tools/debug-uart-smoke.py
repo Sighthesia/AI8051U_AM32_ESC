@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-shot P3.0/P3.1 debug UART smoke test.
+"""One-shot debug-console smoke test (UART1 on P1.6/P1.7, 115200 8N1).
 
 Two independent questions, answered separately:
 
@@ -8,6 +8,13 @@ Two independent questions, answered separately:
    sending anything.
 2. Is the device listening?  The firmware echoes every received line back as
    ``HS ... echo=...``, so one sent line answers this.
+
+⚠ 2026-10-03: this is the **control bus**, shared with the flight
+   controller's KISS frames.  Plug into CN3 (P1.6/P1.7), NOT into U4/U8 —
+   those are the ISP pins P3.0/P3.1, which the firmware no longer drives.
+   ⚠ Both MCUs answer on the same wire (their TXs are ORed through a BAT54
+     diode), so lines from node 1 and node 2 overlap.  Talking to one board
+     at a time keeps the output readable.
 
 Usage:
     python3 tools/debug-uart-smoke.py /dev/ttyACM0
@@ -45,13 +52,13 @@ def drain(port, seconds):
 def main():
     parser = argparse.ArgumentParser(description="AM32 debug UART smoke test")
     parser.add_argument("port")
-    parser.add_argument("--baud", type=int, default=19200)
+    parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--listen", type=float, default=3.0,
                         help="只听不发，等待秒数")
     parser.add_argument("--send", default="hello",
                         help="握手要发的一行，默认 hello")
     parser.add_argument("--baud-probe", action="store_true",
-                        help="额外在 115200/9600 上各听 1.5s，排除波特率写错")
+                        help="额外在 9600/19200 上各听 1.5s，排除波特率写错")
     args = parser.parse_args()
 
     port = open_port(args.port, args.baud)
@@ -77,7 +84,7 @@ def main():
                 print("    <- %s" % line.decode("ascii", "replace"), flush=True)
 
         if args.baud_probe:
-            for rate in (115200, 9600):
+            for rate in (9600, 19200):
                 print("[3] 换 %d 听 1.5s …" % rate, flush=True)
                 port.baudrate = rate
                 port.reset_input_buffer()
@@ -97,12 +104,15 @@ def main():
     print("", flush=True)
     print("判读:", flush=True)
     print("  AM32-AI8051U uart=HW1 …  → 跑的是硬件 UART1 自检镜像"
-          "（tools/build-uart-bringup.sh 产物）", flush=True)
-    print("  AM32-AI8051U node=… fw=… → 跑的是正常固件（软件 UART）", flush=True)
+          "（tools/build-uart-bringup.sh 产物，P3.0/P3.1 @19200）", flush=True)
+    print("  AM32-AI8051U node=… fw=… → 跑的是正常固件（调试控制台 @115200）", flush=True)
     print("  RX x / HS … echo=…       → 接收方向也通，双向都正常。", flush=True)
-    print("  有信标、无 RX/HS          → 只有接收坏：查 P3.0 接线。", flush=True)
-    print("  完全静默                  → 固件没跑 / 波特率错 / 探针 VCOM 没接到 P3.1。", flush=True)
+    print("  有信标、无 RX/HS          → 只有接收坏：查 P1.6 接线"
+          "（RX 经 R1 100Ω 到 CN3.2）。", flush=True)
+    print("  完全静默                  → 固件没跑 / 波特率错 / 探针 VCOM 没接到 P1.7。", flush=True)
     print("                            也可能是晶振没起振（configSystemClock 会停住）。", flush=True)
+    print("                            两颗 MCU 同时应答时两行会交叠"
+          "（TX 经 BAT54 二极管或），只接一颗板子最好读。", flush=True)
     return 0
 
 
