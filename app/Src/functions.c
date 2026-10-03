@@ -99,6 +99,25 @@ void delayMicros(uint32_t micros)
             ticks = 255U;
         }
         micros -= (uint32_t)ticks * (uint32_t)DELAY_MICROS_PER_TICK;
+        /* ⚠ 每轮末尾喂狗，不是靠 delayMillis() 每毫秒喂一次。
+         *
+         * 实测故障：固件每 ≈533ms 重启一次，且 NVIC_SystemReset() 的两条
+         * 判据都没打出 RST 诊断行 —— 复位来自**看门狗溢出**。
+         * 根因链条：
+         *   1. playStartupTune() / playInputTune() 首行 __disable_irq()，
+         *      分别制造 600ms / 300ms 的关中断窗口；
+         *   2. 期间唯一的喂狗点是 delayMillis() 循环末尾那一句，而它每次
+         *      只隔 delayMicros(1000) —— 若该函数真实耗时 ≫ 1µs×1000
+         *      （DELAY_MICROS_PER_TICK 是估算值，未经示波器标定），
+         *      喂狗间隔就可能超过看门狗超时；
+         *   3. 更要紧的是把「每轮 255 tick」当成最小喂狗单位后，
+         *      一个 delayMillis(200) 内部有 ~200 轮，轮与轮之间毫无喂狗。
+         *
+         * 现在每轮喂一次，喂狗间隔的上界就是单轮耗时（约 255 tick），
+         * 与调用方传多大的 micros 无关 —— 这才是可预测的。
+         * 注意：喂狗只是让「延时一定返回」，不会掩盖真正的死循环，
+         * 因为死循环不会退出 delayMicros()，而退出后不喂就会溢出。 */
+        RELOAD_WATCHDOG_COUNTER();
         while (ticks != 0U) {
             ticks--;
         }

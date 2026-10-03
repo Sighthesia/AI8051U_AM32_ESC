@@ -68,14 +68,30 @@
 #  define CPU_FREQUENCY_MHZ  40
 #endif
 
-/* 看门狗分频。手册 §8：溢出时间 = 12*32768*2*(PS+1)/SYSclk。
- * PS=4 → 40MHz 下约 314ms。AM32 自己在 main() 与 tenKhzRoutine() 里喂狗，
- * 上游还有 signaltimeout（0.5s/2s）软看门狗，所以 314ms 足够宽裕。 */
+/* 看门狗分频。手册 §8：溢出时间 = 12 * 32768 * 2 * (PS+1) / SYSclk。
+ *
+ * ⚠⚠ 这里原来的注释写「PS=4 → 约 314ms」是**算错的**（少乘了一次 2）：
+ *   PS=4 → 12*32768*2*5/40e6 = **98.3ms**，不是 314ms。
+ *   实测后果：固件每 ≈533ms 重启一次，且**调试口一条 RST 诊断行都打不出来**
+ *   —— 说明复位不来自 NVIC_SystemReset() 的两条判据，而是**看门狗在
+ *   playStartupTune() 的 600ms 关中断窗口里溢出**。
+ *
+ * 必须覆盖的最长不可喂狗窗口（这些函数首行就是 __disable_irq()，
+ * 期间只有 delayMillis() 内部的喂狗，而它的实际喂狗间隔是
+ * delayMicros(1000) 的真实耗时，不是标称的 1ms）：
+ *   · playStartupTune()  3 × delayMillis(200) = 600ms  ← 最长
+ *   · playInputTune()    3 × delayMillis(100) = 300ms
+ *   · 解锁播音           cell_count 次 × 400ms
+ *
+ * 取 PS=7（最大值）→ 12*32768*2*8/40e6 = **157.3ms**。仍小于 600ms 的 tune
+ * 窗口，所以**光靠改分频救不了**；真正的修法是让 delayMicros 在长延时里
+ * 也能周期性喂狗（见 functions.c）。分频取 7 是为了让「单次 delayMicros
+ * 超过超时」的边界尽量宽，为那个修法留出余量。 */
 #ifndef ESC_WATCHDOG_ENABLE
 #define ESC_WATCHDOG_ENABLE 1
 #endif
 #ifndef ESC_WATCHDOG_PS
-#define ESC_WATCHDOG_PS     4       /* 0..7，见 WDT_CONTR[2:0] */
+#define ESC_WATCHDOG_PS     7       /* 0..7，见 WDT_CONTR[2:0]；7 → 157ms */
 #endif
 
 /* ------------------------------------------------------------------ *
