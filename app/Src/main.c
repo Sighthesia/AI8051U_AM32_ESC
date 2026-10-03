@@ -1818,6 +1818,13 @@ int main(void)
     initCorePeripherals();
 #if ESC_DEBUG_UART_ENABLE
     debugUartWriteText("AM32 debug UART ready\r\n");
+#if ESC_RESET_DIAG_ENABLE
+    /* 复位原因：wdt=1 → 上电/看门狗复位；wdt=0 → 软件复位（SWRST）。
+     * 台架上持续重启时，这一行能一次分开两种成因，不用再靠时序猜。 */
+    debugUartWriteText("RSTCAUSE wdt=");
+    debugUartWriteUint((uint32_t)escResetCauseWdtFlag());
+    debugUartWriteText("\r\n");
+#endif
 #endif
 #if ESC_BRINGUP_LED
     escBringupBeacon(2);          /* 晶振起振 + 定时器/PWM/ADC/UART 就绪 */

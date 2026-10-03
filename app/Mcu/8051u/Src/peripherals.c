@@ -189,9 +189,31 @@ void escSoftwareReset(void)
 /* 上游 main() 在 initCorePeripherals() 前后都调它。
  * 本工程没有 bootloader，也就没有「跳转到 app 后重置 SFR」的需要，
  * 只把 IAP 的等待周期设对（万一将来有人用 IAP 也不会写坏 flash）。 */
+/* ------------------------------------------------------------------ *
+ * 复位原因标志（必须在任何 WDT_CONTR 写入之前采样）
+ *
+ * WDT_FLAG = WDT_CONTR.7，只读。手册语义：
+ *   · 看门狗溢出复位 / 上电复位 → 该位为 1
+ *   · 软件复位（IAP_CONTR.SWRST） → 该位被清 0
+ * 于是它一次就分开了「是 NVIC_SystemReset() 那两条判据」与「是看门狗在
+ * 某个关中断窗口里溢出」—— 这两者用时序推算分不开（实测 2740ms 与两条
+ * 判据的 1800ms / 3900ms 都不吻合）。
+ *
+ * ⚠ 必须在这里采（IWDG_Init() 是全工程第一处写 WDT_CONTR），晚一步就被
+ *   `WDT_CONTR &= ~0x07` 之后的 `|= PS` 覆盖掉，读到的永远是假值。
+ *   initAfterJump() 之前没有任何代码写 WDT_CONTR，所以这里安全。
+ * ------------------------------------------------------------------ */
+static uint8_t reset_cause_wdt_flag;
+
+uint8_t escResetCauseWdtFlag(void)
+{
+    return reset_cause_wdt_flag;
+}
+
 void initAfterJump(void)
 {
     IAP_TPS = (uint8_t)CPU_FREQUENCY_MHZ;
+    reset_cause_wdt_flag = (uint8_t)WDT_FLAG;
 }
 
 /* ================================================================== *

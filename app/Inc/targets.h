@@ -441,9 +441,10 @@
 extern void escSoftwareReset(void);
 #define NVIC_SystemReset()    escSoftwareReset()
 
-/* 复位诊断：把触发复位时的关键状态通过调试口发出来，再复位。
- * 目的：一次性判定复位源（看门狗 / signaltimeout / armed 超时），
- * 取代靠算时长发呆。只在调试串口启用时输出。 */
+/* 复位诊断（仅调试串口启用时有输出）：
+ *   1. 启动横幅后多一行 `RSTCAUSE wdt=<0|1>` —— 一次分开「软件复位」与
+ *      「看门狗复位」，见 peripherals.c 的 escResetCauseWdtFlag()。
+ *   2. 每次触发软件复位前一行 `RST <reason> st=.. armed=.. cell=.. vin=.. tenk=..`。 */
 #ifndef ESC_RESET_DIAG_ENABLE
 #define ESC_RESET_DIAG_ENABLE  1
 #endif

@@ -76,6 +76,11 @@ extern void enableCorePeripherals(void);
  * 「信号超时」后永久安静。详见 targets.h 里那段注释。 */
 extern void escSoftwareReset(void);
 
+/* 复位原因标志（WDT_CONTR.7，只读）。在 initAfterJump() 里、任何写
+ * WDT_CONTR 之前采样。1 = 上电或看门狗复位；0 = 软件复位（SWRST）。
+ * 用它一次分开「软件复位」与「看门狗复位」，时序推算分不开。 */
+extern uint8_t escResetCauseWdtFlag(void);
+
 /* ------------------------------------------------------------------ *
  * 分项初始化（initCorePeripherals() 依次调用，也可单独调用便于单测）
  * ------------------------------------------------------------------ */
