@@ -58,14 +58,23 @@ extern volatile uint16_t esc_serial_frames_ok;
  *   单写者 = escSerialPoll()，单读者 = debugUartPoll()，两者都在主循环，
  *   不需要关中断。
  * ------------------------------------------------------------------ */
-#define DEBUG_UART_RX_MASK   0x0FU
-#define DEBUG_UART_RX_SIZE   16U
+/* 控制台 RX 环 32 字节（可用 31）。⚠ 从 16 提到 32 的原因：加了 `@n ` 前缀之后
+ * 最长的命令变成 `@1 test run 20 2000` = 19 字符，加 CR/LF 是 21 字节，原来
+ * 16 字节的环（可用 15）装不下。主循环每圈只取一个字节、115200 下 87µs 才来
+ * 一个字节，理论上来不及积压；但环满时 `debugUartPushRx()` 是**静默丢弃**的 ——
+ * 丢一个字符整条命令就变成 `ERR`，现象看起来却像固件解析错了。宁可多花 16 字节
+ * near memory 也不要这种难查的故障。 */
+#define DEBUG_UART_RX_MASK   0x1FU
+#define DEBUG_UART_RX_SIZE   32U
 
 static volatile uint8_t rx_buffer[DEBUG_UART_RX_SIZE];
 static volatile uint8_t rx_head;
 static volatile uint8_t rx_tail;
 
-static char command_line[24];
+/* 命令行缓冲 32 字节（可用 31），与上面 RX 环的理由一致：`@1 test run 20 2000`
+ * 是 19 字符。装不下时 `debugUartPoll()` 收尾会把 command_length 清零重同步，
+ * 现象是「命令偶尔没反应」。 */
+static char command_line[32];
 static uint8_t command_length;
 
 /* ------------------------------------------------------------------ *
@@ -234,6 +243,10 @@ static void debugUartWriteStatus(void)
 {
     debugUartWriteText("node=");
     debugUartWriteUint((uint32_t)runtimeConfigNodeAddress());
+    /* console= 0 = 广播（两颗都发言）；1/2 = 只有该节点发言。
+     * 它存在 Flash 里，所以扛得住 armed-timeout 的周期软复位。 */
+    debugUartWriteText(" console=");
+    debugUartWriteUint((uint32_t)runtimeConfigConsoleNode());
     debugUartWriteText(" cfg=");
     debugUartWriteText(runtimeConfigIsValid() ? "flash" : "default");
     debugUartWriteText(" armed=");
@@ -299,10 +312,106 @@ void debugUartPushRx(uint8_t byte)
     }
 }
 
+/* ------------------------------------------------------------------ *
+ * 单线上的节点寻址
+ *
+ * 物理事实：控制总线 CN3（P1.6/P1.7）上**两颗 MCU 的 RX 是并联的**。主机发一行
+ * 命令，两片都收到、都回话，而 TX 各自经 BAT54 二极管或到同一根线 —— 两路信号
+ * 在线上**叠加**，物理波形既不是字节 1 的也不是字节 2 的，上位机解析不出东西。
+ *
+ * 两层解法，分工不同、别混用：
+ *
+ *   1. **命令前缀 `@<n>`（瞬时）** —— `@1 status` 只有 node=1 执行并回话，
+ *      另一片**完全静默**（连握手都不发）。它只影响这一条命令，不改任何状态。
+ *      不带 `@` 前缀 = 广播 = 旧行为（单片台架最方便）。
+ *
+ *   2. **独占发言 `@<n>` 单独一行（持久）** —— 让 node=n 成为这台总线上**唯一**
+ *      发言者：每秒信标、上电自检报告、以及**所有**回话都只由它发出，另一片彻底
+ *      安静。存 Flash（`runtime_config.c` 的 byte 5），所以**扛得住那块板子
+ *      1.8 秒一次的 armed-timeout 软复位**。
+ *
+ *      `@*` 或 `@0` 解除独占 —— 这两条**不产生任何回执**（两颗都会执行，都回话
+ *      就又撞一起了）；解除成功的证据是**两颗的信标同时回来**。
+ *
+ * ⚠ 独占只管**主动发言**（信标、自检报告），不管命令寻址：`@1` 之后仍然可以用
+ *   `@2 status` 去问另一片。要区分这两件事，是因为「主动发言」撞车会毁掉整条
+ *   输出的可读性，而「显式寻址」撞不撞车由主机自己控制。
+ * ------------------------------------------------------------------ */
+#define DEBUG_ADDR_NONE       0U   /* 不给我，静默丢弃 */
+#define DEBUG_ADDR_BROADCAST  1U   /* 无前缀 / 广播 */
+#define DEBUG_ADDR_RELEASE    2U   /* @* 或 @0：解除独占，不回执 */
+#define DEBUG_ADDR_CLAIM      3U   /* @n 独占：给我，改状态并回执 */
+#define DEBUG_ADDR_COMMAND    4U   /* @n 命令：给我，剥掉前缀后继续解析 */
+
+static uint8_t debugUartApplyAddress(void)
+{
+    uint8_t node;
+
+    if (command_line[0] != '@') {
+        return DEBUG_ADDR_BROADCAST;
+    }
+    if (command_length < 2U) {
+        return DEBUG_ADDR_NONE;
+    }
+    if (command_line[1] == '*') {
+        return DEBUG_ADDR_RELEASE;
+    }
+    if (command_line[1] < '0' || command_line[1] > '9') {
+        return DEBUG_ADDR_NONE;
+    }
+
+    node = (uint8_t)(command_line[1] - '0');
+    if (node == 0U) {
+        return DEBUG_ADDR_RELEASE;
+    }
+    if (node != runtimeConfigNodeAddress()) {
+        /* 写给别人的。⚠ 必须**完全静默** —— 回一句 ERR 或 HS 就等于又制造一次
+         * 叠加，让主机看到的那条线永远读不出来。 */
+        return DEBUG_ADDR_NONE;
+    }
+    if (command_length == 2U) {
+        return DEBUG_ADDR_CLAIM;
+    }
+    return DEBUG_ADDR_COMMAND;
+}
+
+/* 剥掉 `@n ` 三字节前缀里的前两字节（`@` 和数字），让后面所有命令解析
+ * （含 debugUartHandleMotorTest() 那一大串逐字节比较）**一行都不用改**。 */
+static void debugUartStripAddress(void)
+{
+    uint8_t i;
+
+    for (i = 2U; i < command_length; i++) {
+        command_line[i - 2U] = command_line[i];
+    }
+    command_length = (uint8_t)(command_length - 2U);
+    command_line[command_length] = '\0';
+}
+
+static void debugUartSetConsole(uint8_t node)
+{
+    if (runtimeConfigConsoleNode() == node) {
+        return;              /* 已经是这个状态，别去擦 Flash */
+    }
+    runtimeConfigSetConsoleNode(node);
+    if (runtimeConfigSave()) {
+        debugUartWriteText("OK console=");
+        debugUartWriteUint((uint32_t)node);
+        debugUartWriteText(" saved\r\n");
+    } else {
+        /* 写不进去也要说，但要说清**内存里已经生效**了 —— 否则主机以为没生效，
+         * 下一条命令又带着旧的独占状态来。 */
+        debugUartWriteText("OK console=");
+        debugUartWriteUint((uint32_t)node);
+        debugUartWriteText(" WARN not-saved\r\n");
+    }
+}
+
 void debugUartPoll(void)
 {
     uint8_t byte;
     uint8_t test_result;
+    uint8_t addr;
 
     if (!debugUartRead(&byte)) {
         return;
@@ -313,6 +422,29 @@ void debugUartPoll(void)
             return;
         }
         command_line[command_length] = '\0';
+
+        addr = debugUartApplyAddress();
+        if (addr == DEBUG_ADDR_NONE) {
+            command_length = 0;
+            return;
+        }
+        if (addr == DEBUG_ADDR_RELEASE) {
+            /* 静默：两颗都执行、都回话就又撞了。信标双双回来就是成功标志。 */
+            if (runtimeConfigConsoleNode() != RUNTIME_CONFIG_CONSOLE_BROADCAST) {
+                runtimeConfigSetConsoleNode(RUNTIME_CONFIG_CONSOLE_BROADCAST);
+                runtimeConfigSave();
+            }
+            command_length = 0;
+            return;
+        }
+        if (addr == DEBUG_ADDR_CLAIM) {
+            debugUartSetConsole(runtimeConfigNodeAddress());
+            command_length = 0;
+            return;
+        }
+        if (addr == DEBUG_ADDR_COMMAND) {
+            debugUartStripAddress();
+        }
 
         /* 握手：主机发来任何一行，先无条件回一条 HS。
          * 这一条同时证明两件事 —— RX 真的收到了（UART1 P1.6），
@@ -328,6 +460,9 @@ void debugUartPoll(void)
         test_result = debugUartHandleMotorTest();
         if (command_length == 1U && command_line[0] == '?') {
             debugUartWriteText("commands: status,set node,save,load,defaults,test arm|run|stop\r\n");
+            debugUartWriteText("addressing: @1 <cmd> runs on node 1 only;\r\n");
+            debugUartWriteText("            @1 (alone) makes this node the only talker;\r\n");
+            debugUartWriteText("            @* or @0 releases it (no reply; two beacons resume)\r\n");
         } else if (debugUartIsSetNode(1U) || debugUartIsSetNode(2U)) {
             runtimeConfigSetNodeAddress((uint8_t)(command_line[9] - '0'));
             debugUartWriteText("OK node\r\n");
@@ -414,6 +549,14 @@ void debugUartService(void)
      * 更重要的是这段 REN 抑制窗口里会丢 KISS 帧。
      * 空闲时 armed 一直是 0，信标就每秒稳定出现。 */
     if (armed || running) {
+        return;
+    }
+
+    /* ⚠ 独占发言：CN3 上两颗 MCU 的 RX 并联，两颗都发信标时两路信号经 BAT54
+     *   二极管或叠加成乱码，主机一行也读不出来。`@1` / `@2` 独占之后只有那颗发。
+     *   广播（0 = 默认）时两颗都发 —— 单片台架下就是原来的行为。 */
+    if ((runtimeConfigConsoleNode() != RUNTIME_CONFIG_CONSOLE_BROADCAST) &&
+        (runtimeConfigConsoleNode() != runtimeConfigNodeAddress())) {
         return;
     }
 

@@ -45,6 +45,12 @@ def main():
           "不会自动发送电机命令。" % (args.port, args.baud))
     print("提示：命令 ? / status / set node 1|2 / save / load / defaults / "
           "test arm|run|stop")
+    print("⚠ CN3 上两颗 MCU 的 RX 并联，TX 经 BAT54 二极管或 —— 两颗同时回话"
+          "会叠加成乱码。")
+    print("  @1 <cmd>  只在 node=1 上执行并回话（只影响这一条）")
+    print("  @1        让 node=1 成为唯一发言者（信标+自检报告），存 Flash")
+    print("  @*        解除独占（无回执；两颗信标同时回来就是成功）")
+    print("  不带 @    = 广播，两颗都回话（单片台架时最方便）")
     try:
         while True:
             line = input()

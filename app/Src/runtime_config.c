@@ -22,6 +22,18 @@
 
 uint8_t runtime_config_node = ESC_NODE_ADDRESS;
 uint8_t runtime_config_valid = 0;
+static uint8_t runtime_config_console = RUNTIME_CONFIG_CONSOLE_BROADCAST;
+
+/* 把 Flash 里读出来的 console 字节夹到合法域。
+ * 旧记录是 0xFF（「未设置」）→ 归一化成 0（广播）；被写坏的值也归一化成 0，
+ * 宁可两片都说话（线上一片乱码、但另一片还能读），也不要两片都不说话。 */
+static uint8_t runtimeConfigNormalizeConsole(uint8_t raw)
+{
+    if (raw > RUNTIME_CONFIG_NODE_MAX) {
+        return RUNTIME_CONFIG_CONSOLE_BROADCAST;
+    }
+    return raw;
+}
 
 static uint16_t runtimeConfigCrc16(const uint8_t *buf, uint8_t length)
 {
@@ -72,9 +84,14 @@ void runtimeConfigLoad(void)
     runtimeConfigReadRecord(&record);
     if (runtimeConfigRecordValid(&record)) {
         runtime_config_node = record.bytes[4];
+        /* 旧记录（2026-10-03 之前写的）byte 5 = 0xFF = 「未设置」。
+         * 归一化成 0（广播），这样旧 Flash 内容直接就是可用的默认行为，
+         * 不需要迁移、不需要擦写页面。 */
+        runtime_config_console = runtimeConfigNormalizeConsole(record.bytes[5]);
         runtime_config_valid = 1;
     } else {
         runtime_config_node = ESC_NODE_ADDRESS;
+        runtime_config_console = RUNTIME_CONFIG_CONSOLE_BROADCAST;
         runtime_config_valid = 0;
     }
 }
@@ -82,6 +99,7 @@ void runtimeConfigLoad(void)
 void runtimeConfigRestoreDefaults(void)
 {
     runtime_config_node = ESC_NODE_ADDRESS;
+    runtime_config_console = RUNTIME_CONFIG_CONSOLE_BROADCAST;
     runtime_config_valid = 0;
 }
 
@@ -102,6 +120,22 @@ uint8_t runtimeConfigSetNodeAddress(uint8_t node)
     }
     runtime_config_node = node;
     runtime_config_valid = 0;
+    return 1;
+}
+
+uint8_t runtimeConfigConsoleNode(void)
+{
+    return runtime_config_console;
+}
+
+uint8_t runtimeConfigSetConsoleNode(uint8_t node)
+{
+    /* 0 = 广播（两颗都发言）；1..RUNTIME_CONFIG_NODE_MAX = 独占发言。
+     * 其它值一律夹到合法域，避免一个坏字节就让两颗都闭嘴。 */
+    if (node > RUNTIME_CONFIG_NODE_MAX) {
+        node = RUNTIME_CONFIG_CONSOLE_BROADCAST;
+    }
+    runtime_config_console = node;
     return 1;
 }
 
@@ -126,7 +160,7 @@ uint8_t runtimeConfigSave(void)
     record.bytes[2] = RUNTIME_CONFIG_VERSION;
     record.bytes[3] = RUNTIME_CONFIG_RECORD_LEN;
     record.bytes[4] = runtime_config_node;
-    record.bytes[5] = 0xFFU;
+    record.bytes[5] = runtime_config_console;   /* console 独占发言节点 */
     record.bytes[6] = 0xFFU;
     record.bytes[7] = 0xFFU;
     {
@@ -187,6 +221,7 @@ uint8_t runtimeConfigSave(void)
         return 0;
     }
     runtime_config_node = record.bytes[4];
+    runtime_config_console = runtimeConfigNormalizeConsole(record.bytes[5]);
     runtime_config_valid = 1;
     return 1;
 }

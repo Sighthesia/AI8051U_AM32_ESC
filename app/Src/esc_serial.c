@@ -397,6 +397,16 @@ void escSerialBootReport(void)
      * 这次赋值是死的），用 #if 直接写字符串。 */
     uint8_t  nf = (uint8_t)(driverFaultPresent() ? 1 : 0);
 
+    /* ⚠ 独占发言过滤。这一行是**每次复位都会发**的，而 CN3 上两颗 MCU 的 RX
+     * 并联、TX 经 BAT54 二极管或 —— 两颗都发就叠加成乱码，主机连「固件在不在」
+     * 都判断不了。`@1` / `@2` 独占之后只有那颗发。
+     * ⚠ 归一化保证坏值会落到 0（广播），所以这里**不会**出现两颗都不发、
+     *   整条总线彻底安静的情况。 */
+    if ((runtimeConfigConsoleNode() != RUNTIME_CONFIG_CONSOLE_BROADCAST) &&
+        (runtimeConfigConsoleNode() != runtimeConfigNodeAddress())) {
+        return;
+    }
+
     escSerialFlushRx();     /* 丢掉 ISP 下载期间可能灌进来的垃圾 */
 
     bootPut("\r\nAM32-AI8051U node=");
