@@ -22,6 +22,10 @@ extern uint8_t debugUartRead(uint8_t *byte);
 extern void debugUartWriteByte(uint8_t byte);
 extern void debugUartWriteText(const char *text);
 extern void debugUartWriteUint(uint32_t value);
+/* 发送缓冲是否已排空。escSoftwareReset() 在关中断复位前必须等它排空 ——
+ * 发送是 TMR3 中断驱动的，一旦 EA=0 那条线就永远发不出去（这条坑踩过：
+ * 复位前排队的 RST 诊断行一个字节都没到主机，害我误判好几轮）。*/
+extern uint8_t debugUartTxIdle(void);
 
 /* ISR bodies are kept separate from the vector wrappers. */
 extern void DEBUG_UART_EXTI_IRQHandler(void);

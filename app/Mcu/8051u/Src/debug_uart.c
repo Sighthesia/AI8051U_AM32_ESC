@@ -512,10 +512,17 @@ uint8_t debugUartRead(uint8_t *byte)
  *   3. 缓冲化之后主循环不再被拖住，RX 只在「当前那一帧」期间让路。
  *
  * 代价：tx_buffer 64 字节进 IRAM（IRAM 总共只有 2KB，见 AGENTS.md）。
+ * ⚠ tx_head / tx_tail 已在上方与 rx_* 一起声明，**不要在这里重复声明** ——
+ *   之前重复过一份，C251 容忍但属于隐患。
  * ------------------------------------------------------------------ */
 static volatile uint8_t tx_buffer[DEBUG_UART_TX_SIZE];
-static volatile uint8_t tx_head;
-static volatile uint8_t tx_tail;
+
+uint8_t debugUartTxIdle(void)
+{
+    /* 缓冲空且当前没有正在移位的字节 = 全部输出完毕。 */
+    return (uint8_t)((tx_tail == tx_head) &&
+                     (tx_state == DEBUG_UART_TX_IDLE));
+}
 
 /* 启动发送下一字节。必须在 EA=0 的临界区里调用（它读 rx_state，
  * 而 rx_state 会被 INT4 中断改）。 */
