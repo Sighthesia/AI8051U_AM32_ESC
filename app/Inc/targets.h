@@ -399,8 +399,17 @@
 #define ESC_UART_BRINGUP  0
 #endif
 
+/* UART1 bring-up pin selector: 0 = P3.0/P3.1, 1 = P1.6/P1.7. */
+#ifndef ESC_UART_BRINGUP_P1
+#define ESC_UART_BRINGUP_P1  0
+#endif
+
 #if ESC_UART_BRINGUP && (ESC_DEBUG_UART_ENABLE || ESC_BRINGUP_LED)
 #error "ESC_UART_BRINGUP owns P3.0/P3.1 as a hardware UART; turn the other two off"
+#endif
+
+#if ESC_UART_BRINGUP_P1 && !ESC_UART_BRINGUP
+#error "ESC_UART_BRINGUP_P1 requires ESC_UART_BRINGUP"
 #endif
 
 /* 软件 UART（TMR3 + INT4）二分定位镜像的历史遗留开关，两级：

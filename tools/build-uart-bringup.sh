@@ -16,6 +16,12 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 TARGETS_H="$REPO/app/Inc/targets.h"
 BACKUP="/tmp/am32-targets.h.uartbt.$$"
+UART_BRINGUP_PINS="${UART_BRINGUP_PINS:-P3}"
+
+case "$UART_BRINGUP_PINS" in
+    P3|P1) ;;
+    *) echo "UART_BRINGUP_PINS must be P3 or P1" >&2; exit 2 ;;
+esac
 
 cd "$REPO"
 cp "$TARGETS_H" "$BACKUP"
@@ -29,6 +35,10 @@ sed -i \
     -e 's/^#define ESC_DEBUG_UART_ENABLE  1$/#define ESC_DEBUG_UART_ENABLE  0/' \
     -e 's/^#define ESC_UART_BRINGUP  0$/#define ESC_UART_BRINGUP  1/' \
     "$TARGETS_H"
+
+if [ "$UART_BRINGUP_PINS" = P1 ]; then
+    sed -i 's/^#define ESC_UART_BRINGUP_P1  0$/#define ESC_UART_BRINGUP_P1  1/' "$TARGETS_H"
+fi
 
 tools/build-app.sh
 
@@ -49,7 +59,7 @@ trap - EXIT
 tools/build-app.sh
 
 echo
-echo "uart bring-up 镜像（UART1 已在 P3.0/P3.1，不是飞控那组引脚）:"
+echo "uart bring-up 镜像（UART1 引脚组: $UART_BRINGUP_PINS）:"
 echo "  $REPO/app/Objects/uartbt/AM32_AI8051U_uartbt.hex   (U1/A)"
 echo "  $REPO/app/Objects/uartbt/AM32_AI8051U_b_uartbt.hex (U5/B)"
 echo

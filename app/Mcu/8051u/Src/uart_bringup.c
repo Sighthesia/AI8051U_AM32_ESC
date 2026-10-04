@@ -32,7 +32,8 @@
  *   验完就换回正常镜像。
  *
  * 抄的寄存器写法来自 app/Mcu/8051u/Src/uart.c 的 UART1_Init()，
- * 唯一改动是 P_SW1 的 S1_S 从 0b10（P1.6/P1.7）换成 0b00（P3.0/P3.1）。
+ * 默认改动是 P_SW1 的 S1_S 从 0b10（P1.6/P1.7）换成 0b00（P3.0/P3.1）。
+ * ESC_UART_BRINGUP_P1=1 时反过来直接验证 P1.6/P1.7，使用 115200。
  */
 #include "uart_bringup.h"
 #include "targets.h"
@@ -41,10 +42,12 @@
 
 #if ESC_UART_BRINGUP || ESC_UART_SOFT_TEST
 
-/* BRT = 65536 - (FOSC/baud + 2)/4，和 uart.c 里 UART1_Init() 同一条公式。
- * 40MHz / 19200 → (2083+2)/4 = 521 → BRT = 65015 = 0xFE0F，
- * 实际波特率 40e6/(4*521) = 19193.9，误差 -0.03%。 */
+/* BRT = 65536 - (FOSC/baud + 2)/4，和 uart.c 里 UART1_Init() 同一条公式。 */
+#if ESC_UART_BRINGUP_P1
+#define UART_BT_BAUD     115200UL
+#else
 #define UART_BT_BAUD     19200UL
+#endif
 #define UART_BT_BRT      ((uint16_t)(65536UL - ((40000000UL / UART_BT_BAUD) + 2UL) / 4UL))
 
 static void uartBringupWriteByte(uint8_t b)
@@ -99,9 +102,13 @@ static void uartBringupInit(void)
      * 调用（那里已经开过），这里再显式写一次，不依赖调用顺序。 */
     EAXFR = 1;
 
-    /* S1_S 在 P_SW1 的 b7:b6。复位值 0b00 就是 P3.0/P3.1，
-     * 这里显式清零，不依赖「复位值恰好对」。 */
+#if ESC_UART_BRINGUP_P1
+    /* S1_S=10：UART1 RX/TX = P1.6/P1.7。 */
+    P_SW1 = (uint8_t)((P_SW1 & 0x3F) | 0x80);
+#else
+    /* S1_S=00：UART1 RX/TX = P3.0/P3.1。 */
     P_SW1 = (uint8_t)(P_SW1 & 0x3F);
+#endif
 
     SCON = 0x50;                 /* 模式 0 = 8N1，REN=1。默认不开 ES：全部轮询。 */
 
@@ -118,6 +125,20 @@ static void uartBringupInit(void)
     T2L  = (uint8_t)(UART_BT_BRT & 0xFF);
     T2R  = 1;
 
+#if ESC_UART_BRINGUP_P1
+    P1_MODE_OUT_PP(GPIO_ModePin_7);
+    P1_PULL_UP_DISABLE(GPIO_ModePin_7);
+    P1_PULL_DOWN_DISABLE(GPIO_ModePin_7);
+    P1_SPEED_HIGH(GPIO_ModePin_7);
+    P1_DRIVE_HIGH(GPIO_ModePin_7);
+    P17 = 1;                     /* 空闲高 */
+
+    P1_MODE_IN_HIZ(GPIO_ModePin_6);
+    P1_PULL_UP_DISABLE(GPIO_ModePin_6);
+    P1_PULL_DOWN_DISABLE(GPIO_ModePin_6);
+    P1_ST_ENABLE(GPIO_ModePin_6);
+    P1_DIGIT_IN_ENABLE(GPIO_ModePin_6);
+#else
     P3_MODE_OUT_PP(GPIO_ModePin_1);
     P3_PULL_UP_DISABLE(GPIO_ModePin_1);
     P3_SPEED_HIGH(GPIO_ModePin_1);
@@ -127,6 +148,7 @@ static void uartBringupInit(void)
     P3_PULL_UP_ENABLE(GPIO_ModePin_0);
     P3_ST_ENABLE(GPIO_ModePin_0);
     P3_DIGIT_IN_ENABLE(GPIO_ModePin_0);
+#endif
 
     TI = 0;
     RI = 0;
@@ -185,9 +207,13 @@ void uartBringupRun(void)
 {
     uartBringupInit();
 
+#if ESC_UART_BRINGUP_P1
+    uartBringupWriteText("\r\nAM32-AI8051U uart=HW1 pins=P1.6/P1.7 baud=115200\r\n");
+    uartBringupLoop("AM32-AI8051U ", " uart=HW1 P1.6/P1.7\r\n");
+#else
     uartBringupWriteText("\r\nAM32-AI8051U uart=HW1 pins=P3.0/P3.1 baud=19200\r\n");
-
     uartBringupLoop("AM32-AI8051U ", " uart=HW1 P3.0/P3.1\r\n");
+#endif
 }
 #endif /* ESC_UART_BRINGUP */
 
