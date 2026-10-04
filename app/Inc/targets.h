@@ -412,6 +412,13 @@
 #error "ESC_UART_BRINGUP_P1 requires ESC_UART_BRINGUP"
 #endif
 
+/* Raw UART receive acknowledgement diagnostic. When enabled, the main loop
+ * answers every received byte with fixed `RX\r\n`, bypassing KISS, ASCII
+ * demux, node addressing, and the debug console parser. */
+#ifndef ESC_UART_RAW_RX_ACK
+#define ESC_UART_RAW_RX_ACK  0
+#endif
+
 /* 软件 UART（TMR3 + INT4）二分定位镜像的历史遗留开关，两级：
  *
  *   ⚠⚠ 2026-10-03：**软件 UART 已经不存在了。**

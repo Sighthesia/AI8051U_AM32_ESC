@@ -34,6 +34,7 @@ trap restore EXIT
 sed -i \
     -e 's/^#define ESC_DEBUG_UART_ENABLE  1$/#define ESC_DEBUG_UART_ENABLE  0/' \
     -e 's/^#define ESC_UART_BRINGUP  0$/#define ESC_UART_BRINGUP  1/' \
+    -e 's/^#define ESC_UART_RAW_RX_ACK  0$/#define ESC_UART_RAW_RX_ACK  1/' \
     "$TARGETS_H"
 
 if [ "$UART_BRINGUP_PINS" = P1 ]; then
@@ -66,4 +67,4 @@ echo
 echo "烧 uartbt 镜像**必须**显式指定 APP_HEX，否则烧进去的是默认调试串口版。"
 echo
 echo "期望输出: 上电先来一行 uart=HW1 ...，之后每秒一行 AM32-AI8051U ...；"
-echo "          主机发任意字符会看到 RX x。"
+echo "          主机发任意字符会看到 RX\\r\\n（原始接收确认模式）。"

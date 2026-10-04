@@ -184,12 +184,16 @@ static void uartBringupLoop(const char *prefix, const char *suffix)
         if (RI) {
             RI = 0;
             ch = SBUF;
+#if ESC_UART_RAW_RX_ACK
+            uartBringupWriteText("RX\r\n");
+#else
             uartBringupWriteText("RX ");
             if (ch < 0x20U || ch > 0x7EU) {
                 ch = (uint8_t)'.';
             }
             uartBringupWriteByte(ch);
             uartBringupWriteText("\r\n");
+#endif
         }
 
         ms++;
