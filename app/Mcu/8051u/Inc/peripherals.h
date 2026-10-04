@@ -87,6 +87,9 @@ extern uint8_t escResetCauseWdtFlag(void);
 extern void configSystemClock(void);
 extern void escClockFaultBlink(void);   /* 不返回；时钟没起振时的唯一出口 */
 extern void escBringupBeacon(uint8_t stage);  /* 阶段信标，见 targets.h */
+#if ESC_BRINGUP_LED
+extern void escBringupPulse(uint8_t count);   /* UART RX 诊断脉冲 */
+#endif
 extern void escHeartbeatInit(void);           /* P3.0/P3.1 示波器心跳 */
 extern void GPIO_Init(void);
 extern void CMP_Init(void);

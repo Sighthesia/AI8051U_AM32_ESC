@@ -17,10 +17,16 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 TARGETS_H="$REPO/app/Inc/targets.h"
 BACKUP="/tmp/am32-targets.h.uartbt.$$"
 UART_BRINGUP_PINS="${UART_BRINGUP_PINS:-P3}"
+UART_BRINGUP_LED="${UART_BRINGUP_LED:-0}"
 
 case "$UART_BRINGUP_PINS" in
     P3|P1) ;;
     *) echo "UART_BRINGUP_PINS must be P3 or P1" >&2; exit 2 ;;
+esac
+
+case "$UART_BRINGUP_LED" in
+    0|1) ;;
+    *) echo "UART_BRINGUP_LED must be 0 or 1" >&2; exit 2 ;;
 esac
 
 cd "$REPO"
@@ -39,6 +45,17 @@ sed -i \
 
 if [ "$UART_BRINGUP_PINS" = P1 ]; then
     sed -i 's/^#define ESC_UART_BRINGUP_P1  0$/#define ESC_UART_BRINGUP_P1  1/' "$TARGETS_H"
+fi
+
+if [ "$UART_BRINGUP_LED" = 1 ]; then
+    [ "$UART_BRINGUP_PINS" = P1 ] || {
+        echo "UART_BRINGUP_LED=1 requires UART_BRINGUP_PINS=P1" >&2
+        exit 2
+    }
+    sed -i \
+        -e 's/^#define ESC_BRINGUP_LED  0$/#define ESC_BRINGUP_LED  1/' \
+        -e 's/^#define ESC_UART_RX_PROBE  0$/#define ESC_UART_RX_PROBE  1/' \
+        "$TARGETS_H"
 fi
 
 tools/build-app.sh
@@ -60,7 +77,7 @@ trap - EXIT
 tools/build-app.sh
 
 echo
-echo "uart bring-up 镜像（UART1 引脚组: $UART_BRINGUP_PINS）:"
+echo "uart bring-up 镜像（UART1 引脚组: $UART_BRINGUP_PINS，LED探针: $UART_BRINGUP_LED）:"
 echo "  $REPO/app/Objects/uartbt/AM32_AI8051U_uartbt.hex   (U1/A)"
 echo "  $REPO/app/Objects/uartbt/AM32_AI8051U_b_uartbt.hex (U5/B)"
 echo

@@ -184,6 +184,11 @@ static void uartBringupLoop(const char *prefix, const char *suffix)
         if (RI) {
             RI = 0;
             ch = SBUF;
+#if ESC_UART_RX_PROBE
+            /* Two short flashes prove that RI latched and this loop consumed
+             * a byte. The fixed reply remains useful when TX is healthy. */
+            escBringupPulse(2);
+#endif
 #if ESC_UART_RAW_RX_ACK
             uartBringupWriteText("RX\r\n");
 #else
@@ -210,6 +215,11 @@ static void uartBringupLoop(const char *prefix, const char *suffix)
 void uartBringupRun(void)
 {
     uartBringupInit();
+
+#if ESC_UART_RX_PROBE
+    /* Stage 3 means the P1 UART registers and pin modes are configured. */
+    escBringupBeacon(3);
+#endif
 
 #if ESC_UART_BRINGUP_P1
     uartBringupWriteText("\r\nAM32-AI8051U uart=HW1 pins=P1.6/P1.7 baud=115200\r\n");

@@ -427,6 +427,20 @@ void escBringupBeacon(uint8_t stage)
     beaconDelay(BEACON_LONG_OFF);
 }
 
+void escBringupPulse(uint8_t count)
+{
+    uint8_t i;
+
+    for (i = 0; i < count; i++) {
+        CMP_OUTPUT_PIN = 0;
+        HEARTBEAT_STAGE_PIN = 0;
+        beaconDelay(BEACON_SHORT);
+        CMP_OUTPUT_PIN = 1;
+        HEARTBEAT_STAGE_PIN = 1;
+        beaconDelay(BEACON_SHORT);
+    }
+}
+
 /* P3.0 / P3.1 示波器心跳
  *
  * 为什么加这一路：LED1 接的是比较器输出，本来就不是心跳；而且 LED 只有

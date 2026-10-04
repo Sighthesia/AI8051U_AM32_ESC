@@ -404,7 +404,7 @@
 #define ESC_UART_BRINGUP_P1  0
 #endif
 
-#if ESC_UART_BRINGUP && (ESC_DEBUG_UART_ENABLE || ESC_BRINGUP_LED)
+#if ESC_UART_BRINGUP && !ESC_UART_BRINGUP_P1 && (ESC_DEBUG_UART_ENABLE || ESC_BRINGUP_LED)
 #error "ESC_UART_BRINGUP owns P3.0/P3.1 as a hardware UART; turn the other two off"
 #endif
 
@@ -417,6 +417,16 @@
  * demux, node addressing, and the debug console parser. */
 #ifndef ESC_UART_RAW_RX_ACK
 #define ESC_UART_RAW_RX_ACK  0
+#endif
+
+/* LED/P3.1 UART receive probe. Only meaningful for the P1.6/P1.7 bring-up
+ * image, where P3.0/P3.1 are free diagnostic outputs. */
+#ifndef ESC_UART_RX_PROBE
+#define ESC_UART_RX_PROBE  0
+#endif
+
+#if ESC_UART_RX_PROBE && (!ESC_UART_BRINGUP_P1 || !ESC_BRINGUP_LED)
+#error "ESC_UART_RX_PROBE requires the P1 UART bring-up image with ESC_BRINGUP_LED"
 #endif
 
 /* 软件 UART（TMR3 + INT4）二分定位镜像的历史遗留开关，两级：
