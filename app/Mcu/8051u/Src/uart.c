@@ -43,7 +43,22 @@ static volatile uint8_t tx_ren_muted = 0;     /* 1 = REN 被刻意关掉（回�
 
 /* 诊断计数器。⚠ 刻意做成 volatile 全局而不是取值函数：没人调用的 static
  * 函数会被链接器整段丢掉（L16 uncalled segment），计数器也跟着消失。
- * 调试器 Watch 窗口直接看这几个地址即可。 */
+ * 调试器 Watch 窗口直接看这几个地址即可。
+ *
+ * ⚠⚠ 这几个计数器是 2026-10-04 应答式改造后加的**链路分层判据**：控制台
+ * 不主动发言，所以「主机没收到任何东西」有四种完全不同的原因，光看输出
+ * 分不开。@1 ping 一次就能把它们区分开：
+ *
+ *   rx=0                → 主机一个字节都没送到 P1.6（接线 / RX-TX 接反 / 没共地）
+ *   rx>0 而 con=0       → 字节进了 UART 但没被分流到控制台（分流判据或波特率）
+ *   con>0 而 tx=0       → 命令收到了但没匹配上（命令解析）
+ *   tx>0 而主机收不到   → TX 侧的问题（口模式 / 波特率）
+ *
+ * 顺带一说 2026-10-04 之前那次「收到 0x3F 0xFF」的真实原因就是 P1.7 配成
+ * 准双向口（见 peripherals.c 的 GPIO_Init），高位抬不起来 —— 见 @1 ping 的 tx。
+ */
+volatile uint16_t esc_uart_rx_total = 0;      /* UART1 RX 中断收到的字节数 */
+volatile uint16_t esc_uart_tx_total = 0;      /* 主循环入队的发送字节数 */
 volatile uint8_t esc_uart_rx_drop = 0;
 volatile uint8_t esc_uart_tx_overflow = 0;
 
@@ -120,6 +135,7 @@ void escSerialRxIsr(void)
     if (RI) {
         RI = 0;
         b = SBUF;
+        esc_uart_rx_total++;
         /* 满了就丢新字节。丢字节比覆盖未读字节安全：帧头被覆盖会让
          * 上层的校验失败并丢弃整帧，语义清晰。
          * ⚠ 必须先读 SBUF（RX 标志的清除靠读 SBUF 也会发生，但显式
@@ -275,6 +291,7 @@ void escSerialWriteByte(uint8_t byte)
     if (next != tx_tail) {
         tx_buf[tx_head] = byte;
         tx_head = next;
+        esc_uart_tx_total++;
         escSerialTxKick();
         EA = previous_ea;
         return;

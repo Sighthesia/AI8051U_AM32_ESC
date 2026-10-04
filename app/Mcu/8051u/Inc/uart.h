@@ -85,6 +85,8 @@ extern uint8_t escSerialTxIdle(void);
 extern void   escSerialWaitTxIdle(void);
 
 /* 诊断计数器。volatile 全局 → 一定留在映像里，调试器 Watch 窗口可直接看。 */
+extern volatile uint16_t esc_uart_rx_total;   /* UART1 RX 中断收到的字节数 */
+extern volatile uint16_t esc_uart_tx_total;   /* 主循环入队的发送字节数 */
 extern volatile uint8_t  esc_uart_rx_drop;
 extern volatile uint8_t  esc_uart_tx_overflow;
 

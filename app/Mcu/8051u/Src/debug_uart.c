@@ -57,6 +57,15 @@
 
 #if ESC_DEBUG_UART_ENABLE
 
+/* ⚠ C251 的坑：变量**先被引用、后定义**时，编译器会把那次引用当成隐式声明
+ *   `extern int xxx`，然后在真正的定义处报
+ *   `error C53: redefinition of 'xxx': different basic types`，
+ *   连带的 C73/C83/C100/C122 全是它的次生错误。
+ *   `debug_uart_con_total` 正是这样：debugUartWritePong()（第 450 行附近）
+ *   引用它，而定义在第 530 行附近的 debugUartPushRx() 之前 —— 所以必须在这里
+ *   显式前置声明。 */
+extern volatile uint16_t debug_uart_con_total;
+
 extern volatile char armed;
 extern uint8_t running;
 extern uint16_t battery_voltage;
@@ -439,6 +448,24 @@ static void debugUartWritePong(void)
      *   ⚠ 它属于上游遥测机制，本次改动**没有**碰它（见 AGENTS.md）。 */
     debugUartWriteText(" tele=");
     debugUartWriteUint((uint32_t)eepromBuffer.eeppack.telemetry_on_interval);
+
+    /* ---- 链路分层判据 ----------------------------------------------
+     * 应答式固件不主动发言，所以「主机什么都没收到」至少有四种完全不同的
+     * 原因，光看输出分不开。这四个计数器一条 `ping` 就把它们分开：
+     *
+     *   rx=0            主机一个字节都没送到 P1.6 → 接线 / RX-TX 接反 / 没共地
+     *   rx>0 con=0      字节进了 UART 却没分流到控制台 → 分流判据 / 波特率
+     *   con>0 tx=0      命令收到了但没匹配上 → 命令解析
+     *   tx>0 主机仍收不到 → TX 侧 → **口模式 / 波特率**
+     *                    （P1.7 曾经配成准双向口，驱动不动 33Ω 总线，
+     *                     见 peripherals.c 的 GPIO_Init）
+     */
+    debugUartWriteText(" rx=");
+    debugUartWriteUint((uint32_t)esc_uart_rx_total);
+    debugUartWriteText(" con=");
+    debugUartWriteUint((uint32_t)debug_uart_con_total);
+    debugUartWriteText(" tx=");
+    debugUartWriteUint((uint32_t)esc_uart_tx_total);
 }
 
 /* ------------------------------------------------------------------ *
@@ -509,6 +536,10 @@ void debugUartInit(void)
     command_length = 0;
 }
 
+/* 转交给控制台的字节数。⚠ volatile 全局而不是 static + 取值函数：没人调用的
+ * static 函数会被链接器整段丢掉（L16），计数器也会跟着消失。 */
+volatile uint16_t debug_uart_con_total = 0;
+
 void debugUartPushRx(uint8_t byte)
 {
     uint8_t next = (uint8_t)((rx_head + 1U) & DEBUG_UART_RX_MASK);
@@ -516,6 +547,7 @@ void debugUartPushRx(uint8_t byte)
     if (next != rx_tail) {
         rx_buffer[rx_head] = byte;
         rx_head = next;
+        debug_uart_con_total++;
     }
 }
 
@@ -589,17 +621,38 @@ static uint8_t debugUartApplyAddress(void)
     return DEBUG_ADDR_COMMAND;
 }
 
-/* 剥掉 `@n ` 三字节前缀里的前两字节（`@` 和数字），让后面所有命令解析
- * （含 debugUartHandleMotorTest() 那一大串逐字节比较）**一行都不用改**。 */
+/* 剥掉 `@n ` 前缀，让后面所有命令解析（含 debugUartHandleMotorTest()
+ * 那一大串逐字节比较）**一行都不用改**。
+ *
+ * ⚠⚠⚠ 原来这里只剥了 **2 字节**（`@` 和数字），把 ` `@1 ping` 里的
+ * **空格留在了第 0 位** —— 于是 `command_line[0] == ' '`，
+ * `ping`/`status`/`report`/`save`/`load`/`defaults`/`test` **全部失配**，
+ * 文档里每一条带地址的命令都只能得到 `ERR`。
+ *
+ * 而那个空格是文档语法的一部分（`@1 status`，不是 `@1status`），
+ * 所以这是「按文档敲命令一条都不通」的直接原因。
+ * 现在剥完 2 字节之后**再跳过所有空格**，两种写法都接受：
+ * `@1 status` 与 `@1status` 等价。
+ *
+ * ⚠ 同理，任何命令本身也不该带前导空格 —— 主机若多敲一个空格就会失配。
+ *   这里一并容忍，因为主机脚本里多一个空格是极容易发生的事。 */
 static void debugUartStripAddress(void)
 {
+    uint8_t source;
     uint8_t i;
 
-    for (i = 2U; i < command_length; i++) {
-        command_line[i - 2U] = command_line[i];
+    source = 2U;
+    while ((source < command_length) && (command_line[source] == ' ')) {
+        source++;
     }
-    command_length = (uint8_t)(command_length - 2U);
-    command_line[command_length] = '\0';
+
+    i = 0U;
+    while ((uint8_t)(source + i) < command_length) {
+        command_line[i] = command_line[source + i];
+        i++;
+    }
+    command_line[i] = '\0';
+    command_length = i;
 }
 
 static void debugUartSetConsole(uint8_t node)

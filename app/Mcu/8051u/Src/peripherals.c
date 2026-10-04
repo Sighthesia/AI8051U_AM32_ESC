@@ -521,9 +521,27 @@ void GPIO_Init(void)
     gpio_mode_set(CURRENT_ADC_PORT, CURRENT_ADC_MODE_PIN, GPIO_Mode_AIN);
     gpio_mode_set(VOLTAGE_ADC_PORT, VOLTAGE_ADC_MODE_PIN, GPIO_Mode_AIN);
 
-    /* 控制串口 P1.6/P1.7：靠 UART1 外设驱动，不需要我们配方向，
-     * 配成准双向即可（SFR 复位值），这里明确写一遍以防 clock_init 改过。 */
-    P1_MODE_IO_PU(GPIO_ModePin_6 | GPIO_ModePin_7);
+    /* ⚠⚠⚠ P1.7（UART1 TX）**必须是推挽输出**，不能是准双向口。
+     *
+     * 原来这里写的是 `P1_MODE_IO_PU(Pin_6 | Pin_7)`，注释说「靠 UART1 外设驱动，
+     * 配成准双向即可」—— **这个假设是错的，而且症状极其容易误判。**
+     *
+     * 准双向口（模式 0）的输出高电平靠内部**弱上拉**实现，源电流只有几微安，
+     * 而它要经 **R2 33Ω** 驱动控制总线、对端 RX 还有 **R1 100Ω** 下拉负载，
+     * 需要毫安级电流。**结果是高电平抬不起来**，波形变成勉强越过门限的
+     * 残包 —— 主机侧看到的是 `0x3F 0xFF` 这类非法位模式（0xFF = 全 mark，
+     * 说明连起始位沿都没认出来），而不是干净的字节。
+     *
+     * 对照证据：`uart_bringup.c:103` 把硬件 UART1 的 TX（P3.1）明确配成
+     * `P3_MODE_OUT_PP` 推挽。那个自检镜像双向都通，而它和真实固件**只差这一个
+     * 口模式** —— 这就是判据。
+     *
+     * 推挽在共用总线上是安全的：两片 MCU 的 TX 各经一颗 BAT54 二极管或到总线，
+     * 二极管互相隔离，不会出现电平对撞（AC-09）。空闲时 UART 的 TX 停在高电平，
+     * 推挽也只是把它拉成强高，不会顶到对方（二极管反偏）。
+     */
+    P1_MODE_IO_PU(GPIO_ModePin_6);      /* RX：准双向 + 上拉，当输入用，正确 */
+    P1_MODE_OUT_PP(GPIO_ModePin_7);     /* TX：必须推挽，否则驱动不动 33Ω 总线 */
 
     /* P3.0/P3.1 的最终用途由编译开关决定：
      *   ESC_BRINGUP_LED=1            -> main() 接管为示波器信标 + 8Hz 心跳；
