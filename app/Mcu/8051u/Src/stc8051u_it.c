@@ -50,7 +50,7 @@
  *     ----------------  ----------  ----  ----  ------  --------------------------
  *     CMP_IRQ          比较器      21    2     3      PCMP=1,  PCMPH=1
  *     COM_TIMER_IRQ    TMR0 换相   1     0     3      PT0=1,   PT0H=1
- *     ADC_IRQ          ADC         5     1     2      PADC=1（单 bit，固定 2 级）
+ *     ADC_IRQ          ADC         5     1     2      PADC=1, PADCH=0（位对 01）
  *     CONTROL_UART_IRQ UART1        4     1     2      PS=0,   PSH=1
  *     TWENTY_KHZ_IRQ   TMR4 20kHz   20    2     **0**  ⚠ TMR4 **没有优先级位**
  *

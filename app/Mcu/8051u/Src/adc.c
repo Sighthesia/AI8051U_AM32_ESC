@@ -90,7 +90,15 @@ void ADC_Init(void)
     ADCTIM = 0x2F;
 
     EADC  = 1;      /* IE[5]，使能 ADC 中断（向量 5） */
-    PADC  = 1;      /* 优先级：PADC 只有 1 位 → 级别 2，会被 20kHz 循环抢占 */
+    /* 优先级位对写作 (PADCH, PADC)，语义与其它源一致：
+     *   00 → 0 级   01 → 1 级   10 → **2 级**   11 → 3 级
+     * 所以 `PADC=1, PADCH=0` = 2 级。
+     * ⚠ 早先这里只写 PADC、注释还写「PADC 只有 1 位」—— **ADC 是有两级位的**
+     *   （`PADCH = IPH^5`，见 stc8051u_32bit.h:244），只是恰好与 ADC 同组的
+     *   UART1 都在 2 级才没出事。**显式写 PADCH=0**，别让这个级别依赖复位值 ——
+     *   ADC 与 UART1 共用寄存器组 1，两者同级才互不抢占（见 stc8051u_it.c）。 */
+    PADC  = 1;
+    PADCH = 0;
 
     ADC_FLAG = 0;
 }

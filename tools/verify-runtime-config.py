@@ -11,7 +11,7 @@ HEADER = ROOT / "app" / "Inc" / "runtime_config.h"
 SOURCE = ROOT / "app" / "Src" / "runtime_config.c"
 EEPROM = ROOT / "app" / "Mcu" / "8051u" / "Src" / "eeprom.c"
 CONSOLE_UART_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "debug_uart.c"
-ESC_SERIAL_C = ROOT / "app" / "Src" / "esc_serial.c"
+MAIN_C = ROOT / "app" / "Src" / "main.c"
 
 
 def require(text, needle, label):
@@ -73,12 +73,27 @@ def main():
     require(source, "runtimeConfigCrc16((const uint8_t *)&record, 8U)",
             "CRC still covers bytes 0..7 including the console byte")
 
-    # Both talkers must honour the latch, or every reset garbles the console.
+    # The console sole-talker latch is only real if the telemetry path actually
+    # consults it. A substring check on esc_serial.c is worthless here: it used
+    # to pass against a *comment* documenting the removal of the filter, which
+    # is exactly the kind of assertion that cannot fail.
+    main_c = MAIN_C.read_text()
+    for marker in ("send_telemetry", "send_esc_info_flag"):
+        if marker not in main_c:
+            raise AssertionError(
+                "expected the %s transmission path in main.c" % marker)
+    if "runtimeConfigConsoleNode" not in main_c:
+        raise AssertionError(
+            "main.c never consults runtimeConfigConsoleNode(): the sole-talker "
+            "latch is not wired to the only two unsolicited transmission "
+            "paths, so the console= field in status is a lie")
+
+    # The console's own beacon is the reply-only path that must stay gated.
     console = CONSOLE_UART_C.read_text()
-    serial = ESC_SERIAL_C.read_text()
-    for where, blob in (("debug_uart.c", console), ("esc_serial.c", serial)):
-        require(blob, "runtimeConfigConsoleNode",
-                "%s honours the console sole-talker latch" % where)
+    if console.count("runtimeConfigConsoleNode()") < 2:
+        raise AssertionError(
+            "debug_uart.c consults the latch fewer than twice - expected the "
+            "beacon gate and the @* release handler")
 
     print("runtime-config static checks: PASS")
 

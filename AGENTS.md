@@ -346,6 +346,59 @@ INT4 级别更低、**抢不到 ADC**，所以那次的根因不是寄存器组�
 
 以上四条已沉淀为 `.skills/` 下的四个技能文件。
 
+## 控制总线的口模式（2026-10-04 定案，三项缺一不可）
+
+`CN3` = `CTRL_RX = U1.3 = P1.6`、`CTRL_TX = U1.4 = P1.7`。
+TX 经 R2 33Ω 到总线、对端 RX 经 R1 100Ω 挂同一线、两片 MCU 的 TX 各经一颗
+BAT54 二极管或。三根线缺一不可，全部在 `peripherals.c` 的 `GPIO_Init()`：
+
+```c
+P1_MODE_IN_HIZ(GPIO_ModePin_6);      /* RX：高阻 */
+P1_PULL_UP_DISABLE(GPIO_ModePin_6);
+P1_PULL_DOWN_DISABLE(GPIO_ModePin_6);
+P1_MODE_OUT_PP(GPIO_ModePin_7);      /* TX：推挽 */
+P1_SPEED_HIGH(GPIO_ModePin_7);       /* P1SR = 0 才快速 */
+P1_DRIVE_HIGH(GPIO_ModePin_7);       /* P1DR = 0 才强驱动 */
+```
+
+⚠⚠ **① 只把 P1M1/P1M0 改成推挽是不够的。** 手册 §13.1.5 / §13.1.6：
+`P1SR`(0x7EFE21) 与 `P1DR`(0x7EFE29) 的**复位值都是 `1111,1111`**，而
+**`0` 才是「快速翻转 / 增强驱动」**。全工程别处不写这两个寄存器，所以只改
+方向位的话，口仍然停在 SPEED_LOW + DRIVE_MEDIUM —— 和准双向口同一个病根。
+
+⚠ **② `P1SR`/`P1DR`/`P1PU`/`P1PD` 是 `0x7EFE..` 扩展 SFR**，
+不开 `EAXFR` 会被硬件**静默丢弃且不报错**（带看门狗的诊断固件跑不起来那次
+踩过）。此处依赖 `initAfterJump()` 已经 `P_SW2 = 0x80`。
+
+⚠ **③ P1.6 用准双向口会给共享总线加一个约 4K 上拉到 5V**（手册 §13.3.1 /
+§13.3.5），既加载总线、又要跨自己的弱上拉。SDK 的 `GPI_FLOATING_IN` 是
+「高阻 + 上下拉全关」，`uart_bringup.c:126` 也是 `P3_MODE_IN_HIZ`。
+
+**症状对照**：口模式不对时，**发送**波形高电平抬不起来，主机看到
+`0x3F 0xFF` 这类非法位模式（`0xFF` = 全 mark，连起始位沿都没认出来；
+`0x3F` = `?` 且停止位为 0）—— **和「波特率不对」的假象几乎一样，但根因
+完全不同**，别去查波特率。判据是示波器量 P1.7 焊盘的空闲高电平是否接近 VCC。
+
+**核对办法**：`peripherals.lst` 是**纯源码回显、不含汇编**，验证只能扫 hex：
+
+```bash
+python3 - <<'PY'
+raw=open('app/Objects/AM32_AI8051U.hex').read(); b=bytearray()
+for line in raw.splitlines():
+    if not line.startswith(':'): continue
+    n=int(line[1:3],16); t=int(line[7:9],16); d=line[9:9+2*n]
+    if t: continue
+    for i in range(n): b.append(int(d[2*i:2+2*i],16))
+print(" ".join(f"{x:02X}" for x in b[0x2318:0x2360]))   # 期望看到 43 91 40 / 53 92 BF
+                                                        # / 53 91 7F / 43 92 80
+                                                        # 以及 2 次 54 BF + 2 次 54 7F
+PY
+```
+
+`P1M1`/`P1M0` 是直接 SFR（`0x91`/`0x92`），编码是 `53 91 xx` / `43 92 xx`；
+扩展 SFR 走**通用指针寄存器**（`7E`/`7A` 装地址、`54`/`44` 做掩码、`F0` 写出），
+**不是 `MOV DPTR,#imm`**，所以别用搜 DPTR 立即数来验证。
+
 ## 上电自检报告（**2026-10-04 起不再自动发出**）
 
 `main()` 在 `loadEEpromSettings()` 之后调一次 `escSerialBootReport()`。

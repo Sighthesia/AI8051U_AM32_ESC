@@ -370,7 +370,8 @@ static void beaconDelay(uint16_t units)
             _nop_();
         }
         /* initCorePeripherals() 之后看门狗已经开启；阶段 2/3/4 的长信标
-         * 远超约 314ms 超时，不喂狗就会在信标中途复位，永远到不了 P3.0
+         * 远超约 157ms 超时（ESC_WATCHDOG_PS=7，推导见 targets.h），不喂狗就会在
+         * 信标中途复位，永远到不了 P3.0
          * 存活方波。阶段 1 还没开狗，写 CLR_WDT 也无副作用。 */
         RELOAD_WATCHDOG_COUNTER();
     }
@@ -521,27 +522,46 @@ void GPIO_Init(void)
     gpio_mode_set(CURRENT_ADC_PORT, CURRENT_ADC_MODE_PIN, GPIO_Mode_AIN);
     gpio_mode_set(VOLTAGE_ADC_PORT, VOLTAGE_ADC_MODE_PIN, GPIO_Mode_AIN);
 
-    /* ⚠⚠⚠ P1.7（UART1 TX）**必须是推挽输出**，不能是准双向口。
+    /* ⚠⚠⚠ P1.7（UART1 TX）必须推挽 + **快速 + 强驱动**；P1.6（RX）必须高阻输入。
      *
-     * 原来这里写的是 `P1_MODE_IO_PU(Pin_6 | Pin_7)`，注释说「靠 UART1 外设驱动，
+     * 原来的写法是 `P1_MODE_IO_PU(Pin_6 | Pin_7)`，注释说「靠 UART1 外设驱动，
      * 配成准双向即可」—— **这个假设是错的，而且症状极其容易误判。**
      *
-     * 准双向口（模式 0）的输出高电平靠内部**弱上拉**实现，源电流只有几微安，
-     * 而它要经 **R2 33Ω** 驱动控制总线、对端 RX 还有 **R1 100Ω** 下拉负载，
-     * 需要毫安级电流。**结果是高电平抬不起来**，波形变成勉强越过门限的
-     * 残包 —— 主机侧看到的是 `0x3F 0xFF` 这类非法位模式（0xFF = 全 mark，
-     * 说明连起始位沿都没认出来），而不是干净的字节。
+     * ① 准双向口的高电平靠内部弱上拉（手册 §13.3.1 + §13.3.5：约 4K@5V）实现，
+     *    源电流很小；而 P1.7 要经 **R2 33Ω** 驱动控制总线、对端 RX 还有
+     *    **R1 100Ω** 到地，需要毫安级。**高电平抬不起来**，主机看到的是
+     *    勉强越过门限的残包：`0xFF` 是全 mark（连起始位沿都没认出来），
+     *    `0x3F` 是 '?' 且停止位为 0（成帧错误）。这与「波特率不对」的假象
+     *    几乎一样，但根因完全不同。
      *
-     * 对照证据：`uart_bringup.c:103` 把硬件 UART1 的 TX（P3.1）明确配成
-     * `P3_MODE_OUT_PP` 推挽。那个自检镜像双向都通，而它和真实固件**只差这一个
-     * 口模式** —— 这就是判据。
+     * ② 手册 §13.1.5 / §13.1.6：**P1SR / P1DR 的复位值都是 `1111,1111`**，
+     *    而 `0` 才是「快速翻转 / 增强驱动」。全工程从未写过这两个寄存器，
+     *    所以只把 P1M1/P1M0 改成推挽**还不够** —— 口仍是
+     *    SPEED_LOW + DRIVE_MEDIUM，正是同一个病根。
+     *    ⚠ P1SR(0x7EFE21) / P1DR(0x7EFE29) 是**扩展 SFR，不开 EAXFR 会被
+     *      硬件静默丢弃且不报错**（这条坑在「带看门狗的诊断固件跑不起来」
+     *      那次踩过）。此处依赖 initAfterJump() 已经 `P_SW2 = 0x80`。
+     *
+     * ③ P1.6 用准双向口会给共享总线加一个 4K 上拉到 5V，**并在总线上与对端
+     *    驱动对抗**；而且它自己的输入门限还要额外跨过这个弱上拉。SDK 的
+     *    `GPI_FLOATING_IN`（`zf_driver_gpio.c`）是「高阻 + 上下拉全关」，
+     *    能双向通的 `uart_bringup.c:126` 也是 `P3_MODE_IN_HIZ`。
+     *    **这是能通的镜像与真实固件之间的第三项差异。**
+     *
+     * 对照证据：硬件 UART1 自检镜像 `uart_bringup.c:121-126` 三项齐全
+     *   P3_MODE_OUT_PP + P3_SPEED_HIGH + P3_MODE_IN_HIZ，
+     *   而它和真实固件**只差这些**。所以这三项不是洁癖，是判据。
      *
      * 推挽在共用总线上是安全的：两片 MCU 的 TX 各经一颗 BAT54 二极管或到总线，
-     * 二极管互相隔离，不会出现电平对撞（AC-09）。空闲时 UART 的 TX 停在高电平，
-     * 推挽也只是把它拉成强高，不会顶到对方（二极管反偏）。
+     * 二极管互相隔离；空闲时 UART 的 TX 停在高电平，推挽只是把它拉成强高，
+     * 不会顶到对方（二极管反偏）。
      */
-    P1_MODE_IO_PU(GPIO_ModePin_6);      /* RX：准双向 + 上拉，当输入用，正确 */
-    P1_MODE_OUT_PP(GPIO_ModePin_7);     /* TX：必须推挽，否则驱动不动 33Ω 总线 */
+    P1_MODE_IN_HIZ(GPIO_ModePin_6);      /* RX：高阻输入，SDK floating input */
+    P1_PULL_UP_DISABLE(GPIO_ModePin_6);   /*   上下拉全关，不给共享总线加载 */
+    P1_PULL_DOWN_DISABLE(GPIO_ModePin_6);
+    P1_MODE_OUT_PP(GPIO_ModePin_7);      /* TX：推挽 */
+    P1_SPEED_HIGH(GPIO_ModePin_7);       /*   快速翻转（P1SR 复位默认是「慢」）*/
+    P1_DRIVE_HIGH(GPIO_ModePin_7);       /*   增强驱动（P1DR 复位默认是「一般」）*/
 
     /* P3.0/P3.1 的最终用途由编译开关决定：
      *   ESC_BRINGUP_LED=1            -> main() 接管为示波器信标 + 8Hz 心跳；
@@ -843,8 +863,11 @@ void UN_PWMB_Init(void)
 
 /* 看门狗
  * 手册 §8：WDT_CONTR[2:0] 是预分频，溢出时间 = 12*32768*2*(PS+1)/SYSclk。
- * PS=4 → 40MHz 下约 314ms。AM32 自己在 main() 与 tenKhzRoutine() 里喂狗，
- * 上游还有 signaltimeout（0.5s / 2s）软看门狗，所以 314ms 宽裕。 */
+ * ESC_WATCHDOG_PS=7 → 40MHz 下约 157ms（手册公式 12*32768*2*(PS+1)/SYSclk）。
+ * AM32 自己在 main() 与 tenKhzRoutine() 里喂狗，上游还有 signaltimeout
+ * （0.5s / 2s）软看门狗，所以 157ms 宽裕。
+ * ⚠ 早期注释的「PS=4 → 314ms」两处都是错的：少乘了一次 2（正确值 98.3ms），
+ *   而 PS 早已从 4 改成 7。完整推导见 app/Inc/targets.h。 */
 void IWDG_Init(void)
 {
     WDT_CONTR &= (unsigned char)~0x07;

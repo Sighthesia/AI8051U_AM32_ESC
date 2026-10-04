@@ -2287,22 +2287,39 @@ int main(void)
             __enable_irq();
         }
 
-        if (send_telemetry) {
+        /* ⚠⚠⚠ 下面这两个出口是应答式改造之后**唯一**还可能「不请自发」的路径。
+         *   它们由 telemetry_on_interval（eeprom byte 31，出厂 0）和
+         *   send_esc_info_flag（全工程无人赋值 1，启动代码清零）门控，
+         *   所以出厂固件走不到这里 —— 但一旦有人把 telemetry_on_interval
+         *   改成非 0，两颗 MCU 就会**无条件同时发**，TX 经 BAT54 二极管或叠加
+         *   成乱码，正是「收到 0x3F 0xFF」那个故障。
+         *
+         *   runtimeConfigConsoleNode() 就是为此存在的：主机发 `@1` 独占之后，
+         *   只有 node=1 能发，`@*` 解除。⚠ 这层过滤以前**根本没有接上**，
+         *   而文档和 `status` 的 `console=` 字段都声称它生效了 —— 于是
+         *   `console=` 显示 1/2 却什么都不变。现在真正接上，
+         *   `tools/verify-runtime-config.py` 也会检查它在不在这里。
+         *
+         *   它不是电机控制逻辑，只是发送闸门，不影响任何控制量。 */
+        if ((runtimeConfigConsoleNode() == RUNTIME_CONFIG_CONSOLE_BROADCAST) ||
+            (runtimeConfigConsoleNode() == runtimeConfigNodeAddress())) {
+            if (send_telemetry) {
 #ifdef USE_SERIAL_TELEMETRY
-            makeTelemPackage((int8_t)degrees_celsius, battery_voltage, actual_current,
-                             (uint16_t)(consumed_current >> 16), e_rpm);
-            /* ⚠⚠ 设计书 §5b：绝不能在 20kHz 循环里调 escSerialWrite()
-             *   （入队 10 字节后要**等到 TX 环排空**才返回，@115200 约
-             *   0.87ms + 一个 REN 回环抑制窗口 0.1ms）。这里是 main() 的
-             *   while(1)，不是中断，阻塞是允许的 —— 但两块板的 TX 是二极管或的，
-             *   同时发会在线上叠加，所以 telemetry_on_interval 出厂为 0。 */
-            escSerialWrite(aTxBuffer, 10);
-            send_telemetry = 0;
+                makeTelemPackage((int8_t)degrees_celsius, battery_voltage, actual_current,
+                                 (uint16_t)(consumed_current >> 16), e_rpm);
+                /* ⚠⚠ 设计书 §5b：绝不能在 20kHz 循环里调 escSerialWrite()
+                 *   （入队 10 字节后要**等到 TX 环排空**才返回，@115200 约
+                 *   0.87ms + 一个 REN 回环抑制窗口 0.1ms）。这里是 main() 的
+                 *   while(1)，不是中断，阻塞是允许的 —— 但两块板的 TX 是二极管或的，
+                 *   同时发会在线上叠加，所以 telemetry_on_interval 出厂为 0。 */
+                escSerialWrite(aTxBuffer, 10);
+                send_telemetry = 0;
 #endif
-        } else if (send_esc_info_flag) {
-            makeInfoPacket();
-            escSerialWrite(aTxBuffer, 49);
-            send_esc_info_flag = 0;
+            } else if (send_esc_info_flag) {
+                makeInfoPacket();
+                escSerialWrite(aTxBuffer, 49);
+                send_esc_info_flag = 0;
+            }
         }
         if (PROCESS_ADC_FLAG == 1) { /* for adc and telemetry set adc counter at 1khz loop rate */
             ADC_DMA_Callback(); /* common to all, Call ADC_DMA callback to get raw data */

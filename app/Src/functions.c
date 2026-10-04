@@ -138,7 +138,7 @@ void delayMicros(uint32_t micros)
  * ⚠ 比上游多了一行 RELOAD_WATCHDOG_COUNTER()，这是**必须**的：
  *   上游的看门狗（IWDG，窗口 ~85ms @170MHz）由 tenKhzRoutine 每 50µs 喂一次，
  *   所以 300ms 的阻塞延时不会出事。本板 targets.h 的 ESC_WATCHDOG_PS = 4，
- *   40MHz 下溢出时间 98~314ms（取决于手册那条公式，见 targets.h 注释），
+ *   40MHz 下溢出时间约 157ms（ESC_WATCHDOG_PS=7，推导见 targets.h），
  *   **比 playInputTune() 的 3×100ms 还短**。tenKhzRoutine 并不喂狗
  *   （上游只在 main() 与音效里喂），而 playInputTune() / playInputTune2()
  *   / playStartupTune() 都是先 __disable_irq() 再 delayMillis()，
