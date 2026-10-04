@@ -198,6 +198,16 @@ void escSoftwareReset(void)
             guard--;
         }
     }
+
+    /* 在软件复位前先撤销 UART1 到控制总线的复用，并把 P1.7 保持在空闲高电平。
+     *
+     * AI8051U 的 SWRST 复位边界不应依赖 P_SW1 是否已经恢复到上电默认值：如果
+     * P_SW1 在该边界仍是 S1_S=10，后续启动序列会在 configSystemClock() 里先清
+     * SCON/AUXR，再重新初始化 UART1；P1.7 可能在这段窗口被 UART 外设接管，产生
+     * 一个没有 SBUF 写入的伪起始沿。P1.7 的锁存值先写高，再切回 GPIO，保证
+     * 复位前最后一个可控状态就是 UART 空闲电平。 */
+    P17 = 1;
+    P_SW1 = (unsigned char)(P_SW1 & 0x3F);
 #endif
 
     EA = 0;

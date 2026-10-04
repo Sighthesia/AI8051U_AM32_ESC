@@ -78,12 +78,16 @@ static void escSerialTxRestoreRx(void);
 
 void UART1_Init(void)
 {
-    /* 引脚切换：手册 §3.1.1，**S1_S 在 P_SW1（A2H）的 b7:b6**，不是 P_SW2。
-     *   S1_S = 0b10 → RxD = P1.6, TxD = P1.7        ← 网表的 CTRL_RX / CTRL_TX
-     * 复位值 P_SW1 = nn00_0000，即默认 P3.0/P3.1，必须显式改。 */
-    P_SW1 = (unsigned char)((P_SW1 & 0x3F) | 0x80);
+    /* P1.7 在 GPIO_Init() 中已经被置为推挽输出，但先把锁存器再明确置高。
+     * 这样在下面把 UART1 复用到 P1.7 之前，TX 仍保持 UART 的空闲电平。
+     * AI8051U 复位后的 P1.7 是高阻输入；若先切 P_SW1、后配置 SCON，复位周期
+     * 的这个复用窗口可能被逻辑分析仪误解为一个起始位。 */
+    P17 = 1;
 
-    /* SCON = 0x50：手册 §17.3.1，SM1=0/SM0=1 → 模式 0 = 8 位数据可变波特率，
+    /* 先关 UART1 中断，避免重启后残留的 TI/RI 在初始化中途进入 ISR。 */
+    ES = 0;
+
+    /* SCON = 0x50：手册 §17.3.1，SM0=0/SM1=1 → 模式 1 = 8 位可变波特率，
      * 即 8N1 一帧 10 位（1 起始 + 8 数据 + 1 停止）；REN=1 允许接收。 */
     SCON = 0x50;
 
@@ -100,6 +104,14 @@ void UART1_Init(void)
     T2L  = (uint8_t)(BAUD_RATE_RELOAD & 0xFF);
     T2R  = 1;
 
+    /* 引脚切换：手册 §3.1.1，**S1_S 在 P_SW1（A2H）的 b7:b6**，不是 P_SW2。
+     *   S1_S = 0b10 → RxD = P1.6, TxD = P1.7        ← 网表的 CTRL_RX / CTRL_TX
+     * 复位值 P_SW1 = nn00_0000，即默认 P3.0/P3.1，必须显式改。
+     *
+     * 必须把这一步放在 SCON、TMR2 和 TX 标志都准备好之后：P1.7 在复用切换
+     * 前由 GPIO 强制保持高电平，切换后 UART 外设直接从空闲高电平开始。 */
+    P_SW1 = (unsigned char)((P_SW1 & 0x3F) | 0x80);
+
     rx_head = 0;
     rx_tail = 0;
     tx_head = 0;
@@ -108,8 +120,6 @@ void UART1_Init(void)
     tx_ren_muted = 0;
     TI = 0;
     RI = 0;
-
-    ES = 1;      /* IE[4]，使能 UART1 中断（向量 4）。TI 与 RI 共用这一个向量。 */
 
     /* 优先级：级别 2（IP.PS=0, IPH.PSH=1 → 位对 (PSH,PS)=(1,0)=2 级）。
      *
@@ -122,6 +132,10 @@ void UART1_Init(void)
      *   级别 2 高于 20kHz 循环的硬件固定 0 级，见 stc8051u_it.c 顶部的表。 */
     PS  = 0;
     PSH = 1;
+
+    /* 最后才开中断。TI 与 RI 共用向量 4；切换复用脚时若硬件置过标志，
+     * 上面的清零已经把它丢掉，不会伪造一个发送字节。 */
+    ES = 1;
 }
 
 /* ------------------------------------------------------------------ *
