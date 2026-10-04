@@ -81,6 +81,66 @@ def show_ascii(buf, limit=96):
     return text
 
 
+def kiss_crc8(buf):
+    """Match app/Src/functions.c:get_crc8() (poly 0x07, init 0)."""
+    crc = 0
+    for value in buf:
+        crc ^= value
+        for _ in range(8):
+            crc = (0x07 ^ ((crc << 1) & 0xFF)) if (crc & 0x80) else ((crc << 1) & 0xFF)
+    return crc
+
+
+def make_kiss_frame(counter):
+    """Build the 9-byte FC->ESC frame consumed by esc_serial.c.
+
+    A non-zero eRPM byte keeps the firmware from applying its all-zero-field
+    stop fallback, while throttle zero keeps this diagnostic motor-safe.
+    """
+    frame = bytearray((0x0F, 0x01, 0x00, 0x00, 0x00, 0x00,
+                       counter & 0xFF, counter & 0xFF))
+    frame.append(kiss_crc8(frame))
+    return bytes(frame)
+
+
+def kiss_keepalive(port, node, seconds, baud):
+    """Keep signaltimeout cleared while polling the reply-only console."""
+    end = time.monotonic() + seconds
+    next_kiss = time.monotonic()
+    next_ping = time.monotonic()
+    counter = 0
+    received = bytearray()
+    pings = 0
+
+    print("[kiss] 持续发送合法 KISS 帧 %.1fs，油门=0，节点=@%d，波特率=%d …"
+          % (seconds, node, baud), flush=True)
+    while time.monotonic() < end:
+        now = time.monotonic()
+        if now >= next_kiss:
+            port.write(make_kiss_frame(counter))
+            counter = (counter + 1) & 0xFF
+            next_kiss = now + 0.02
+        if now >= next_ping:
+            port.write(("@%d ping\r\n" % node).encode("ascii"))
+            port.flush()
+            pings += 1
+            next_ping = now + 0.5
+        chunk = port.read(256)
+        if chunk:
+            received += chunk
+
+    port.flush()
+    received += drain(port, 0.5)
+    text = show_ascii(received, 512)
+    print("[kiss] 已发 KISS=%d 帧、ping=%d 次，收到=%d 字节"
+          % (counter, pings, len(received)), flush=True)
+    if received:
+        print("    ← %s" % text, flush=True)
+    else:
+        print("    ← 静默", flush=True)
+    return received
+
+
 def sweep(port, rates, seconds, label):
     """Send ``@1 ping`` at each rate and report the reply.
 
@@ -133,6 +193,13 @@ def main():
                         help="跳过 ASCII 握手，直接发这串十六进制字节并回显收到什么。"
                              "调试被二极管或撞成乱码时，用它验证**接收**方向"
                              "是否还通 —— 例如 4031('@1') 0A")
+    parser.add_argument("--kiss-keepalive", action="store_true",
+                        help="持续发送合法的 FC KISS 帧（油门=0），同时周期性发送 @n ping；"
+                             "用于排除 1.5s 软件复位干扰")
+    parser.add_argument("--kiss-seconds", type=float, default=8.0,
+                        help="--kiss-keepalive 持续时间，默认 8 秒")
+    parser.add_argument("--node", type=int, choices=(1, 2), default=1,
+                        help="--kiss-keepalive 的目标节点，默认 1")
     args = parser.parse_args()
 
     port = open_port(args.port, args.baud)
@@ -140,6 +207,10 @@ def main():
         if args.sweep:
             sweep(port, (2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400),
                   args.sweep_seconds, "sweep")
+            return 0
+
+        if args.kiss_keepalive:
+            kiss_keepalive(port, args.node, args.kiss_seconds, args.baud)
             return 0
 
         if args.send_hex is not None:
