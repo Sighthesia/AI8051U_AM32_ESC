@@ -39,6 +39,7 @@ tools/
   build-app.sh    构建两个 target（= production 出厂镜像，无控制台）
   build-profile.sh 按 profile 构建（service / bench / uart-bringup / ...）
   verify-image-profile.py 静态核对 profile 映射与入库状态
+  verify-isr-shared-state.py 静态核对跨 ISR 共享状态的 volatile 契约
   flash-app.sh    经 stcgal 串口 ISP 烧录
   setup-stcgal.sh 首次装带 AI8051U 型号补丁的 stcgal
 docs/ref/         参考工程副本（AM32 上游 / Icey7122 旧移植 / Seekfree SDK），

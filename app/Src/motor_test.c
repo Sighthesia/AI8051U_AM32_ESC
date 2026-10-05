@@ -12,9 +12,13 @@
 #include "common.h"
 
 extern volatile char armed;
-extern uint8_t running;
+/* ⚠ 必须与 app/Inc/common.h / app/Src/main.c 一致（含 volatile）：running
+ *   由 main() 写、被 TMR4 的 20kHz 循环读；signaltimeout 由那个循环累加、
+ *   被 main() 的 escSerialPoll() 清零。C102 会抓住限定符不一致，
+ *   tools/verify-isr-shared-state.py 会提前抓住。 */
+extern volatile uint8_t running;
 extern uint16_t duty_cycle_setpoint;
-extern uint16_t signaltimeout;
+extern volatile uint16_t signaltimeout;
 extern volatile uint16_t newinput;
 extern volatile char input_ready;
 

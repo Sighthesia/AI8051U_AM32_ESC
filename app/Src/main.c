@@ -369,7 +369,10 @@ uint16_t high_rpm_level = 70;
 uint16_t throttle_max_at_low_rpm = 400;
 uint16_t throttle_max_at_high_rpm = 2000;
 
-uint16_t commutation_intervals[6] = { 0, 0, 0, 0, 0, 0 };
+/* ⚠ 跨执行上下文：commutate()（TMR0 中断 / main 的正弦启动）写，
+ *   main() 读六个之和算 e_com_time。定义与 app/Mcu/8051u/Inc/commutate.h
+ *   的 extern 必须逐字一致。 */
+volatile uint16_t commutation_intervals[6] = { 0, 0, 0, 0, 0, 0 };
 volatile uint32_t average_interval = 0;
 uint32_t last_average_interval;
 
@@ -385,7 +388,12 @@ uint8_t temperature_offset;
 uint16_t ADC_raw_temp;
 uint16_t ADC_raw_input = 0;   /* 本板无模拟油门输入，恒 0（仅占位以照抄上游） */
 uint16_t ADC_raw_ntc = 0;
-uint8_t PROCESS_ADC_FLAG = 0;
+/* ⚠⚠ 跨执行上下文：TMR4 的 20kHz 循环（tenKhzRoutine 的 1kHz 分支）置 1，
+ *   main() 的 `if (PROCESS_ADC_FLAG == 1)` 读并清 0，主() 的正弦启动也置 1。
+ *   这是本工程里最典型的一条「中断请求 / 主循环执行」握手 —— 缺了
+ *   volatile，C251 可以把 main() 里的判据留在寄存器里跨过整个循环体，
+ *   采样请求要么丢一次、要么反复执行。 */
+volatile uint8_t PROCESS_ADC_FLAG = 0;
 volatile char send_telemetry = 0;
 char telemetry_done = 0;
 char prop_brake_active = 0;
@@ -393,7 +401,9 @@ char prop_brake_active = 0;
 volatile char dshot_telemetry = 0;
 
 uint8_t last_dshot_command = 0;
-char old_routine = 1;
+/* ⚠ 跨执行上下文：main() 与 TMR0 中断的 commutate()（polling 模式切换）
+ *   写，TMR0 的 PeriodElapsedCallback() 与 TMR4 的 20kHz 循环读。 */
+volatile char old_routine = 1;
 uint16_t adjusted_input = 0;
 
 uint16_t smoothedcurrent = 0;
@@ -406,7 +416,10 @@ uint16_t xdata readings[50];
 uint8_t bemf_timeout_happened = 0;
 uint8_t changeover_step = 5;
 uint8_t filter_level = 5;
-uint8_t running = 0;
+/* ⚠ 跨执行上下文：main() 写（startMotor / setInput / 正弦启动 / 各种停机
+ *   分支），TMR4 的 20kHz 循环读（`old_routine && running`、限流、失速
+ *   保护、转速环、零油门刹车）。见 app/Inc/common.h 的说明。 */
+volatile uint8_t running = 0;
 uint16_t advance = 0;
 uint8_t advancedivisor = 6;
 volatile char rising = 1;   /* 硬件层 commutate.c 的 changeCompInput() 读它 */
@@ -485,7 +498,10 @@ uint16_t armed_count_threshold = 1000;
 volatile char armed = 0;
 uint16_t zero_input_count = 0;
 
-uint16_t input = 0;
+/* ⚠ 跨执行上下文：main() 的 setInput() 写（串口解析器经 processDshot
+ *   注入），TMR4 的 20kHz 循环读（`input > 47` 门控、零油门刹车、
+ *   低压保护复位油门）。见 app/Inc/common.h 的说明。 */
+volatile uint16_t input = 0;
 volatile uint16_t newinput = 0;
 volatile char inputSet = 0;
 /* 上游在 common.h 里用 `#if defined(NEED_INPUT_READY) || defined(NXP)` 门控，
@@ -498,24 +514,42 @@ volatile uint32_t zero_crosses;
 
 volatile char zcfound = 0;
 
-/* ⚠ 硬件层 app/Mcu/8051u/Inc/commutate.h 声明的是 `extern uint8_t bemfcounter;`
- *   （无 volatile），本文件的定义以它为准，否则报 C102。
- *   这个变量只在主循环 / 20kHz 循环里读写，不进任何中断，不需要 volatile。*/
-uint8_t bemfcounter;
+/* ⚠⚠ volatile 现在是必需的，原先「不进任何中断」的判断已被执行上下文
+ *   审计推翻 —— 写者有两个，都在中断里：
+ *     · TMR4（20kHz）→ tenKhzRoutine() → getBemfState() 累加/清零；
+ *     · TMR0（换相定时）→ PeriodElapsedCallback() → commutate() 清零；
+ *   读者是同一个 TMR4 循环里的 `bemfcounter > min_bemf_counts_up/down`
+ *   判据。两个不同优先级层次的 ISR 共享它，不带 volatile 时清零可能被
+ *   寄存器缓存跨过，BEMF 计数就会多算一步 → 过零点提前或滞后。
+ *   定义与 commutate.h 的 extern 一并由 tools/verify-isr-shared-state.py
+ *   锁住。 */
+volatile uint8_t bemfcounter;
 uint8_t min_bemf_counts_up = TARGET_MIN_BEMF_COUNTS;
 uint8_t min_bemf_counts_down = TARGET_MIN_BEMF_COUNTS;
 
-uint16_t lastzctime;
-uint16_t thiszctime;
+/* ⚠ 跨 ISR：CMP 中断的 interruptRoutine() 写，TMR0 中断的
+ *   PeriodElapsedCallback() 读（算平均换相间隔）。见 commutate.h。 */
+volatile uint16_t lastzctime;
+volatile uint16_t thiszctime;
 
 volatile uint16_t duty_cycle = 0;
-char step = 1;
-/* ⚠ 上游是 volatile uint32_t，硬件层 app/Mcu/8051u/Inc/commutate.h 声明的是
- *   uint16_t。以硬件层声明为准（那是代理 A 的契约，且本文件的 extern 视图
- *   必须与之兼容）。换相间隔最大 65ms < 65535µs，16 位装得下。 */
-uint16_t commutation_interval = 12500;
-uint16_t waitTime = 0;
-uint16_t signaltimeout = 0;
+/* ⚠ 跨执行上下文：TMR0 中断的 commutate() 推进 step（1..6 回绕），main()
+ *   的正弦启动（`step = changeover_step`）与 advanceincrement() 读写它，
+ *   且 commutate() 还要用它索引 commutation_intervals[]。 */
+volatile char step = 1;
+/* ⚠ 上游是 volatile uint32_t，本板是 volatile uint16_t。宽度以硬件层
+ *   app/Mcu/8051u/Inc/commutate.h 的契约为准（换相间隔最大 65ms < 65535µs，
+ *   16 位装得下），volatile 则与上游一致 —— 本变量确实跨执行上下文：
+ *   TMR0 中断的 PeriodElapsedCallback() 写它，TMR4 的 20kHz 循环在失速
+ *   保护里读它，main() 也读。三处声明由 tools/verify-isr-shared-state.py
+ *   一起锁住（含 app/Inc/dshot.h 的 extern 视图）。 */
+volatile uint16_t commutation_interval = 12500;
+/* ⚠ 反向跨 ISR：TMR0 中断的 PeriodElapsedCallback() 写，CMP 中断的
+ *   interruptRoutine() 读它并装进换相定时器 —— 换相时刻直接由此决定，
+ *   陈旧读会直接偏移换相点。 */
+volatile uint16_t waitTime = 0;
+/* ⚠ TMR4 的 20kHz 循环累加，main() 的 escSerialPoll() 清零。见 common.h。 */
+volatile uint16_t signaltimeout = 0;
 uint8_t ubAnalogWatchdogStatus = 0;
 
 char EDT_ARM_ENABLE = 0;
@@ -1461,6 +1495,9 @@ typedef struct {
     uint8_t  magic;           /* = ESC_RESET_DIAG_MAGIC 才认下面那些字段 */
     uint8_t  valid;           /* 1 = 记着一次真实的软复位 */
     char     reason[20];
+    /* ⚠ 这是**快照字段**，不是全局 signaltimeout 的别名：写入的是同名字段，
+     *   而源变量是 volatile 的全局量（20kHz 循环累加）。字段本身不需要
+     *   volatile —— 它只在 main() 上下文被读写一次。 */
     uint16_t signaltimeout;
     uint8_t  armed;
     uint8_t  cell_count;

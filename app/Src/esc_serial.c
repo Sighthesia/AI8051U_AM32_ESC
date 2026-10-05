@@ -104,7 +104,7 @@
  * ------------------------------------------------------------------ */
 extern volatile uint16_t newinput;   /* app/Src/main.c */
 extern volatile char input_ready;    /* app/Src/main.c —— 通知主循环跑 setInput() */
-extern uint16_t signaltimeout;       /* app/Src/main.c */
+extern volatile uint16_t signaltimeout;  /* app/Src/main.c —— TMR4 循环累加 */
 extern uint32_t zero_crosses;        /* app/Src/main.c（诊断用） */
 
 /* 遥测回话。默认关：两颗 MCU 的 TX 是二极管或的，同时回话线上会叠加。

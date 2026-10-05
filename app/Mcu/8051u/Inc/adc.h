@@ -18,9 +18,16 @@
 #define ADC_CHANNEL_VOLTAGE   0x00U   /* P1.0 = ADC0，33k/4.7k 分压     */
 
 /* 采样结果。12 位右对齐（ADCCFG.RESFMT = 1），故 0..4095。
- * 由 ADC 中断（向量 5）更新，AM32 移植层在 1kHz PID 里读。 */
-extern uint16_t ADC_raw_volts;
-extern uint16_t ADC_raw_current;
+ * 由 ADC 中断（向量 5）更新，AM32 移植层在 1kHz PID 里读。
+ *
+ * ⚠⚠ 跨执行上下文：写者是 ADC 中断（adc.c 的 ADC_IRQHandler_body），
+ *   读者是 main() 的 PROCESS_ADC_FLAG 分支（battery_voltage / 限流）。
+ *   没有 volatile 时 C251 可以把它留在寄存器里跨过整个 1kHz 分支，
+ *   于是限流读到的可能是几百微秒前的旧采样 —— 而这条路径决定功率级
+ *   放不放行。定义与**每一处 extern 视图**（含 app/Inc/signal.h）必须一致，
+ *   由 tools/verify-isr-shared-state.py 锁住。 */
+extern volatile uint16_t ADC_raw_volts;
+extern volatile uint16_t ADC_raw_current;
 
 /* 本次 ADC 中断处理的是哪个通道（诊断用；0 = 电压，1 = 电流） */
 extern volatile uint8_t adc_channel_index;

@@ -67,7 +67,9 @@
 extern volatile uint16_t debug_uart_con_total;
 
 extern volatile char armed;
-extern uint8_t running;
+/* ⚠ 必须与 app/Inc/common.h / app/Src/main.c 一致（含 volatile）：
+ *   running 由 main() 写、被 TMR4 的 20kHz 循环读。 */
+extern volatile uint8_t running;
 extern uint16_t battery_voltage;
 extern volatile uint32_t zero_crosses;
 extern volatile uint16_t esc_serial_frames_ok;

@@ -37,9 +37,11 @@ extern void saveEEpromSettings(void);
 extern volatile char dshot_telemetry;
 extern volatile char armed;
 extern uint8_t last_dshot_command;
-/* ⚠ 不能写 volatile：app/Mcu/8051u/Inc/commutate.h 已经声明了
- *   `extern uint16_t commutation_interval;`（无 volatile），main.c 的定义
- *   以它为准。两处不一致会报 C102 different const/volatile qualifiers。 */
-extern uint16_t commutation_interval;
+/* ⚠ volatile 是必需的：commutation_interval 由 TMR0 中断的
+ *   PeriodElapsedCallback() 写、被 TMR4 的 20kHz 循环（失速保护）读。
+ *   本文件的声明必须与 app/Mcu/8051u/Inc/commutate.h 及 app/Src/main.c 的
+ *   定义逐字一致 —— 限定符不一致会报 C102 different const/volatile
+ *   qualifiers。三处由 tools/verify-isr-shared-state.py 一起锁住。 */
+extern volatile uint16_t commutation_interval;
 
 #endif /* INC_DSHOT_H_ */

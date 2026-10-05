@@ -11,8 +11,13 @@
 #include "targets.h"
 #include "peripherals.h"
 
-uint16_t ADC_raw_volts    = 0;
-uint16_t ADC_raw_current  = 0;
+/* ⚠⚠ volatile 是**必需**的，不是风格问题：这里是 ADC 中断（向量 5）
+ * 唯一的存储，写者是中断、读者是 main() 的 1kHz 分支（battery_voltage /
+ * 限流）。缺了 volatile，C251 可以在 main() 里把读数缓存进寄存器跨过整个
+ * 分支，限流就会作用在过期采样上。
+ * 契约见 app/Mcu/8051u/Inc/adc.h 与 tools/verify-isr-shared-state.py。 */
+volatile uint16_t ADC_raw_volts    = 0;
+volatile uint16_t ADC_raw_current  = 0;
 /* ⚠⚠ 初值必须是 **1**，不是 0。
  *
  * adc_channel_index 的语义是「本次中断要写进哪个变量」：0→ADC_raw_volts，

@@ -59,10 +59,27 @@ extern uint16_t adjusted_input;
 extern uint8_t dshotcommand;
 extern uint16_t armed_count_threshold;
 extern char forward;
-extern uint8_t running;
+/* ⚠⚠ running / input / signaltimeout 跨执行上下文，volatile 是必需的：
+ *
+ *   running       main() 写（解锁 / 停机 / 正弦启动），TMR4 的 20kHz 循环
+ *                 读（`old_routine && running` 决定要不要跑 BEMF 状态机，
+ *                 以及失速保护、转速环、油门归零刹车）。缺了 volatile，
+ *                 20kHz 循环可能拿着「解锁前」的 running=0 而永远不进
+ *                 BEMF 状态机，或者停机后仍按旧值继续跑 PID。
+ *   input         main() 的 setInput() 写，TMR4 的 20kHz 循环读
+ *                 （`input > 47` 门控 + 零油门刹车）。
+ *   signaltimeout TMR4 的 20kHz 循环累加，而清零发生在 main() 的
+ *                 escSerialPoll() → escSerialHandleFrame()。这是**反向**
+ *                 的跨上下文共享：中断累加、主循环清零，没有 volatile
+ *                 时累加可能被合并，主循环的清零也可能被延后到下一轮。
+ *
+ *   定义在 app/Src/main.c；每一处 extern 视图（app/Src/motor_test.c、
+ *   app/Src/esc_serial.c、app/Mcu/8051u/Src/debug_uart.c）也必须带
+ *   volatile，否则 C102。由 tools/verify-isr-shared-state.py 锁住。 */
+extern volatile uint8_t running;
 extern uint16_t zero_input_count;
-extern uint16_t signaltimeout;
-extern uint16_t input;
+extern volatile uint16_t signaltimeout;
+extern volatile uint16_t input;
 extern volatile uint16_t newinput;
 extern char play_tone_flag;
 extern char ic_timer_prescaler;

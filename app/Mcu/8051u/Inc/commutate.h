@@ -77,15 +77,22 @@ extern void changeCompInput(void);
  * 一份「换相状态都在哪」的索引。
  * ------------------------------------------------------------------ */
 extern volatile char   rising;              /* 1 = 等上升沿，0 = 等下降沿 */
-extern char           step;                /* 1..6 */
+/* ⚠ step / old_routine 跨执行上下文：step 由 TMR0 中断的 commutate() 前进，
+ *   同时被 main() 的正弦启动与 advanceincrement() 读写；old_routine 由
+ *   main() 与 TMR0 中断的 commutate() 写，被 TMR0 的 PeriodElapsedCallback()
+ *   与 TMR4 的 20kHz 循环读。缺了 volatile 就是跨 ISR 的陈旧读。
+ *   见本文件下方「换相计时」那段注释与 tools/verify-isr-shared-state.py。 */
+extern volatile char   step;                /* 1..6 */
 extern char           forward;
-extern char           old_routine;
+extern volatile char   old_routine;
 extern char           prop_brake_active;
 extern volatile char  zcfound;
 extern uint8_t        desync_happened;
 extern uint8_t        filter_level;
 extern uint8_t        stuckcounter;
-extern uint8_t        bemfcounter;
+/* ⚠ 跨两个中断上下文：TMR4 的 20kHz 循环调 getBemfState() 累加它、
+ *   TMR0 中断的 commutate() 清零它，两个都不读主循环的中间值。 */
+extern volatile uint8_t        bemfcounter;
 extern uint8_t        min_bemf_counts_up;
 extern uint8_t        min_bemf_counts_down;
 extern uint8_t        bemf_timeout;
@@ -96,15 +103,30 @@ extern uint8_t        temp_advance;
 extern uint8_t        auto_advance_level;
 extern uint8_t        stepper_sine;
 extern uint8_t        changeover_step;
-extern uint16_t       lastzctime;
-extern uint16_t       thiszctime;
+/* ⚠⚠ 下面这批「换相计时」状态全部是**跨执行上下文**的，volatile 不是
+ *   风格问题而是必需项：写者与读者分属不同的中断或主循环。
+ *
+ *   lastzctime / thiszctime 由 CMP 中断的 interruptRoutine() 写、被 TMR0
+ *   中断的 PeriodElapsedCallback() 读；waitTime 反过来，由 TMR0 写、被
+ *   CMP 读并装进换相定时器；commutation_interval 由 TMR0 写、被 TMR4 的
+ *   20kHz 循环（失速保护）读；commutation_intervals[] 由 commutate() 写、
+ *   被 main() 读来算 e_com_time。
+ *
+ *   缺了 volatile，C251 可以把值留在寄存器里跨过整个 50µs 窗口或跨过
+ *   一次 ISR 返回，换相时序就会用上一轮的间隔。
+ *
+ *   定义全在 app/Src/main.c，每一处的 extern 视图（含 app/Inc/dshot.h 的
+ *   commutation_interval）必须与定义逐字一致，否则 C102。
+ *   由 tools/verify-isr-shared-state.py 锁住。 */
+extern volatile uint16_t       lastzctime;
+extern volatile uint16_t       thiszctime;
 extern volatile uint32_t zero_crosses;
 extern uint16_t       advance;
-extern uint16_t       waitTime;
+extern volatile uint16_t       waitTime;
 extern volatile uint32_t average_interval;
 extern uint32_t       last_average_interval;
-extern uint16_t       commutation_interval;
-extern uint16_t       commutation_intervals[6];
+extern volatile uint16_t       commutation_interval;
+extern volatile uint16_t       commutation_intervals[6];
 extern uint16_t       last_commutation_interval;
 extern uint16_t       step_delay;
 extern int16_t        phase_A_position;

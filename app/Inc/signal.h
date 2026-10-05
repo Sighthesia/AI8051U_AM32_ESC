@@ -43,7 +43,10 @@ extern volatile char servoPwm;
 extern volatile char send_telemetry;
 extern volatile int16_t degrees_celsius;
 
-extern uint16_t ADC_raw_volts;
+/* ⚠ 必须与 adc.h / adc.c 的声明逐字一致（含 volatile）：同一个对象的两处
+ *   声明限定符不一致，C251 报 C102。ADC 中断写、main() 读，跨执行上下文。
+ *   由 tools/verify-isr-shared-state.py 锁住。 */
+extern volatile uint16_t ADC_raw_volts;
 extern uint16_t servo_low_threshold;  /* anything below this point considered 0 */
 extern uint16_t servo_high_threshold; /* anything above this point considered 2000 */
 extern uint16_t servo_neutral;
