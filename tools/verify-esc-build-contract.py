@@ -66,6 +66,10 @@ IMAGES = {
                ROOT / "app" / "Objects" / "AM32_AI8051U_b.hex"),
 }
 
+# Accepted --build-log label prefixes. Anything else before an `=` is treated as
+# part of the path, so a log file whose name contains `=` still works.
+KNOWN_TARGETS = tuple(IMAGES)
+
 # INTVECTOR(0x0000) puts interrupt vector n at program base + 8n + 3.
 VECTOR_BASE = 0xFF0000
 VECTOR_STRIDE = 8
@@ -228,6 +232,56 @@ def squash(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
+# `#define` must be the first token on its line: leading whitespace and an
+# optional space after `#` are the only things allowed in front of it.
+DEFINE_RE = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)")
+
+
+def normalise_replacement_list(rest):
+    """Canonicalise a `#define` replacement list for comparison.
+
+    Collapses internal whitespace and unwraps one layer of fully-enclosing
+    parentheses, so `#define X 0`, `#define X  0  /* default */` and
+    `#define X (0)` all compare equal while `#define X 0x10` and
+    `#define X 0 /* then flipped to 1 elsewhere */` do not.
+    """
+    value = re.sub(r"\s+", " ", rest).strip()
+    if value.startswith("(") and value.endswith(")"):
+        depth = 0
+        for index, ch in enumerate(value):
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0 and index != len(value) - 1:
+                    return value        # trailing text: not a bare group
+        value = value[1:-1].strip()
+    return value
+
+
+def parse_defines(text):
+    """Every uncommented, line-anchored `#define` in `text`.
+
+    Returns [(lineno, name, value)] in source order, with backslash-newline
+    continuations joined and the reported line number pointing at the start of
+    the directive.
+    """
+    joined = []            # [lineno, accumulated text]
+    for lineno, line in enumerate(strip_c_comments(text).splitlines(), 1):
+        if joined and joined[-1][1].endswith("\\"):
+            joined[-1][1] = joined[-1][1][:-1] + line
+            continue
+        joined.append([lineno, line])
+
+    defines = []
+    for lineno, line in joined:
+        match = DEFINE_RE.match(line)
+        if match:
+            defines.append((lineno, match.group(1),
+                            normalise_replacement_list(line[match.end():])))
+    return defines
+
+
 def require_code_fragment(source_text, path, fragment, label):
     wanted = squash(fragment)
     for lineno, line in enumerate(strip_c_comments(source_text).splitlines(), 1):
@@ -237,9 +291,40 @@ def require_code_fragment(source_text, path, fragment, label):
 
 
 def require_define(text, path, name, value):
-    pattern = r"#define\s+%s\s+%s\b" % (re.escape(name), re.escape(value))
-    if not re.search(pattern, text):
-        fail("%s: expected #define %s %s" % (path.relative_to(ROOT), name, value))
+    """Require an uncommented, line-anchored `#define NAME value` for `name`.
+
+    A bare `re.search` over the raw file can be satisfied by three different
+    things that are not a definition at all:
+
+    * the directive is commented out (`// #define ESC_POWER_STAGE_ENABLE 0`
+      or the same inside a `/* */` block) -- so the real line can be disabled
+      and the check still passes;
+    * the text is not the first token on its line, e.g. a mention inside a
+      longer line or a macro body;
+    * a *later* duplicate `#define NAME <other>` re-opens the switch while the
+      first, correct-looking one still satisfies a "found at least once" test.
+
+    So the comment stripping runs first, the directive is anchored to the start
+    of a line, and *every* uncommented definition of the name must carry the
+    expected value.
+    """
+    found = [(lineno, found_value) for lineno, found_name, found_value
+             in parse_defines(text) if found_name == name]
+    if not found:
+        fail("%s: no uncommented, line-anchored `#define %s` at all"
+             % (path.relative_to(ROOT), name))
+    wrong = [(lineno, found_value) for lineno, found_value in found
+             if found_value != value]
+    if wrong:
+        fail("%s: `#define %s` must expand to %s everywhere, but line%s %s "
+             "define%s it as %s -- a commented-out directive does not count, "
+             "and a later duplicate silently overrides the earlier one"
+             % (path.relative_to(ROOT), name, value,
+                "s" if len(wrong) > 1 else "",
+                ", ".join(str(lineno) for lineno, _v in wrong),
+                "" if len(wrong) > 1 else "s",
+                ", ".join(repr(v) for _l, v in wrong)))
+    return len(found)
 
 
 def require_uniform_write(source_text, path, assignment, value, meaning):
@@ -255,11 +340,6 @@ def require_uniform_write(source_text, path, assignment, value, meaning):
              % (path.relative_to(ROOT), assignment.split("\\s*")[0], wrong,
                 value, len(found), ", ".join(wrong[:4])))
     return len(found)
-
-
-def require_no_define(text, path, name):
-    if re.search(r"#define\s+%s\b" % re.escape(name), text):
-        fail("%s: %s must not be defined here" % (path.relative_to(ROOT), name))
 
 
 # --------------------------------------------------------------------- source
@@ -459,12 +539,15 @@ def parse_hex(path):
         count, offset, kind = raw[0], (raw[1] << 8) | raw[2], raw[3]
         if len(raw) != count + 5:
             fail("%s: HEX record length mismatch" % path.relative_to(ROOT))
-        if kind == 0x01:      # EOF
+        if kind == 0x01:      # EOF -- the only non-data record this image uses
             continue
         if kind != 0x00:
-            # flash-app.sh silently ignores every non-data record, which would
-            # let a stray extended-address record desynchronise the real image
-            # without anybody noticing. Only 0x01/0x03/0x05 are inert here.
+            # Accepted record types are exactly 0x00 (data) and 0x01 (EOF).
+            # flash-app.sh silently skips every other type, which would let a
+            # stray extended-address record (0x02/0x04) shift the whole image
+            # without anybody noticing, and a start-address record (0x03/0x05)
+            # would be equally meaningless here: there is no bootloader, BSL
+            # adds the 0x%06X base to everything.
             fail("%s: HEX record type 0x%02X (record address 0x%04X): the image "
                  "must be 0x0000-relative, BSL adds the 0x%06X base"
                  % (path.relative_to(ROOT), kind, offset, VECTOR_BASE))
@@ -648,12 +731,16 @@ def resolve_logs(args):
                 stale_env = env
     resolved = []
     for spec in specs:
-        # Accept TARGET=PATH so one --build-log flag can name both targets.
-        if "=" in spec and not Path(spec).exists():
-            label, _, path = spec.partition("=")
-            resolved.append((label, Path(path)))
-        else:
-            resolved.append((None, Path(spec)))
+        # Accept `TARGET=PATH` so one --build-log flag can name both targets.
+        # Only split on the first `=` when the left side is a known target name:
+        # a plain log path may legitimately contain `=` itself, and splitting
+        # blindly would silently gate the wrong file (or report a bogus label).
+        label = None
+        path_text = spec
+        head, sep, tail = spec.partition("=")
+        if sep and head in KNOWN_TARGETS:
+            label, path_text = head, tail
+        resolved.append((label, Path(path_text)))
     return resolved, stale_env
 
 
