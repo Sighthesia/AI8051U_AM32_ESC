@@ -68,6 +68,12 @@ extern void generatePwmTimerEvent(void);
 
 /* 上游 main.c 还会调用的复位/使能入口 */
 extern void initAfterJump(void);
+
+/* ⚠ 编排入口 initCorePeripherals() / enableCorePeripherals() 的**实现**
+ *   在 app/Mcu/8051u/Src/board_init.c（Task 4 从本文件抽离），声明见
+ *   board_init.h。这两行 extern 刻意保留在上游形状的这个头里：
+ *   main.c 与各参考端口按 peripherals.h 拿入口，把声明跟着实现一起搬走
+ *   会静默改变 include 契约。 */
 extern void initCorePeripherals(void);
 extern void enableCorePeripherals(void);
 
@@ -82,7 +88,11 @@ extern void escSoftwareReset(void);
 extern uint8_t escResetCauseWdtFlag(void);
 
 /* ------------------------------------------------------------------ *
- * 分项初始化（initCorePeripherals() 依次调用，也可单独调用便于单测）
+ * 分项初始化
+ *
+ * initCorePeripherals()（在 board_init.c）依次调用下面这些，也可单独调用
+ * 便于单测。**调用顺序本身是上电安全契约**，由
+ * tools/verify-board-init-order.py 钉住。
  * ------------------------------------------------------------------ */
 extern void configSystemClock(void);
 extern void escClockFaultBlink(void);   /* 不返回；时钟没起振时的唯一出口 */
@@ -116,10 +126,18 @@ extern void   driverDisable(void);
 extern uint8_t driverFaultPresent(void);
 extern uint8_t driverFaultLatched(void);   /* 只读锁存状态，不做动作 */
 
-/* 运行期开关功率级。initCorePeripherals() 会按 targets.h 的
- * ESC_POWER_STAGE_ENABLE 初始化它；之后可随时改，不必重烧。
+/* 运行期开关功率级。initCorePeripherals()（在 board_init.c）会按
+ * targets.h 的 ESC_POWER_STAGE_ENABLE 初始化它；之后可随时改，不必重烧。
  * ⚠ escSetPowerStageEnable(1) 在故障锁存后是**无效**的 ——
  *   driverEnable() 会检查锁存位并直接返回。 */
 extern void   escSetPowerStageEnable(uint8_t enable);
+
+/* 上电状态的只读取值。编排搬到 board_init.c 之后，file-static 的
+ * `esc_clock_fault` / `power_stage_enable` 需要跨翻译单元暴露给编排层；
+ * 定义仍然只有 peripherals.c 那一处，没有变成两份状态。
+ * ⚠ 这两个变量都不是 ISR 写的，所以不需要 volatile（对照
+ *   tools/verify-isr-shared-state.py）。 */
+extern uint8_t escClockFaultPending(void);   /* 1 = 时钟源没起振 */
+extern uint8_t escPowerStageEnabled(void);   /* 上电是否允许自动使能功率级 */
 
 #endif /* INC_8051U_PERIPHERALS_H_ */
