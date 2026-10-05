@@ -278,8 +278,8 @@ tools/build-profile.sh full-bringup
 现成的诊断固件已备好，不用改代码：
 
 ```bash
-APP_HEX=app/Objects/fullbringup/AM32_AI8051U_fullbringup.hex   tools/flash-app.sh  # U1
-APP_HEX=app/Objects/fullbringup/AM32_AI8051U_b_fullbringup.hex tools/flash-app.sh  # U5
+APP_HEX=app/Objects/full-bringup/AM32_AI8051U_full-bringup.hex   tools/flash-app.sh  # U1
+APP_HEX=app/Objects/full-bringup/AM32_AI8051U_b_full-bringup.hex tools/flash-app.sh  # U5
 ```
 
 **读法：数开机时的短闪次数**（LED 或示波器看 P3.1 都行）
@@ -768,9 +768,20 @@ APP_HEX=app/Objects/bench/AM32_AI8051U_b_bench.hex tools/flash-app.sh     # U5/B
 bench 镜像不会上电自动使能功率级，只有合法的 `test run` 在 nFAULT 正常时
 才调用运行期开关；停止、超时和故障都会关闭功率级。
 
-需要重新观察 P3.0/P3.1 波形时，临时把 `ESC_DEBUG_UART_ENABLE` 改为 `0`、
-把 `ESC_BRINGUP_LED` 改为 `1` 后重建；两种镜像不能混烧使用，默认仓库镜像是
-调试控制台版（走 UART1，`ESC_DEBUG_UART_ENABLE=1` / `ESC_BRINGUP_LED=0`）。
+需要重新观察 P3.0/P3.1 波形时，用 profile helper 构建信标镜像，**不要再手动
+sed `ESC_DEBUG_UART_ENABLE` / `ESC_BRINGUP_LED`**：
+
+```bash
+tools/build-full-bringup.sh
+APP_HEX=app/Objects/full-bringup/AM32_AI8051U_full-bringup.hex tools/flash-app.sh
+```
+
+⚠ **出厂默认镜像是 production，没有调试控制台**
+（`ESC_DEBUG_UART_ENABLE=0` / `ESC_BRINGUP_LED=0`）。要 P1.6/P1.7 控制台就得
+显式构建 service 镜像（`tools/build-profile.sh service`）；纯串口通路排查用
+`tools/build-uart-bringup.sh`；台架固定占空比用 `tools/build-bench.sh`。
+这些 helper 都只**临时**改 `app/Inc/esc_image_profile.h` 里的 profile 选择器，
+结束时恢复成 production 并重建出厂镜像，所以默认烧录路径上永远是出厂固件。
 
 ⚠ 2026-10-03 之后**再没有冲突**：调试控制台不再占用 P3.0/P3.1，
 `targets.h` 里那条 `#if ESC_DEBUG_UART_ENABLE && ESC_BRINGUP_LED → #error`
@@ -798,8 +809,8 @@ P3.0/P3.1 上；UART2/3/4 分别在 P1.2/P1.3、P0.0/P0.1、P0.2/P0.3。
 
 ```bash
 tools/build-uart-bringup.sh
-APP_HEX=app/Objects/uartbt/AM32_AI8051U_uartbt.hex   tools/flash-app.sh   # U1
-APP_HEX=app/Objects/uartbt/AM32_AI8051U_b_uartbt.hex tools/flash-app.sh   # U5
+APP_HEX=app/Objects/uart-bringup/AM32_AI8051U_uart-bringup.hex   tools/flash-app.sh   # U1
+APP_HEX=app/Objects/uart-bringup/AM32_AI8051U_b_uart-bringup.hex tools/flash-app.sh   # U5
 python3 tools/debug-uart-smoke.py /dev/ttyACM0
 ```
 
