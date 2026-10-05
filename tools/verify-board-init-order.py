@@ -44,8 +44,31 @@ Why each link in that chain is load bearing:
   via `halDelayMs()`, which needs the timers that were just configured, and
   the power stage is still off, so stopping there is safe.
 
-How the order is read
----------------------
+Order is not the whole contract
+-------------------------------
+Three of the calls exist only under a profile conditional, and one is reached
+only through a two-term runtime guard.  Each of these changes what the reset
+path does while leaving the **call sequence identical**, so an order-only gate
+passes on the broken version:
+
+* `#if !ESC_BRINGUP_LED` around `CMP_Init()` -- in bring-up images P4.1 belongs
+  to the stage beacon and `main()` initialises the comparator itself afterwards.
+* `#if ESC_DEBUG_UART_ENABLE` around `debugUartInit()` -- the console shares one
+  diode-OR'd wire with the other node and with the flight controller's KISS bus;
+  factory images must compile it out.
+* `#if ESC_WATCHDOG_ENABLE` around `IWDG_Init()` -- it arms a ~157 ms timeout,
+  and a profile that compiles no feeder for it would reset in a loop.
+* `if (escPowerStageEnabled() && !driverFaultPresent())` around `driverEnable()`
+  -- the only call that can energise the three-phase bridge.  Dropping the flag
+  arms the stage in factory images; dropping nFAULT releases it onto a faulted
+  gate driver.
+
+So the guards are asserted too, on the effective body (comments stripped first,
+so a comment that *documents* an `#if` cannot stand in for it, and an `#if`
+cannot be satisfied by reordering).
+
+How the body is read
+--------------------
 Only the two orchestrator function bodies are parsed, out of
 `app/Mcu/8051u/Src/board_init.c`.  The register drivers stay in
 `peripherals.c` and deliberately contain their own `EA` / `__enable_irq()`
@@ -98,6 +121,39 @@ PRE_IRQ_STEPS = ("UART1_Init", "debugUartInit", "IWDG_Init")
 
 # Words that look like calls but are statements.
 CONTROL_KEYWORDS = ("if", "while", "for", "switch", "sizeof", "return")
+
+# callee -> the one preprocessor condition allowed to enclose it.
+#
+# These are checked on the effective body (comments already stripped), so a
+# comment that *documents* the guard cannot satisfy them, and an added `#if`
+# cannot be satisfied by reordering.
+REQUIRED_GUARDS = (
+    # In bring-up images P4.1 is the stage-beacon LED and main() calls
+    # CMP_Init() itself once the beacon is done. Calling it here would take the
+    # pin away from the beacon in the middle of the flash sequence.
+    ("CMP_Init", "!ESC_BRINGUP_LED"),
+    # The console shares one diode-OR'd wire with the other node and with the
+    # flight controller's KISS bus; factory images must compile it out.
+    ("debugUartInit", "ESC_DEBUG_UART_ENABLE"),
+    # IWDG_Init() arms a ~157 ms timeout. Some profiles compile no feeder for
+    # it, so arming it unconditionally is a reset loop.
+    ("IWDG_Init", "ESC_WATCHDOG_ENABLE"),
+)
+
+# What each guard is for, quoted in the failure message so the fix is obvious
+# at the point of failure rather than requiring a lookup.
+GUARD_RATIONALE = {
+    "CMP_Init": ("In ESC_BRINGUP_LED images P4.1 belongs to the stage beacon "
+                 "and main() initialises the comparator itself afterwards."),
+    "debugUartInit": ("The console must not exist in factory images: it shares "
+                      "the diode-OR'd control bus with the other node."),
+    "IWDG_Init": ("IWDG_Init() starts the ~157 ms timeout; a profile that "
+                  "compiles no feeder would reset in a loop."),
+}
+
+# The one condition allowed to reach driverEnable(), whitespace-insensitive.
+# Kept in the squashed form the parser produces.
+POWER_STAGE_CONDITION = "escPowerStageEnabled()&&!driverFaultPresent()"
 
 
 class Failure(Exception):
@@ -179,8 +235,10 @@ def extract_function(text, name):
     then brace-balanced, so a second definition further down the file cannot be
     mistaken for the first one's body.
 
-    Preprocessor lines are kept and filtered by `code_lines`, so a profile
-    conditional never hides a call from the ordering check.
+    Preprocessor lines are kept in the returned body so `parse_statements` can
+    attach each call's `#if` context; the ordering check then sees a call in a
+    guarded block exactly as it sees an unguarded one, and a separate assertion
+    requires the guard to be the expected one.
     """
     lines = text.splitlines()
     for index, line in enumerate(lines):
@@ -221,46 +279,125 @@ def extract_function(text, name):
     fail("no definition of %s() found" % name)
 
 
-def code_lines(body):
-    """Drop preprocessor directives, keep everything else."""
-    return [(lineno, line) for lineno, line in body
-            if line and not line.startswith("#")]
+def squash_condition(text):
+    """Whitespace-insensitive form of a preprocessor / `if` condition."""
+    return re.sub(r"\s+", "", text)
 
 
-def calls_in(body):
-    """[(lineno, callee)] for every call expression in `body`, in order."""
-    calls = []
+def unspace(condition):
+    """Re-insert spaces around the boolean operators of a squashed condition.
+
+    Only the operators are spaced out. Spacing every letter boundary as well
+    turns `escPowerStageEnabled` into `e s c P o w e r S t a g e E n a b l e d`,
+    which is what a naive word-boundary regex does here and which makes the
+    failure message unreadable -- the one thing it exists for.
+    """
+    text = re.sub(r"(?<=[^\s(&|!])&&(?=\S)", " && ", condition)
+    return re.sub(r"(?<=[^\s(&|!])\|\|(?=\S)", " || ", text)
+
+
+def parse_statements(body):
+    """[(lineno, line, guards)] for every code line, with its `#if` context.
+
+    `guards` is the tuple of enclosing preprocessor conditions, outermost first,
+    with `#else` / `#elif` arms recorded as the negation of their `#if`.  Order
+    alone cannot express "this call only happens in bring-up images": an
+    unguarded `CMP_Init()` keeps the call sequence identical while taking the
+    P4.1 comparator output away from the stage beacon, so the guard itself has
+    to be part of what is pinned.
+
+    `#if`/`#ifdef`/`#ifndef` push, `#elif`/`#else` replace the innermost arm,
+    `#endif` pops.  A stray `#endif` is ignored rather than fatal, because the
+    extractor has already proved the braces balance and an unbalanced `#if`
+    here would be a compile error the build gate reports separately.
+    """
+    stack = []
+    statements = []
     for lineno, line in body:
+        if not line:
+            continue
+        if line.startswith("#"):
+            directive = line[1:].lstrip()
+            keyword, _, rest = directive.partition(" ")
+            keyword = keyword.strip()
+            condition = squash_condition(rest)
+            if keyword in ("if", "ifdef", "ifndef"):
+                stack.append(condition)
+            elif keyword == "elif" and stack:
+                stack[-1] = "!" + stack[-1] + "&&" + condition
+            elif keyword == "else" and stack:
+                stack[-1] = "!" + stack[-1]
+            elif keyword == "endif" and stack:
+                stack.pop()
+            continue
+        statements.append((lineno, line, tuple(stack)))
+    return statements
+
+
+def if_conditions(statements):
+    """{lineno of a call: the `if (...)` condition that encloses it}.
+
+    Only the immediately enclosing statement is recorded, which is exactly what
+    the power-stage release needs: `driverEnable()` must be reachable *only*
+    through its own two-term guard.
+    """
+    enclosing = {}
+    open_line = None
+    condition = None
+    for lineno, line, _guards in statements:
+        match = re.match(r"^if\s*\((.*)\)\s*\{?\s*$", line)
+        if match:
+            open_line = lineno
+            condition = squash_condition(match.group(1))
+            continue
+        if line.startswith("}"):
+            open_line = None
+            condition = None
+            continue
+        if open_line is not None:
+            enclosing[lineno] = condition
+    return enclosing
+
+
+def calls_in(statements):
+    """[(lineno, callee, guards)] for every call, in order."""
+    calls = []
+    for lineno, line, guards in statements:
         for match in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", line):
             name = match.group(1)
             if name in CONTROL_KEYWORDS:
                 continue
-            calls.append((lineno, name))
+            calls.append((lineno, name, guards))
     return calls
 
 
-def irq_lines(body):
+def irq_lines(statements):
     """[(lineno, line)] for every statement that enables interrupts."""
     found = []
-    for lineno, line in body:
+    for lineno, line, _guards in statements:
         if re.search(r"\bEA\s*=\s*1\b", line) or "__enable_irq" in line:
             found.append((lineno, line))
     return found
 
 
 def first_call_line(calls, name):
-    for lineno, callee in calls:
-        if callee == name:
-            return lineno
+    for entry in calls:
+        if entry[1] == name:
+            return entry[0]
     return None
 
 
+def call_sites(calls, name):
+    return [entry for entry in calls if entry[1] == name]
+
+
 def check_orchestrator(board_text):
-    """Order assertions on initCorePeripherals()/enableCorePeripherals()."""
-    init_body = code_lines(extract_function(board_text, "initCorePeripherals"))
-    enable_body = code_lines(extract_function(board_text,
-                                              "enableCorePeripherals"))
-    init_calls = calls_in(init_body)
+    """Order and guard assertions on the two orchestrator bodies."""
+    init_stmts = parse_statements(extract_function(board_text,
+                                                   "initCorePeripherals"))
+    enable_stmts = parse_statements(extract_function(board_text,
+                                                    "enableCorePeripherals"))
+    init_calls = calls_in(init_stmts)
 
     # --- the ordered chain -------------------------------------------------
     positions = []
@@ -301,7 +438,7 @@ def check_orchestrator(board_text):
              % (tail_lines["debugUartInit"], uart_line, tail_lines["IWDG_Init"]))
 
     # --- no interrupt enable before the peripherals are ready --------------
-    enables = irq_lines(init_body)
+    enables = irq_lines(init_stmts)
     if not enables:
         fail("initCorePeripherals(): no `EA = 1` / `__enable_irq()` at all -- "
              "the ISR sources stay masked forever")
@@ -332,12 +469,64 @@ def check_orchestrator(board_text):
              "is gone -- the power stage would be released without confirming "
              "the gate driver reported no fault")
 
+    # --- profile guards ----------------------------------------------------
+    # Order alone cannot express these three. An unguarded `CMP_Init()` keeps
+    # the call sequence byte-identical while stealing P4.1 from the stage
+    # beacon; an unguarded `debugUartInit()` puts the console on the shared
+    # bus in images that must stay silent; an unguarded `IWDG_Init()` arms a
+    # ~157 ms timeout whose only feeder (`RELOAD_WATCHDOG_COUNTER`) lives in
+    # code paths some profiles do not compile. Each guard is therefore part of
+    # the contract, checked on the *effective* body after comment stripping --
+    # a comment that documents the `#if` cannot stand in for the `#if`.
+    for callee, expected in REQUIRED_GUARDS:
+        sites = call_sites(init_calls, callee)
+        if not sites:
+            fail("initCorePeripherals(): %s() is never called" % callee)
+        for lineno, _name, guards in sites:
+            if guards != (expected,):
+                fail("initCorePeripherals() line %d: %s() must be guarded by "
+                     "`#if %s` and nothing else; effective guard is %s. "
+                     "%s"
+                     % (lineno, callee, expected,
+                        "unguarded" if not guards else
+                        "#if " + " && #if ".join(guards),
+                        GUARD_RATIONALE[callee]))
+
+    # --- the power-stage release keeps both of its terms -------------------
+    # `driverEnable()` is the one call in the file that can energise the
+    # three-phase bridge. It must be reachable only through a two-term guard:
+    # the runtime enable flag *and* a live nFAULT reading. Either term alone
+    # is unsafe -- dropping the flag arms the stage in factory images, dropping
+    # nFAULT releases it onto a faulted gate driver.
+    enable_sites = call_sites(init_calls, "driverEnable")
+    if len(enable_sites) != 1:
+        fail("initCorePeripherals(): driverEnable() must be called exactly "
+             "once, found %d call(s)" % len(enable_sites))
+    enclosing = if_conditions(init_stmts)
+    enable_line = enable_sites[0][0]
+    if enable_sites[0][2]:
+        fail("initCorePeripherals() line %d: driverEnable() sits inside a "
+             "preprocessor guard %s; it must be reached through the runtime "
+             "nFAULT check instead" % (enable_line, enable_sites[0][2]))
+    condition = enclosing.get(enable_line)
+    if condition is None:
+        fail("initCorePeripherals() line %d: driverEnable() is not inside an "
+             "`if` -- the power stage would be enabled unconditionally, "
+             "including on the nFAULT=0 path" % enable_line)
+    if condition != POWER_STAGE_CONDITION:
+        fail("initCorePeripherals() line %d: the power-stage release guard "
+             "must be exactly `if (%s)`, found `if (%s)`. Both terms are load "
+             "bearing: dropping the flag energises the stage in factory images, "
+             "dropping nFAULT releases it onto a faulted gate driver."
+             % (enable_line, unspace(POWER_STAGE_CONDITION),
+                unspace(condition)))
+
     # --- enableCorePeripherals() stays a bare EA = 1 ------------------------
-    enable_calls = [name for _lineno, name in calls_in(enable_body)]
+    enable_calls = [entry[1] for entry in calls_in(enable_stmts)]
     if enable_calls:
         fail("enableCorePeripherals() must stay a bare `EA = 1`; found calls: "
              "%r" % enable_calls)
-    if not irq_lines(enable_body):
+    if not irq_lines(enable_stmts):
         fail("enableCorePeripherals() must set EA = 1")
     return positions, tail_lines
 
@@ -484,6 +673,75 @@ def selftest():
         ("enableCorePeripherals gained a call",
          edit(raw, "    EA = 1;\n",
               "    EA = 1;\n    driverFaultPresent();\n")),
+
+        # --- profile guards: removing or weakening them --------------------
+        # These keep the *call sequence* intact, so the reorder mutations above
+        # cannot see them. Each one leaves the firmware building with zero
+        # warnings and changes only what the reset path does.
+        ("CMP_Init guard removed",
+         edit(raw, "#if !ESC_BRINGUP_LED\n    CMP_Init();\n#endif\n",
+              "    CMP_Init();\n")),
+        ("CMP_Init guard inverted",
+         edit(raw, "#if !ESC_BRINGUP_LED\n",
+              "#if ESC_BRINGUP_LED\n")),
+        ("CMP_Init guard widened to an OR",
+         edit(raw, "#if !ESC_BRINGUP_LED\n",
+              "#if !ESC_BRINGUP_LED || ESC_WATCHDOG_ENABLE\n")),
+        ("CMP_Init guard nested under another #if",
+         edit(raw, "#if !ESC_BRINGUP_LED\n    CMP_Init();\n#endif\n",
+              "#if ESC_WATCHDOG_ENABLE\n#if !ESC_BRINGUP_LED\n"
+              "    CMP_Init();\n#endif\n#endif\n")),
+        ("debugUartInit guard removed",
+         edit(raw, "#if ESC_DEBUG_UART_ENABLE\n    debugUartInit();\n#endif\n",
+              "    debugUartInit();\n")),
+        ("debugUartInit guard inverted",
+         edit(raw, "#if ESC_DEBUG_UART_ENABLE\n    debugUartInit();\n#endif\n",
+              "#if !ESC_DEBUG_UART_ENABLE\n    debugUartInit();\n#endif\n")),
+        ("IWDG_Init guard removed",
+         edit(raw, "#if ESC_WATCHDOG_ENABLE\n    IWDG_Init();\n#endif\n",
+              "    IWDG_Init();\n")),
+        ("IWDG_Init guard replaced by a literal",
+         edit(raw, "#if ESC_WATCHDOG_ENABLE\n",
+              "#if 1\n")),
+
+        # --- power-stage release: weakening either term -------------------
+        ("power-stage guard dropped entirely",
+         edit(raw, "    if (escPowerStageEnabled() && !driverFaultPresent()) {\n",
+              "")),
+        ("nFAULT term dropped from the power-stage guard",
+         edit(raw, "    if (escPowerStageEnabled() && !driverFaultPresent()) {\n",
+              "    if (escPowerStageEnabled()) {\n")),
+        ("enable-flag term dropped from the power-stage guard",
+         edit(raw, "    if (escPowerStageEnabled() && !driverFaultPresent()) {\n",
+              "    if (!driverFaultPresent()) {\n")),
+        ("power-stage guard ORed instead of ANDed",
+         edit(raw, "escPowerStageEnabled() && !driverFaultPresent()",
+              "escPowerStageEnabled() || !driverFaultPresent()")),
+        ("power-stage guard hardcoded to always-true",
+         edit(raw, "    if (escPowerStageEnabled() && !driverFaultPresent()) {\n",
+              "    if (1) {\n")),
+        ("driverEnable hoisted out of its guard",
+         edit(raw,
+              "    if (escPowerStageEnabled() && !driverFaultPresent()) {\n"
+              "        driverEnable();\n    }\n",
+              "    driverEnable();\n")),
+
+        # --- comment injection: a comment must never satisfy a check ------
+        # The pre-existing bug class this guards against, reproduced on the
+        # body itself: strip_c_comments() blanks comment bodies, so these all
+        # fail even though the text a naive substring test would look for is
+        # present verbatim in the file.
+        ("CMP_Init documented in a comment but not guarded",
+         edit(raw, "#if !ESC_BRINGUP_LED\n    CMP_Init();\n#endif\n",
+              "    /* #if !ESC_BRINGUP_LED\n    CMP_Init();\n    #endif */\n")),
+        ("power-stage guard satisfied by a comment",
+         edit(raw, "    if (escPowerStageEnabled() && !driverFaultPresent()) {\n",
+              "    /* if (escPowerStageEnabled() && !driverFaultPresent()) { */\n"
+              "    if (1) {\n")),
+        ("guard directives hidden in a comment while the call goes live",
+         edit(raw, "#if ESC_WATCHDOG_ENABLE\n    IWDG_Init();\n#endif\n",
+              "    /* #if ESC_WATCHDOG_ENABLE */\n    IWDG_Init();\n"
+              "    /* #endif */\n")),
     ]
 
     for label, mutated in mutations:
