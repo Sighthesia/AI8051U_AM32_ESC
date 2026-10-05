@@ -36,7 +36,9 @@ app/
   libraries/      Seekfree AI8051U SDK（逐飞科技 V1.2.4，vendored，只读）
   AM32_AI8051U.uvproj
 tools/
-  build-app.sh    构建两个 target
+  build-app.sh    构建两个 target（= production 出厂镜像，无控制台）
+  build-profile.sh 按 profile 构建（service / bench / uart-bringup / ...）
+  verify-image-profile.py 静态核对 profile 映射与入库状态
   flash-app.sh    经 stcgal 串口 ISP 烧录
   setup-stcgal.sh 首次装带 AI8051U 型号补丁的 stcgal
 docs/ref/         参考工程副本（AM32 上游 / Icey7122 旧移植 / Seekfree SDK），
@@ -84,35 +86,63 @@ docs/ref/         参考工程副本（AM32 上游 / Icey7122 旧移植 / Seekfr
 ## Build
 
 ```bash
-tools/build-app.sh              # 两个 target 全量重建
+tools/build-app.sh              # 两个 target 全量重建（= **production 出厂镜像**）
 tools/build-app.sh AM32          # 只建 A 路（节点 1）
 ```
 
-| target | 节点 | OutputName | 烧到 | 基线 |
-| --- | --- | --- | --- | --- |
-| `AM32` | 1 | `AM32_AI8051U.hex` | U1（A 路） | `0 Error(s), 32 Warning(s)` |
-| `AM32_B` | 2 | `AM32_AI8051U_b.hex` | U5（B 路） | `0 Error(s), 32 Warning(s)` |
+⚠⚠ **`tools/build-app.sh` 产出的是 production 镜像，它没有调试控制台。**
+`@1 ping` / `@1 status` / `@1 report` / `set node` 全部不存在，裸连控制总线
+只会得到完全静默。要用控制台必须显式构建 service 镜像：
 
-默认调试控制台版（走 UART1，与 KISS 同线）
-`Program Size: data=24.1 edata+hdata=929 xdata=1173 const=2395 code=19604`，
-34KB 程序区用了 60%。
-bench 版（ESC_MOTOR_TEST_ENABLE=1）
-`Program Size: data=24.1 edata+hdata=929 xdata=1173 const=2395 code=19828`。
-**关闭调试控制台的普通版**（ESC_DEBUG_UART_ENABLE=0）基线已失效，
-需要时重新构建再记。
+```bash
+tools/build-profile.sh service    # 回复式 P1.6/P1.7 控制台 + 运行期节点配置
+tools/build-profile.sh --list     # 所有 profile 与它们的开关表
+python3 tools/verify-image-profile.py   # 静态核对当前 profile 映射
+```
 
-32 条 Warning 全是 **L16**（未调用段，27 条）和 **L30**（向量槽重叠，5 条）。
-都非致命，不要追。
-其中 1 条 L16 是 `escSerialFlushRx` —— 2026-10-04 应答式改造后
-`escSerialBootReport()` 不再调它（不再需要「发之前清 ISP 垃圾」，
-而且它会把主机刚发来的一行命令吃掉），所以它变成了真的未调用。
-**编译期零 C 告警** —— `grep -cE 'warning C' <日志>` 必须是 0。
-（`ESC_DEBUG_UART_ENABLE=0` 的配置会出现 **7** 条 main.c 的 C138，是
-`ESC_BOOT_STEP(ch)` 展开成 `((void)(ch))` 的既有现象，不是回归。
-原来是 9 条：2026-10-04 把 `escResetDiagDump` 的门控从
-`ESC_RESET_DIAG_ENABLE && ESC_DEBUG_UART_ENABLE` 放宽成只看
-`ESC_RESET_DIAG_ENABLE`，于是关掉调试口时它**照样记录**（只是没人来问），
-少掉的那 2 条 C138 是真的修掉了。）
+profile 由 `app/Inc/esc_image_profile.h` 里**一行**选择器决定
+（`#define ESC_IMAGE_PROFILE  ESC_IMAGE_PROFILE_PRODUCTION`），
+入库状态必须是 production。`tools/build-profile.sh <profile>` 负责
+「切换 → 构建两个节点 → 把 hex 拷到 `app/Objects/<profile>/` → 恢复
+production → 重建出厂镜像」，并且在重建期间**删掉默认路径上的 hex**，
+所以裸烧 `tools/flash-app.sh` 绝不会静默烧进一个 profile 镜像。
+诊断镜像一律要显式 `APP_HEX=`：
+
+```bash
+APP_HEX=app/Objects/bench/AM32_AI8051U_bench.hex tools/flash-app.sh
+```
+
+| target | 节点 | OutputName | 烧到 |
+| --- | --- | --- | --- |
+| `AM32` | 1 | `AM32_AI8051U.hex` | U1（A 路） |
+| `AM32_B` | 2 | `AM32_AI8051U_b.hex` | U5（B 路） |
+
+出厂 production 镜像
+`Program Size: data=24.1 edata+hdata=865 xdata=533 const=1305 code=15564`，
+34KB 程序区用了 60%，`0 Error(s), 43 Warning(s)`（L16=38 / L30=5，
+**编译期零 C 告警**）。service 镜像（= 旧版「默认镜像」，行为逐位相同）
+`code=19806, 32 Warning(s)`。bench 镜像 `code=20030, 29 Warning(s)`。
+
+Warning 分两类。**编译期零 C 告警** —— `grep -cE 'warning C' <日志>`
+必须是 0，**所有 profile 都成立**。剩下的全是链接器级别的、非致命：
+
+| profile | L16（未调用段） | L30（向量槽重叠） | 合计 |
+| --- | --- | --- | --- |
+| production | 38 | 5 | 43 |
+| service | 27 | 5 | 32 |
+| bench | 24 | 5 | 29 |
+
+production 的 L16 比 service 多，是因为它把 `debug_uart.c` 整块编译掉了，
+于是 `escBootTraceMark/Length/Char`、`escBootReportText`、`bootPut` 全部
+无人引用。service 那 27 条里有 1 条是 `escSerialFlushRx` —— 2026-10-04
+应答式改造后 `escSerialBootReport()` 不再调它（不再需要「发之前清 ISP
+垃圾」，而且它会把主机刚发来的一行命令吃掉），所以它变成了真的未调用。
+
+⚠ 历史上这里记过一个「`ESC_DEBUG_UART_ENABLE=0` 会出 7~9 条 main.c 的
+C138」的例外，**现在已经不存在了**：`ESC_BOOT_STEP` 与 `escResetDiagDump`
+的关闭分支改成了 `do { } while (0)`（`((void)(x))` 报 C138、`((void)0)`
+照样报、`((void)(x), (void)0)` 报 error C85，只有空语句块干净）。
+代价是宏参数不再求值也不再做类型检查，现有调用点全是字面量。
 
 `ESC_NODE_ADDRESS` 走 `app/target/{A,B}/esc_node.h` 而不是编译宏：
 C251 命令行不接受 `-D`（试过 `INTVECTOR(0x0000) ESC_NODE_ADDRESS=2`，
@@ -203,9 +233,10 @@ APP_HEX=app/Objects/AM32_AI8051U_b.hex tools/flash-app.sh   # U5
 hex 是 `0x0000` 相对寻址（BSL 会整体加 `0xFF0000`），脚本会校验。
 当前镜像落位随构建选项变化，**每次改代码后用
 `grep -o 'FF[0-9A-F]*H' app/Listings/AM32_AI8051U.map | tail -1` 或直接量 hex
-重新确认**，不要照抄历史数字。2026-10-03 的默认镜像（调试控制台走 UART1）
-落位约 `0xFF0000–0xFF4DAB`（code=18508）；34KB 程序区用了 57%，余量约 12.5KB。
-向量槽数量也从 7 降到 5（INT4/TMR3 已删），所以 hex 里的洞变少了。
+重新确认**，不要照抄历史数字。当前出厂 production 镜像落位约
+`0xFF0000–0xFF4CBD`（code=15564）；34KB 程序区用了 60%，余量约 13.5KB。
+service 镜像 code=19806，落位 `0xFF0000–0xFF5D4F`，用了 76%。
+向量槽数量从 7 降到 5（INT4/TMR3 已删），所以 hex 里的洞变少了。
 
 hex 里的空洞是**向量槽**：`INTVECTOR(0x0000)` 让向量 *n* 落在
 `程序基址 + 8n + 3`，链接器给每个向量留 8 字节槽，`LJMP` 只写 3 字节，
@@ -237,17 +268,18 @@ hex 里的空洞是**向量槽**：`INTVECTOR(0x0000)` 让向量 *n* 落在
 打完信标再把 P4.1 交还比较器，恢复正常语义。
 
 ```bash
-# 改一行
-sed -i 's/^#define ESC_BRINGUP_LED  0$/#define ESC_BRINGUP_LED  1/' app/Inc/targets.h
-tools/build-app.sh
-# 用完记得改回 0
+# ⚠ 不要再 sed targets.h。开关由 app/Inc/esc_image_profile.h 的 profile 决定，
+#   手动改既会被 tools/verify-image-profile.py 判为「源码树不在 production」，
+#   也留不下痕迹。用 profile helper：
+tools/build-profile.sh full-bringup
+# 它会自动恢复 production 选择器并重建出厂镜像
 ```
 
 现成的诊断固件已备好，不用改代码：
 
 ```bash
-APP_HEX=app/Objects/bringup/AM32_AI8051U_bringup.hex   tools/flash-app.sh  # U1
-APP_HEX=app/Objects/bringup/AM32_AI8051U_b_bringup.hex tools/flash-app.sh  # U5
+APP_HEX=app/Objects/fullbringup/AM32_AI8051U_fullbringup.hex   tools/flash-app.sh  # U1
+APP_HEX=app/Objects/fullbringup/AM32_AI8051U_b_fullbringup.hex tools/flash-app.sh  # U5
 ```
 
 **读法：数开机时的短闪次数**（LED 或示波器看 P3.1 都行）
@@ -422,8 +454,22 @@ AM32-AI8051U node=1 clk=XTAL40MHz pw=0 nf=0 fw=2.21 ep=00
 
 ## 调试控制台（与飞控 KISS 共用 UART1）—— **应答式**
 
-当前默认 `ESC_DEBUG_UART_ENABLE=1`，参数 **115200 8N1**，与 KISS 帧
-完全一致。USB-UART 接 **CN3（P1.6 RX / P1.7 TX）**。
+⚠⚠⚠ **控制台只在 service / bench / full-bringup / softtest-2 镜像里存在。
+出厂 production 镜像没有它**（`ESC_DEBUG_UART_ENABLE=0`）。往 production
+镜像的控制总线上发 `@1 ping` 会得到**完全静默**，这**不是**串口坏了。
+
+参数 **115200 8N1**，与 KISS 帧完全一致。USB-UART 接
+**CN3（P1.6 RX / P1.7 TX）**。
+
+```bash
+# 要用控制台，先构建 service 镜像（脚本会自动恢复 production 并重建出厂镜像）
+tools/build-profile.sh service
+APP_HEX=app/Objects/service/AM32_AI8051U_service.hex tools/flash-app.sh   # U1
+```
+
+⚠ **判断固件是否活着**：production 镜像上没有串口可用，请用
+`tools/build-profile.sh full-bringup` 烧进阶段信标镜像 —— 数开机短闪次数，
+或看 P3.0 是否出 **8Hz**（125ms 周期）方波。
 
 ⚠⚠⚠ **2026-10-04：改成严格应答式 —— 固件在没收到请求时不发一个字节。**
 
@@ -733,9 +779,12 @@ bench 镜像不会上电自动使能功率级，只有合法的 `test run` 在 n
 ## 串口不通时的第一件事：跑硬件 UART 自检镜像
 
 ⚠⚠ **2026-10-03：软件 UART 已经不存在了**（INT4/TMR3 都是硬件固定 0 级，
-无寄存器位可修，见「这里踩过的坑 ②」）。默认镜像的调试控制台已经走硬件
-UART1，所以「主机收不到」只剩三个可疑点：波特率 / P1.6、P1.7 接线 /
+无寄存器位可修，见「这里踩过的坑 ②」）。带控制台的镜像（service / bench）
+走硬件 UART1，所以「主机收不到」只剩三个可疑点：波特率 / P1.6、P1.7 接线 /
 `TMR2` 波特率发生器没跑。
+
+⚠ 先确认你烧的是带控制台的镜像：出厂 production 镜像**本来就没有控制台**，
+裸烧 production 再等 `@1 ping` 的应答是白等。
 
 这个镜像仍然是**唯一**能把「UART1 外设本身坏没坏」和「正常固件里别的模块
 踩了它」分开的对照组，所以保留：
@@ -767,9 +816,10 @@ RX a
 `uart_bringup.c` 自带一套全轮询收发，绝不调 `debug_uart.c` 的函数
 （那些函数转发给 `uart.c` 的 UART1，会被 `S1_S = 0b00` 挪到另一组脚上、
 波特率还是 115200，调过去只会「发得出去但主机在 P3.1 上什么都收不到」）。
-验完换回正常镜像。
-`build-uart-bringup.sh` 结束会把源码开关恢复成默认（`ESC_UART_BRINGUP=0`、
-`ESC_DEBUG_UART_ENABLE=1`）。
+验完换回出厂镜像。
+`build-uart-bringup.sh` 结束会把 profile 选择器恢复成
+**production**（`ESC_IMAGE_PROFILE_PRODUCTION`）并重建出厂镜像，
+`python3 tools/verify-image-profile.py` 可随时确认当前状态。
 
 `tools/build-softtest.sh` 产出的 softtest 镜像（`ESC_UART_SOFT_TEST` 1/2 级）
 现在走同一套全轮询实现，只是多了完整外设初始化（级别 2）。**名字里的
@@ -855,8 +905,9 @@ Icey 那边也是这句）。上游在信号超时/失步时调它,语义是「�
 现改为 STC 真正的软件复位 `IAP_CONTR = 0x20`(SWRST=1,SWBS=0 —— SWBS 必须
 为 0,否则复位进 ISP 下载模式,串口只剩 BSL 握手没有固件输出)。
 
-⚠ 台架验证判据（2026-10-04 改）：烧默认镜像，**不要只听** —— 应答式固件
-不主动发言，只听永远是静默。改成**反复发命令**：
+⚠ 台架验证判据（2026-10-04 改）：烧 **service** 镜像
+（`tools/build-profile.sh service`；出厂 production 镜像没有控制台），
+**不要只听** —— 应答式固件不主动发言，只听永远是静默。改成**反复发命令**：
 
 ```bash
 python3 - <<'PY'

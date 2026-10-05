@@ -14,11 +14,15 @@ actually compiles, and asserts:
      silently ships a bench image as the factory firmware.
   2. The production profile compiles every diagnostic / write / bench
      switch to 0.
-  3. No profile anywhere turns on ESC_POWER_STAGE_ENABLE (power stage
+  3. The service profile compiles exactly the console, runtime config, reset
+     diagnostics and boot trace on -- and in particular keeps motor test,
+     power stage, telemetry, the LED beacon and the raw UART diagnostics
+     off.  The bench profile is service plus motor test, and nothing else.
+  4. No profile anywhere turns on ESC_POWER_STAGE_ENABLE (power stage
      auto-enable).  See the header for why that one is a hard stop.
-  4. The header's own `#error` invariants hold for every profile, so the
+  5. The header's own `#error` invariants hold for every profile, so the
      structural constraints are checked here and not only at compile time.
-  5. app/Inc/targets.h does not hard-define any profile-owned switch
+  6. app/Inc/targets.h does not hard-define any profile-owned switch
      outside a `#ifndef` guard.  The guards are dead code (the profile
      header is included first); an unguarded `#define` would silently beat
      the profile, which is precisely the class of silent override this
@@ -57,14 +61,56 @@ PROFILE_OWNED = (
     "ESC_UART_SOFT_TEST",
 )
 
-# The production profile must compile all of these to 0.  This is the
-# whole point of the profile split: the factory image carries KISS receive
-# and the AM32 control loop and nothing else.
+# Expected effective flag values, per profile.
+#
+# These are assertions about what each image *actually compiles*, not about
+# which lines happen to be present in the header.  `resolve()` evaluates the
+# conditional structure, so a value moved into a branch that does not apply,
+# a commented-out `#define`, or a duplicate that re-opens a switch all fail
+# here rather than passing on a text match.
+#
+# The production / service / bench rows are the three profiles that decide
+# what ships and what a technician may do to a board, so they are pinned
+# explicitly instead of being derived.  A profile that is not listed here is
+# still structurally checked by `check_every_profile` (every switch defined
+# and plain 0/1, power stage off, own `#error` guards satisfied).
+#
+# Semantics of each column, from the brief:
+#   production  KISS receive + AM32 control loop, and nothing else
+#   service     production + the reply-only P1.6/P1.7 console and runtime
+#               node configuration; power stage and motor test still off
+#   bench       service + the fixed-duty test command; still boots with the
+#               power stage disabled
+
+# Switches that must be 0 in production.  This is the whole point of the
+# profile split: the factory image carries KISS receive and the AM32 control
+# loop and nothing else.
 PRODUCTION_ALL_OFF = PROFILE_OWNED
 
 # Switches that may be non-zero in production.  Empty on purpose: nothing
 # in the profile list belongs in the factory image.
 PRODUCTION_ALLOWED_NONZERO = ()
+
+# The four switches service adds on top of production: the reply-only
+# console, the runtime node configuration, and the two RAM diagnostics that
+# only the console can read back (`@1 status` prints rst= and trace=).
+SERVICE_ON = (
+    "ESC_DEBUG_UART_ENABLE",
+    "ESC_RUNTIME_CONFIG_ENABLE",
+    "ESC_RESET_DIAG_ENABLE",
+    "ESC_BOOT_TRACE",
+)
+
+# Everything else must stay 0 in service -- in particular the power stage
+# and the motor test.  This is the safety half of the service mapping: a
+# service image may be talked to, but it must not be made to spin a motor by
+# anything short of a bench image's explicit test command.
+SERVICE_OFF = tuple(n for n in PROFILE_OWNED if n not in SERVICE_ON)
+
+# Bench is service plus exactly one switch.
+BENCH_EXTRA_ON = ("ESC_MOTOR_TEST_ENABLE",)
+BENCH_OFF = tuple(n for n in PROFILE_OWNED
+                  if n not in SERVICE_ON and n not in BENCH_EXTRA_ON)
 
 DEFINE_RE = re.compile(r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+(.*?)\s*$")
 
@@ -357,6 +403,61 @@ def check_production(consts):
     return defines
 
 
+def check_no_dead_isolated_decls(consts):
+    """Flag isolated-UART switches declared inside a *non*-isolated profile.
+
+    Section 4 of the header ends with `#undef` plus a forced `#define 0` for
+    ESC_UART_BRINGUP and friends whenever ESC_IMAGE_ISOLATED_UART_LOOP is 0.
+    That is deliberate: those switches physically move UART1 onto P3.0/P3.1,
+    so a normal profile must never carry them, and the forced 0 makes that
+    true no matter what a profile block says.
+
+    The downside is that a typo -- `ESC_UART_BRINGUP 1` typed into the bench
+    block -- is then *silently neutralised* instead of reported. Safety holds,
+    but the author gets no signal at all. This check restores the signal.
+    """
+    lines = join_continuations(strip_c_comments(read(PROFILE_H)).splitlines())
+    # join_continuations yields [lineno, text] pairs; keep only the text.
+    texts = [text for _lineno, text in lines]
+    isolated_switches = ("ESC_UART_BRINGUP", "ESC_UART_BRINGUP_P1",
+                         "ESC_UART_RAW_RX_ACK", "ESC_UART_RX_PROBE",
+                         "ESC_UART_SOFT_TEST")
+    for name in sorted(consts):
+        defines, _errors = resolve(name, consts)
+        if defines.get("ESC_IMAGE_ISOLATED_UART_LOOP") != "0":
+            continue
+        short = name[len("ESC_IMAGE_PROFILE_"):]
+        # Re-walk only this profile's own block to see what it *declared*,
+        # as opposed to what survived section 4.
+        start = None
+        for index, text in enumerate(texts):
+            if text.strip().startswith(("#if ", "#elif ")) and \
+                    ("ESC_IMAGE_PROFILE == %s" % name) in text:
+                start = index
+                break
+        if start is None:
+            continue
+        for text in texts[start + 1:]:
+            # The profile blocks are ONE `#if` / `#elif` chain closed by a
+            # single `#endif`, so a block ends at the next `#elif`/`#else` just
+            # as much as at `#endif`. Stopping only at `#endif` would sweep the
+            # following blocks' declarations into this one -- which is exactly
+            # how BENCH ended up "declaring" ESC_UART_BRINGUP from the
+            # UART_BRINGUP block below it.
+            if text.strip().startswith(("#elif ", "#else", "#endif")):
+                break
+            match = DEFINE_RE.match(text)
+            if not match or match.group(1) not in isolated_switches:
+                continue
+            value = match.group(2).strip()
+            if value.isdigit() and int(value) != 0:
+                fail("esc_image_profile.h: profile %s declares %s=%s, but %s "
+                     "is not an isolated-UART profile, so section 4 `#undef`s "
+                     "it back to 0. The declaration has no effect and hides "
+                     "the mistake -- use an isolated profile, or delete the line."
+                     % (short, match.group(1), value, short))
+
+
 def check_every_profile(consts):
     """Power-stage auto-enable and the header's own guards, for all profiles."""
     rows = []
@@ -382,6 +483,55 @@ def check_every_profile(consts):
                      "is not a plain 0/1" % (short, switch, defines[switch]))
         rows.append((short, defines))
     return rows
+
+
+def require_exact(profile_const, consts, on, off):
+    """Assert one profile's effective flag values are exactly `on` / `off`.
+
+    `resolve()` is what makes this an assertion about the compiled image
+    rather than about the text: it walks the header's conditionals, so a
+    value sitting in a branch that does not apply for this profile does not
+    count, and a duplicate `#define` later in the active branch wins (and
+    therefore fails here when it disagrees).
+    """
+    short = profile_const[len("ESC_IMAGE_PROFILE_"):]
+    defines, _errors = resolve(profile_const, consts)
+    for name in on:
+        value = defines.get(name)
+        if value != "1":
+            fail("esc_image_profile.h: profile %s must compile %s to 1, got %r. "
+                 "That switch is part of this profile's documented purpose."
+                 % (short, name, value))
+    for name in off:
+        require_off(defines.get(name), name, short, "esc_image_profile.h")
+    return defines
+
+
+def check_service_and_bench(consts):
+    """Pin the service and bench mappings from the brief.
+
+    production being all-off is not sufficient.  These two profiles are
+    where a mistake actually hurts: a service image that quietly gained
+    ESC_MOTOR_TEST_ENABLE would give a technician a motor-test build with no
+    bench marking, and a bench image that lost ESC_POWER_STAGE_ENABLE=0
+    semantics would enable the gate drivers at boot on an un-propelled
+    board.  Both are asserted explicitly here.
+    """
+    service = require_exact("ESC_IMAGE_PROFILE_SERVICE", consts,
+                            on=SERVICE_ON, off=SERVICE_OFF)
+    bench = require_exact("ESC_IMAGE_PROFILE_BENCH", consts,
+                          on=SERVICE_ON + BENCH_EXTRA_ON, off=BENCH_OFF)
+
+    # Belt and braces: bench must be service plus motor test, never service
+    # minus something.  This catches a future edit that, say, drops
+    # ESC_BOOT_TRACE from bench while leaving every individual pin satisfied.
+    drift = sorted(n for n in SERVICE_ON
+                   if service.get(n) == "1" and bench.get(n) != "1")
+    if drift:
+        fail("esc_image_profile.h: bench is defined as service plus %s, but "
+             "bench drops %s relative to service"
+             % (", ".join(BENCH_EXTRA_ON), ", ".join(drift)))
+    return service, bench
 
 
 def check_targets_unguarded(consts):
@@ -461,24 +611,26 @@ def main():
     consts = parse_constants(lines)
 
     production = check_production(consts)
+    service, bench = check_service_and_bench(consts)
     rows = check_every_profile(consts)
+    check_no_dead_isolated_decls(consts)
     check_targets_unguarded(consts)
     mapping = check_build_helper(consts)
 
     if not args.quiet:
         print("profile header: %s" % PROFILE_H.relative_to(ROOT))
         print("  checked-in selector: PRODUCTION (required)")
-        print("  production compiles to: %s"
-              % ", ".join("%s=%s" % (n, production[n])
-                          for n in PROFILE_OWNED
-                          if n.startswith("ESC_DEBUG_UART")
-                          or n.startswith("ESC_RUNTIME")
-                          or n.startswith("ESC_MOTOR_TEST")
-                          or n.startswith("ESC_POWER_STAGE")))
+        print("  locked profiles (effective values, not header text):")
+        for label, values, on in (("production", production, ()),
+                                  ("service", service, SERVICE_ON),
+                                  ("bench", bench,
+                                   SERVICE_ON + BENCH_EXTRA_ON)):
+            on_txt = ",".join(on) if on else "(none)"
+            print("    %-10s on: %-96s off: all others"
+                  % (label, on_txt))
         print("  profiles resolved: %s" % ", ".join(short for short, _ in rows))
         print("  build-profile.sh entries: %s"
               % ", ".join("%s->%s" % (k, v) for k, v in sorted(mapping.items())))
-        width = max(len(n) for n in PROFILE_OWNED)
         header = "  %-22s %s" % ("flag", " ".join("%-9s" % s for s, _ in rows))
         print(header)
         for name in PROFILE_OWNED:

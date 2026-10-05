@@ -404,8 +404,21 @@
  *     所以这里不设约束，只记录这个事实。 */
 
 /* 5.6 ESC_BOOT_TRACE 与 ESC_DEBUG_UART_ENABLE 的耦合是 targets.h 里
- *     ESC_BOOT_STEP 的既有写法（两者都为 1 才记 RAM）。生产两者都是 0，
- *     ESC_BOOT_STEP 展开成 ((void)(ch))，那会带来 7 条 main.c 的 C138 ——
- *     AGENTS.md 已记录这是 ESC_DEBUG_UART_ENABLE=0 配置的既有现象，不是回归。 */
+ *     ESC_BOOT_STEP 的既有写法：两者都为 1 才记 RAM，否则走关闭分支。
+ *     production 两者都是 0。
+ *
+ *     ⚠ 关闭分支现在是 `do { } while (0)`，**不是** `((void)(ch))`。
+ *       原来的 `((void)(ch))` 会让 production 产生 9 条 main.c 的 C138
+ *       （7 条来自 ESC_BOOT_STEP，2 条来自 main.c 的 escResetDiagDump，
+ *       因为 production 同时关掉了复位诊断），项目自己的「编译期零告警」
+ *       基线因此不成立。两条替代写法都试过且都不行：`((void)0)` 照样报
+ *       C138（编译器不特判 void 转换字面量），`((void)(x), (void)0)` 报
+ *       error C85（逗号运算符两侧不能都是 void）。空语句块是唯一干净的。
+ *
+ *     ⚠ 代价（实际的当前行为，不是「可能」）：关闭分支**不求值、不做类型
+ *       检查**宏参数。现有 9 个调用点传的都是字符或字符串字面量，没有
+ *       副作用会丢，但若将来传入变量或有副作用的表达式，它会被静默接受。
+ *       详细推导见 targets.h 的 ESC_BOOT_STEP 与 main.c 的
+ *       escResetDiagDump 注释（两处都记录了同一件事）。 */
 
 #endif /* INC_ESC_IMAGE_PROFILE_H_ */

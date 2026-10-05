@@ -561,9 +561,10 @@ extern void escSoftwareReset(void);
  *   实现见 app/Src/main.c 的 escBootTraceMark()（绝对地址，理由同
  *   esc_reset_diag_t：C251 的 START251.A51 每次启动都清空 EDATA/XDATA/HDATA）。
  *
- * ⚠ 门控结构与 `((void)(ch))` 分支保持原样：ESC_BOOT_TRACE=0 时
- *   `ESC_DEBUG_UART_ENABLE=0` 的配置会出现 9 条 main.c 的 C138，那是
- *   `((void)(ch))` 的既有现象，不是回归（见 AGENTS.md）。
+ * ⚠ 门控结构（两者都为 1 才记 RAM）保持原样，但**关闭分支已改成
+ *   `do { } while (0)`**：原来的 `((void)(ch))` 会让 production 产生 7 条
+ *   main.c 的 C138，破坏项目自己的「编译期零告警」基线。改动的理由与代价
+ *   见下面 ESC_BOOT_STEP 的注释，以及 app/Inc/esc_image_profile.h 的 5.6。
  * ------------------------------------------------------------------ */
 #ifndef ESC_BOOT_TRACE
 #define ESC_BOOT_TRACE  1              /* 兼容兜底，**不是定义点** */
