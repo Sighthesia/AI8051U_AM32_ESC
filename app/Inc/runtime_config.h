@@ -4,6 +4,32 @@
  * The AM32 192-byte default_settings image remains the source of motor
  * parameters. This record only persists the node address selected by the
  * bench/debug console.
+ *
+ * ------------------------------------------------------------------ *
+ * 门控契约（实现见 app/Src/runtime_config.c，profile 见
+ * app/Inc/esc_image_profile.h 的 ESC_RUNTIME_CONFIG_ENABLE）
+ *
+ * 下面这一组声明在 ESC_RUNTIME_CONFIG_ENABLE=0 与 =1 时**都必须成立**，
+ * 只有实现不同：
+ *
+ *   ESC_RUNTIME_CONFIG_ENABLE=1  读/校验/写最后一页 Flash。
+ *   ESC_RUNTIME_CONFIG_ENABLE=0  编译期桩：
+ *       runtimeConfigNodeAddress()   恒返回 ESC_NODE_ADDRESS
+ *       runtimeConfigSave()          恒返回 0，且一个 IAP 寄存器都不碰
+ *       runtimeConfigConsoleNode()   恒返回「广播」
+ *       runtimeConfigIsValid()       恒返回 0
+ *
+ * ⚠ 为什么这个接口**不许被 #if 掉**：esc_serial.c（取本机 eRPM 字节、
+ *   自检报告里的 node=）与 main.c（遥测/ESC_INFO 的发送闸门）在 production
+ *   档里照常编译，仍然调用 runtimeConfigNodeAddress() /
+ *   runtimeConfigConsoleNode()。把桩函数删掉只会让 production 链接失败，
+ * 或者更糟 —— 让人顺手把「调用点」也 #if 掉，于是节点号退化成散落各处的
+ *   魔数。**换 profile 时的正确做法是改 runtime_config.c 的实现，不是改这里。**
+ *
+ * ⚠ RUNTIME_CONFIG_FLASH_ADDRESS 与 app/Inc/targets.h 的 EEPROM_START_ADD
+ *   是同一个 0xFFF800。这里不冲突的唯一原因是 eeprom.c 刻意忽略 add 参数
+ *   （AM32 电机参数是编译期常量，save_flash_nolib() 是空函数）。若哪天恢复
+ *   真正的参数 EEPROM，两条路径会互相擦除 —— 那时必须先把本页让出来。
  */
 #ifndef INC_RUNTIME_CONFIG_H_
 #define INC_RUNTIME_CONFIG_H_

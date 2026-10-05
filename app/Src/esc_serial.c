@@ -107,7 +107,10 @@ extern volatile char input_ready;    /* app/Src/main.c —— 通知主循环跑
 extern uint16_t signaltimeout;       /* app/Src/main.c */
 extern uint32_t zero_crosses;        /* app/Src/main.c（诊断用） */
 
-/* 遥测回话。默认关：两颗 MCU 的 TX 是二极管或的，同时回话线上会叠加。 */
+/* 遥测回话。默认关：两颗 MCU 的 TX 是二极管或的，同时回话线上会叠加。
+ * ⚠ 取值来自 app/Inc/esc_image_profile.h（profile 开关），这里的 `#ifndef`
+ *   只是兼容兜底 —— targets.h 在本文件之前已经被 include（见本文件顶部），
+ *   所以 profile 的值一定先生效。 */
 #ifndef ESC_SERIAL_TELEMETRY_ENABLE
 #define ESC_SERIAL_TELEMETRY_ENABLE  0
 #endif
@@ -367,7 +370,15 @@ void escSerialSendTelemetry(void)
  *   重新填一遍），所以放在链接器分配的 xdata 里没问题；但要知道这条规矩，
  *   否则哪天有人把 escResetDiagGet() 也改成普通变量就会静默失效
  *   （那里**确实**需要跨复位，所以它用了绝对地址 0x7000）。
+ *
+ * ⚠ 整块跟着 ESC_DEBUG_UART_ENABLE 门控（见 app/Inc/esc_image_profile.h）：
+ *   这份报告唯一的消费者是控制台的 `@1 report`。production 档没有控制台，
+ *   于是它既没人读、又要占 128 字节 xdata 加一段十进制格式化代码 ——
+ *   装机固件不该为一段永远不会被问到的文本付这个钱。
+ *   门控必须与 main.c 里那句 escSerialBootReport() 的门控一致，否则会出现
+ *   「有声明有调用没定义」的链接错误（那反而是好事，会立刻发现）。
  * ------------------------------------------------------------------ */
+#if ESC_DEBUG_UART_ENABLE
 
 /* 报告缓冲 128 字节。当前内容约 70 字符（`AM32-AI8051U node=1 clk=XTAL40MHz
  * pw=0 nf=0 fw=2.21 ep=00` + 第二行注释），留一倍余量。
@@ -471,3 +482,5 @@ void escSerialBootReport(void)
     v[0] = hexd[esc_serial_own_erpm & 0x0F]; bootPut((const char *)v);
     bootPut("\r\n# no-signal = no KISS frame on CN3 yet\r\n");
 }
+
+#endif /* ESC_DEBUG_UART_ENABLE —— 上电自检报告整块结束 */

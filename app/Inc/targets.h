@@ -12,6 +12,17 @@
 
 #include "main.h"   /* 需要 sbit 的 P0/P1/... 与 GPIO_ModePin_x */
 
+/* 镜像 profile —— **必须紧跟在 main.h 之后、任何 `#ifndef` 兜底块之前**。
+ *
+ * ⚠⚠ 顺序是硬性的，不是风格问题：本文件里所有 profile 相关开关都写成
+ *   `#ifndef X / #define X <兜底值> / #endif`。profile 头在前面已经把
+ *   X 定义掉了，这些 `#ifndef` 因此**永远不生效**（它们现在的作用只是
+ *   「不依赖 profile 头时的最后默认值」）。顺序反过来 = profile 被兜底值
+ *   静默覆盖，那正是这个文件要消灭的那类静默错误。
+ *
+ * 开关的实际取值来自 app/Inc/esc_image_profile.h；本文件只消费，不再定义。 */
+#include "esc_image_profile.h"
+
 #ifndef USE_MAKE
 #define AM32REF_8051U
 #endif
@@ -343,6 +354,18 @@
 #define HEARTBEAT_LIVE_PIN  P30     /* 主循环存活心跳，示波器看这个 */
 #define HEARTBEAT_STAGE_PIN P31     /* 开机阶段信标 */
 
+/* 下面的每一个 `#ifndef X / #define X <值> / #endif` 都是**兼容兜底**，
+ * 不是定义点。真正的定义点在 app/Inc/esc_image_profile.h，而那个头文件
+ * 在本文件第 14 行就 include 了，所以这些块**永远不生效**。
+ *
+ * 为什么故意留着不删：
+ *   1. 不依赖 profile 头单独 include targets.h 时仍有一组确定的默认值；
+ *   2. tools/verify-esc-build-contract.py 按**字面文本**核对下面这批开关
+ *      （tools/verify-image-profile.py 另外按 profile 头核对**实际生效值**）。
+ *      删掉会让契约检查失去一个独立信号源。
+ *
+ * ⚠ 改任何一个开关都去改 profile 头，不要改这里。改了这里不会有任何效果，
+ *   而检查脚本仍然会「通过」—— 那是这类兜底块最危险的性质。 */
 #ifndef ESC_BRINGUP_LED
 #define ESC_BRINGUP_LED  0
 #endif
@@ -370,16 +393,20 @@
  *   输出。USB-UART 接 CN3（P1.6/P1.7 那一侧）而不是接 U4/U8。
  */
 #ifndef ESC_DEBUG_UART_ENABLE
-#define ESC_DEBUG_UART_ENABLE  1
+#define ESC_DEBUG_UART_ENABLE  1      /* 兼容兜底，**不是定义点** */
 #endif
 
 /* ESC_DEBUG_UART_ENABLE 使用 P1.6/P1.7，ESC_BRINGUP_LED 使用 P3.0/P3.1；
  * 两者现在可以同时开启。旧版调试 UART 曾占用 P3.0/P3.1，那个互斥约束
- * 随 UART 迁移到 P1 后已经失效。 */
+ * 随 UART 迁移到 P1 后已经失效。
+ *
+ * ⚠ **production 档这一项是 0**（见 profile 头）：装机固件不带应答式控制台。
+ *   service / bench / full-bringup 档才是 1，所以 `@1 ping` 那套台架流程
+ *   现在需要显式构建 service 镜像，见 tools/build-profile.sh。 */
 
 /* 只允许专用 bench 镜像打开固定占空比测试；默认安全镜像始终为 0。 */
 #ifndef ESC_MOTOR_TEST_ENABLE
-#define ESC_MOTOR_TEST_ENABLE  0
+#define ESC_MOTOR_TEST_ENABLE  0      /* 兼容兜底，**不是定义点** */
 #endif
 
 /* 硬件 UART1 归位 P3.0/P3.1 的最小串口自检镜像。
@@ -394,12 +421,12 @@
  *   而且它和默认镜像的差别只有「引脚切换 + 全轮询」，是排查
  *   P1.6/P1.7 那侧问题时唯一的对照组。 */
 #ifndef ESC_UART_BRINGUP
-#define ESC_UART_BRINGUP  0
+#define ESC_UART_BRINGUP  0            /* 兼容兜底，**不是定义点** */
 #endif
 
 /* UART1 bring-up pin selector: 0 = P3.0/P3.1, 1 = P1.6/P1.7. */
 #ifndef ESC_UART_BRINGUP_P1
-#define ESC_UART_BRINGUP_P1  0
+#define ESC_UART_BRINGUP_P1  0         /* 兼容兜底，**不是定义点** */
 #endif
 
 #if ESC_UART_BRINGUP && !ESC_UART_BRINGUP_P1 && (ESC_DEBUG_UART_ENABLE || ESC_BRINGUP_LED)
@@ -414,13 +441,13 @@
  * answers every received byte with fixed `RX\r\n`, bypassing KISS, ASCII
  * demux, node addressing, and the debug console parser. */
 #ifndef ESC_UART_RAW_RX_ACK
-#define ESC_UART_RAW_RX_ACK  0
+#define ESC_UART_RAW_RX_ACK  0         /* 兼容兜底，**不是定义点** */
 #endif
 
 /* LED/P3.1 UART receive probe. Only meaningful for the P1.6/P1.7 bring-up
  * image, where P3.0/P3.1 are free diagnostic outputs. */
 #ifndef ESC_UART_RX_PROBE
-#define ESC_UART_RX_PROBE  0
+#define ESC_UART_RX_PROBE  0           /* 兼容兜底，**不是定义点** */
 #endif
 
 #if ESC_UART_RX_PROBE && (!ESC_UART_BRINGUP_P1 || !ESC_BRINGUP_LED)
@@ -444,7 +471,7 @@
  *       但仍然只跑串口轮询循环、**不进 AM32 电机主循环**。
  */
 #ifndef ESC_UART_SOFT_TEST
-#define ESC_UART_SOFT_TEST  0
+#define ESC_UART_SOFT_TEST  0         /* 兼容兜底，**不是定义点** */
 #endif
 
 #if ESC_UART_SOFT_TEST && (ESC_BRINGUP_LED || ESC_UART_BRINGUP)
@@ -453,9 +480,13 @@
 
 /* 上电是否允许固件拉高 ENABLE。
  * 0 = 保持关断，只能由调试器/命令行显式 driverEnable()；
- * 1 = initCorePeripherals() 末尾在确认 nFAULT 为高后自动使能。 */
+ * 1 = initCorePeripherals() 末尾在确认 nFAULT 为高后自动使能。
+ *
+ * ⚠⚠ **profile 头里有编译期硬约束：任何 profile 都不许把它置 1。**
+ *   功率级的每一次使能都必须来自运行期的显式调用。原因很直接：这是一块
+ *   双路电调，上电即使能意味着没上桨的板子一通电就转。 */
 #ifndef ESC_POWER_STAGE_ENABLE
-#define ESC_POWER_STAGE_ENABLE  0
+#define ESC_POWER_STAGE_ENABLE  0      /* 兼容兜底，**不是定义点** */
 #endif
 
 /* 节点地址（1 = 电机 A 路，2 = 电机 B 路）。
@@ -507,7 +538,7 @@ extern void escSoftwareReset(void);
  *   关掉时 escResetDiagDump() 展开成 `((void)(reason))`，escResetDiagGet()
  *   永远返回「没有记录」，`status` 就打 `rst=0`。 */
 #ifndef ESC_RESET_DIAG_ENABLE
-#define ESC_RESET_DIAG_ENABLE  1
+#define ESC_RESET_DIAG_ENABLE  1       /* 兼容兜底，**不是定义点** */
 #endif
 
 /* ------------------------------------------------------------------ *
@@ -535,13 +566,30 @@ extern void escSoftwareReset(void);
  *   `((void)(ch))` 的既有现象，不是回归（见 AGENTS.md）。
  * ------------------------------------------------------------------ */
 #ifndef ESC_BOOT_TRACE
-#define ESC_BOOT_TRACE  1
+#define ESC_BOOT_TRACE  1              /* 兼容兜底，**不是定义点** */
 #endif
 
 #if ESC_BOOT_TRACE && ESC_DEBUG_UART_ENABLE
 #define ESC_BOOT_STEP(ch)    escBootTraceMark((uint8_t)(ch))
 #else
-#define ESC_BOOT_STEP(ch)    ((void)(ch))
+/* ⚠ 关闭分支写成 `do { } while (0)` 而不是 `((void)(ch))`。
+ *
+ *   原因：C251 对 `((void)(<字面量>))` 报 warning C138「expression with
+ *   possibly no effect」，7 个 ESC_BOOT_STEP 调用点就是 7 条。
+ *   `((void)0)` **不能**消掉它（C251 对 `((void)0);` 照样报 C138），
+ *   而 `((void)(x), (void)0)` 会报 error C85「'void' illegal with all
+ *   types」（逗号运算符两侧不能都是 void）。只有空语句块是干净的。
+ *   于是 production 档能满足项目自己的「编译期零 C 告警」标准。
+ *
+ *   代价：参数 `ch` **不再被求值、也不再做类型检查**。本工程所有调用点
+ *   传的都是字符字面量（'2' … '8'），没有副作用会丢。
+ *   ⚠ 如果将来有人改成传一个有副作用的表达式或一个类型不同的变量，
+ *     这里会静默接受 —— 那时必须换回「保留求值」的写法。
+ *
+ *   ⚠ 不要写成空的 `for (;;) { }`：C251 会把循环判成死代码报 C183，
+ *     见 peripherals.c 的 beaconDelay 注释。`while (0)` 的条件是常量，
+ *     不存在「死赋值」，所以不触发。 */
+#define ESC_BOOT_STEP(ch)    do { } while (0)
 #endif
 
 #endif /* AM32REF_8051U */

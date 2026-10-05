@@ -1,38 +1,35 @@
 #!/usr/bin/env bash
-# Build a dedicated bench image with explicit fixed-duty test capability.
-# The checked-in default remains ESC_MOTOR_TEST_ENABLE=0.
+# Build the bench image: service plus the explicit fixed-duty test command.
+#
+# ⚠ This script used to sed `#define ESC_MOTOR_TEST_ENABLE  0` in
+#   app/Inc/targets.h, which meant the "which image am I building?" question
+#   could only be answered by running a build. Profile selection now lives in
+#   app/Inc/esc_image_profile.h and this script just delegates.
+#
+# What the bench profile changes vs. production:
+#   debug console      1   reply-only P1.6/P1.7 console
+#   runtime config     1   `set node` persists to the last Flash page
+#   motor test         1   `test arm` / `test run <duty> <ms>`
+#
+# What it does NOT change:
+#   power stage        0   the ESC does not enable the gate drivers at boot.
+#                        `test run` is the only path that calls
+#                        escSetPowerStageEnable(1), and it refuses unless
+#                        nFAULT is healthy and AM32 has finished arming.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-TARGETS_H="$REPO/app/Inc/targets.h"
-BACKUP="/tmp/am32-targets.h.$$"
+"$REPO/tools/build-profile.sh" bench
 
-cp "$TARGETS_H" "$BACKUP"
-restore() {
-    cp "$BACKUP" "$TARGETS_H"
-    rm -f "$BACKUP"
-}
-trap restore EXIT
-
-sed -i 's/^#define ESC_MOTOR_TEST_ENABLE  0$/#define ESC_MOTOR_TEST_ENABLE  1/' "$TARGETS_H"
-"$REPO/tools/build-app.sh"
-
-mkdir -p "$REPO/app/Objects/bench"
-cp "$REPO/app/Objects/AM32_AI8051U.hex" "$REPO/app/Objects/bench/AM32_AI8051U_bench.hex"
-cp "$REPO/app/Objects/AM32_AI8051U_b.hex" "$REPO/app/Objects/bench/AM32_AI8051U_b_bench.hex"
-
-# ⚠ 同 build-uart-bringup.sh：上面这次构建把 app/Objects/AM32_AI8051U.hex
-#   **原地覆盖成了 bench 镜像**，而 tools/flash-app.sh 不带 APP_HEX= 时用的
-#   就是那个默认路径。
-#   ⚠ 恢复开关必须**先于**这次构建 —— restore() 在 EXIT trap 上，
-#   脚本没退出前开关还是 1，再构建一次出来的仍然是 bench 镜像。
 echo
-echo "恢复默认开关并重建默认镜像..."
-restore
-trap - EXIT
-"$REPO/tools/build-app.sh"
-
-echo "bench 镜像："
-echo "  $REPO/app/Objects/bench/AM32_AI8051U_bench.hex   (U1/A 路)"
-echo "  $REPO/app/Objects/bench/AM32_AI8051U_b_bench.hex (U5/B 路)"
-echo "烧 bench 镜像**必须**显式指定 APP_HEX。"
+echo "台架流程："
+echo "  @1 ping              双向都通？"
+echo "  @1 report            上电自检行 + trace="
+echo "  @1 status            实时状态 + trace= + rst="
+echo "  @1 test arm          只授权，不启动"
+echo "  @1 test run 10 2000  10% 占空比 2000ms（上限 20% / 2000ms）"
+echo "  @1 test stop         立即全关断"
+echo
+echo "⚠ bench 镜像上电仍不使能功率级：电机只会在一条合法的 test run 命令之后转，"
+echo "  且要求 nFAULT 正常 + AM32 已完成解锁。到期 / nFAULT / 信号失联 / test stop"
+echo "  都会执行全关断。"

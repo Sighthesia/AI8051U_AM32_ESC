@@ -1508,7 +1508,17 @@ static void escResetDiagDump(const char *reason)
     ESC_RESET_DIAG->valid = 1U;
 }
 #else
-#define escResetDiagDump(reason)    ((void)(reason))
+/* ⚠ 关闭分支写成 `do { } while (0)` 而不是 `((void)(reason))`。
+ *
+ *   C251 对 `((void)(<字面量>))` 报 warning C138，production 档有两个调用点
+ *   （armed-timeout / idle-timeout），正好两条。理由与 targets.h 里
+ *   ESC_BOOT_STEP 的关闭分支完全相同，那里记录了为什么 `((void)0)` 与
+ *   逗号表达式两条路都不通。
+ *
+ *   代价：`reason` 不再被求值也不再做类型检查。两个调用点传的都是本文件里
+ *   的字符串字面量，没有副作用会丢。
+ *   ⚠ 若将来加一个传变量或传副作用表达式的调用点，这里会静默接受。 */
+#define escResetDiagDump(reason)    do { } while (0)
 #endif
 
 /*===========================================================================
@@ -1931,24 +1941,39 @@ int main(void)
 
 #endif
     initAfterJump();
+
+#if ESC_IMAGE_ISOLATED_UART_LOOP
+
+/*=======================================================================
+ * 隔离串口 profile（uart-bringup / uart-bringup-p1 / uart-bringup-probe /
+ * softtest-1 / softtest-2）
+ *
+ * 契约（app/Inc/esc_image_profile.h 的 5.2/5.3 已在编译期挡住违反它的组合）：
+ * **这一段绝不初始化任何 AM32 电机外设** —— 不碰 PWM / ADC / 比较器 /
+ * 换相定时器，也不开总中断。所以下面每一个入口要么就地跑一个永不返回的
+ * 串口回路，要么逐行照抄 service 的启动序列然后改跑串口回路。
+ *=======================================================================*/
 #if ESC_UART_SOFT_TEST == 1
     /* 级别 1：最小环境。只装时钟 + 调试口，不初始化任何其它外设。 */
     driverDisable();
     configSystemClock();
     softUartTestRun();
-#endif
-#if ESC_UART_SOFT_TEST >= 2
-    /* 级别 2：默认镜像启动序列的**忠实子集** —— 从 initAfterJump() 一直
+#elif ESC_UART_SOFT_TEST >= 2
+    /* 级别 2：service 启动序列的**忠实子集** —— 从 initAfterJump() 一直
      * 走到 escSerialBootReport()，一步不差；唯一差别是之后不进
-     * AM32 电机主循环，改跑调试循环。
+     * AM32 电机主循环，改跑串口轮询回路。
      *
-     * ⚠⚠ 这里必须**逐行照抄**下面的默认启动序列，不要图省事只写
+     * ⚠⚠ 这里必须**逐行照抄**下面 #else 分支的启动序列，不要图省事只写
      *   initCorePeripherals()。第二版就是只调了它就被误判成「软件 UART
      *   与 20kHz 循环冲突」：20kHz 中断一开就会跑 tenKhzRoutine()，
      *   而它要读 eepromBuffer —— loadEEpromSettings() 还没跑，
      *   读的是未初始化数据。脚手架缺陷，不是被测代码的缺陷。
      *
-     *   教训：二分镜像必须是目标镜像的真子集，否则测的是脚手架。 */
+     *   教训：二分镜像必须是目标镜像的真子集，否则测的是脚手架。见
+     *   .skills/bisect-image-must-be-true-subset.md。
+     *   ⚠ 也正因为如此，profile 头里这一档的开关与 service 档一致
+     *   （控制台 / 运行期配置都是 1），它是 service 的子集而不是
+     *   production 的。 */
     initCorePeripherals();
     enableCorePeripherals();
     runtimeConfigLoad();
@@ -1962,9 +1987,8 @@ int main(void)
      * 不存在叠加。 */
     escSerialBootReport();
     softUartTestRun();
-#endif
-#if ESC_UART_BRINGUP
-    /* 硬件 UART1 归位 P3.0/P3.1 的最小自检，永不返回。
+#else
+    /* 硬件 UART1 归位 P3.0/P3.1（或留在 P1.6/P1.7）的最小自检，永不返回。
      *
      * ⚠⚠ 必须自己调 configSystemClock()：它平时是在 initCorePeripherals()
      *   里面调的，而 initAfterJump() 只设了 IAP_TPS。跳过
@@ -1986,6 +2010,43 @@ int main(void)
     configSystemClock();
     uartBringupRun();
 #endif
+
+    /* 上面三个入口都不返回。这一段不是「兜底」也不是「死代码」：
+     * 它让 main() 在隔离档下没有「掉出末尾」的路径，从而
+     * 「隔离档绝不会往下走到 AM32 启动序列」成为一条**编译期**事实，
+     * 而不是靠「那个函数恰好不返回」这种运行期约定。
+     *
+     * ⚠ 不能写成空的 `for (;;) { }`：C251 会把计数器的初始化与末次自增
+     *   都判成死赋值，报 C183 并把整个循环优化掉（见 peripherals.c 的
+     *   beaconDelay 注释）。_nop_() 是真指令，优化器删不掉。
+     *   喂狗是安全的：CLR_WDT 在看门狗未配置时无副作用（beaconDelay 的
+     *   阶段 1 就是这么用的）。 */
+    for (;;) {
+        _nop_();
+        RELOAD_WATCHDOG_COUNTER();
+    }
+
+#else  /* !ESC_IMAGE_ISOLATED_UART_LOOP —— 正常档 */
+
+/*=======================================================================
+ * 正常档：production / service / bench / full-bringup
+ *
+ * 这一段是**一条线性路径**，顺序固定，不再按 profile 分叉。哪个 profile
+ * 走不走某一步，只由该步骤内部自己的 `#if` 决定（下面每一步都标了）。
+ *
+ *   initAfterJump();          ← 上面，对所有 profile 共用
+ *   initCorePeripherals();    ← 所有正常档
+ *   enableCorePeripherals();  ← 所有正常档
+ *   runtimeConfigLoad();      ← ESC_RUNTIME_CONFIG_ENABLE（service 及以上）
+ *   loadEEpromSettings();     ← 所有正常档
+ *   escSerialBootReport();    ← ESC_DEBUG_UART_ENABLE（service 及以上）
+ *   ...AM32 参数修正 + playStartupTune()...
+ *   while (1) { debugUartPoll(); ... }   ← debugUartPoll 仅 ESC_DEBUG_UART_ENABLE
+ *
+ * ⚠ production 档走的是**同一条**路径，只是那三个诊断步骤被编译掉了。
+ *   刻意不写两条独立的启动序列：两处序列一旦开始分叉，「production 少了
+ *   哪一步」就会变成一个只能靠人记住的事实 —— 而这正是本任务要消灭的。
+ *=======================================================================*/
     initCorePeripherals();
     /* ⚠ 2026-10-04 删掉了两行**每次上电无条件发出**的输出：
      *     debugUartWriteText("AM32 debug UART ready\r\n");
@@ -1998,7 +2059,12 @@ int main(void)
 #endif
     enableCorePeripherals();
     ESC_BOOT_STEP('2');
+#if ESC_RUNTIME_CONFIG_ENABLE
+    /* 只在运行期配置开启的 profile（service / bench / full-bringup /
+     * softtest-2）执行。production 不读 Flash —— 节点号恒为编译期的
+     * ESC_NODE_ADDRESS（runtime_config.c 的桩分支）。 */
     runtimeConfigLoad();
+#endif
     ESC_BOOT_STEP('3');
     loadEEpromSettings();
     ESC_BOOT_STEP('4');
@@ -2021,8 +2087,14 @@ int main(void)
      * ⚠⚠ 存 RAM 比「发出去」还有一个好处：它报的是**本次上电**的真实状态。
      *   以前那行是开机几毫秒内抢着发的，两颗 MCU 的 TX 经 BAT54 二极管或
      *   叠加，主机在 CN3 上根本读不出来；改成应答式之后，主机发 `@1 report`
-     *   拿到的是**点名那一片**的答案，不可能被另一片污染。 */
+     *   拿到的是**点名那一片**的答案，不可能被另一片污染。
+     *
+     * ⚠ 门控跟着 ESC_DEBUG_UART_ENABLE 走：只有编入了控制台的 profile 才需要
+     *   这份报告，因为只有它能被 `@1 report` 取走。production 里它既没人读，
+     *   又要占 128 字节 xdata + 一段格式化代码，所以整块都不生成。 */
+#if ESC_DEBUG_UART_ENABLE
     escSerialBootReport();
+#endif
     ESC_BOOT_STEP('5');
 #if ESC_BRINGUP_LED
     escBringupBeacon(3);          /* 参数载入 + 控制总线自检报告已发出 */
@@ -2543,4 +2615,6 @@ int main(void)
             }
         }
     }
+
+#endif /* !ESC_IMAGE_ISOLATED_UART_LOOP —— 正常档启动路径结束 */
 }
