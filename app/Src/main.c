@@ -1434,7 +1434,7 @@ void setInput(void)
  *   一个字节」。以前这里是「先发出去再复位」，两头都不可靠：
  *     · 两颗同时发 → 主机读到的是交叠波形；
  *     · 复位赶不上 → 这一行一个字节都没上线（2026-10-03 踩过，见
- *       peripherals.c 的 escSoftwareReset()）。
+ *       board_protection.c 的 escSoftwareReset()）。
  *   存 RAM 让它变得**完整**：报的是上一次复位的真实状态，而不是「输出赶
  *   不赶得及」。
  *
@@ -2054,7 +2054,7 @@ int main(void)
      * 而不是靠「那个函数恰好不返回」这种运行期约定。
      *
      * ⚠ 不能写成空的 `for (;;) { }`：C251 会把计数器的初始化与末次自增
-     *   都判成死赋值，报 C183 并把整个循环优化掉（见 peripherals.c 的
+     *   都判成死赋值，报 C183 并把整个循环优化掉（见 board_gpio.c 的
      *   beaconDelay 注释）。_nop_() 是真指令，优化器删不掉。
      *   喂狗是安全的：CLR_WDT 在看门狗未配置时无副作用（beaconDelay 的
      *   阶段 1 就是这么用的）。 */
@@ -2206,7 +2206,7 @@ int main(void)
      * 亮或灭都是正常的）。 */
 #if ESC_BRINGUP_LED
     escBringupBeacon(4);
-    CMP_Init();                   /* 前面被推迟到此刻，见 peripherals.c */
+    CMP_Init();                   /* 前面被推迟到此刻，见 board_init.c */
 #endif
 
     while (1) {

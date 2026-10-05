@@ -58,7 +58,8 @@
  *   波特率实际 600k 而非 500k、20kHz 主循环实跑 24kHz。
  *
  *   所以起振失败时走**故障安全**而不是降级：主频留在复位默认的 IRC、
- *   **功率级永不放行**、P4.1 打故障码。见 peripherals.c 的 escClockFaultBlink()。
+ *   **功率级永不放行**、P4.1 打故障码。见 board_clock.c 的
+ *   escClockFaultBlink()。
  *   症状是「LED 认得的故障闪烁」而不是「电机不转」，两者一眼能分开。
  *
  *   如果手上是块没焊晶振的板子做台架：要**重新编译**成
@@ -588,7 +589,7 @@ extern void escSoftwareReset(void);
  *     这里会静默接受 —— 那时必须换回「保留求值」的写法。
  *
  *   ⚠ 不要写成空的 `for (;;) { }`：C251 会把循环判成死代码报 C183，
- *     见 peripherals.c 的 beaconDelay 注释。`while (0)` 的条件是常量，
+ *     见 board_gpio.c 的 beaconDelay 注释。`while (0)` 的条件是常量，
  *     不存在「死赋值」，所以不触发。 */
 #define ESC_BOOT_STEP(ch)    do { } while (0)
 #endif

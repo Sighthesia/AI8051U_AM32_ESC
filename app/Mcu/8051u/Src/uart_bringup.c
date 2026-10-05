@@ -166,7 +166,7 @@ static void uartBringupInit(void)
 /* 共用的轮询循环。每秒打一行 `prefix + 版本 + suffix`。
  * ⚠ `while (!T4IF) { }` 是 8051 等标志位的标准写法：这里读的是 sbit 标志、
  *   循环体没有任何赋值，C251 的 C183（死赋值）判不出来，实测不产生告警。
- *   真正会被优化掉的是「计数 i 只写不读」那类（见 peripherals.c 的
+ *   真正会被优化掉的是「计数 i 只写不读」那类（见 board_gpio.c 的
  *   beaconDelay 注释，那里必须用 _nop_()）。 */
 static void uartBringupLoop(const char *prefix, const char *suffix)
 {

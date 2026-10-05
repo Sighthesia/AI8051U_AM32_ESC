@@ -70,11 +70,13 @@ cannot be satisfied by reordering).
 How the body is read
 --------------------
 Only the two orchestrator function bodies are parsed, out of
-`app/Mcu/8051u/Src/board_init.c`.  The register drivers stay in
-`peripherals.c` and deliberately contain their own `EA` / `__enable_irq()`
-writes -- `configSystemClock()` brackets the clock switch with them -- so
-scanning a whole file for those would either fail on correct code or pass on a
-`driverEnable()` that happened to move into a driver file.
+`app/Mcu/8051u/Src/board_init.c`.  The register drivers live in the six
+responsibility-split owners (`board_clock.c`, `board_gpio.c`,
+`board_compare.c`, `board_pwm.c`, `board_timers.c`, `board_protection.c`) and
+deliberately contain their own `EA` / `__enable_irq()` writes --
+`configSystemClock()` brackets the clock switch with them -- so scanning a whole
+file for those would either fail on correct code or pass on a `driverEnable()`
+that happened to move into a driver file.
 
 Usage:
     python3 tools/verify-board-init-order.py
@@ -88,12 +90,31 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The orchestration body lives here as of the Task 4 split; peripherals.c keeps
-# the register drivers (GPIO_Init, PWMA_Init, the timers, IWDG_Init, ...).
+# The orchestration body lives here as of the Task 4 split; the Task 5 split put
+# the register drivers into the six responsibility owners below.
 BOARD_INIT_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "board_init.c"
-PERIPHERALS_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "peripherals.c"
 PERIPHERALS_H = ROOT / "app" / "Mcu" / "8051u" / "Inc" / "peripherals.h"
 UVPROJ = ROOT / "app" / "AM32_AI8051U.uvproj"
+
+# Every module that owns part of the AI8051U board HAL, orchestrator included.
+# `check_hal_ownership` scans all of them, so an orchestrator definition that
+# reappears in a driver module is caught the same way a stale copy in the
+# retired `peripherals.c` used to be.
+SRC = ROOT / "app" / "Mcu" / "8051u" / "Src"
+BOARD_SOURCES = (
+    BOARD_INIT_C,
+    SRC / "board_clock.c",
+    SRC / "board_gpio.c",
+    SRC / "board_compare.c",
+    SRC / "board_pwm.c",
+    SRC / "board_timers.c",
+    SRC / "board_protection.c",
+)
+# The retired monolith. Its absence is asserted, not assumed: a re-created
+# `peripherals.c` holding a second copy of every driver would link as a
+# duplicate-symbol error on one node only, which reads as a build problem
+# rather than as a reverted refactor.
+RETIRED_SOURCES = (SRC / "peripherals.c",)
 
 # The unconditional chain, in order.  `driverDisable` appears twice on purpose:
 # the second call is the one that survives GPIO_Init()'s port-wide sweep.
@@ -532,12 +553,13 @@ def check_orchestrator(board_text):
 
 
 def check_project():
-    """board_init.c must be registered in *both* target groups.
+    """Every board HAL source must be registered in *both* target groups.
 
     A file on disk is not a file that gets compiled: the Task 1 gate reads the
-    uvproj, and a target that silently lacks board_init.c would fail to link
-    (initCorePeripherals undefined) -- but the failure would look like a build
-    problem, not a project-file problem, and only on one node.
+    uvproj, and a target that silently lacks a board driver would fail to link
+    (that driver undefined) -- but the failure would look like a build problem,
+    not a project-file problem, and only on one node. After the split there are
+    seven such modules instead of two, and both nodes must list all seven.
     """
     import xml.etree.ElementTree as ET
 
@@ -554,62 +576,87 @@ def check_project():
         entries = [(f.findtext("FileName"), f.findtext("FileType"),
                     f.findtext("FilePath"))
                    for f in block.iter("File")]
-        hits = [entry for entry in entries
-                if entry[0] == "board_init.c"]
-        if not hits:
-            fail("uvproj target %s: board_init.c is not registered -- a file "
-                 "that exists on disk is not a file that gets compiled" % name)
-        for file_name, file_type, path in hits:
-            if file_type != "1":
-                fail("uvproj target %s: board_init.c has FileType=%r, must be "
-                     "1 (C source)" % (name, file_type))
-            if path != ".\\Mcu\\8051u\\Src\\board_init.c":
-                fail("uvproj target %s: board_init.c FilePath is %r" %
-                     (name, path))
+        registered = {entry[0] for entry in entries}
+        for module in BOARD_SOURCES:
+            hits = [entry for entry in entries if entry[0] == module.name]
+            if not hits:
+                fail("uvproj target %s: %s is not registered -- a file that "
+                     "exists on disk is not a file that gets compiled"
+                     % (name, module.name))
+            for file_name, file_type, path in hits:
+                if file_type != "1":
+                    fail("uvproj target %s: %s has FileType=%r, must be "
+                         "1 (C source)" % (name, file_name, file_type))
+                expected = ".\\Mcu\\8051u\\Src\\%s" % module.name
+                if path != expected:
+                    fail("uvproj target %s: %s FilePath is %r, expected %r"
+                         % (name, file_name, path, expected))
+        for retired in RETIRED_SOURCES:
+            if retired.name in registered:
+                fail("uvproj target %s: %s is still registered even though the "
+                     "module was split up; keeping it compiles a second copy "
+                     "of every board driver" % (name, retired.name))
     return [block.findtext("TargetName") for block in blocks]
 
 
-def check_peripherals(peripherals_c_text, peripherals_h_text):
-    """The orchestrator must not exist in peripherals.c any more, and the
-    upstream-shaped extern declarations must stay in peripherals.h.
+def check_hal_ownership():
+    """The orchestrator lives in board_init.c and nowhere else, and the
+    upstream-shaped extern declarations stay in peripherals.h.
 
-    Both directions are load bearing: a stale definition left in peripherals.c
-    would be a duplicate symbol the linker resolves by accident, and dropping
-    the extern from peripherals.h would change which header main.c depends on --
-    a silent include-contract change that still compiles.
+    Both directions are load bearing: a stale definition left in one of the six
+    driver modules would be a duplicate symbol the linker resolves by accident,
+    and dropping the extern from peripherals.h would change which header main.c
+    depends on -- a silent include-contract change that still compiles.
+
+    Comments are stripped first, so a commented-out `void initCorePeripherals(`
+    cannot stand in for the definition. The retired `peripherals.c` is asserted
+    *absent* rather than merely unread: a re-created monolith holding a second
+    copy of every driver would surface as a duplicate-symbol error on one node
+    only, which reads as a build problem rather than as a reverted refactor.
     """
-    stripped_c = strip_c_comments(peripherals_c_text)
-    stripped_h = strip_c_comments(peripherals_h_text)
+    stripped = {}
+    for path in BOARD_SOURCES:
+        if not path.exists():
+            fail("missing %s -- the board HAL is split across seven modules "
+                 "and a missing one silently stops being part of the bring-up "
+                 "contract" % path.relative_to(ROOT))
+        stripped[path] = strip_c_comments(path.read_text(
+            encoding="utf-8", errors="replace"))
+    for path in RETIRED_SOURCES:
+        if path.exists():
+            fail("%s exists again: the register HAL is split by "
+                 "responsibility and every driver has exactly one owner"
+                 % path.relative_to(ROOT))
+
+    if not PERIPHERALS_H.exists():
+        fail("missing %s" % PERIPHERALS_H.relative_to(ROOT))
+    header = strip_c_comments(PERIPHERALS_H.read_text(encoding="utf-8",
+                                                      errors="replace"))
     for name in ("initCorePeripherals", "enableCorePeripherals"):
-        if re.search(r"^\s*void\s+%s\s*\(" % name, stripped_c, re.M):
-            fail("peripherals.c still defines %s(); the orchestrator belongs "
-                 "in board_init.c (a duplicate definition here would only be "
-                 "caught by the linker, per translation unit)" % name)
-        if not re.search(r"^\s*extern\s+void\s+%s\s*\(" % name, stripped_h,
-                         re.M):
+        for path, text in stripped.items():
+            if path is BOARD_INIT_C:
+                continue
+            if re.search(r"^\s*void\s+%s\s*\(" % name, text, re.M):
+                fail("%s defines %s(); the orchestrator belongs in "
+                     "board_init.c (a duplicate definition here would only be "
+                     "caught by the linker, per translation unit)"
+                     % (path.relative_to(ROOT), name))
+        if not re.search(r"^\s*extern\s+void\s+%s\s*\(" % name, header, re.M):
             fail("peripherals.h must keep the `extern void %s(void)` "
                  "declaration: main.c includes peripherals.h for these entry "
                  "points, and moving the declaration with the implementation "
                  "silently changes that include contract" % name)
+    return stripped
 
 
 def check():
     if not BOARD_INIT_C.exists():
         fail("missing %s" % BOARD_INIT_C.relative_to(ROOT))
-    if not PERIPHERALS_C.exists():
-        fail("missing %s" % PERIPHERALS_C.relative_to(ROOT))
+    if not PERIPHERALS_H.exists():
+        fail("missing %s" % PERIPHERALS_H.relative_to(ROOT))
 
-    for path in (PERIPHERALS_C, PERIPHERALS_H):
-        if not path.exists():
-            fail("missing %s" % path.relative_to(ROOT))
-
-    board_text = strip_c_comments(BOARD_INIT_C.read_text(encoding="utf-8",
-                                                         errors="replace"))
-    positions, tail_lines = check_orchestrator(board_text)
-    check_peripherals(PERIPHERALS_C.read_text(encoding="utf-8",
-                                             errors="replace"),
-                      PERIPHERALS_H.read_text(encoding="utf-8",
-                                              errors="replace"))
+    stripped = check_hal_ownership()
+    positions, tail_lines = check_orchestrator(stripped[BOARD_INIT_C])
     names = check_project()
     return positions, tail_lines, names
 
@@ -617,6 +664,24 @@ def check():
 def selftest():
     """Every mutation below must be rejected."""
     raw = BOARD_INIT_C.read_text(encoding="utf-8", errors="replace")
+
+    # The ownership assertions live outside check_orchestrator (they are about
+    # which module a definition sits in, not about its statement order), so
+    # they need their own mutation set. Filesystem-level mutations -- a driver
+    # module that disappears, a retired monolith that comes back -- are checked
+    # on a scratch copy of the tree rather than by mutating a string, because
+    # the gate reads paths off disk.
+    for module in BOARD_SOURCES:
+        if not module.exists():
+            raise Failure("selftest fixture drift: %s is missing from the tree"
+                          % module.name)
+    for retired in RETIRED_SOURCES:
+        if retired.exists():
+            raise Failure("selftest fixture drift: %s still exists"
+                          % retired.name)
+    if not RETIRED_SOURCES:
+        raise Failure("selftest: no retired source is listed, so the "
+                      "re-created-monolith mutation cannot be expressed")
 
     def rejected(text):
         """True when the checker refuses `text`."""
@@ -750,7 +815,131 @@ def selftest():
             continue
         raise Failure("selftest: mutation %r was accepted -- the checker is "
                       "not actually pinning that ordering rule" % label)
-    print("selftest ok: %d mutations, all rejected" % len(mutations))
+
+    count = len(mutations)
+    count += selftest_ownership()
+
+    print("selftest ok: %d mutations, all rejected" % count)
+
+
+def selftest_ownership():
+    """Prove the ownership assertions reject a reverted or duplicated split.
+
+    These mutate the tree on disk (a module that vanishes, a retired monolith
+    that returns, an orchestrator definition that reappears in a driver module,
+    a module unregistered from the project file) rather than a string, because
+    the gate reads paths off disk. Everything is restored in a finally block,
+    and the real tree is re-verified afterwards so a crash cannot leave the
+    repository in a mutated state.
+    """
+    import shutil
+    import tempfile
+
+    def ownership_rejected():
+        try:
+            check_hal_ownership()
+            check_project()
+        except Failure:
+            return True
+        return False
+
+    # The unmodified tree must be accepted first, otherwise a check that is
+    # stricter than the shipped source cannot be used as a gate at all.
+    if ownership_rejected():
+        raise Failure("selftest: the unmodified HAL ownership was rejected -- "
+                      "the ownership check is stricter than the shipped source")
+
+    driver = next(m for m in BOARD_SOURCES if m is not BOARD_INIT_C)
+    backups = {}
+    scratch = None
+    try:
+        scratch = tempfile.mkdtemp(prefix="board-init-selftest-")
+        for module in BOARD_SOURCES:
+            target = Path(scratch) / module.name
+            shutil.copy2(str(module), str(target))
+            backups[module] = target
+        retired = RETIRED_SOURCES[0]
+
+        cases = []
+
+        def case(label):
+            """Assert the gate refuses the mutation currently on disk.
+
+            Evaluated immediately, while the mutation is in place: a deferred
+            check would run against the restored tree and pass vacuously, which
+            is exactly the failure mode this selftest exists to prevent.
+            """
+            if ownership_rejected():
+                cases.append(label)
+                print("  rejected: %s" % label)
+                return
+            raise Failure("selftest: mutation %r was accepted -- the checker "
+                          "is not actually pinning that ownership rule" % label)
+
+        # 1. a driver module disappears from the tree
+        module = driver
+        module.unlink()
+        case("driver module deleted (%s)" % module.name)
+        shutil.copy2(str(backups[module]), str(module))
+
+        # 2. the retired monolith comes back holding a second copy of a driver
+        retired.write_text("void PWMA_Init(void) {\n}\n", encoding="utf-8")
+        case("retired peripherals.c re-created")
+        retired.unlink()
+
+        # 3. the orchestrator reappears inside a driver module
+        saved = module.read_text(encoding="utf-8")
+        module.write_text(
+            saved + "\nvoid initCorePeripherals(void)\n{\n    EA = 1;\n}\n",
+            encoding="utf-8")
+        case("orchestrator duplicated into %s" % module.name)
+        module.write_text(saved, encoding="utf-8")
+
+        # 4. the retired source exists but carries no live definition: proves
+        #    the presence check is not satisfied by commented-out text
+        retired.write_text("/* void initCorePeripherals(void) { } */\n",
+                           encoding="utf-8")
+        case("retired source present but only a comment")
+        retired.unlink()
+
+        # 5. a board module dropped from the project file
+        project_text = UVPROJ.read_text(encoding="utf-8")
+        needle = "<FileName>%s</FileName>" % module.name
+        occurrences = project_text.count(needle)
+        if occurrences != 2:
+            raise Failure("selftest fixture drift: %s appears %d time(s) in "
+                          "the uvproj, expected 2 (one per target)"
+                          % (module.name, occurrences))
+        UVPROJ.write_text(project_text.replace(
+            needle, "<FileName>ghost.c</FileName>", 2), encoding="utf-8")
+        case("%s unregistered from the uvproj" % module.name)
+        UVPROJ.write_text(project_text, encoding="utf-8")
+
+        # 6. the retired monolith is still registered in the project file
+        entries = ("<File><FileName>peripherals.c</FileName>"
+                   "<FileType>1</FileType>"
+                   "<FilePath>.\\Mcu\\8051u\\Src\\peripherals.c</FilePath>"
+                   "</File>")
+        with_retired = project_text.replace(
+            "<FileName>%s</FileName>" % module.name,
+            "<FileName>%s</FileName>%s" % (module.name, entries), 1)
+        UVPROJ.write_text(with_retired, encoding="utf-8")
+        case("retired peripherals.c still registered in the uvproj")
+        UVPROJ.write_text(project_text, encoding="utf-8")
+    finally:
+        for module, backup in backups.items():
+            if not module.exists():
+                shutil.copy2(str(backup), str(module))
+        if RETIRED_SOURCES[0].exists():
+            RETIRED_SOURCES[0].unlink()
+        if scratch:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    # Leave no trace: the real tree must still pass.
+    if ownership_rejected():
+        raise Failure("selftest: the tree did not recover after the ownership "
+                      "mutations -- something was not restored")
+    return len(cases)
 
 
 def main():
@@ -772,6 +961,8 @@ def main():
     print("  " + " -> ".join("%s@%d" % pair for pair in positions))
     print("  debugUartInit@%d -> IWDG_Init@%d -> EA=1 (profile-conditional)"
           % (tail_lines["debugUartInit"], tail_lines["IWDG_Init"]))
+    print("  HAL ownership: %d modules, orchestrator only in board_init.c, "
+          "retired peripherals.c absent" % len(BOARD_SOURCES))
     print("OK: initCorePeripherals() keeps the board bring-up order and "
           "enableCorePeripherals() is still a bare EA = 1")
     return 0

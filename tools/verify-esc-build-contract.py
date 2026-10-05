@@ -30,12 +30,14 @@ Design notes (why these assertions are written the way they are):
   note in verify-runtime-config.py about the console latch assertion that used
   to pass against its own removal comment. Stripping comments removes that
   class of false pass while still tolerating reformatting (column alignment
-  in peripherals.c is hand-tuned and must not be load-bearing).
+  in board_pwm.c / board_gpio.c is hand-tuned and must not be load-bearing).
 * The PWM event registers get a **uniform-value** assertion on top of the
   fragment one, because "the fragment appears somewhere" is not the contract:
   the contract is that *every* commutation issues COMG and the init path
   issues only UG. A single stray `EGR = 0x01` in phaseouts.c satisfies a
-  substring check and still mis-times the three-phase bridge.
+  substring check and still mis-times the three-phase bridge. Both are also
+  swept across *all six* board_* owners, so a COMG written into an init file
+  (or an UG written into the commutation path) is caught wherever it lands.
 * Map assertions cross-check the HEX: the set of 8-byte vector slots holding an
   `LJMP` (opcode 0x02) must be exactly the five declared ISRs. A sixth ISR
   cannot be added silently, and a missing one is caught in both artefacts.
@@ -50,13 +52,56 @@ import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "app" / "Mcu" / "8051u" / "Src"
 
 TARGETS_H = ROOT / "app" / "Inc" / "targets.h"
 EEPROM_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "eeprom.c"
 UVPROJ = ROOT / "app" / "AM32_AI8051U.uvproj"
-PERIPHERALS_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "peripherals.c"
 PHASEOUTS_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "phaseouts.c"
 UART_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "uart.c"
+BOARD_INIT_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "board_init.c"
+PERIPHERALS_H = ROOT / "app" / "Mcu" / "8051u" / "Inc" / "peripherals.h"
+
+# The register HAL is split by responsibility (Task 5).  `peripherals.c` no
+# longer exists; `peripherals.h` is still the single compatibility header every
+# AM32 source includes, and the declarations were deliberately *not* moved into
+# per-module headers so that include contract does not change.
+BOARD_CLOCK_C = SRC / "board_clock.c"        # clock source + start-up fault exit
+BOARD_GPIO_C = SRC / "board_gpio.c"          # port modes + bring-up beacons
+BOARD_COMPARE_C = SRC / "board_compare.c"    # BEMF comparator
+BOARD_PWM_C = SRC / "board_pwm.c"            # PWMA init + PWM register accessors
+BOARD_TIMERS_C = SRC / "board_timers.c"      # TMR0/1/4, TMR2, PWMB shutdown
+BOARD_PROTECTION_C = SRC / "board_protection.c"  # ENABLE, nFAULT, WDT, SW reset
+
+# Every module that owns a piece of the board HAL.  Order matters only for the
+# failure message; the set is what is load bearing.
+BOARD_SOURCES = (BOARD_INIT_C, BOARD_CLOCK_C, BOARD_GPIO_C, BOARD_COMPARE_C,
+                 BOARD_PWM_C, BOARD_TIMERS_C, BOARD_PROTECTION_C)
+
+# Per-module function ownership.  A function that is defined in two modules is a
+# duplicate symbol the linker resolves by accident; a function that is defined in
+# none of them fails to link with an error that reads like a build problem, not
+# like a missing board driver.
+BOARD_OWNERSHIP = {
+    BOARD_CLOCK_C: ("configSystemClock", "escClockFaultPending",
+                    "escClockFaultBlink"),
+    BOARD_GPIO_C: ("GPIO_Init", "escBringupBeacon", "escBringupPulse",
+                   "escHeartbeatInit"),
+    BOARD_COMPARE_C: ("CMP_Init",),
+    BOARD_PWM_C: ("PWMA_Init", "generatePwmTimerEvent", "SET_PRESCALER_PWM",
+                  "SET_AUTO_RELOAD_PWM", "SET_DUTY_CYCLE_ALL", "setPWMCompare1",
+                  "setPWMCompare2", "setPWMCompare3"),
+    BOARD_TIMERS_C: ("TMR0_Init", "TMR1_Init", "TMR4_Init", "UN_TIM2_Init",
+                     "UN_PWMB_Init"),
+    BOARD_PROTECTION_C: ("driverDisable", "driverEnable", "driverFaultLatched",
+                         "driverFaultPresent", "escPowerStageEnabled",
+                         "escSetPowerStageEnable", "escResetCauseWdtFlag",
+                         "initAfterJump", "escSoftwareReset", "IWDG_Init"),
+    BOARD_INIT_C: ("initCorePeripherals", "enableCorePeripherals"),
+}
+
+# Anything that would mean the split was silently undone or bypassed.
+FORBIDDEN_SOURCES = (SRC / "peripherals.c",)
 
 # Per-target generated artefacts: target name -> (map, hex).
 IMAGES = {
@@ -107,17 +152,17 @@ FACTORY_FLAGS_ON = (
 # label -> (source file, code fragment). Comment-stripped, whitespace-tolerant.
 REQUIRED_FRAGMENTS = (
     # PWMA is the only timer with all six gate-drive outputs on P0.0-P0.5.
-    ("PWMA pin mux", PERIPHERALS_C, "PWMA_PS   = 0x55"),
+    ("PWMA pin mux", BOARD_PWM_C, "PWMA_PS   = 0x55"),
     # CR2.CCPC = 1 turns CCER into a preload register, so CCER writes only take
     # effect on the next COM event. Getting 0x20 here silently breaks phase
     # enable/disable.
-    ("PWM control preload", PERIPHERALS_C, "PWMA->CR2 = 0x21"),
+    ("PWM control preload", BOARD_PWM_C, "PWMA->CR2 = 0x21"),
     # Dead time is inserted by the hardware (DTR), not by software.
-    ("PWM dead time", PERIPHERALS_C, "PWMA->DTR  = DEAD_TIME"),
+    ("PWM dead time", BOARD_PWM_C, "PWMA->DTR  = DEAD_TIME"),
     # Every commutation must issue a COM event (EGR.COMG) so the preloaded
     # CCER bits take effect. EGR = 0x01 is UG and means something else.
     ("COM update", PHASEOUTS_C, "PWMA->EGR   = 0x20"),
-    ("timer update", PERIPHERALS_C, "PWMA->EGR = 0x01"),
+    ("timer update", BOARD_PWM_C, "PWMA->EGR = 0x01"),
     # S1_S = 0b10 selects UART1 on P1.6/P1.7 (not P3.0/P3.1, and P_SW2 is
     # wrong for this port).
     ("UART mux", UART_C,
@@ -127,12 +172,12 @@ REQUIRED_FRAGMENTS = (
     # P1SR/P1DR reset to 1111,1111 -- 0 is the fast/strong setting, so setting
     # only P1M1/P1M0 leaves TX on the same footing as a quasi-bidirectional
     # port and the host reads illegal bit patterns.
-    ("UART RX high impedance", PERIPHERALS_C, "P1_MODE_IN_HIZ(GPIO_ModePin_6)"),
-    ("UART RX pull-up off", PERIPHERALS_C, "P1_PULL_UP_DISABLE(GPIO_ModePin_6)"),
-    ("UART RX pull-down off", PERIPHERALS_C, "P1_PULL_DOWN_DISABLE(GPIO_ModePin_6)"),
-    ("UART TX push-pull", PERIPHERALS_C, "P1_MODE_OUT_PP(GPIO_ModePin_7)"),
-    ("UART TX fast edges", PERIPHERALS_C, "P1_SPEED_HIGH(GPIO_ModePin_7)"),
-    ("UART TX enhanced drive", PERIPHERALS_C, "P1_DRIVE_HIGH(GPIO_ModePin_7)"),
+    ("UART RX high impedance", BOARD_GPIO_C, "P1_MODE_IN_HIZ(GPIO_ModePin_6)"),
+    ("UART RX pull-up off", BOARD_GPIO_C, "P1_PULL_UP_DISABLE(GPIO_ModePin_6)"),
+    ("UART RX pull-down off", BOARD_GPIO_C, "P1_PULL_DOWN_DISABLE(GPIO_ModePin_6)"),
+    ("UART TX push-pull", BOARD_GPIO_C, "P1_MODE_OUT_PP(GPIO_ModePin_7)"),
+    ("UART TX fast edges", BOARD_GPIO_C, "P1_SPEED_HIGH(GPIO_ModePin_7)"),
+    ("UART TX enhanced drive", BOARD_GPIO_C, "P1_DRIVE_HIGH(GPIO_ModePin_7)"),
 )
 
 # Dead time is a hardware constant of this board, not a tuning knob.
@@ -149,12 +194,25 @@ REQUIRED_DEFINES = (
 UNIFORM_WRITES = (
     (PHASEOUTS_C, "COM events only", r"PWMA->EGR\s*=\s*(0x[0-9A-Fa-f]+)", "0x20",
      "every commutation must issue a COM event (EGR.COMG)"),
-    (PERIPHERALS_C, "UG events only", r"PWMA->EGR\s*=\s*(0x[0-9A-Fa-f]+)", "0x01",
+    (BOARD_PWM_C, "UG events only", r"PWMA->EGR\s*=\s*(0x[0-9A-Fa-f]+)", "0x01",
      "the PWM init path only ever issues an update event (EGR.UG)"),
-    (PERIPHERALS_C, "one pin mux", r"PWMA_PS\s*=\s*(0x[0-9A-Fa-f]+)", "0x55",
+    (BOARD_PWM_C, "one pin mux", r"PWMA_PS\s*=\s*(0x[0-9A-Fa-f]+)", "0x55",
      "the six gate-drive outputs stay on P0.0-P0.5"),
-    (PERIPHERALS_C, "one dead time", r"PWMA->DTR\s*=\s*([A-Za-z_]\w*)",
+    (BOARD_PWM_C, "one dead time", r"PWMA->DTR\s*=\s*([A-Za-z_]\w*)",
      "DEAD_TIME", "dead time stays the single hardware constant"),
+)
+
+# (path, short label, assignment regex, the value that must appear NOWHERE,
+# why). This is the cross-module half of the EGR contract above: the uniform
+# assertions pin the file each event *belongs* to, these pin that the other
+# event never leaks into it. `require_uniform_write` cannot express that
+# (it fails on "no occurrence at all"), and after the HAL split the leak could
+# land in any of the six owners, so the sweep is over all of them.
+FORBIDDEN_WRITES = (
+    (BOARD_PWM_C, "no COMG in the init path",
+     r"PWMA->EGR\s*=\s*(0x[0-9A-Fa-f]+)", "0x20",
+     "COMG only belongs in phaseouts.c: the init path must not re-trigger the "
+     "preloaded CCER bits it just wrote"),
 )
 
 
@@ -342,19 +400,141 @@ def require_uniform_write(source_text, path, assignment, value, meaning):
     return len(found)
 
 
+def require_forbidden_write(source_text, path, assignment, value, why):
+    """`assignment` must never write `value` in this file.
+
+    `require_uniform_write` pins what a file *may* write but insists the file
+    writes the assignment at all, so it cannot express "this event must never
+    appear here". That absence is the real half of the UG/COMG split: a COMG
+    leaking into the PWM init path re-triggers the CCER bits it just wrote,
+    and a stray `EGR = 0x01` in the commutation path reloads ARR and wastes a
+    PWM cycle. Both compile and link silently.
+    """
+    offenders = sorted({f for f in re.findall(assignment,
+                                             strip_c_comments(source_text))
+                        if f.lower() == value.lower()})
+    if offenders:
+        fail("%s: %s is written as %s here (%d time(s)) -- %s"
+             % (path.relative_to(ROOT), assignment.split("\\s*")[0], value,
+                len(re.findall(assignment, strip_c_comments(source_text))),
+                why))
+    return 0
+
+
+# ------------------------------------------------------------------- ownership
+
+DEFINITION_RE_CACHE = {}
+
+
+def defined_functions(path):
+    """{name: lineno} for every top-level function *definition* in `path`.
+
+    A definition is `void name(` (or another return type) followed by a brace;
+    a call, a macro or a comment does not count. `strip_c_comments` runs first
+    so a commented-out definition cannot satisfy the ownership table -- that is
+    the failure mode the old path-based check had: deleting the code but
+    leaving the text would keep it "present".
+    """
+    if path in DEFINITION_RE_CACHE:
+        return DEFINITION_RE_CACHE[path]
+    found = {}
+    if not path.exists():
+        DEFINITION_RE_CACHE[path] = found
+        return found
+    pattern = re.compile(r"^[A-Za-z_][\w \t\*]*?\b([A-Za-z_]\w*)\s*\([^;]*\)\s*$")
+    for lineno, line in enumerate(strip_c_comments(
+            path.read_text(encoding="utf-8", errors="replace")).splitlines(), 1):
+        match = pattern.match(line.rstrip())
+        if not match:
+            continue
+        name = match.group(1)
+        if name in ("if", "while", "for", "switch", "return", "sizeof"):
+            continue
+        found.setdefault(name, lineno)
+    DEFINITION_RE_CACHE[path] = found
+    return found
+
+
+def check_ownership():
+    """Each board HAL function is defined in exactly one owner, and the
+    retired shell is really gone.
+
+    Path-based fragment checks cannot see this. If `PWMA_Init` were copied into
+    `board_gpio.c` while `board_pwm.c` kept its copy, every fragment and
+    uniform-write assertion below would still pass -- the duplicate would only
+    surface as an LNK error on one target, or worse, as two copies that each
+    look correct in review. And if `peripherals.c` were re-created as a
+    'temporary' copy of the old file, the HAL would have two live definitions
+    of every driver with nothing in the gates noticing.
+    """
+    texts = {}
+    for path in BOARD_SOURCES:
+        if not path.exists():
+            fail("missing board source: %s -- a file that exists on disk is "
+                 "not a file that gets compiled, and its functions would "
+                 "silently stop being part of the hardware contract"
+                 % path.relative_to(ROOT))
+        texts[path] = strip_c_comments(
+            path.read_text(encoding="utf-8", errors="replace"))
+
+    definitions = {path: defined_functions(path) for path in BOARD_SOURCES}
+
+    for path, expected in BOARD_OWNERSHIP.items():
+        present = definitions[path]
+        for name in expected:
+            if name not in present:
+                fail("%s does not define %s(); ownership moved without "
+                     "updating the ownership table in this gate"
+                     % (path.relative_to(ROOT), name))
+        # Anything else this module defines must not be claimed by a sibling.
+        for sibling, names in BOARD_OWNERSHIP.items():
+            if sibling is path:
+                continue
+            for name in names:
+                if name in present:
+                    fail("%s and %s both define %s(); the board HAL has two "
+                         "live definitions of one driver"
+                         % (path.relative_to(ROOT),
+                            sibling.relative_to(ROOT), name))
+
+    for path in FORBIDDEN_SOURCES:
+        if path.exists():
+            fail("%s exists again: the register HAL is split across the six "
+                 "board_* owners, and a second copy of any driver is a "
+                 "duplicate symbol the linker resolves by accident"
+                 % path.relative_to(ROOT))
+
+    print("board HAL ownership: %d modules, %d functions, each defined in "
+          "exactly one owner; %s absent"
+          % (len(BOARD_OWNERSHIP),
+             sum(len(v) for v in BOARD_OWNERSHIP.values()),
+             ", ".join(p.name for p in FORBIDDEN_SOURCES)))
+    for path in BOARD_SOURCES:
+        print("    %-40s %2d function(s)"
+              % (path.relative_to(ROOT), len(definitions[path])))
+    return texts
+
+
 # --------------------------------------------------------------------- source
 
 def check_source():
     targets = read_text(TARGETS_H)
-    peripherals = read_text(PERIPHERALS_C)
     phaseouts = read_text(PHASEOUTS_C)
     uart = read_text(UART_C)
     eeprom = read_text(EEPROM_C)
 
+    # Ownership first: every board_* source must exist, own exactly its own
+    # functions, and the retired peripherals.c must be gone. Run before the
+    # fragment checks so a missing module reports as a missing module rather
+    # than as six unrelated "missing fragment" failures.
+    board_texts = check_ownership()
+
     by_name = {"targets.h": targets, "eeprom.c": eeprom,
-               "peripherals.c": peripherals, "phaseouts.c": phaseouts,
-               "uart.c": uart}
-    for path in (TARGETS_H, PERIPHERALS_C, PHASEOUTS_C, UART_C, EEPROM_C):
+               "phaseouts.c": phaseouts, "uart.c": uart}
+    for path, text in board_texts.items():
+        by_name[path.name] = text
+
+    for path in (TARGETS_H, PHASEOUTS_C, UART_C, EEPROM_C):
         if not path.exists():
             fail("missing source: %s" % path.relative_to(ROOT))
 
@@ -367,6 +547,29 @@ def check_source():
     for path, label, assignment, value, meaning in UNIFORM_WRITES:
         uniform[label] = require_uniform_write(by_name[path.name], path,
                                                assignment, value, meaning)
+
+    forbidden = {}
+    for path, label, assignment, value, why in FORBIDDEN_WRITES:
+        forbidden[label] = require_forbidden_write(by_name[path.name], path,
+                                                   assignment, value, why)
+
+    # Cross-module sweep: the UG/COMG split is a property of the *whole* board
+    # HAL, not of one file. If a COMG were added to any of the other five
+    # owners, the per-file uniform checks above would not see it (they only
+    # constrain the files that already write EGR), so every board source is
+    # swept here.
+    com_event = r"PWMA->EGR\s*=\s*(0x[0-9A-Fa-f]+)"
+    leaks = []
+    for path in BOARD_SOURCES:
+        text = board_texts[path]
+        for found in re.findall(com_event, text):
+            if found.lower() != "0x20":
+                continue
+            leaks.append(path.name)
+    if leaks:
+        fail("COMG (EGR = 0x20) found outside phaseouts.c, in %s -- only the "
+             "commutation path may issue a COM event"
+             % ", ".join(sorted(set(leaks))))
 
     for path, name, value in REQUIRED_DEFINES:
         require_define(targets, path, name, value)
@@ -401,14 +604,17 @@ def check_source():
         fail("eeprom.c: no telemetry_on_interval entry in default_settings[]")
 
     print("source contract: %d hardware fragments, %d uniform writes, "
-          "%d profile flags, telemetry_on_interval[index %d] = 0"
-          % (len(REQUIRED_FRAGMENTS), len(UNIFORM_WRITES),
+          "%d forbidden-write checks, %d profile flags, "
+          "telemetry_on_interval[index %d] = 0"
+          % (len(REQUIRED_FRAGMENTS), len(UNIFORM_WRITES), len(forbidden),
              len(FACTORY_FLAGS_OFF) + len(FACTORY_FLAGS_ON), telemetry_index))
     for label, path, _fragment in REQUIRED_FRAGMENTS:
         print("    %-24s %s:%d" % (label, path.name, hits[label]))
     for path, label, assignment, value, meaning in UNIFORM_WRITES:
         print("    %-24s %s: %d write(s), all == %s"
               % (label, path.name, uniform[label], value))
+    for label in forbidden:
+        print("    %-24s %s" % (label, "clean"))
     return {"telemetry_index": telemetry_index}
 
 
@@ -487,6 +693,35 @@ def check_project():
         if out not in ("AM32_AI8051U", "AM32_AI8051U_b"):
             fail("%s: unexpected OutputName %r (flashing the wrong image puts "
                  "two motors on one throttle)" % (where, out))
+
+        # Every board HAL source must be registered in BOTH groups. A file on
+        # disk is not a file that gets compiled: an unregistered module fails
+        # to link, but the error names an undefined symbol rather than the
+        # project file, and only on whichever node was missed -- so the two
+        # images would silently stop being the same firmware.
+        entries = [(f.findtext("FileName"), f.findtext("FileType"),
+                    f.findtext("FilePath")) for f in block.iter("File")]
+        registered = {e[0]: e for e in entries}
+        for module in BOARD_SOURCES:
+            name = module.name
+            if name not in registered:
+                fail("%s: %s is not registered in the Mcu8051u group -- a file "
+                     "that exists on disk is not a file that gets compiled"
+                     % (where, name))
+            _fn, file_type, path = registered[name]
+            if file_type != "1":
+                fail("%s: %s has FileType=%r, must be 1 (C source)"
+                     % (where, name, file_type))
+            expected = ".\\Mcu\\8051u\\Src\\%s" % name
+            if path != expected:
+                fail("%s: %s FilePath is %r, expected %r"
+                     % (where, name, path, expected))
+        for name, entry in registered.items():
+            if name.startswith("board_") and name not in {
+                    m.name for m in BOARD_SOURCES}:
+                fail("%s: %s is registered but is not in the ownership table "
+                     "-- the gate would not check anything it contains"
+                     % (where, name))
 
     # A/B must never collapse into the same output file.
     outputs = [b.findtext(".//OutputName") for b in blocks]

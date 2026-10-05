@@ -4,9 +4,10 @@
  * 为什么要单独一个文件：`initCorePeripherals()` / `enableCorePeripherals()`
  * 的**语句顺序就是这块板的上电安全契约**，而 C 工具链完全不检查顺序 ——
  * 把两行对调，固件照样编过、照样零告警、其它所有检查照样通过，
- * 但复位瞬间功率级的行为已经变了。peripherals.c 里留下的是寄存器驱动
- * （GPIO_Init / PWMA_Init / 各定时器 / IWDG_Init / ...），它们各自怎么写
- * 寄存器由 verify-esc-build-contract.py 钉住；**谁先调谁**由本文件
+ * 但复位瞬间功率级的行为已经变了。寄存器驱动按职责拆在 board_clock.c /
+ * board_gpio.c / board_compare.c / board_pwm.c / board_timers.c /
+ * board_protection.c 六个模块里，它们各自怎么写寄存器由
+ * verify-esc-build-contract.py 钉住；**谁先调谁**由本文件
  * + tools/verify-board-init-order.py 钉住。
  *
  * 上游接口形状不变：main.c 的调用点、函数名、参数都不动

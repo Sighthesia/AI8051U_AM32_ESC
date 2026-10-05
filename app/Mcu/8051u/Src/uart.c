@@ -55,7 +55,7 @@ static volatile uint8_t tx_ren_muted = 0;     /* 1 = REN 被刻意关掉（回�
  *   tx>0 而主机收不到   → TX 侧的问题（口模式 / 波特率）
  *
  * 顺带一说 2026-10-04 之前那次「收到 0x3F 0xFF」的真实原因就是 P1.7 配成
- * 准双向口（见 peripherals.c 的 GPIO_Init），高位抬不起来 —— 见 @1 ping 的 tx。
+ * 准双向口（见 board_gpio.c 的 GPIO_Init），高位抬不起来 —— 见 @1 ping 的 tx。
  */
 volatile uint16_t esc_uart_rx_total = 0;      /* UART1 RX 中断收到的字节数 */
 volatile uint16_t esc_uart_tx_total = 0;      /* 主循环入队的发送字节数 */

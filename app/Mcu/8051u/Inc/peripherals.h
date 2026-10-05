@@ -1,8 +1,34 @@
 /*
  * peripherals.h —— 换相定时器 / 20kHz 主循环定时器 / PWM 寄存器宏 + 初始化入口
  *
+ * ⚠⚠ 这是**唯一的**对外 HAL 契约头，AM32 代码（main.c / motor_test.c /
+ *   functions.c / sounds.c / esc_serial.c / runtime_config.c）都只 include 它。
+ *   实现按职责拆在六个 board_* 翻译单元里（见下面的归属表），但**声明刻意
+ *   不跟着实现搬走** —— 跟着搬会静默改变 include 契约，让「上游形状」的引用
+ *   全部失效，而这恰恰是本工程要保持的东西。
+ *
+ *   app/Mcu/8051u/Src/ 下的归属：
+ *     board_init.c        initCorePeripherals / enableCorePeripherals（编排）
+ *     board_clock.c       configSystemClock / escClockFaultPending /
+ *                         escClockFaultBlink
+ *     board_gpio.c        GPIO_Init / escBringupBeacon / escBringupPulse /
+ *                         escHeartbeatInit
+ *     board_compare.c     CMP_Init
+ *     board_pwm.c         PWMA_Init + 全部 PWM 寄存器访问器
+ *     board_timers.c      TMR0/1/4_Init、UN_TIM2_Init、UN_PWMB_Init
+ *     board_protection.c  driverEnable/Disable、driverFaultPresent/Latched、
+ *                         escSetPowerStageEnable、escPowerStageEnabled、
+ *                         initAfterJump、escResetCauseWdtFlag、
+ *                         escSoftwareReset、IWDG_Init
+ *
+ *   没有任何 board_* 头：peripherals.h 已经 include 了 main.h 与 targets.h，
+ *   而各模块需要的 SFR、宏与库声明都在那两处；再加一层头只会多一次包含而
+ *   不增加任何契约。**哪个函数属于哪个模块由
+ *   tools/verify-esc-build-contract.py 的 BOARD_OWNERSHIP 钉住**，所以这里的
+ *   归属表走样会被门禁发现。
+ *
  * 契约形状对齐 docs/ref/AM32/Mcu/v203/Inc/peripherals.h 与 g431 的同名文件。
- * 实现蓝本：docs/ref/Icey7122_AM32_AI8051U/.../Mcu/8051u/Src/peripherals.c
+ * 实现蓝本：docs/ref/Icey7122_AM32_AI8051U/AM32_AI8051U_2.18/Mcu/8051u/Src/peripherals.c
  *
  * 归属：代理 A（硬件层）。
  */
@@ -70,8 +96,9 @@ extern void generatePwmTimerEvent(void);
 extern void initAfterJump(void);
 
 /* ⚠ 编排入口 initCorePeripherals() / enableCorePeripherals() 的**实现**
- *   在 app/Mcu/8051u/Src/board_init.c（Task 4 从本文件抽离），声明见
- *   board_init.h。这两行 extern 刻意保留在上游形状的这个头里：
+ *   在 app/Mcu/8051u/Src/board_init.c（Task 4 从当时的 peripherals.c 抽离；
+ *   Task 5 又把 peripherals.c 剩下的驱动按职责拆进六个 board_* 模块）。
+ *   声明见 board_init.h，同时**刻意**保留在上游形状的这个头里：
  *   main.c 与各参考端口按 peripherals.h 拿入口，把声明跟着实现一起搬走
  *   会静默改变 include 契约。 */
 extern void initCorePeripherals(void);
@@ -117,7 +144,8 @@ extern void UN_PWMB_Init(void);
  *  nFAULT_1 低有效（DRV8320 开漏 + R16 10k 上拉到 5V）。
  *  driverFaultPresent() **不是纯读**：一旦读到低就立刻
  *      allOff() → driverDisable() → 置锁存位
- *  并且此后一直返回 1。锁存后不自动重启 —— 理由见 peripherals.c 里的注释。
+ *  并且此后一直返回 1。锁存后不自动重启 —— 理由见 board_protection.c
+ *  里 driver_fault_latched 的注释。
  *  从任何地方调用它都是安全的（幂等），所以 AM32 移植层在 20kHz 循环里
  *  顺手调一次即可，不必记得先判故障。
  * ------------------------------------------------------------------ */
@@ -133,8 +161,9 @@ extern uint8_t driverFaultLatched(void);   /* 只读锁存状态，不做动作 
 extern void   escSetPowerStageEnable(uint8_t enable);
 
 /* 上电状态的只读取值。编排搬到 board_init.c 之后，file-static 的
- * `esc_clock_fault` / `power_stage_enable` 需要跨翻译单元暴露给编排层；
- * 定义仍然只有 peripherals.c 那一处，没有变成两份状态。
+ * `esc_clock_fault`（board_clock.c）/ `power_stage_enable`
+ * （board_protection.c）需要跨翻译单元暴露给编排层；每份状态**仍然只有
+ * 各自那一个定义**，没有变成两份判据。
  * ⚠ 这两个变量都不是 ISR 写的，所以不需要 volatile（对照
  *   tools/verify-isr-shared-state.py）。 */
 extern uint8_t escClockFaultPending(void);   /* 1 = 时钟源没起振 */

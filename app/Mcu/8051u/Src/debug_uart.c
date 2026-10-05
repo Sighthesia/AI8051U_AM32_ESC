@@ -108,7 +108,7 @@ typedef struct {
 } esc_reset_diag_t;
 extern const esc_reset_diag_t *escResetDiagGet(void);
 
-/* 复位原因（WDT_FLAG 采样，peripherals.c 的 initAfterJump 里做的）。
+/* 复位原因（WDT_FLAG 采样，board_protection.c 的 initAfterJump 里做的）。
  * 1 = 上电/看门狗复位，0 = 软件复位（SWRST）。
  * ⚠ 以前这个值是开机无条件发一行 `RSTCAUSE wdt=` 的，那一行 2026-10-04
  *   删掉了（两片叠加），现在改成在这里按需回答。 */
@@ -460,7 +460,7 @@ static void debugUartWritePong(void)
      *   con>0 tx=0      命令收到了但没匹配上 → 命令解析
      *   tx>0 主机仍收不到 → TX 侧 → **口模式 / 波特率**
      *                    （P1.7 曾经配成准双向口，驱动不动 33Ω 总线，
-     *                     见 peripherals.c 的 GPIO_Init）
+     *                     见 board_gpio.c 的 GPIO_Init）
      */
     debugUartWriteText(" rx=");
     debugUartWriteUint((uint32_t)esc_uart_rx_total);
