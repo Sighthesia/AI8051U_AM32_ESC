@@ -373,11 +373,9 @@
 #define ESC_DEBUG_UART_ENABLE  1
 #endif
 
-#if ESC_DEBUG_UART_ENABLE && ESC_BRINGUP_LED
-/* ⚠ 两者互斥的理由是**都把 P3.0/P3.1 当输出用**：ESC_BRINGUP_LED 用它们做
- *   示波器阶段信标（P3.1）与 8Hz 存活心跳（P3.0），都是推挽输出。 */
-#error "ESC_DEBUG_UART_ENABLE and ESC_BRINGUP_LED both use P3.0/P3.1"
-#endif
+/* ESC_DEBUG_UART_ENABLE 使用 P1.6/P1.7，ESC_BRINGUP_LED 使用 P3.0/P3.1；
+ * 两者现在可以同时开启。旧版调试 UART 曾占用 P3.0/P3.1，那个互斥约束
+ * 随 UART 迁移到 P1 后已经失效。 */
 
 /* 只允许专用 bench 镜像打开固定占空比测试；默认安全镜像始终为 0。 */
 #ifndef ESC_MOTOR_TEST_ENABLE
