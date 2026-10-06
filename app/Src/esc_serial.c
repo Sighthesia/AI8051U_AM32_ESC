@@ -148,6 +148,12 @@ static void processCommand(void)
     }
 }
 
+static void resetParserAfterRxOverflow(void)
+{
+    throttle_pos=0U; line_len=0U; line_overflow=0U;
+    uartRxFlush();
+}
+
 void escSerialInit(void)
 {
     throttle_pos=0U; counter_valid=0U; line_len=0U;
@@ -159,19 +165,30 @@ void escSerialPoll(void)
 {
     uint8_t byte;
     if(uartRxOverflowTake()) {
-        throttle_pos=0U; line_len=0U; line_overflow=0U;
-        uartRxFlush();
+        resetParserAfterRxOverflow();
         return;
     }
     while(uartRxPop(&byte)) {
+        /* A loss invalidates every byte already queued for this drain. */
+        if(uartRxOverflowTake()) {
+            resetParserAfterRxOverflow();
+            return;
+        }
         escSerialOnRxByte(byte);
+        if(uartRxOverflowTake()) {
+            resetParserAfterRxOverflow();
+            return;
+        }
         if(line_overflow==2U) {
+            if(uartRxOverflowTake()) {
+                resetParserAfterRxOverflow();
+                return;
+            }
             processCommand();
             line_overflow=0U; line_len=0U;
         }
     }
     if(uartRxOverflowTake()) {
-        throttle_pos=0U; line_len=0U; line_overflow=0U;
-        uartRxFlush();
+        resetParserAfterRxOverflow();
     }
 }

@@ -45,6 +45,7 @@ class Decoder:
         self.signal_timeout = 0xFFFF
         self.armed = False
         self.zero_throttle_ticks = 0
+        self.executed_commands = []
 
     def frame(self, frame):
         if len(frame) != 9 or frame[0] != 0x0F:
@@ -94,7 +95,22 @@ class Decoder:
         self.ascii.clear()
         self.overflow = False
 
+    def poll_with_overflow(self, data, overflow_after):
+        """Model a drain interrupted by an ISR overflow after N popped bytes."""
+        frames, lines = [], []
+        for index, byte in enumerate(data, 1):
+            if index == overflow_after:
+                self.rx_overflow()
+                return frames, lines, True
+            new_frames, new_lines = self.feed(bytes([byte]))
+            frames.extend(new_frames)
+            lines.extend(new_lines)
+            for line in new_lines:
+                self.command(line)
+        return frames, lines, False
+
     def command(self, line):
+        self.executed_commands.append(line)
         route = route_command(line, self.node)
         if not route.execute:
             return Route(False, "silent")
@@ -158,6 +174,12 @@ def verify_c_contract():
     take = uart[take_start:uart.index("static void uartTxKickBody", take_start)]
     assert "EA = 0" in take and "rx_overflow_sticky = 0" in take
     assert "uartRxOverflowTake()" in source and source.count("uartRxOverflowTake()") >= 3
+    poll = source[source.index("void escSerialPoll(void)"):]
+    loop = poll[poll.index("while(uartRxPop(&byte))"):]
+    assert loop.index("uartRxOverflowTake()") < loop.index("escSerialOnRxByte(byte)")
+    after_byte = loop[loop.index("escSerialOnRxByte(byte)"):]
+    assert after_byte.index("uartRxOverflowTake()") < after_byte.index("processCommand()")
+    assert "resetParserAfterRxOverflow();\n            return;" in after_byte
 
 
 def run_tests():
@@ -249,6 +271,20 @@ def run_tests():
     long_stop.input_us = 0
     long_stop.command("@1 resume")
     assert long_stop.feed(make_throttle_frame([1, 2, 3, 4], 0, 240))[0][0].accepted
+    # An ISR overflow after partial command/frame bytes aborts the whole drain.
+    interrupted = Decoder(1)
+    prior_input = interrupted.input_us
+    frames, lines, overflowed = interrupted.poll_with_overflow(b"@1 stop\r\n", 5)
+    assert overflowed and frames == [] and lines == []
+    assert interrupted.executed_commands == []
+    assert interrupted.input_us == prior_input and not interrupted.stop_latched
+    frame_after_loss = make_throttle_frame([1, 2, 3, 4], 77, 1)
+    frames, lines, overflowed = interrupted.poll_with_overflow(frame_after_loss, 99)
+    assert not overflowed and frames and frames[0].accepted and lines == []
+    command_recovery = Decoder(1)
+    _, lines, overflowed = command_recovery.poll_with_overflow(b"@1 ping\r\n", 99)
+    assert not overflowed and lines == ["@1 ping"]
+    assert command_recovery.executed_commands == ["@1 ping"]
     assert route_command("@* stop", 1).reply == "silent"
     print("OK: frame fields/CRC/slots/counter, streaming recovery, address routing")
 

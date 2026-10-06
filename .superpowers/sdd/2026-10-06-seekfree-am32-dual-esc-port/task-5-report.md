@@ -36,7 +36,7 @@ implemented. The pre-existing deletion of
   `docs/port/esc-serial-protocol.md`.
 - The `.uvproj` already contained the serial source in both target groups.
 
-## Verification
+## Initial Verification (Superseded)
 
 ```text
 python3 tools/verify-esc-protocol.py
@@ -139,3 +139,45 @@ git diff --check                                             PASS
 Both target builds report 36 linker warnings and zero C251 `warning C`
 diagnostics; code size is 9352 bytes each. Hardware UART/bus behavior remains
 unverified on a board.
+
+## Review Round 2 Re-review Finding
+
+- **Important:** If RX overflow occurred during a single `escSerialPoll()` drain,
+  the sticky flag was not checked until the drain ended. Remaining bytes could
+  complete and execute an ASCII command or publish a throttle frame before the
+  parser reset. Sticky notification itself remained IRQ-safe and independent of
+  the saturating diagnostic counter.
+
+## Review Round 3 Fixes
+
+- `escSerialPoll()` now takes the sticky overflow flag before and after every
+  popped byte, in addition to its start/end checks. On observation it clears
+  parser state, flushes RX and returns immediately; no command is dispatched
+  after an overflow is observed. No extended interrupt-disabled region was
+  added.
+- An already-popped byte is checked for overflow before it is parsed, so a
+  loss signalled between `uartRxPop()` and parser dispatch also aborts before
+  that byte can complete a frame or line.
+- Host tests model overflow after partial command/frame bytes and assert that
+  the interrupted drain neither executes a command nor publishes input, while
+  the next poll recovers from a new frame or command. Source-contract checks
+  assert the C polling-loop check order and abort path.
+- Task 6 profiles remain unimplemented, and the pre-existing validation-doc
+  deletion remains untouched.
+
+Round 3 verification:
+
+```text
+python3 tools/verify-esc-protocol.py                         PASS
+python3 -m py_compile tools/verify-esc-protocol.py tools/debug-uart-console.py PASS
+python3 tools/debug-uart-console.py --help                  PASS
+python3 tools/verify-esc-build-contract.py --source-only     PASS
+python3 tools/verify-app-project.py                          PASS
+python3 tools/verify-isr-shared-state.py                     PASS
+tools/build-app.sh                                           PASS; AM32 and AM32_B, 0 errors each, `warning C` count=0
+git diff --check                                             PASS
+```
+
+Build output: AM32 and AM32_B each report 36 linker warnings and code=9376
+bytes. `rg -c 'warning C[0-9]+' /tmp/opencode/task5-round3-build.log` found no
+C251 warning lines. Hardware UART/bus behavior remains unverified on a board.
