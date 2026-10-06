@@ -10,12 +10,12 @@ firmware building, keeps every compiler warning at zero, and produces an image
 that passes every other gate in this repository while quietly changing what the
 power stage does at reset.  So the order is pinned here instead.
 
-The contract (Task 2 scope; Task 3 inserts ADC_Init / UART1_Init between
-UN_PWMB_Init() and escSerialInit() without moving the existing order):
+The contract (Task 3 scope):
 
     driverDisable -> configSystemClock -> GPIO_Init -> driverDisable
     -> CMP_Init -> PWMA_Init -> TMR0_Init -> TMR1_Init -> TMR4_Init
-    -> UN_TIM2_Init -> UN_PWMB_Init -> escSerialInit
+    -> UN_TIM2_Init -> UN_PWMB_Init -> ADC_Init -> UART1_Init
+    -> escSerialInit
     -> IWDG_Init -> EA = 1
     -> clock-fault gate -> driverFaultPresent / optional driverEnable
 
@@ -34,7 +34,8 @@ Why each link in that chain is load bearing:
   conditional must stay exactly where it is.
 * Timers before `ADC_Init()`: the ADC is triggered by a PWM update event
   (PWMA CR2.MMS), so the PWM has to exist first.
-* `escSerialInit()` after `UN_PWMB_Init()`: the serial protocol boundary.
+* `escSerialInit()` after `UN_PWMB_Init()` / `ADC_Init()` / `UART1_Init()`:
+  the serial protocol boundary.
   Task 2 links the Task 1 no-op stub; Task 5 replaces its body with the
   9-byte throttle parser, keeping the interface. It is deliberately
   *unguarded*: factory images must parse KISS throttle, so gating it by a
@@ -77,9 +78,10 @@ cannot be satisfied by reordering).
 How the body is read
 --------------------
 Only the two orchestrator function bodies are parsed, out of
-`app/Mcu/8051u/Src/board_init.c`.  The register drivers live in the six
-responsibility-split owners (`board_clock.c`, `board_gpio.c`,
-`board_compare.c`, `board_pwm.c`, `board_timers.c`, `board_protection.c`) and
+`app/Mcu/8051u/Src/board_init.c`.  The register drivers live in the ten
+responsibility-split owners below (`board_clock.c`, `board_gpio.c`,
+`board_compare.c`, `board_pwm.c`, `board_timers.c`, `board_protection.c`,
+`phaseouts.c`, `adc.c`, `uart.c`, `stc8051u_it.c`) and
 deliberately contain their own `EA` / `__enable_irq()` writes --
 `configSystemClock()` brackets the clock switch with them -- so scanning a whole
 file for those would either fail on correct code or pass on a `driverEnable()`
@@ -116,6 +118,10 @@ BOARD_SOURCES = (
     SRC / "board_pwm.c",
     SRC / "board_timers.c",
     SRC / "board_protection.c",
+    SRC / "phaseouts.c",
+    SRC / "adc.c",
+    SRC / "uart.c",
+    SRC / "stc8051u_it.c",
 )
 # The retired monolith. Its absence is asserted, not assumed: a re-created
 # `peripherals.c` holding a second copy of every driver would link as a
@@ -125,8 +131,8 @@ RETIRED_SOURCES = (SRC / "peripherals.c",)
 
 # The unconditional chain, in order.  `driverDisable` appears twice on purpose:
 # the second call is the one that survives GPIO_Init()'s port-wide sweep.
-# Task 3 inserts ADC_Init() / UART1_Init() between UN_PWMB_Init() and
-# escSerialInit() without moving any entry below.
+# ADC_Init() / UART1_Init() sit between UN_PWMB_Init() and escSerialInit()
+# without moving any entry below them or above escSerialInit().
 EXPECTED_ORDER = (
     "driverDisable",
     "configSystemClock",
@@ -139,6 +145,8 @@ EXPECTED_ORDER = (
     "TMR4_Init",
     "UN_TIM2_Init",
     "UN_PWMB_Init",
+    "ADC_Init",
+    "UART1_Init",
     "escSerialInit",
 )
 
@@ -571,7 +579,7 @@ def check_project():
     uvproj, and a target that silently lacks a board driver would fail to link
     (that driver undefined) -- but the failure would look like a build problem,
     not a project-file problem, and only on one node. After the split there are
-    seven such modules instead of two, and both nodes must list all seven.
+    ten such modules instead of two, and both nodes must list all ten.
     """
     import xml.etree.ElementTree as ET
 
@@ -615,7 +623,7 @@ def check_hal_ownership():
     """The orchestrator lives in board_init.c and nowhere else, and the
     upstream-shaped extern declarations stay in peripherals.h.
 
-    Both directions are load bearing: a stale definition left in one of the six
+    Both directions are load bearing: a stale definition left in one of the
     driver modules would be a duplicate symbol the linker resolves by accident,
     and dropping the extern from peripherals.h would change which header main.c
     depends on -- a silent include-contract change that still compiles.
@@ -629,7 +637,7 @@ def check_hal_ownership():
     stripped = {}
     for path in BOARD_SOURCES:
         if not path.exists():
-            fail("missing %s -- the board HAL is split across seven modules "
+            fail("missing %s -- the board HAL is split across ten modules "
                  "and a missing one silently stops being part of the bring-up "
                  "contract" % path.relative_to(ROOT))
         stripped[path] = strip_c_comments(path.read_text(

@@ -25,8 +25,9 @@
  * ⚠ 顺序见 tools/verify-board-init-order.py 的模块 docstring，那里逐条写了
  *   每一环为什么是承重的。
  *
- * ⚠ Task 3 在 UN_PWMB_Init() 与 escSerialInit() 之间插入 ADC_Init() /
- *   UART1_Init()，不动既有顺序（见 checker 的 EXPECTED_ORDER 注释）。
+ *                adc.c / uart.c / stc8051u_it.c 由 Task 3 加入并接入
+ *                既有安全顺序（ADC/UART1 在 escSerialInit 之前），
+ *                不动既有顺序。
  */
 #include "peripherals.h"
 #include "targets.h"
@@ -58,8 +59,9 @@ void initCorePeripherals(void)
     TMR4_Init();
     UN_TIM2_Init();
     UN_PWMB_Init();
-    /* Task 3 插入点：ADC_Init() / UART1_Init() 落在这里，
-     * 既有相对顺序不动。 */
+    /* Task 3 插入点：ADC/UART1 在串口协议边界之前，既有相对顺序不动。 */
+    ADC_Init();
+    UART1_Init();
     escSerialInit();
 
 #if ESC_WATCHDOG_ENABLE

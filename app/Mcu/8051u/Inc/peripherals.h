@@ -21,8 +21,9 @@
  *                         initAfterJump、escResetCauseWdtFlag、
  *                         escSoftwareReset、IWDG_Init
  *     phaseouts.c         六步换相输出 + allOff（COM 事件，见 phaseouts.h）
- *     adc.c（Task 3）     ADC_Init + 采样共享值
- *     uart.c（Task 3）     UART1_Init + 收发环
+ *     adc.c              ADC_Init + 采样共享值（Task 3）
+ *     uart.c             UART1_Init + 收发环（Task 3）
+ *     stc8051u_it.c      5 个 ISR 入口（Task 3）
  *
  * 契约形状对齐 docs/ref/AM32 的 peripherals.h。
  * 实现蓝本：docs/ref/Icey7122_AM32_AI8051U/AM32_AI8051U_2.18/Mcu/8051u/Src/peripherals.c
@@ -103,9 +104,10 @@ extern void TMR4_Init(void);   /* 20kHz 主循环    */
 extern void IWDG_Init(void);
 extern void UN_TIM2_Init(void);
 extern void UN_PWMB_Init(void);
-/* Task 3 拥有定义；先声明以固定 board_init.c 的插入点与 include 契约。 */
+/* Task 3 拥有定义；先声明以固定 board_init.c 的插入点与 include 契约。
+ * （定义现在已在 adc.c / uart.c，本声明保持 board_init.c 的插入点。） */
 extern void ADC_Init(void);
-extern void UART1_Init(void);
+extern void UART1_Init(void);   /* Task 3 拥有定义 */
 
 /* ------------------------------------------------------------------ *
  * 栅极驱动硬保护（本板独有，上游与参考移植都没有）
