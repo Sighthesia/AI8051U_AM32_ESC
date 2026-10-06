@@ -14,6 +14,8 @@ differences are limited to the listed port adaptations.
 | `startMotor` | `app/Src/main.c` | `driverEnable` remains gated | nFAULT must be live-high before power-stage enable |
 | `setInput` (AM32 2.21:986-1349) | `app/Src/main.c:157-211` | serial seam supplies `newinput` | Direction, deadband, RC reverse/brake, zero-throttle and start/stop decisions retained; only DShot/servo source is absent |
 | `tenKhzRoutine` (AM32 2.21:1353-1590) | `app/Src/main.c:262-323` | TMR4 at 20 kHz, explicit 32-bit scaling | Startup/unlock, BEMF polling, 1 kHz PID, ramp, stall, brake, low-voltage and timeout actions retained |
+| Low-voltage ADC validity | `app/Mcu/8051u/Src/adc.c`, `app/Src/main.c` | `0xFFFF` means no completed 12-bit voltage conversion; below 2500mV fails closed when cutoff is enabled | Cell count is retried before running once a sample exists; a real critically-low bus cannot masquerade as an uninitialized reading |
+| Low-voltage shutdown ordering | `app/Src/main.c:309-331` | stop, force zero PWM, return from this control tick | Prevents the regular duty update later in the tick from restoring PWM after low-voltage shutdown |
 | `advanceincrement` (AM32 2.21:1592-1632) | `app/Src/main.c:213-223` | `AM32_SINE_SUPPORT=0` compile-time capability | Board has no sine table/gimbal output; disabled branch writes safe zero compares and is checker-guarded |
 | `zcfoundroutine` | `app/Src/main.c` | TMR1/TMR0 macros | AI8051U timer names replace STM32 registers |
 | `map`, `getAbsDif` | `app/Src/functions.c` | C251-width arithmetic | No algorithmic change; avoid 16-bit intermediate overflow |

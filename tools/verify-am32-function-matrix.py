@@ -22,6 +22,17 @@ main=(ROOT/'app/Src/main.c').read_text()
 if len(values)!=192 or 'AM32_SINE_SUPPORT 0' not in main or any(x not in main for x in ('armed_timeout_count','zcfoundroutine();','doPidCalculations(&currentPid','brake_on_zero_throttle','escSoftwareReset')):
     print('FAIL: explicit defaults/control-state guard incomplete')
     sys.exit(1)
+adc=(ROOT/'app/Mcu/8051u/Src/adc.c').read_text()
+low_start=main.find('if(snapshot_volts<=4095U && eepromBuffer.fields.low_voltage_cut_off)')
+low_end=main.find('if(eepromBuffer.fields.auto_advance)', low_start)
+if ('ADC_raw_volts   = 0xFFFFU' not in adc or low_start < 0 or low_end < 0 or
+    'if(snapshot_volts<=4095U)' not in main or
+    'if(cell_count==0U) cell_count=(uint8_t)(battery_voltage/370U)' not in main or
+    'if(battery_voltage<2500U)' not in main or
+    'stopMotor();\n                SET_DUTY_CYCLE_ALL(0);\n                return;' not in main[low_start:low_end] or
+    main.find('SET_DUTY_CYCLE_ALL(adjusted_duty_cycle)', low_start) < low_end):
+    print('FAIL: low-voltage validity/retry or shutdown-before-PWM contract incomplete')
+    sys.exit(1)
 eeprom_h=(ROOT/'app/Inc/eeprom.h').read_text()
 for field in ('eeprom_version','max_ramp','minimum_duty_cycle','advance_level','pwm_frequency','startup_power','current_P','current_I','current_D','motor_poles','brake_on_zero_throttle','low_cell_volt_cutoff','limits','auto_advance','tune','can'):
     if not re.search(r'\b'+field+r'\b',eeprom_h):

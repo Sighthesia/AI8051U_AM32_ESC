@@ -364,7 +364,7 @@ MUTATIONS = (
     # a comment must never satisfy the checker
     ("definition commented out",
      "app/Mcu/8051u/Src/adc.c",
-     sub(r"^(volatile uint16_t ADC_raw_volts\s*= 0;)$",
+     sub(r"^(volatile uint16_t ADC_raw_volts\s*= 0xFFFFU;)$",
          r"/* \1 */")),
     # ... and neither must a comment that mentions the right qualifier
     ("volatile moved into a comment",

@@ -317,3 +317,75 @@ pass
 Both target builds generated their expected 23276-byte hex files. The 37
 warnings per target are linker warnings; no C251 `warning C` diagnostics were
 present in either target build log.
+
+## Task 4 Round 4 Review Fixes
+
+1. **Voltage-sample validity and retry.** `ADC_raw_volts` now starts at
+   `0xFFFF`, which cannot be a completed 12-bit ADC result. `tenKhzRoutine()`
+   ignores the voltage until a sample in `0..4095` has been published, then
+   retries cell-count calculation on every control tick, including while not
+   running. The low-cell runtime threshold is initialized from the loaded
+   default setting plus AM32's 250 mV base before interrupts start.
+2. **Fail-closed extreme undervoltage.** The board has no separate conversion
+   ready flag, so the sentinel distinguishes “not sampled” from a real ADC
+   sample, but a real bus below 2500 mV cannot reliably yield an AM32 cell
+   count. With low-voltage cutoff enabled, this port treats that range as a
+   critically low bus and stops a running motor. It does not reinterpret a
+   nonzero sub-370mV reading as an initialized pack that can evade protection.
+3. **No post-stop PWM write.** Both critically-low-bus and per-cell threshold
+   shutdown paths call `stopMotor()`, force all PWM duty to zero, and return
+   from the TMR4 control tick. Therefore the regular PWM update later in the
+   tick is unreachable on either low-voltage stop path. The function-matrix
+   checker asserts this ordering and the ADC sentinel/12-bit guard.
+4. **Preserved contracts.** Signal timeout lockout, atomic `newinput` publish
+   and EA restoration, smoothed current feedback, auto advance/ramp/stall
+   configuration, 192-byte EEPROM layout, 34-variable shared-state contract,
+   and all eight production-off switches remain checked. The ISR selftest
+   mutation for the ADC voltage definition was updated to the new sentinel;
+   all ten mutations are still rejected. No Task 5 parser or Task 6 profile
+   implementation was added; `docs/ref/**` was not changed, and the user's
+   deletion of `docs/bringup/ai8051u-am32-validation.md` remains untouched.
+
+## Round 4 Verification
+
+Commands run and results:
+
+```text
+python3 tools/verify-am32-function-matrix.py
+OK: AM32 Task 4 function matrix symbols and excluded input paths
+
+python3 tools/verify-isr-shared-state.py --selftest
+selftest ok: 10 mutations, all rejected
+
+python3 tools/verify-isr-shared-state.py
+OK: 34 shared ISR variables carry volatile in every declaration
+
+python3 tools/verify-esc-build-contract.py --source-only
+source contract: 12 hardware fragments, 4 uniform writes, 1 forbidden-write checks, 8 production switches off, telemetry_on_interval[index 31] = 0
+esc-build contract checks: PASS
+
+python3 tools/verify-app-project.py
+OK: verify-app-project 通过（2 targets / MemoryModel=3 / Optim=7 / INTVECTOR(0x0000) / CLOCK(40000000) / include heads / OutputNames / 源一致）
+
+tools/build-app.sh AM32
+Program Size: data=24.0 edata+hdata=815 xdata=0 const=744 code=7521
+".\\Objects\\AM32_AI8051U" - 0 Error(s), 37 Warning(s).
+OK node 1 (A route), app/Objects/AM32_AI8051U.hex (23329 bytes)
+
+tools/build-app.sh AM32_B
+Program Size: data=24.0 edata+hdata=815 xdata=0 const=744 code=7521
+".\\Objects\\AM32_AI8051U_b" - 0 Error(s), 37 Warning(s).
+OK node 2 (B route), app/Objects/AM32_AI8051U_b.hex (23329 bytes)
+
+git diff --check
+pass
+```
+
+Full build logs (complete compiler/linker output, 147 lines each):
+
+- `.superpowers/sdd/2026-10-06-seekfree-am32-dual-esc-port/task-4-round4-AM32.log`
+- `.superpowers/sdd/2026-10-06-seekfree-am32-dual-esc-port/task-4-round4-AM32_B.log`
+
+Both logs contain 33 L16 and 5 L30 linker warnings, zero C251 `warning C`
+diagnostics, and `0 Error(s)`. They are retained as standalone files rather
+than duplicated into this report.

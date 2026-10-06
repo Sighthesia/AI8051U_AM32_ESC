@@ -1,0 +1,147 @@
+Rebuild target 'AM32'
+compiling main.c...
+compiling esc_serial.c...
+compiling functions.c...
+compiling eeprom.c...
+compiling firmwareversion.c...
+compiling kiss_telemetry.c...
+compiling signal.c...
+compiling sounds.c...
+compiling mcu.c...
+compiling board_init.c...
+compiling board_clock.c...
+compiling board_compare.c...
+compiling board_gpio.c...
+compiling board_protection.c...
+compiling board_pwm.c...
+compiling board_timers.c...
+compiling phaseouts.c...
+compiling adc.c...
+compiling uart.c...
+compiling stc8051u_it.c...
+linking...
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    advanceincrement?_/main
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    getAbsDif?_/functions
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    saveEEpromSettings?_/eeprom
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    read_flash_bin?_/eeprom
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    save_flash_nolib?_/eeprom
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    makeTelemPackage?_/kiss_telemetry
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    makeInfoPacket?_/kiss_telemetry
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    detectInput?_/signal
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    signalSetInput?_/signal
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    signalResetTimeout?_/signal
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    playInputTune?_/sounds
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    playDefaultTone?_/sounds
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    playChangedTone?_/sounds
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    playInputTune2?_/sounds
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    playBeaconTune3?_/sounds
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    TMR1_RELOAD?_/mcu
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    TMR2_RELOAD?_/mcu
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    TMR3_RELOAD?_/mcu
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    TMR11_RELOAD?_/mcu
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    enableCorePeripherals?_/board_init
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escResetCauseWdtFlag?_/board_protection
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    driverFaultLatched?_/board_protection
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escSetPowerStageEnable?_/board_protection
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    generatePwmTimerEvent?_/board_pwm
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    allpwm?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    twoChannelForward?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    twoChannelReverse?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    proportionalBrake?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    uartRxPop?_/uart
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    uartTxPush?_/uart
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    uartTxKick?_/uart
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    uartRxFlush?_/uart
+
+*** WARNING L30: MEMORY SPACE OVERLAP
+    SEG:     ?PR?IV?1
+    FROM:    FF000BH
+    TO:      FF000EH
+
+*** WARNING L30: MEMORY SPACE OVERLAP
+    SEG:     ?PR?IV?4
+    FROM:    FF0023H
+    TO:      FF0026H
+
+*** WARNING L30: MEMORY SPACE OVERLAP
+    SEG:     ?PR?IV?5
+    FROM:    FF002BH
+    TO:      FF002EH
+
+*** WARNING L30: MEMORY SPACE OVERLAP
+    SEG:     ?PR?IV?20
+    FROM:    FF00A3H
+    TO:      FF00A6H
+
+*** WARNING L30: MEMORY SPACE OVERLAP
+    SEG:     ?PR?IV?21
+    FROM:    FF00ABH
+    TO:      FF00AEH
+
+Program Size: data=24.0 edata+hdata=815 xdata=0 const=744 code=7521
+creating hex file from ".\Objects\AM32_AI8051U"...
+".\Objects\AM32_AI8051U" - 0 Error(s), 37 Warning(s).
+Build Time Elapsed:  00:00:06

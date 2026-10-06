@@ -14,7 +14,8 @@
  * 唯一的存储，写者是中断、读者是 AM32 移植层 1kHz 分支（battery_voltage /
  * 限流）。缺了 volatile，C251 可以在读路径里把读数缓存进寄存器跨过整个
  * 分支，限流就会作用在过期采样上。 */
-volatile uint16_t ADC_raw_volts   = 0;
+/* 0xFFFF marks "no completed voltage conversion yet"; a real ADC sample is 12-bit. */
+volatile uint16_t ADC_raw_volts   = 0xFFFFU;
 volatile uint16_t ADC_raw_current = 0;
 
 /* ⚠⚠ 初值必须是 **1**，不是 0。

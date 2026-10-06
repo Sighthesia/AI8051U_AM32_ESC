@@ -266,7 +266,10 @@ void tenKhzRoutine(void)
     esc_irq_state_t irq_state;
     RELOAD_WATCHDOG_COUNTER();
     ESC_IRQ_SAVE(irq_state); snapshot_current=ADC_raw_current; snapshot_volts=ADC_raw_volts; ESC_IRQ_RESTORE(irq_state);
-    battery_voltage=(uint16_t)(((uint32_t)snapshot_volts*ADC_MILLIVOLT_REF*(uint32_t)VOLTAGE_DIVIDER)/(4095UL*10UL));
+    if(snapshot_volts<=4095U)
+        battery_voltage=(uint16_t)(((uint32_t)snapshot_volts*ADC_MILLIVOLT_REF*(uint32_t)VOLTAGE_DIVIDER)/(4095UL*10UL));
+    else
+        battery_voltage=0U;
     actual_current=(int16_t)(((uint32_t)getSmoothedCurrent()*ADC_MILLIVOLT_REF)/(4095UL*(uint32_t)MILLIVOLT_PER_AMP));
     setInput();
     signalTimeoutTick();
@@ -306,11 +309,25 @@ void tenKhzRoutine(void)
         if(brake_countdown==0U) brake_countdown=(uint16_t)(eepromBuffer.fields.brake_on_zero_throttle-2U);
         else if(--brake_countdown==0U) { running=0; zero_crosses=0; }
     }
-    if(running && battery_voltage && eepromBuffer.fields.low_voltage_cut_off && cell_count==0U) {
-        cell_count=(uint8_t)(battery_voltage/370U);
+    if(snapshot_volts<=4095U && eepromBuffer.fields.low_voltage_cut_off) {
+        /* Below the lowest AM32 per-cell cutoff (2.5V), fail closed: this can
+         * be a real collapsed pack, not an uninitialized ADC value. */
+        if(battery_voltage<2500U) {
+            if(running) {
+                stopMotor();
+                SET_DUTY_CYCLE_ALL(0);
+                return;
+            }
+        } else {
+            if(cell_count==0U) cell_count=(uint8_t)(battery_voltage/370U);
+            if(running && cell_count &&
+               battery_voltage<(uint16_t)((uint32_t)cell_count*low_cell_volt_cutoff)) {
+                stopMotor();
+                SET_DUTY_CYCLE_ALL(0);
+                return;
+            }
+        }
     }
-    if(running && battery_voltage && eepromBuffer.fields.low_voltage_cut_off && cell_count &&
-       battery_voltage<(uint16_t)((uint32_t)cell_count*low_cell_volt_cutoff)) stopMotor();
     if(eepromBuffer.fields.auto_advance)
         auto_advance_level=(uint16_t)map(duty_cycle,100L,2000L,13L,23L);
     SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
