@@ -37,6 +37,6 @@
 - Task 2: complete (commits 498ab9b..8bb3e2b, review clean; follow-ups carried to Tasks 3/4)
 - Task 3: complete (commits 8bb3e2b..982898a, review clean; ISR/main-context follow-ups carried to Tasks 4/5)
 - Task 4: complete (commits 982898a..744f189, 4 review rounds, final review clean)
-- Task 5: complete through review round 3 (overflow is checked during RX drain; same-drain abort/recovery host test and source-contract pass)
+- Task 5: complete through review round 4 (atomic sticky-overflow validation/commit for frame publication and command effects; host race/recovery tests pass)
 - Task 6: pending
 - Task 7: pending

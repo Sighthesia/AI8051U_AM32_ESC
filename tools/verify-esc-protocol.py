@@ -46,6 +46,8 @@ class Decoder:
         self.armed = False
         self.zero_throttle_ticks = 0
         self.executed_commands = []
+        self.published_inputs = []
+        self.commit_overflow = False
 
     def frame(self, frame):
         if len(frame) != 9 or frame[0] != 0x0F:
@@ -58,8 +60,12 @@ class Decoder:
                 return Decode(False)
         if self.stop_latched:
             return Decode(False)
+        if self.commit_overflow:
+            self.commit_overflow = False
+            return Decode(False)
         self.counter = frame[6]
         self.input_us = 1000 + frame[5] * 1000 // 255
+        self.published_inputs.append(self.input_us)
         self.signal_timeout = 0
         return Decode(True, self.input_us, self.node - 1)
 
@@ -110,6 +116,9 @@ class Decoder:
         return frames, lines, False
 
     def command(self, line):
+        if self.commit_overflow:
+            self.commit_overflow = False
+            return Route(False, "silent")
         self.executed_commands.append(line)
         route = route_command(line, self.node)
         if not route.execute:
@@ -180,6 +189,22 @@ def verify_c_contract():
     after_byte = loop[loop.index("escSerialOnRxByte(byte)"):]
     assert after_byte.index("uartRxOverflowTake()") < after_byte.index("processCommand()")
     assert "resetParserAfterRxOverflow();\n            return;" in after_byte
+    finish = source[source.index("static void finishThrottleFrame(void)"):source.index("void escSerialOnRxByte")]
+    assert "ESC_IRQ_SAVE(irq_state)" in finish
+    protected_publish = finish[finish.index("ESC_IRQ_SAVE(irq_state)"):]
+    assert protected_publish.index("uartRxOverflowTake()") < protected_publish.index("signalSetInput(input_us)") < protected_publish.rindex("ESC_IRQ_RESTORE(irq_state)")
+    assert "uartTx" not in protected_publish and "halDelay" not in protected_publish
+    assert "commitCommandIfNoRxOverflow" in source
+    command_commit = source[source.index("static bit commitCommandIfNoRxOverflow"):source.index("void escSerialInit")]
+    assert "ESC_IRQ_SAVE(irq_state)" in command_commit
+    assert command_commit.index("uartRxOverflowTake()") < command_commit.rindex("ESC_IRQ_RESTORE(irq_state)")
+    stop_branch = source[source.index('if(strcmp(command,"stop")==0)'):source.index('} else if(strcmp(command,"resume")')]
+    stop_guard = stop_branch[stop_branch.index("ESC_IRQ_SAVE(irq_state)"):]
+    stop_commit = stop_guard[stop_guard.index("stop_latched=1U"):]
+    assert stop_guard.index("uartRxOverflowTake()") < stop_guard.index("stop_latched=1U")
+    assert stop_commit.index("ESC_IRQ_RESTORE(irq_state)") < stop_commit.index("escSerialStopMotor()")
+    assert "uartTx" not in stop_guard[:stop_guard.index("ESC_IRQ_RESTORE(irq_state)")]
+    assert "stop_latched=1U" in source and "stop_latched=0U" in source
 
 
 def run_tests():
@@ -285,6 +310,20 @@ def run_tests():
     _, lines, overflowed = command_recovery.poll_with_overflow(b"@1 ping\r\n", 99)
     assert not overflowed and lines == ["@1 ping"]
     assert command_recovery.executed_commands == ["@1 ping"]
+    # Overflow is injected at the final-check/commit boundary for complete frames and commands.
+    frame_commit_race = Decoder(1)
+    frame_commit_race.commit_overflow = True
+    assert frame_commit_race.frame(frame_after_loss).accepted is False
+    assert frame_commit_race.published_inputs == [] and frame_commit_race.counter is None
+    assert frame_commit_race.frame(frame_after_loss).accepted
+    assert len(frame_commit_race.published_inputs) == 1
+    command_commit_race = Decoder(1)
+    command_commit_race.commit_overflow = True
+    assert command_commit_race.command("@1 stop").reply == "silent"
+    assert command_commit_race.executed_commands == []
+    assert not command_commit_race.stop_latched
+    _, recovered_lines, recovered_overflow = command_commit_race.poll_with_overflow(b"@1 ping\r\n", 99)
+    assert not recovered_overflow and recovered_lines == ["@1 ping"]
     assert route_command("@* stop", 1).reply == "silent"
     print("OK: frame fields/CRC/slots/counter, streaming recovery, address routing")
 

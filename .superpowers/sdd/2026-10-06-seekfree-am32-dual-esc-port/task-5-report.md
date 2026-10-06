@@ -181,3 +181,39 @@ git diff --check                                             PASS
 Build output: AM32 and AM32_B each report 36 linker warnings and code=9376
 bytes. `rg -c 'warning C[0-9]+' /tmp/opencode/task5-round3-build.log` found no
 C251 warning lines. Hardware UART/bus behavior remains unverified on a board.
+
+## Review Round 4 Fixes
+
+- Made RX overflow validation and its consequential commits atomic against the
+  UART ISR. A valid frame now takes the sticky overflow flag inside a short
+  `ESC_IRQ_SAVE/RESTORE` section immediately before publishing input and
+  advancing its accepted counter; an observed loss resets parser state and
+  aborts without publishing.
+- Command parsing and dispatch perform an atomic overflow validation before
+  action. Stop/resume latch changes are committed under the same short critical
+  section; motor shutdown and all reply formatting/TX remain outside it.
+- Added deterministic host interleaving checks for overflow at the final-check /
+  commit boundary for both a complete throttle frame and a stop command. They
+  verify no input publication/counter advance or command execution, followed by
+  successful recovery on a subsequent clean frame/command. Source-contract
+  checks bind these assertions to the actual C critical sections and verify TX
+  and delay calls are absent from protected regions.
+- Task 6 profiles remain unimplemented; the pre-existing validation-doc
+  deletion remains untouched.
+
+Round 4 verification:
+
+```text
+python3 tools/verify-esc-protocol.py                         PASS
+python3 -m py_compile tools/verify-esc-protocol.py tools/debug-uart-console.py PASS
+python3 tools/debug-uart-console.py --help                  PASS
+python3 tools/verify-esc-build-contract.py --source-only     PASS
+python3 tools/verify-app-project.py                          PASS
+python3 tools/verify-isr-shared-state.py                     PASS
+tools/build-app.sh                                           PASS; AM32 and AM32_B, 0 errors each, `warning C` count=0
+git diff --check                                             PASS
+```
+
+Both target builds report 36 linker warnings and code=9673 bytes; no C251
+`warning C` diagnostics. Hardware UART/bus behavior remains unverified on a
+board.
