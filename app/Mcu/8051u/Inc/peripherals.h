@@ -121,6 +121,7 @@ extern uint8_t driverEnable(void); /* 1 only if ENABLE was safely asserted */
 extern void   driverDisable(void);
 extern uint8_t driverFaultPresent(void);
 extern uint8_t driverFaultLatched(void);   /* 只读锁存状态，不做动作 */
+extern void escDriverFaultHalt(void);       /* 故障锁存后停机，不复位 */
 
 /* 运行期开关功率级。initCorePeripherals() 按 ESC_POWER_STAGE_ENABLE（=0）
  * 初始化它；escSetPowerStageEnable(1) 在故障锁存后无效。 */

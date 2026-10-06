@@ -68,17 +68,28 @@ uint8_t driverFaultLatched(void)
     return driver_fault_latched;
 }
 
+void escDriverFaultHalt(void)
+{
+    EA = 0;
+    EN_WDT = 0;
+    driverDisable();
+    for (;;) {
+        ;
+    }
+}
+
 uint8_t driverFaultPresent(void)
 {
     /* nFAULT 低有效。DRV8320 的 nFAULT 是开漏 + R16(10k) 上拉到 5V，
      * 所以 P3.3 平时读到 1，故障时读到 0。
      * ⚠ P3.3 必须配成数字输入（施密特 + 数字缓冲开），见 GPIO_Init()。 */
+    if (driver_fault_latched) {
+        return 1;
+    }
     if (DRIVER_FAULT_PIN == DRIVER_FAULT_ACTIVE) {
-        if (!driver_fault_latched) {
-            driver_fault_latched = 1;
-            allOff();                 /* 先断 PWM，再断使能 */
-            driverDisable();
-        }
+        driver_fault_latched = 1;
+        allOff();                     /* 先断 PWM，再断使能 */
+        driverDisable();
         return 1;
     }
     return 0;
@@ -139,6 +150,7 @@ void initAfterJump(void)
 {
     IAP_TPS = (uint8_t)CPU_FREQUENCY_MHZ;
     reset_cause_wdt_flag = (uint8_t)WDT_FLAG;
+    driverDisable();
 }
 
 void escSoftwareReset(void)

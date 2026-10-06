@@ -32,6 +32,7 @@
 #include "peripherals.h"
 #include "targets.h"
 #include "esc_serial.h"
+#include "phaseouts.h"
 
 void initCorePeripherals(void)
 {

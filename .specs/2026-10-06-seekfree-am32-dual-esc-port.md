@@ -69,6 +69,6 @@ AI8051U 上；保留 AM32 2.21 的换相、启动、闭环、保护等电机控�
 
 - Passed: `tools/build-app.sh` (AM32 and AM32_B: each `0 Error(s)`, 35 linker warnings; build-contract log parser confirms zero compile-time C warnings, 30 L16 + 5 L30).
 - Passed: app project, source-only build contract, both production HEX/MAP image gates, ISR vectors, ISR shared-state baseline and 10-mutation self-test, serial protocol host tests, AM32 function-matrix static gate, image profile gate, build-profile transaction tests, Python syntax compilation, and `git diff --check`.
-- Production images are 9706 bytes each in the current tree; reset LJMP, vectors 1/4/5/20/21, erased slot tails, no undeclared vector, IROM boundary and target filename pairing were checked.
+- Production image baseline before the runtime fault-lockout follow-up was 9706 bytes each; the final non-returning fault-halt build is 14046 used image bytes per target (`code=9134`, 35 linker warnings: L16=30, L30=5). Reset LJMP, vectors 1/4/5/20/21, erased slot tails, no undeclared vector, IROM boundary and target filename pairing were checked.
 - Generated `app/Objects` and `app/Listings` are ignored, not staged.
 - Not physically verified: crystal/startup waveform, UART electrical levels and REN recovery, single/two-node shared-bus operation, six PWM outputs/dead time/COM timing, comparator midpoint and zero-cross behavior, ADC scaling, 20kHz CPU budget, nFAULT physical lockout, and motor control behavior.

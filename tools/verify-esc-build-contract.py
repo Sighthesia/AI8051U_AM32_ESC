@@ -474,7 +474,8 @@ def require_forbidden_write(source_text, path, assignment, value, why):
 def function_body(source, name):
     """Return one top-level function body with comments removed."""
     code = strip_c_comments(source)
-    match = re.search(r"\b" + re.escape(name) + r"\s*\([^{};]*\)\s*\{", code)
+    match = re.search(r"^[A-Za-z_]\w*(?:[ \t\*]+[A-Za-z_]\w*)*[ \t\*]+"
+                      + re.escape(name) + r"\s*\([^{};]*\)\s*\{", code, re.M)
     if not match:
         fail("missing function definition: %s" % name)
     start = match.end()
@@ -558,6 +559,14 @@ def check_cmp_power_runtime_contract(overrides=None):
     if not re.search(r"DRIVER_ENABLE_PIN\s*=.*?return\s+1\s*;", driver, re.S):
         fail("board_protection.c: driverEnable must report success only after ENABLE assertion")
 
+    fault_present = function_body(protection, "driverFaultPresent")
+    if not (re.search(r"if\s*\(\s*driver_fault_latched\s*\)", fault_present) and
+            fault_present.index("DRIVER_FAULT_PIN") < fault_present.index("allOff()")):
+        fail("board_protection.c: latched faults must persist and stay latched")
+    halt = function_body(protection, "escDriverFaultHalt")
+    if not all(token in halt for token in ("EA = 0", "EN_WDT = 0", "driverDisable()", "for (;;)", ";")):
+        fail("board_protection.c: fault halt must disable interrupts/watchdog, hold ENABLE low, and never return")
+
     start = function_body(main, "startMotor")
     if not ("driverFaultLatched()" in start and "driverFaultPresent()" in start and
             "if (!escSetPowerStageEnable(1) || !escPowerStageEnabled())" in start and
@@ -579,18 +588,21 @@ def check_cmp_power_runtime_contract(overrides=None):
     # the control tick before any regular duty update can execute.
     tick = function_body(main, "tenKhzRoutine")
     fault_guard = re.search(
-        r"if\s*\(\s*running\s*&&\s*driverFaultPresent\(\)\s*\)\s*\{(.*?)\}",
+        r"if\s*\(\s*(?:driverFaultLatched\(\)\s*\|\|\s*)?\(?\s*running\s*&&\s*driverFaultPresent\(\)\s*\)?\s*\)\s*\{(.*?)\}",
         tick, re.S)
     if not fault_guard:
         fail("main.c: tenKhzRoutine() must check live nFAULT while running")
     fault_body = fault_guard.group(1)
     for token in ("running=0", "armed=0", "input=0", "inputSet=0",
-                  "SET_DUTY_CYCLE_ALL(0)", "signalLockout()", "return"):
+                  "SET_DUTY_CYCLE_ALL(0)", "signalLockout()", "escDriverFaultHalt()"):
         if token not in fault_body:
             fail("main.c: runtime nFAULT branch must clear %s and return" % token)
     normal_pwm = tick.find("SET_DUTY_CYCLE_ALL(adjusted_duty_cycle)")
     if normal_pwm < 0 or fault_guard.start() > normal_pwm:
         fail("main.c: runtime nFAULT check must precede the normal PWM update")
+    timeout_start = tick.find("if(signaltimeout>(LOOP_FREQUENCY_HZ>>1))")
+    if timeout_start < 0 or tick.index("escDriverFaultHalt()") > timeout_start:
+        fail("main.c: a latched driver fault must halt before automatic signal-timeout reset")
 
     signal = function_body(text(SIGNAL_C), "signalSetInput")
     if not re.search(r"if\s*\(\s*driverFaultLatched\(\)\s*\)\s*return\s*;", signal):
@@ -896,13 +908,14 @@ def selftest():
          "if (0)"))
     expect_runtime_contract_reject(
         "runtime nFAULT check removed from 20kHz path", MAIN_C,
-        (r"if\(running && driverFaultPresent\(\)", "if(running && 0"))
+        (r"if\(driverFaultLatched\(\) \|\| \(running && driverFaultPresent\(\)\)\)",
+         "if(0)"))
     expect_runtime_contract_reject(
-        "runtime nFAULT shutdown no longer returns", MAIN_C,
-        (r"signalLockout\(\);\s*return;", "signalLockout();"))
+        "runtime nFAULT shutdown no longer halts", MAIN_C,
+        (r"signalLockout\(\);\s*escDriverFaultHalt\(\);", "signalLockout();"))
     expect_runtime_contract_reject(
         "runtime nFAULT branch no longer clears PWM", MAIN_C,
-        (r"SET_DUTY_CYCLE_ALL\(0\);\s*signalLockout\(\);\s*return;",
+        (r"SET_DUTY_CYCLE_ALL\(0\);\s*signalLockout\(\);\s*escDriverFaultHalt\(\);",
          "signalLockout();\n        return;"))
     expect_runtime_contract_reject(
         "faulted signal input no longer rejected", SIGNAL_C,
@@ -910,6 +923,13 @@ def selftest():
     expect_runtime_contract_reject(
         "signal lockout no longer clears stored input", SIGNAL_C,
         (r"newinput=0;", "newinput=newinput;"))
+    expect_runtime_contract_reject(
+        "runtime nFAULT halt can return", BOARD_PROTECTION_C,
+        (r"for \(;;\) \{", "if (0) {"))
+    expect_runtime_contract_reject(
+        "runtime fault path no longer halts", MAIN_C,
+        (r"signalLockout\(\);\s*escDriverFaultHalt\(\);",
+         "signalLockout(); return;"))
 
 
 # --------------------------------------------------------------------- source

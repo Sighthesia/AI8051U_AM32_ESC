@@ -310,9 +310,10 @@ void tenKhzRoutine(void)
     esc_irq_state_t irq_state;
     RELOAD_WATCHDOG_COUNTER();
     /* nFAULT is a runtime hardware fault, not only an arming-time condition.
-     * Check it before any control/PWM work so the protection layer can latch
-     * the fault and this control tick cannot write a new duty cycle. */
-    if(running && driverFaultPresent()) {
+     * The protection layer persists the latch; keep both this tick and every
+     * later tick out of the control/PWM path, even after nFAULT returns high. */
+    if(driverFaultLatched() || (running && driverFaultPresent())) {
+        allOff();
         running=0;
         armed=0;
         input=0;
@@ -320,7 +321,7 @@ void tenKhzRoutine(void)
         inputSet=0;
         SET_DUTY_CYCLE_ALL(0);
         signalLockout();
-        return;
+        escDriverFaultHalt();
     }
     ESC_IRQ_SAVE(irq_state); snapshot_current=ADC_raw_current; snapshot_volts=ADC_raw_volts; ESC_IRQ_RESTORE(irq_state);
     if(snapshot_volts<=4095U)
@@ -390,6 +391,7 @@ void tenKhzRoutine(void)
     SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
     adjusted_duty_cycle=(uint16_t)(((uint32_t)duty_cycle*(uint32_t)PWM_AUTORELOAD)/2000UL);
     SET_DUTY_CYCLE_ALL(adjusted_duty_cycle); last_duty_cycle=duty_cycle;
+    if(driverFaultLatched()) return;
     if(signaltimeout>(LOOP_FREQUENCY_HZ>>1)) {
         if(armed) {
             stopMotor(); armed=0; input=0; adjusted_input=0; inputSet=0; zero_input_count=0;

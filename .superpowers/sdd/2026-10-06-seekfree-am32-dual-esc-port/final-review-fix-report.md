@@ -194,3 +194,35 @@ Verification for this follow-up:
 - both production HEX/MAP gates, protocol/profile/project/ISR gates,
   Python syntax compilation, and `git diff --check`
 - physical validation remains outstanding and is not represented as complete
+
+## Runtime nFAULT Lockout Follow-up
+
+The previous runtime-fault fix still allowed `signalLockout()` to make the next
+20 kHz tick enter the normal signal-timeout software-reset path. Because
+ordinary RAM is cleared by startup, that reset could clear the driver fault
+latch after nFAULT returned high. The final fix removes the invalid XDATA-marker
+assumption: `START251.A51` clears the complete configured XDATA range, including
+any absolute address in that range.
+
+When a running nFAULT is detected, the control path now clears AM32 state,
+calls `allOff()`, and enters `escDriverFaultHalt()`. That path disables global
+interrupts and the watchdog, forces ENABLE low, and never returns. Therefore it
+cannot reach `escSoftwareReset()`; recovery requires a manual power cycle. The
+fault latch remains protected from `resume`, input publication, and start paths.
+
+The source gate and selftest cover the latch check, non-returning halt,
+interrupt/watchdog disable, ENABLE shutdown, and ordering before the signal
+timeout reset path. No `docs/ref/**` or Task 6 feature was added.
+
+Verification:
+
+- Source contract and mutation selftest passed.
+- Protocol, profile, project, ISR vector/shared-state, board-init-order, and
+  AM32 function-matrix gates passed.
+- Both targets built with `0 Error(s)`, compile-time C warnings `0`, and 35
+  expected linker warnings (`L16=30`, `L30=5`); `code=9134` per target.
+- Both production HEX/MAP gates passed; each image uses 14046 bytes and keeps
+  the five expected vectors/profile pairing.
+- Python syntax compilation and `git diff --check` passed.
+- Physical nFAULT electrical lockout, timing, and motor behavior remain
+  unverified hardware boundaries.
