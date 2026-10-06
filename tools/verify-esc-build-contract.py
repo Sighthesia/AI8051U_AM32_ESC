@@ -162,6 +162,12 @@ PROGRAM_REGION_BYTES = 0x8800
 # also being one of the isolated ones -- tools/verify-image-profile.py
 # (check_no_dead_isolated_decls / check_every_profile) owns that pair.
 PRODUCTION_SWITCHES_OFF = (
+    "ESC_POWER_STAGE_ENABLE",
+    "ESC_MOTOR_TEST_ENABLE",
+    "ESC_RUNTIME_CONFIG_ENABLE",
+    "ESC_RESET_DIAG_ENABLE",
+    "ESC_BOOT_TRACE",
+    "ESC_SERIAL_TELEMETRY_ENABLE",
     "ESC_BRINGUP_LED",
     "ESC_DEBUG_UART_ENABLE",
 )

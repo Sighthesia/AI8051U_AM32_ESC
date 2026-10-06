@@ -22,4 +22,13 @@ main=(ROOT/'app/Src/main.c').read_text()
 if len(values)!=192 or 'AM32_SINE_SUPPORT 0' not in main or any(x not in main for x in ('armed_timeout_count','zcfoundroutine();','doPidCalculations(&currentPid','brake_on_zero_throttle','escSoftwareReset')):
     print('FAIL: explicit defaults/control-state guard incomplete')
     sys.exit(1)
+eeprom_h=(ROOT/'app/Inc/eeprom.h').read_text()
+for field in ('eeprom_version','max_ramp','minimum_duty_cycle','advance_level','pwm_frequency','startup_power','current_P','current_I','current_D','motor_poles','brake_on_zero_throttle','low_cell_volt_cutoff','limits','auto_advance','tune','can'):
+    if not re.search(r'\b'+field+r'\b',eeprom_h):
+        print('FAIL: missing EEPROM field '+field); sys.exit(1)
+if 'uint8_t buffer[192]' not in eeprom_h or 'EEpromFields_t fields' not in eeprom_h:
+    print('FAIL: EEPROM union/layout contract missing'); sys.exit(1)
+for index, expected in ((1, 0x03), (5, 0xa0), (20, 0x01), (31, 0x00), (36, 0x00), (37, 0x32), (47, 0x00)):
+    if int(values[index], 16) != expected:
+        print(f'FAIL: EEPROM default index {index} mismatch'); sys.exit(1)
 print('OK: AM32 Task 4 function matrix symbols and excluded input paths')

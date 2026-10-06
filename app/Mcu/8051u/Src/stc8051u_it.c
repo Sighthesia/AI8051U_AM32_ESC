@@ -11,9 +11,8 @@
  *     CMP_VECTOR 21  //00ABH → 0 + 8*21 + 3 = 0xAB ✓
  *   编译后核对：grep '?PR?IV?' app/Listings/AM32_AI8051U.map
  *
- * Task 3 阶段：ISR 只做硬件 flag 清理 + HAL 采样/字节处理；
- * AM32 回调（PeriodElapsedCallback / tenKhzRoutine / interruptRoutine /
- * zcfoundroutine）接入留给 Task 4。
+ * Task 4 boundary: ISR performs only required flag/HAL work and enters the
+ * AM32 callbacks. No ISR path performs UART transmission.
  */
 #include "stc8051u_it.h"
 #include "main.h"

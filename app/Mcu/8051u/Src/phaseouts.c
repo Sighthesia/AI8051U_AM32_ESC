@@ -42,8 +42,8 @@
 
 /* 互补斩波选择。AM32 运行期由 temp_comp_pwm（main.c，Task 4）按
  * brake_on_zero_throttle 在 0（单边斩波）与 1（互补斩波）之间切；
- * 本阶段 AM32 全局量尚不存在，先固定成 0 = 出厂默认 COMP_PWM=0 的行为。
- * Task 4 在这里改读运行期值（两处：本声明与全部 `? :` 判据）。 */
+ * The runtime value is owned by AM32 main.c and updated by the
+ * zero-throttle brake state machine. */
 #define phase_comp_pwm temp_comp_pwm
 
 /* 上游 main.c 的 step 是 1 基。映射见

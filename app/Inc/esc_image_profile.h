@@ -15,15 +15,16 @@
 
 #define ESC_IMAGE_PROFILE  ESC_IMAGE_PROFILE_PRODUCTION
 
-/* 派生开关：阶段 1 一律关闭，Task 6 按 profile 展开 */
-#ifndef ESC_DEBUG_UART_ENABLE
-#define ESC_DEBUG_UART_ENABLE  0
-#endif
-#ifndef ESC_BRINGUP_LED
-#define ESC_BRINGUP_LED       0
-#endif
-#ifndef ESC_MOTOR_TEST_ENABLE
-#define ESC_MOTOR_TEST_ENABLE 0
-#endif
+/* Production safety switches. Task 6 may add profiles, but these names and
+ * their production values stay explicit so the safety gate cannot fall back
+ * silently through targets.h. */
+#define ESC_POWER_STAGE_ENABLE    0
+#define ESC_MOTOR_TEST_ENABLE     0
+#define ESC_RUNTIME_CONFIG_ENABLE 0
+#define ESC_RESET_DIAG_ENABLE     0
+#define ESC_BOOT_TRACE            0
+#define ESC_SERIAL_TELEMETRY_ENABLE 0
+#define ESC_BRINGUP_LED           0
+#define ESC_DEBUG_UART_ENABLE     0
 
 #endif /* INC_ESC_IMAGE_PROFILE_H_ */

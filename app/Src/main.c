@@ -49,11 +49,15 @@ volatile uint8_t zcfound=0;
 volatile uint8_t bemfcounter=0;
 volatile uint8_t old_routine=1;
 volatile uint8_t temp_comp_pwm=0;
-volatile int16_t actual_current=0, use_current_limit_adjust=2000;
+volatile int16_t actual_current=0;
+volatile int16_t use_current_limit_adjust=2000;
 uint16_t e_rpm=0;
 static uint8_t bad_count=0, filter_level=1, prop_brake_active=0;
 static uint16_t smoothed_current=0, current_samples[4], current_index=0;
 static uint16_t temp_advance=16, auto_advance_level=16;
+static uint16_t low_cell_volt_cutoff=250;
+static uint16_t polling_mode_changeover=1000, reverse_speed_threshold=1000;
+static uint16_t minimum_duty_cycle=0, min_startup_duty=0, startup_max_duty_cycle=400;
 static int32_t stall_protection_adjust=0;
 static uint16_t stall_protect_target_interval=6500;
 static fastPID currentPid={0,400UL,0UL,1000UL,0,0,0,0,20000,100000};
@@ -76,7 +80,9 @@ int32_t doPidCalculations(fastPID *p,int actual,int target)
 uint16_t getSmoothedCurrent(void)
 {
     uint16_t sample;
+    __disable_irq();
     sample=ADC_raw_current;
+    __enable_irq();
     smoothed_current=(uint16_t)(smoothed_current-current_samples[current_index]+sample);
     current_samples[current_index]=sample;
     current_index=(uint16_t)((current_index+1U)&3U);
@@ -178,13 +184,13 @@ void setInput(void)
         } else {
             if(newinput>1000U+deadband) {
                 if(forward==eepromBuffer.fields.dir_reversed) {
-                    if(commutation_interval>500UL && duty_cycle<200U) { forward=(uint8_t)(1U-eepromBuffer.fields.dir_reversed); zero_crosses=0; old_routine=1; maskPhaseInterrupts(); }
+                    if(commutation_interval>(uint32_t)reverse_speed_threshold && duty_cycle<200U) { forward=(uint8_t)(1U-eepromBuffer.fields.dir_reversed); zero_crosses=0; old_routine=1; maskPhaseInterrupts(); }
                     else newinput=1000U;
                 }
                 adjusted_input=(uint16_t)map(newinput,1000L+deadband,2000L,47L,2047L);
             } else if(newinput<1000U-deadband) {
                 if(forward!=(uint8_t)(1U-eepromBuffer.fields.dir_reversed)) {
-                    if(commutation_interval>500UL && duty_cycle<200U) { forward=eepromBuffer.fields.dir_reversed; zero_crosses=0; old_routine=1; maskPhaseInterrupts(); }
+                    if(commutation_interval>(uint32_t)reverse_speed_threshold && duty_cycle<200U) { forward=eepromBuffer.fields.dir_reversed; zero_crosses=0; old_routine=1; maskPhaseInterrupts(); }
                     else newinput=1000U;
                 }
                 adjusted_input=(uint16_t)map(newinput,0L,1000L-deadband,2047L,47L);
@@ -212,8 +218,9 @@ void setInput(void)
     }
     if(armed && !running) { allOff(); startMotor(); }
     if(armed) {
-        duty_cycle_setpoint=(uint16_t)map(input,47L,2047L,1L,2000L);
-        if(duty_cycle_setpoint<1U) duty_cycle_setpoint=1U;
+        duty_cycle_setpoint=(uint16_t)map(input,47L,2047L,(long)minimum_duty_cycle,2000L);
+        if(zero_crosses<30UL && duty_cycle_setpoint<min_startup_duty) duty_cycle_setpoint=min_startup_duty;
+        if(zero_crosses<30UL && duty_cycle_setpoint>startup_max_duty_cycle) duty_cycle_setpoint=startup_max_duty_cycle;
     }
 }
 
@@ -241,7 +248,7 @@ void zcfoundroutine(void)
     commutate(); bemfcounter=0; bad_count=0; zero_crosses++;
     if(eepromBuffer.fields.stall_protection || eepromBuffer.fields.rc_car_reverse) {
         if(zero_crosses>=20UL && commutation_interval<=2000UL) { old_routine=0; enableCompInterrupts(); }
-    } else if(commutation_interval<1000UL) { old_routine=0; enableCompInterrupts(); }
+    } else if(commutation_interval<(uint32_t)polling_mode_changeover) { old_routine=0; enableCompInterrupts(); }
 }
 
 void tenKhzRoutine(void)
@@ -252,7 +259,9 @@ void tenKhzRoutine(void)
     RELOAD_WATCHDOG_COUNTER();
     __disable_irq(); snapshot_current=ADC_raw_current; snapshot_volts=ADC_raw_volts; __enable_irq();
     battery_voltage=(uint16_t)(((uint32_t)snapshot_volts*ADC_MILLIVOLT_REF*(uint32_t)VOLTAGE_DIVIDER)/(4095UL*10UL));
-    actual_current=(int16_t)(((uint32_t)snapshot_current*ADC_MILLIVOLT_REF)/(4095UL*(uint32_t)MILLIVOLT_PER_AMP));
+    actual_current=(int16_t)(((uint32_t)getSmoothedCurrent()*ADC_MILLIVOLT_REF)/(4095UL*(uint32_t)MILLIVOLT_PER_AMP));
+    setInput();
+    signalTimeoutTick();
     duty_cycle=duty_cycle_setpoint; ramp_count++; one_khz_loop_counter++;
     if(!armed && adjusted_input==0U) {
         if(++armed_timeout_count>LOOP_FREQUENCY_HZ) {
@@ -288,18 +297,47 @@ void tenKhzRoutine(void)
     }
     if(running && battery_voltage && eepromBuffer.fields.low_voltage_cut_off && cell_count==0U) {
         cell_count=(uint8_t)(battery_voltage/370U);
-        if(cell_count && battery_voltage<(uint16_t)((uint32_t)cell_count*eepromBuffer.fields.low_cell_volt_cutoff+1000UL)) stopMotor();
+        if(cell_count && battery_voltage<(uint16_t)((uint32_t)cell_count*low_cell_volt_cutoff)) stopMotor();
     }
     SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
     adjusted_duty_cycle=(uint16_t)(((uint32_t)duty_cycle*(uint32_t)PWM_AUTORELOAD)/2000UL);
     SET_DUTY_CYCLE_ALL(adjusted_duty_cycle); last_duty_cycle=duty_cycle;
-    if(++signaltimeout>LOOP_FREQUENCY_HZ) { stopMotor(); escSoftwareReset(); }
+    if(signaltimeout>(LOOP_FREQUENCY_HZ>>1)) {
+        if(armed) {
+            stopMotor(); armed=0; input=0; inputSet=0; zero_input_count=0;
+            SET_DUTY_CYCLE_ALL(0); signaltimeout=0; escSoftwareReset();
+        } else if(signaltimeout>(LOOP_FREQUENCY_HZ<<1)) {
+            stopMotor(); armed=0; input=0; inputSet=0; zero_input_count=0;
+            SET_DUTY_CYCLE_ALL(0); signaltimeout=0; escSoftwareReset();
+        }
+    }
 }
 
 int main(void)
 {
     initAfterJump(); initCorePeripherals(); loadEEpromSettings();
     forward=eepromBuffer.fields.dir_reversed?0U:1U;
+    temp_advance=(eepromBuffer.fields.advance_level<4U)?
+                 (uint16_t)(eepromBuffer.fields.advance_level<<3):
+                 (uint16_t)(eepromBuffer.fields.advance_level-10U);
+    if(eepromBuffer.fields.advance_level>42U ||
+       (eepromBuffer.fields.advance_level>3U && eepromBuffer.fields.advance_level<10U)) temp_advance=16;
+    auto_advance_level=temp_advance;
+    low_cell_volt_cutoff=(uint16_t)eepromBuffer.fields.low_cell_volt_cutoff+250U;
+    currentPid.Kp=(uint32_t)eepromBuffer.fields.current_P*2UL;
+    currentPid.Ki=(uint32_t)eepromBuffer.fields.current_I;
+    currentPid.Kd=(uint32_t)eepromBuffer.fields.current_D*2UL;
+    if(eepromBuffer.fields.bi_direction) polling_mode_changeover=500;
+    reverse_speed_threshold=(uint16_t)map((long)(eepromBuffer.fields.motor_kv*40UL+20UL),300L,3000L,1000L,500L);
+    if(eepromBuffer.fields.minimum_duty_cycle>0U && eepromBuffer.fields.minimum_duty_cycle<51U)
+        minimum_duty_cycle=(uint16_t)eepromBuffer.fields.minimum_duty_cycle*10U;
+    min_startup_duty=minimum_duty_cycle;
+    if(eepromBuffer.fields.startup_power>49U && eepromBuffer.fields.startup_power<151U)
+        min_startup_duty=(uint16_t)(minimum_duty_cycle+eepromBuffer.fields.startup_power);
+    startup_max_duty_cycle=(uint16_t)(minimum_duty_cycle+400U);
+    if(eepromBuffer.fields.low_cell_volt_cutoff<250U) eepromBuffer.fields.low_cell_volt_cutoff=(uint8_t)(eepromBuffer.fields.low_cell_volt_cutoff+250U);
+    if(eepromBuffer.fields.max_ramp<10U) max_duty_cycle_change=eepromBuffer.fields.max_ramp;
+    else max_duty_cycle_change=(uint16_t)(eepromBuffer.fields.max_ramp/10U);
     temp_comp_pwm=eepromBuffer.fields.comp_pwm;
     setVolume(eepromBuffer.fields.beep_volume);
     playStartupTune();

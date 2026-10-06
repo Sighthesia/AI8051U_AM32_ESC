@@ -10,5 +10,5 @@ void signalSetInput(uint16_t input_us)
     inputSet=1; signal_seen=1; signaltimeout=0;
 }
 void signalResetTimeout(void) { signaltimeout=0; signal_seen=1; }
-void signalTimeoutTick(void) { if(signal_seen) signaltimeout++; }
+void signalTimeoutTick(void) { if(signal_seen) signaltimeout++; else signaltimeout=0; }
 void detectInput(void) { inputSet=1; }

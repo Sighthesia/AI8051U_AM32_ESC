@@ -200,3 +200,53 @@ pass
 The 40 build warnings are linker L16 unused-segment and L30 vector-slot
 warnings. The final build has no C251 `warning C` compiler warnings. Generated
 hex files are untracked build artifacts and remain outside the commit.
+
+## Task 4 Round 2 Review Fixes
+
+1. `tenKhzRoutine()` now calls `setInput()` on every TMR4 control tick, so a
+   future Task 5 update of `newinput` reaches adjusted input, duty setpoint,
+   current limiting, and PWM without a parser-side call. No parser was added.
+2. `actual_current` now comes from the interrupt-safe four-sample
+   `getSmoothedCurrent()` window, and the current PID consumes that feedback.
+3. Armed input loss uses the AM32 half-second threshold; unarmed loss uses the
+   two-second threshold. Both paths clear PWM, running/armed/input and
+   zero-input state before STC software reset. Valid input clears timeout via
+   `signalSetInput()`.
+4. Startup/minimum duty, current PID gains, reverse threshold, polling
+   changeover, advance level, low-cell cutoff, ramp values, and comp-PWM are
+   initialized from default settings fields rather than fixed control values.
+5. The ISR checker now covers 34 actual cross-context variables, including
+   duty setpoints, ramp/PID counters, brake countdown, advance, temperature
+   compensation, current, and current-limit adjustment. Its selftest rejects
+   ten malformed mutations.
+6. All eight production safety switches are explicitly defined as zero in the
+   production header and remain hard-gated by the build contract.
+7. The matrix checker now verifies the `EEpromFields_t` union layout, 192
+   explicit initializers, and key AM32 default-byte indices.
+8. The recursive AM32 midpoint `map()` and explicit 32-bit products remain in
+   place. C251 compiler warnings are zero.
+9. Outdated ISR, phase-output, and peripheral ownership comments were cleaned;
+   Task 5 parser and Task 6 profiles remain unimplemented by design.
+
+## Round 2 Verification
+
+```text
+python3 tools/verify-am32-function-matrix.py
+OK: AM32 Task 4 function matrix symbols and excluded input paths
+python3 tools/verify-isr-shared-state.py --selftest
+selftest ok: 10 mutations, all rejected
+python3 tools/verify-isr-shared-state.py
+OK: 34 shared ISR variables carry volatile in every declaration
+python3 tools/verify-esc-build-contract.py --source-only
+esc-build contract checks: PASS; production profile -> 8 switches all 0
+python3 tools/verify-app-project.py
+OK: verify-app-project 通过（2 targets / ... / 源一致）
+tools/build-app.sh
+AM32: 0 Error(s), 37 Warning(s), code=7256
+AM32_B: 0 Error(s), 37 Warning(s), code=7256
+git diff --check
+pass
+```
+
+The 37 remaining warnings are linker L16/L30 warnings only; the build log has
+no C251 `warning C` entries. Generated hex files remain untracked artifacts.

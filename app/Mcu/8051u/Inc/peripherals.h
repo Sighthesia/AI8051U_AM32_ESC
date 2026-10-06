@@ -12,7 +12,7 @@
  *     board_init.c        initCorePeripherals / enableCorePeripherals（编排）
  *     board_clock.c       configSystemClock / escClockFaultPending /
  *                         escClockFaultBlink
- *     board_gpio.c        GPIO_Init（Task 6 加信标/心跳）
+ *     board_gpio.c        GPIO_Init（Task 6 profile extensions remain separate）
  *     board_compare.c     CMP_Init
  *     board_pwm.c         PWMA_Init + 全部 PWM 寄存器访问器
  *     board_timers.c      TMR0/TMR1/TMR4_Init、UN_TIM2_Init、UN_PWMB_Init
