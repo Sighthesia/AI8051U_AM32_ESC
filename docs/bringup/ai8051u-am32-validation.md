@@ -45,6 +45,33 @@ erased, confirms no other slot in `0..31` holds a vector, and confirms the
 source profile is `PRODUCTION` with power stage, motor test, telemetry and the
 console compiled off.
 
+It also refuses a HEX/MAP pair that came from different builds. Only one
+`app/Listings/AM32_AI8051U.map` survives a profile build, so pairing a HEX with a
+stale MAP is easy to do by accident. The MAP's `Program Size:` line reports
+`code` (used CODE class) and `const` (HCONST); both live in the `0xFF0000` space
+the HEX is generated from, so `code + const` must equal the parsed byte count
+exactly. That ties the two files together by content instead of by timestamp,
+which matters because `build-profile.sh` legitimately rewrites both files when it
+rebuilds the factory image.
+
+To gate a diagnostic image, name its profile — the structural checks are
+identical and only the switch expectations change:
+
+```sh
+python3 tools/verify-esc-image.py --expect-profile timing \
+    app/Objects/AM32_AI8051U.hex app/Listings/AM32_AI8051U.map
+python3 tools/verify-esc-image.py --expect-profile full-bringup \
+    app/Objects/AM32_AI8051U.hex app/Listings/AM32_AI8051U.map
+```
+
+Run those **inside** the helper's build window, while the selector is on that
+profile — `build-profile.sh` restores `PRODUCTION` before it returns, so once it
+finishes `--expect-profile timing` will correctly report that the source tree is
+on `PRODUCTION`. Power stage, motor test and telemetry must be off for every
+profile the gate accepts. The saved copy at `app/Objects/<profile>/` is the
+artefact to flash; the HEX and MAP at the default paths are the factory rebuild,
+which is why the gate always names both files explicitly.
+
 After each `tools/build-profile.sh <profile>`, re-run
 `python3 tools/verify-image-profile.py` and confirm the selector is back on
 `PRODUCTION`.
@@ -75,11 +102,20 @@ Flash the timing image — **disconnect the U4/U8 USB-UART cable before powering
 on** (see below):
 
 ```sh
-APP_HEX=app/Objects/timing/AM32_AI8051U_timing.hex tools/flash-app.sh   # U1
+APP_HEX=app/Objects/timing/AM32_AI8051U_timing.hex     tools/flash-app.sh  # U1
+APP_HEX=app/Objects/timing/AM32_AI8051U_b_timing.hex   tools/flash-app.sh  # U5
 ```
 
 Probe **P3.0** against board ground. In this image P3.0 is high only while
 `tenKhzRoutine()` runs inside `TWENTY_KHZ_IRQHandler()`:
+
+⚠ **Ignore the first ~3.5 seconds after power-on.** The timing profile keeps
+`ESC_BRINGUP_LED=1` (that is what calls `escHeartbeatInit()` and puts P3.0 into
+push-pull mode), so the boot stage beacon still runs first: P3.1 blinks the stage
+count and P3.0 is still the 8 Hz liveness square wave, not the probe. Start the
+scope **after** the beacon finishes — a P3.0 pattern that never settles into a
+clean 50 µs period means you are still looking at the beacon. The two are made
+mutually exclusive in code, so P3.0 never carries both at once.
 
 | Measurement | Expected | Meaning if wrong |
 | --- | --- | --- |
@@ -96,6 +132,10 @@ sample. High-pulse duty is the ISR load:
   or lower `LOOP_FREQUENCY_HZ`. **Do not** raise `PID_LOOP_DIVIDER` expecting the
   peak to drop: it only lowers the average, and the peak is the number that
   overruns.
+
+The probe brackets `tenKhzRoutine()` only, so it **excludes** the ISR entry/exit
+overhead (roughly 40–70 clocks). The reading is a lower bound; treat it as "how
+much room is left before 50 µs", not as an exact cycle count.
 
 **Why the USB-UART cable must come off.** P3.0 is the ISP RX pin and P3.1 the ISP
 TX pin; the adapter's TX drives P3.0 too. This image configures P3.0 as a
@@ -115,7 +155,8 @@ connect at CN3, and drive `@1 status`:
 
 ```sh
 tools/build-profile.sh service
-APP_HEX=app/Objects/service/AM32_AI8051U_service.hex tools/flash-app.sh
+APP_HEX=app/Objects/service/AM32_AI8051U_service.hex     tools/flash-app.sh  # U1
+APP_HEX=app/Objects/service/AM32_AI8051U_b_service.hex   tools/flash-app.sh  # U5
 python3 tools/debug-uart-console.py /dev/ttyACM0     # or a 115200 8N1 terminal
 ```
 
@@ -176,7 +217,7 @@ python3 tools/debug-uart-smoke.py /dev/ttyACM0           # expects PONG
 | Command | Expected |
 | --- | --- |
 | `@1 ping` | `HS …` handshake then `PONG node=1 …` |
-| `@1 report` | boot self-check line + `trace=2345678` |
+| `@1 report` | boot self-check line (buffered at boot, **not** transmitted — this is the reply) + `trace=2345678` |
 | `@1 status` | live fields + `trace=` + `rst=` + `boot=` + `tele=` |
 | `@2 status` (U5 only) | replies from U5; U1 stays silent |
 
@@ -216,7 +257,7 @@ Count the boot blinks (LED1 or, better, the scope on P3.1):
 | 0 | firmware not running: not flashed, stuck in USB download mode, or bad reset vector |
 | 1 | `main()` entry — reset vector, startup code and clock are all correct |
 | 2 | `initCorePeripherals` done — **crystal oscillating** |
-| 3 | settings loaded, control-bus self-check emitted |
+| 3 | settings loaded, control-bus self-check **buffered in RAM** (nothing goes out on the bus — fetch it with `@n report`) |
 | 4 | main loop entered, interrupts live, ESC control running |
 
 After that, **P3.0 must show a clean 8 Hz square wave, 125 ms period** — that is
@@ -231,7 +272,8 @@ enable the power stage at boot.
 
 ```sh
 tools/build-profile.sh bench
-APP_HEX=app/Objects/bench/AM32_AI8051U_bench.hex     tools/flash-app.sh
+APP_HEX=app/Objects/bench/AM32_AI8051U_bench.hex     tools/flash-app.sh  # U1
+APP_HEX=app/Objects/bench/AM32_AI8051U_b_bench.hex   tools/flash-app.sh  # U5
 ```
 
 With props removed, drive `ENABLE_1`/`nFAULT_1` and watch the three shutdown

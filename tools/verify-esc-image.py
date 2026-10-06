@@ -31,19 +31,32 @@ Checks, all of which must pass:
            an LJMP.  (This is what makes "no vector outside 0..31" a real
            check rather than an assumption: a stray vector would show up as an
            LJMP in a slot nobody declared.)
-  7. The *source* profile is PRODUCTION with power stage, motor test,
-           telemetry and the debug console compiled off, resolved by
-           evaluating the profile header the way the preprocessor does
-           (imported from tools/verify-image-profile.py) rather than by
-           grepping it.
+  7. HEX  and MAP belong to the same build.  `tools/build-profile.sh` copies
+           the profile HEX aside and then rebuilds the factory image, so only
+           one .map survives and pairing a HEX against a stale one is easy to
+           do by accident.  The MAP's own `Program Size:` line gives `code`
+           (used CODE class) and `const` (HCONST); both live in the 0xFF0000
+           space the HEX is generated from, so `code + const` is exactly the
+           number of data bytes that image's HEX must hold.  Comparing that
+           against the parsed count ties the two files together by content
+           rather than by timestamp.
+  8. The image contains what the profile says it contains: the debug console
+           symbol is present in the MAP if and only if the expected profile
+           compiles one.  This catches a console image being passed off as the
+           factory image while the tree happens to sit on PRODUCTION.
+  9. The *source* selector is on the expected profile, and that profile's
+           switches resolve to the documented values, using the preprocessor
+           evaluator from tools/verify-image-profile.py rather than grepping
+           the header.
 
-Every failure names the exact vector, byte offset or switch that failed.
+Every failure names the exact vector, byte offset, switch or size mismatch.
 
-⚠ This gate validates the production image.  Diagnostic profiles
-  (service / bench / full-bringup / timing / uart-bringup) legitimately
-  compile extra code in, so running it on one of those must fail on check 7
-  -- that failure is the intended answer, not a bug.  Build a profile with
-  tools/build-profile.sh, which restores PRODUCTION afterwards.
+Profiles: the default expectation is `production`, which keeps the bare
+`verify-esc-image.py HEX MAP` invocation meaning "is this the factory image".
+`--expect-profile timing|full-bringup` runs the same structural checks for
+those images and enforces their switch contract instead.  Only profiles whose
+mapping is pinned by tools/verify-image-profile.py are accepted.  Power stage,
+motor test and telemetry must be off in every case.
 """
 import argparse
 import importlib.util
@@ -81,25 +94,84 @@ LJMP_LEN = 3
 LJMP_OFFSET_IN_SLOT = 3
 SLOT_PADDING = (0, 1, 2, 6, 7)
 
-# A production image must leave the motor off and stay silent on the bus.
-# Order is the order failures get reported in.
-PRODUCTION_MUST_BE_OFF = (
-    "ESC_POWER_STAGE_ENABLE",        # never auto-enable the gate drivers
-    "ESC_MOTOR_TEST_ENABLE",         # no fixed-duty spin-up command
-    "ESC_SERIAL_TELEMETRY_ENABLE",   # periodic TX would collide two nodes
-    "ESC_DEBUG_UART_ENABLE",         # no console on the shared KISS bus
-    "ESC_BRINGUP_LED",               # no P3.0/P3.1 / P4.1 beacon
-    "ESC_RESET_DIAG_ENABLE",
-    "ESC_BOOT_TRACE",
-    "ESC_RUNTIME_CONFIG_ENABLE",     # no Flash writes
-    "ESC_IMAGE_ISOLATED_UART_LOOP",
-    "ESC_UART_BRINGUP",
-    "ESC_UART_BRINGUP_P1",
-    "ESC_UART_RAW_RX_ACK",
-    "ESC_UART_RX_PROBE",
-    "ESC_UART_SOFT_TEST",
-    "ESC_ISR_TIMING_PROBE",
-)
+# Which switches each profile must compile off.
+#
+# The safety-critical four (power stage, motor test, telemetry, and the
+# console for the factory image) are held off in *every* profile this gate
+# accepts, because they are the ones that can spin a motor or corrupt the
+# shared bus.  The remaining switches only differ where a diagnostic image
+# deliberately turns them on.
+#
+# Only profiles whose mapping is pinned by tools/verify-image-profile.py are
+# listed.  A profile absent from this table cannot be named on the command
+# line, so the gate can never be pointed at an image whose contract nobody has
+# written down.
+PROFILE_EXPECTATIONS = {
+    # The factory image: KISS receive and the AM32 control loop, nothing else.
+    "production": {
+        "on": (),
+        "off": (
+            "ESC_POWER_STAGE_ENABLE",
+            "ESC_MOTOR_TEST_ENABLE",
+            "ESC_SERIAL_TELEMETRY_ENABLE",
+            "ESC_DEBUG_UART_ENABLE",
+            "ESC_BRINGUP_LED",
+            "ESC_RESET_DIAG_ENABLE",
+            "ESC_BOOT_TRACE",
+            "ESC_RUNTIME_CONFIG_ENABLE",
+            "ESC_IMAGE_ISOLATED_UART_LOOP",
+            "ESC_UART_BRINGUP",
+            "ESC_UART_BRINGUP_P1",
+            "ESC_UART_RAW_RX_ACK",
+            "ESC_UART_RX_PROBE",
+            "ESC_UART_SOFT_TEST",
+            "ESC_ISR_TIMING_PROBE",
+        ),
+    },
+    # 20kHz ISR load probe on P3.0.  The console stays off on purpose: the
+    # probe measures how much of the 50us window the ISR consumes, and any
+    # traffic on the shared UART would perturb that measurement.
+    "timing": {
+        "on": ("ESC_ISR_TIMING_PROBE", "ESC_BRINGUP_LED"),
+        "off": (
+            "ESC_POWER_STAGE_ENABLE",
+            "ESC_MOTOR_TEST_ENABLE",
+            "ESC_SERIAL_TELEMETRY_ENABLE",
+            "ESC_DEBUG_UART_ENABLE",
+            "ESC_RESET_DIAG_ENABLE",
+            "ESC_BOOT_TRACE",
+            "ESC_RUNTIME_CONFIG_ENABLE",
+            "ESC_IMAGE_ISOLATED_UART_LOOP",
+            "ESC_UART_BRINGUP",
+            "ESC_UART_BRINGUP_P1",
+            "ESC_UART_RAW_RX_ACK",
+            "ESC_UART_RX_PROBE",
+            "ESC_UART_SOFT_TEST",
+        ),
+    },
+    # Boot beacon + console + the two RAM diagnostics the console reads back
+    # (`rst=`, `trace=`), used to prove the firmware runs at all.  Power stage,
+    # motor test and telemetry stay off.
+    "full-bringup": {
+        "on": ("ESC_BRINGUP_LED", "ESC_DEBUG_UART_ENABLE",
+               "ESC_RUNTIME_CONFIG_ENABLE", "ESC_RESET_DIAG_ENABLE",
+               "ESC_BOOT_TRACE"),
+        "off": (
+            "ESC_POWER_STAGE_ENABLE",
+            "ESC_MOTOR_TEST_ENABLE",
+            "ESC_SERIAL_TELEMETRY_ENABLE",
+            "ESC_IMAGE_ISOLATED_UART_LOOP",
+            "ESC_UART_BRINGUP",
+            "ESC_UART_BRINGUP_P1",
+            "ESC_UART_RAW_RX_ACK",
+            "ESC_UART_RX_PROBE",
+            "ESC_UART_SOFT_TEST",
+            "ESC_ISR_TIMING_PROBE",
+        ),
+    },
+}
+
+DEFAULT_PROFILE = "production"
 
 # MAP row for an interrupt vector, e.g.
 #   FF000BH   FF000DH   000003H   ---    OFFS..   CODE   ?PR?IV?1
@@ -113,6 +185,23 @@ VECTOR_ROW_RE = re.compile(
     r"\S+\s+\S+\s+CODE\s+"
     r"\?PR\?IV\?(?P<index>\d+)\s*$"
 )
+
+# `Program Size: data=.. edata+hdata=.. xdata=.. const=.. code=..`, emitted by
+# the linker near the end of the MAP.  `code` is the used CODE class and
+# `const` is HCONST, which is also placed in the 0xFF0000 CODE space, so the
+# two together are exactly what the HEX carries.
+PROGRAM_SIZE_RE = re.compile(r"^Program Size:.*?\bcode=(?P<code>\d+)\s*$")
+CONST_RE = re.compile(r"\bconst=(?P<const>\d+)")
+
+# Map symbols that must be present iff the corresponding switch is on.
+#
+# The profile half of this gate reads the *source* selector, which says what
+# the tree is set to -- not what the bytes in front of it were built from.  A
+# console image left at the default paths while the tree sits on PRODUCTION
+# would pass a selector-only check.  These symbols are linked in only when the
+# console is compiled, so their presence in the MAP is direct evidence of what
+# this particular image contains.
+CONSOLE_SYMBOL = "debugUartPoll"
 
 ERASED = 0xFF
 OPCODE_LJMP = 0x02
@@ -296,6 +385,80 @@ def check_vector_table(mem, vectors, map_name):
                  % (offset, BASE + offset, index, map_name))
 
 
+def parse_program_size(path):
+    """(code, const) from the MAP's `Program Size:` summary line."""
+    if not path.is_file():
+        fail("MAP file not found: %s" % path)
+    for line in path.read_text(encoding="ascii", errors="replace").splitlines():
+        match = PROGRAM_SIZE_RE.match(line.strip())
+        if not match:
+            continue
+        const = CONST_RE.search(line)
+        if not const:
+            fail("%s: `Program Size` line has no const= field: %r"
+                 % (path.name, line.strip()))
+        return int(match.group("code")), int(const.group("const"))
+    fail("%s: no `Program Size:` summary line found. The pairing check needs "
+         "the linker's own size accounting to tell whether this MAP belongs to "
+         "this HEX." % path.name)
+
+
+def check_hex_map_pairing(mem, hex_path, map_path):
+    """The MAP must be the one that produced this HEX.
+
+    Only one `app/Listings/AM32_AI8051U.map` survives a profile build, so
+    gating a HEX against a stale MAP is easy to do by accident: the vector
+    cross-check would catch a *structural* mismatch, but an image rebuilt with
+    different code and the same five vectors would pass every vector check
+    while describing none of the bytes actually in the file.
+
+    The rule is content-based rather than timestamp-based on purpose.  mtime
+    is unreliable here: the build helper copies the HEX out and then rebuilds
+    the factory image, so a legitimately-produced pair can have a MAP that is
+    newer than the HEX it belongs to (the production rebuild rewrites both),
+    and a filesystem copy or a restored tree can invert it arbitrarily.
+
+    What *is* robust is the linker's own accounting.  `code` counts the used
+    CODE class and `const` counts HCONST, and both live in the 0xFF0000 space
+    the HEX is generated from -- so `code + const` is exactly the number of
+    data bytes a HEX of that image must contain, holes and all.  Comparing
+    that against the parsed byte count ties the two files together by content.
+    """
+    code, const = parse_program_size(map_path)
+    expected = code + const
+    actual = len(mem)
+    if actual != expected:
+        fail("this HEX and this MAP are from different builds: %s holds %d "
+             "data bytes, but %s accounts for code=%d + const=%d = %d. Gate "
+             "them immediately after the build that produced both, or pass the "
+             "matching pair explicitly."
+             % (hex_path.name, actual, map_path.name, code, const, expected))
+
+
+def check_profile_symbols(profile, map_path):
+    """The image must contain what the profile says it contains.
+
+    The source selector is a statement about the tree; the MAP is a statement
+    about the image.  This check ties the two together for the one switch that
+    matters most -- the debug console -- so a console image cannot be passed off
+    as the factory image just because the tree happens to sit on PRODUCTION
+    while it is being checked.
+    """
+    text = map_path.read_text(encoding="ascii", errors="replace")
+    has_console = CONSOLE_SYMBOL in text
+    wants_console = "ESC_DEBUG_UART_ENABLE" in PROFILE_EXPECTATIONS[profile]["on"]
+
+    if has_console and not wants_console:
+        fail("%s contains %s, so this image has the debug console compiled in, "
+             "but the %s profile must not have it. This is not the image the "
+             "profile describes."
+             % (map_path.name, CONSOLE_SYMBOL, profile))
+    if wants_console and not has_console:
+        fail("%s does not contain %s, so this image has no debug console, but "
+             "the %s profile requires it. This is not the image the profile "
+             "describes." % (map_path.name, CONSOLE_SYMBOL, profile))
+
+
 def check_placement(mem, hex_name):
     """IROM window and the reset entry."""
     lowest, highest = min(mem), max(mem)
@@ -317,14 +480,13 @@ def check_placement(mem, hex_name):
     return lowest, highest
 
 
-def check_production_source_profile():
-    """The source selector must be PRODUCTION with every risky switch off.
+def load_profile_evaluator():
+    """Import tools/verify-image-profile.py so this gate cannot drift from it.
 
-    Imports tools/verify-image-profile.py and calls its `resolve()`, which
-    walks the header the way the preprocessor does.  Reusing that evaluator
-    means this gate cannot drift from the profile contract, and reading the
-    resolved values (rather than the header text) means a switch commented
-    out or moved into a branch that does not apply is caught here too.
+    Its `resolve()` walks app/Inc/esc_image_profile.h the way the preprocessor
+    does, so reading the resolved values (rather than the header text) means a
+    switch commented out or moved into a branch that does not apply is caught
+    here too, and there is exactly one copy of the contract.
     """
     path = ROOT / "tools" / "verify-image-profile.py"
     if not path.is_file():
@@ -332,47 +494,89 @@ def check_production_source_profile():
     spec = importlib.util.spec_from_file_location("verify_image_profile", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
 
+
+def profile_name_to_const(module, profile):
+    """'timing' -> 'ESC_IMAGE_PROFILE_TIMING', validated against the header."""
+    const = "ESC_IMAGE_PROFILE_" + profile.upper().replace("-", "_")
+    if const not in module.parse_constants(
+            module.join_continuations(
+                module.strip_c_comments(module.read(module.PROFILE_H)).splitlines())):
+        fail("unknown profile %r; app/Inc/esc_image_profile.h does not define %s"
+             % (profile, const))
+    return const
+
+
+def check_source_profile(profile, module):
+    """The source selector must match `profile`, with that profile's switches.
+
+    Structural HEX/MAP checks do not depend on this: they run for every
+    profile.  This is the half that asks "is the source tree actually set to
+    the profile whose safety contract is about to be enforced?", which is a
+    different question and can fail on its own.
+    """
+    expected_const = profile_name_to_const(module, profile)
     lines = module.join_continuations(
         module.strip_c_comments(module.read(module.PROFILE_H)).splitlines())
     _selector_line, selector = module.active_selector(lines)
-    if selector != "ESC_IMAGE_PROFILE_PRODUCTION":
-        fail("the source tree is on %s, not PRODUCTION (app/Inc/"
-             "esc_image_profile.h). The image you are gating is not the factory "
-             "image. Build a diagnostic image with tools/build-profile.sh "
-             "<profile>, which restores PRODUCTION afterwards." % selector)
+    if selector != expected_const:
+        fail("the source tree is on %s, not %s (app/Inc/esc_image_profile.h). "
+             "The image you are gating was not built from the profile whose "
+             "contract is about to be checked. tools/build-profile.sh <profile> "
+             "switches the selector and restores PRODUCTION afterwards."
+             % (selector, expected_const))
 
     consts = module.parse_constants(lines)
-    defines, errors = module.resolve("ESC_IMAGE_PROFILE_PRODUCTION", consts)
+    defines, errors = module.resolve(expected_const, consts)
     if errors:
-        fail("production trips its own #error guard at esc_image_profile.h:%d: %s"
-             % (errors[0][0], errors[0][1]))
+        fail("%s trips its own #error guard at esc_image_profile.h:%d: %s"
+             % (profile, errors[0][0], errors[0][1]))
 
-    for switch in PRODUCTION_MUST_BE_OFF:
+    wants = PROFILE_EXPECTATIONS[profile]
+    for switch in wants["on"]:
+        value = defines.get(switch)
+        if value != "1":
+            fail("profile %s must compile %s to 1, got %r. That switch is part "
+                 "of what this image is for." % (profile, switch, value))
+    for switch in wants["off"]:
         value = defines.get(switch)
         if value is None:
-            fail("production does not define %s at all; it would silently fall "
-                 "back to the `#ifndef` guard in app/Inc/targets.h" % switch)
+            fail("profile %s does not define %s at all; it would silently fall "
+                 "back to the `#ifndef` guard in app/Inc/targets.h"
+                 % (profile, switch))
         if not re.fullmatch(r"\d+", value) or int(value) != 0:
-            fail("production compiles %s=%s; the factory image must have it 0 "
-                 "(power stage, motor test, telemetry and the debug console "
-                 "all stay off)" % (switch, value))
+            fail("profile %s compiles %s=%s; it must be 0. Power stage, motor "
+                 "test and telemetry stay off in every profile this gate "
+                 "accepts." % (profile, switch, value))
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Validate an AI8051U AM32 ESC production image against its "
-                    "Intel HEX and Keil MAP.")
+        description="Validate an AI8051U AM32 ESC image against its Intel HEX "
+                    "and Keil MAP.")
     parser.add_argument("hex", type=Path, help="the Intel HEX image")
     parser.add_argument("map", type=Path, help="the matching Keil .map file")
+    parser.add_argument(
+        "--expect-profile", default=DEFAULT_PROFILE,
+        choices=sorted(PROFILE_EXPECTATIONS),
+        help="profile the source selector must be on, and whose switch "
+             "contract is enforced (default: %s). HEX framing, IROM bounds, "
+             "reset entry and the vector table are checked for every profile; "
+             "only the switch expectations differ." % DEFAULT_PROFILE)
     args = parser.parse_args()
 
+    # Order matters for the failure message: the structural checks run first so
+    # that a bad image is reported as a bad image, not as a profile mismatch.
     mem = read_hex(args.hex)
     lowest, highest = check_placement(mem, args.hex.name)
     vectors = parse_map_vectors(args.map)
     check_vector_table(mem, vectors, args.map.name)
-    check_production_source_profile()
+    check_hex_map_pairing(mem, args.hex, args.map)
+    check_profile_symbols(args.expect_profile, args.map)
+    check_source_profile(args.expect_profile, load_profile_evaluator())
 
+    wants = PROFILE_EXPECTATIONS[args.expect_profile]
     print("image gate: PASS %s" % args.hex)
     print("  bytes        %d, offsets 0x%04X..0x%04X (IROM 0x%04X, %d%% used)"
           % (len(mem), lowest, highest, IROM_BYTES - 1,
@@ -385,8 +589,14 @@ def main():
               % (index, address, address - BASE - LJMP_OFFSET_IN_SLOT,
                  vectors[index][2]))
     print("  stray vectors none in slots 0..%d" % MAX_VECTOR)
-    print("  profile      PRODUCTION, %d switches off"
-          % len(PRODUCTION_MUST_BE_OFF))
+    print("  pairing      %s accounts for exactly this HEX" % args.map.name)
+    print("  image        %s"
+          % ("contains the debug console"
+             if CONSOLE_SYMBOL in args.map.read_text(encoding="ascii",
+                                                      errors="replace")
+             else "no debug console"))
+    print("  profile      %s (selector verified, %d switches on, %d off)"
+          % (args.expect_profile, len(wants["on"]), len(wants["off"])))
 
 
 if __name__ == "__main__":
