@@ -32,6 +32,7 @@ static volatile uint8_t tx_ren_muted = 0;     /* 1 = REN 被刻意关掉（回�
 volatile uint16_t esc_uart_rx_total = 0;
 volatile uint16_t esc_uart_tx_total = 0;
 volatile uint16_t esc_uart_rx_drop = 0;
+static volatile uint8_t rx_overflow_sticky = 0;
 volatile uint8_t esc_uart_tx_overflow = 0;
 
 /* 有界等待的自旋上限。40MHz 1T 下约 60000 次 * 0.25µs ≈ 15ms，
@@ -121,6 +122,7 @@ void uart1IsrBody(void)
             rx_buf[rx_head] = b;
             rx_head = (uint8_t)((rx_head + 1U) & RX_MASK);
         } else {
+            rx_overflow_sticky = 1;
             if (esc_uart_rx_drop != 0xFFFFU) esc_uart_rx_drop++;
         }
     }
@@ -212,6 +214,17 @@ uint16_t uartRxOverflowCount(void)
     count = esc_uart_rx_drop;
     EA = previous_ea;
     return count;
+}
+
+bit uartRxOverflowTake(void)
+{
+    uint8_t previous_ea = EA;
+    uint8_t overflowed;
+    EA = 0;
+    overflowed = rx_overflow_sticky;
+    rx_overflow_sticky = 0;
+    EA = previous_ea;
+    return (bit)overflowed;
 }
 
 /* 启动发送下一个字节。

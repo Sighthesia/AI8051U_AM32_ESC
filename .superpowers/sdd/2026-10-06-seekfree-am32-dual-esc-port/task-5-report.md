@@ -106,3 +106,36 @@ git diff --check                                             PASS
 Both target builds report 35 linker warnings (30 L16 unused segments and 5
 L30 vector-slot overlaps), with no C251 `warning C` diagnostics; code size is
 9355 bytes per target. Hardware UART/bus behavior remains unverified on a board.
+
+## Review Round 2 Fixes
+
+- Added an IRQ-safe sticky RX overflow indication independent of the saturating
+  diagnostic counter. Main-loop polling atomically takes it before and after RX
+  draining, resetting parser state and flushing the ring for every observed
+  loss, including repeated overflow at a saturated count.
+- Removed the unused CRLF swallow state. A targeted resume now also invalidates
+  the frame counter baseline so the next valid frame resynchronizes after a long
+  stop; it leaves signal timeout/input/AM32 arming state untouched.
+- Expanded the host state-machine checks for stop latch, nonzero input, nFAULT,
+  wrong-node and broadcast resume, unchanged timeout, fresh throttle, and AM32
+  zero-throttle arming qualification. A source-contract assertion ties the
+  tested gates to the C implementation's actual fields and conditions.
+- Task 6 profiles remain unimplemented; the user's pre-existing validation-doc
+  deletion remains untouched.
+
+Round 2 verification:
+
+```text
+python3 tools/verify-esc-protocol.py                         PASS
+python3 -m py_compile tools/verify-esc-protocol.py tools/debug-uart-console.py PASS
+python3 tools/debug-uart-console.py --help                  PASS
+python3 tools/verify-esc-build-contract.py --source-only     PASS; 8 production switches off
+python3 tools/verify-app-project.py                          PASS; both targets
+python3 tools/verify-isr-shared-state.py                     PASS; 34 shared variables
+tools/build-app.sh                                           PASS; both targets, 0 errors
+git diff --check                                             PASS
+```
+
+Both target builds report 36 linker warnings and zero C251 `warning C`
+diagnostics; code size is 9352 bytes each. Hardware UART/bus behavior remains
+unverified on a board.

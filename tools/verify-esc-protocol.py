@@ -2,6 +2,9 @@
 """Host-side reference tests for the FC-to-ESC broadcast protocol."""
 
 from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def crc8(data):
@@ -37,7 +40,11 @@ class Decoder:
         self.ascii = bytearray()
         self.overflow = False
         self.stop_latched = False
-        self.input_seen = True
+        self.input_us = 1500
+        self.nfault_active = False
+        self.signal_timeout = 0xFFFF
+        self.armed = False
+        self.zero_throttle_ticks = 0
 
     def frame(self, frame):
         if len(frame) != 9 or frame[0] != 0x0F:
@@ -51,8 +58,9 @@ class Decoder:
         if self.stop_latched:
             return Decode(False)
         self.counter = frame[6]
-        self.input_seen = True
-        return Decode(True, 1000 + frame[5] * 1000 // 255, self.node - 1)
+        self.input_us = 1000 + frame[5] * 1000 // 255
+        self.signal_timeout = 0
+        return Decode(True, self.input_us, self.node - 1)
 
     def feed(self, data):
         frames, lines = [], []
@@ -87,14 +95,26 @@ class Decoder:
         self.overflow = False
 
     def command(self, line):
-        result = route_command(line, self.node)
-        if result.execute and line.strip().endswith("stop"):
+        route = route_command(line, self.node)
+        if not route.execute:
+            return Route(False, "silent")
+        command = line.strip().partition(" ")[2] if line.strip().startswith("@") else line.strip()
+        if command == "stop":
             self.stop_latched = True
-        elif result.execute and line.strip().endswith("resume") and self.stop_latched:
-            self.stop_latched = False
-            self.input_seen = False
-        return result
-
+            self.input_us = 0
+            self.signal_timeout = 0xFFFF
+            self.armed = False
+            self.zero_throttle_ticks = 0
+            return route
+        if command == "resume":
+            if (line.strip().startswith("@") and route.reply == "target" and
+                    line.strip().split(" ", 1)[0] == f"@{self.node}" and self.stop_latched and
+                    self.input_us == 0 and not self.nfault_active):
+                self.stop_latched = False
+                self.counter = None
+                return route
+            return Route(False, "silent")
+        return route
 
 @dataclass
 class Route:
@@ -121,7 +141,27 @@ def route_command(line, node):
     return Route(True, "target")
 
 
+def verify_c_contract():
+    source = (ROOT / "app/Src/esc_serial.c").read_text()
+    main = (ROOT / "app/Src/main.c").read_text()
+    assert "signalGetInput()==0U" in source and "!driverFaultPresent()" in source
+    resume = source[source.index('strcmp(command,"resume")'):source.index('strcmp(command,"ping")')]
+    assert "signalSetInput" not in resume and "signaltimeout" not in resume
+    assert "counter_valid=0U" in resume
+    assert "if(escSerialStopLatched())" in main
+    gate = main[main.index("if(!armed && inputSet && adjusted_input==0U)"):]
+    assert "++zero_input_count>30U" in gate and "armed=1" in gate
+    uart = (ROOT / "app/Mcu/8051u/Src/uart.c").read_text()
+    assert "rx_overflow_sticky = 1" in uart
+    assert "if (esc_uart_rx_drop != 0xFFFFU)" in uart
+    take_start = uart.index("bit uartRxOverflowTake(void)")
+    take = uart[take_start:uart.index("static void uartTxKickBody", take_start)]
+    assert "EA = 0" in take and "rx_overflow_sticky = 0" in take
+    assert "uartRxOverflowTake()" in source and source.count("uartRxOverflowTake()") >= 3
+
+
 def run_tests():
+    verify_c_contract()
     frame = make_throttle_frame([11, 22, 33, 44], 128, 7)
     assert len(frame) == 9
     assert Decoder(1).frame(frame).input_us == 1501
@@ -185,12 +225,30 @@ def run_tests():
     f3 = make_throttle_frame([1, 2, 3, 4], 30, 3)
     assert consecutive.feed(f3)[0][0].accepted
     latched = Decoder(1)
-    latched.command("@* stop")
+    assert latched.command("@* stop").reply == "silent"
     assert latched.stop_latched and latched.feed(f1)[0] == []
-    latched.input_seen = False
-    assert latched.command("@1 resume").execute
-    assert not latched.stop_latched and not latched.input_seen
-    assert latched.feed(f1)[0][0].accepted
+    assert latched.command("@2 resume").reply == "silent"  # wrong node
+    latched.input_us = 1200
+    assert latched.command("@1 resume").reply == "silent"  # non-zero input
+    latched.input_us = 0
+    latched.nfault_active = True
+    assert latched.command("@1 resume").reply == "silent"  # nFAULT
+    latched.nfault_active = False
+    latched.signal_timeout = 0xFFFF
+    assert latched.command("@* resume").reply == "silent"  # broadcast resume
+    assert latched.command("@1 resume").reply == "target"
+    assert not latched.stop_latched and latched.counter is None
+    assert latched.signal_timeout == 0xFFFF and not latched.armed
+    assert latched.zero_throttle_ticks == 0
+    assert latched.feed(f1)[0][0].accepted  # fresh frame required; latch alone did not clear
+    assert latched.signal_timeout == 0
+    # Re-baselining accepts any first sequence after a prolonged stop.
+    long_stop = Decoder(1)
+    long_stop.counter = 1
+    long_stop.stop_latched = True
+    long_stop.input_us = 0
+    long_stop.command("@1 resume")
+    assert long_stop.feed(make_throttle_frame([1, 2, 3, 4], 0, 240))[0][0].accepted
     assert route_command("@* stop", 1).reply == "silent"
     print("OK: frame fields/CRC/slots/counter, streaming recovery, address routing")
 

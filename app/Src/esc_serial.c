@@ -17,8 +17,6 @@ static uint8_t counter_valid=0U;
 static uint8_t line_buf[ESC_SERIAL_LINE_MAX];
 static uint8_t line_len=0U;
 static uint8_t line_overflow=0U;
-static uint8_t swallow_lf=0U;
-static uint16_t rx_drop_seen=0U;
 static volatile uint8_t stop_latched=0U;
 static volatile uint8_t reply_disabled_seen=0U;
 volatile uint16_t esc_serial_frames_ok=0U;
@@ -66,7 +64,6 @@ void escSerialOnRxByte(uint8_t byte)
         return;
     }
     if(byte=='\r' || byte=='\n') {
-        swallow_lf=(uint8_t)(byte=='\r');
         if(!line_overflow && line_len!=0U) {
             line_buf[line_len]=0U;
             /* Command evaluation occurs in escSerialPoll(), not in the RX ISR. */
@@ -129,6 +126,7 @@ static void processCommand(void)
     } else if(strcmp(command,"resume")==0 && targeted && stop_latched && signalGetInput()==0U &&
               !driverFaultPresent()) {
         stop_latched=0U;
+        counter_valid=0U;
         sprintf(response,"OK node=%u resume",(unsigned int)ESC_NODE_ADDRESS);
         escSerialReply(response);
     } else if(strcmp(command,"ping")==0 && targeted) {
@@ -154,17 +152,13 @@ void escSerialInit(void)
 {
     throttle_pos=0U; counter_valid=0U; line_len=0U;
     line_overflow=0U; stop_latched=0U;
-    rx_drop_seen=uartRxOverflowCount();
+    (void)uartRxOverflowTake();
 }
 
 void escSerialPoll(void)
 {
     uint8_t byte;
-    uint16_t overflow_before;
-    uint16_t overflow_after;
-    overflow_before=uartRxOverflowCount();
-    if(rx_drop_seen!=overflow_before) {
-        rx_drop_seen=overflow_before;
+    if(uartRxOverflowTake()) {
         throttle_pos=0U; line_len=0U; line_overflow=0U;
         uartRxFlush();
         return;
@@ -176,9 +170,7 @@ void escSerialPoll(void)
             line_overflow=0U; line_len=0U;
         }
     }
-    overflow_after=uartRxOverflowCount();
-    if(overflow_after!=overflow_before) {
-        rx_drop_seen=overflow_after;
+    if(uartRxOverflowTake()) {
         throttle_pos=0U; line_len=0U; line_overflow=0U;
         uartRxFlush();
     }

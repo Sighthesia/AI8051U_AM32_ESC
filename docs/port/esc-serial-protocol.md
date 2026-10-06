@@ -27,6 +27,10 @@ eight more bytes; `0x0F`, CR, and LF inside those bytes are payload and never
 restart or terminate it. A bad candidate is discarded; only subsequent idle
 bytes are searched for the next `0x0F`. RX overflow discards the partial
 candidate and flushes the receive ring before parsing resumes.
+The RX HAL keeps a saturating 16-bit diagnostic drop count and a separate sticky
+overflow flag. The main-loop parser atomically takes-and-clears that flag both
+before and after draining RX; any observed loss resets parser state and flushes
+the ring, including repeated losses after the diagnostic count has saturated.
 
 The upstream AM32 `kiss_telemetry.c` builds ESC-to-FC telemetry packets; it is
 not the FC-to-ESC throttle parser and its packet layout is different.
@@ -44,6 +48,11 @@ clears the latch; normal AM32 arming conditions then still apply. `resume` is
 never a broadcast command. A subsequent zero-throttle frame alone does not
 release stop. Resume does not clear signal-loss lockout or mark input present;
 a fresh valid throttle frame is required before AM32's arming path can proceed.
+Resume clears the accepted-counter baseline, so the next valid frame establishes
+a new baseline regardless of how long the stop lasted or how far the FC counter
+advanced. It does not write the input, `inputSet`, `signaltimeout`, `armed`, or
+the AM32 zero-throttle qualification counter. The first subsequent valid frame
+is still required, followed by AM32's ordinary zero-throttle arming qualification.
 Production compiles reply transmission out; it never emits startup text or
 unsolicited telemetry.
 
