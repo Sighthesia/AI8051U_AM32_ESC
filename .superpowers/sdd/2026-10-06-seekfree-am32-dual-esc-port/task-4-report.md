@@ -250,3 +250,70 @@ pass
 
 The 37 remaining warnings are linker L16/L30 warnings only; the build log has
 no C251 `warning C` entries. Generated hex files remain untracked artifacts.
+
+## Task 4 Round 3 Review Fixes
+
+1. **Persistent signal-loss lockout.** `signalTimeoutTick()` no longer clears
+   the timeout before a valid input. At either AM32 timeout threshold, the
+   control path shuts down outputs and calls `signalLockout()` before software
+   reset. `signal_seen` remains false until the next accepted
+   `signalSetInput()` call, so there is no timeout period restart without new
+   input. The zero-throttle arming countdown also requires `inputSet`, keeping
+   a reset/boot with no accepted frame disarmed.
+2. **Low-voltage cell-count retry and threshold ordering.** Cell count is
+   recalculated while it remains zero whenever a non-zero battery reading is
+   available. The low-cell runtime threshold is computed directly from the
+   compile-time default field plus the AM32 250 mV base; the former late
+   mutation of the EEPROM field was removed. Once known, the count is retained
+   and its low-voltage comparison runs on every control tick.
+3. **Atomic input seam and EA preservation.** `signalSetInput()` is the sole
+   runtime writer of `newinput`; it clamps into a local then publishes input,
+   `inputSet`, `signal_seen`, and timeout under the same short critical section.
+   `setInput()` reads a consistent snapshot with `signalGetInput()`. The
+   `ESC_IRQ_SAVE/RESTORE` helper preserves the incoming EA bit and is used for
+   input, ADC/current snapshots, and the existing short commutation critical
+   sections. No Task 5 parser was added.
+4. **Advance, ramp and stall defaults.** Auto advance now maps duty to the
+   AM32 13..23 level whenever enabled. Ramp rates are initialized from
+   `max_ramp` using AM32 startup/low/high defaults and converted configuration;
+   the ramp loop selects these values instead of replacing them with fixed
+   10/16. Stall target uses `TARGET_STALL_PROTECTION_INTERVAL` (6500, matching
+   AM32's generic default).
+5. **EEPROM layout gate.** `verify-am32-function-matrix.py` parses the nested
+   EEPROM member declarations, derives member offsets and total byte sizes, and
+   checks the complete 192-byte union plus nested struct sizes and key offsets.
+   Default byte checks remain separate and use zero-based table indexes.
+6. **Scope preserved.** No `docs/ref/**` files changed. Task 5 parser and Task 6
+   profiles remain unimplemented. The pre-existing deletion of
+   `docs/bringup/ai8051u-am32-validation.md` remains untouched.
+
+## Round 3 Verification
+
+```text
+python3 tools/verify-am32-function-matrix.py
+OK: AM32 Task 4 function matrix symbols and excluded input paths
+
+python3 tools/verify-isr-shared-state.py --selftest
+selftest ok: 10 mutations, all rejected
+
+python3 tools/verify-isr-shared-state.py
+OK: 34 shared ISR variables carry volatile in every declaration
+
+python3 tools/verify-esc-build-contract.py --source-only
+esc-build contract checks: PASS; production profile -> 8 switches all 0
+
+python3 tools/verify-app-project.py
+OK: 2 targets / MemoryModel=3 / Optim=7 / INTVECTOR(0x0000) /
+   CLOCK(40000000) / include heads / OutputNames / source consistency
+
+tools/build-app.sh
+AM32:   0 Error(s), 37 linker warnings, code=7501, C warning C count=0
+AM32_B: 0 Error(s), 37 linker warnings, code=7501, C warning C count=0
+
+git diff --check
+pass
+```
+
+Both target builds generated their expected 23276-byte hex files. The 37
+warnings per target are linker warnings; no C251 `warning C` diagnostics were
+present in either target build log.

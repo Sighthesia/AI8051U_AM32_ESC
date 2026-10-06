@@ -39,6 +39,11 @@
 #define __enable_irq()   EA = 1
 #define __disable_irq()  EA = 0
 
+/* Preserve the caller's interrupt-enable state across a short critical section. */
+typedef uint8_t esc_irq_state_t;
+#define ESC_IRQ_SAVE(state) do { (state) = EA; EA = 0; } while (0)
+#define ESC_IRQ_RESTORE(state) do { EA = (state); } while (0)
+
 /* ------------------------------------------------------------------ *
  * 厂商头缺失 SFR 的兜底定义
  *

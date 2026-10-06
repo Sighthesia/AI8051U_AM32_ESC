@@ -69,6 +69,7 @@ extern void escSoftwareReset(void);
 #define MILLIVOLT_PER_AMP  50U
 #define BAUD_RATE          115200UL
 #define LOOP_FREQUENCY_HZ  20000UL
+#define TARGET_STALL_PROTECTION_INTERVAL 6500U
 
 /* ------------------------------------------------------------------ *
  * PWM：PWMA 三对互补输出落在 P0.0-P0.5（PWMA_PS = 0x55）。
