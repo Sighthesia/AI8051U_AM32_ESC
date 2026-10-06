@@ -18,10 +18,9 @@ static uint8_t line_buf[ESC_SERIAL_LINE_MAX];
 static uint8_t line_len=0U;
 static uint8_t line_overflow=0U;
 static uint8_t swallow_lf=0U;
-static uint8_t binary_candidate=0U;
-static uint16_t pending_input=0U;
-static uint8_t input_pending=0U;
-static uint8_t rx_drop_seen=0U;
+static uint16_t rx_drop_seen=0U;
+static volatile uint8_t stop_latched=0U;
+static volatile uint8_t reply_disabled_seen=0U;
 volatile uint16_t esc_serial_frames_ok=0U;
 volatile uint16_t esc_serial_frames_bad=0U;
 
@@ -33,52 +32,28 @@ static uint8_t counterIsForward(uint8_t counter)
 
 static void finishThrottleFrame(void)
 {
-    uint8_t crc;
-    uint8_t slot;
-    uint8_t counter;
-    uint16_t input_us;
-    crc=get_crc8(throttle_frame,8U);
-    counter=throttle_frame[6];
-    slot=(uint8_t)(ESC_NODE_ADDRESS-1U);
-    if(throttle_frame[7]!=(uint8_t)(throttle_frame[5]^counter) ||
-       crc!=throttle_frame[8] ||
-       (counter_valid && !counterIsForward(counter))) {
+    if(throttle_frame[7]!=(uint8_t)(throttle_frame[5]^throttle_frame[6]) ||
+       get_crc8(throttle_frame,8U)!=throttle_frame[8] ||
+       (counter_valid && !counterIsForward(throttle_frame[6]))) {
         esc_serial_frames_bad++;
         return;
     }
     /* All four eRPM slots are present in the fixed frame; node 1/2 select 0/1. */
-    e_rpm=throttle_frame[1U+slot];
-    input_us=(uint16_t)(1000UL+((uint32_t)throttle_frame[5]*1000UL)/255UL);
-    pending_input=input_us;
-    input_pending=1U;
-    last_counter=counter;
+    if(stop_latched) return;
+    e_rpm=throttle_frame[ESC_NODE_ADDRESS];
+    signalSetInput((uint16_t)(1000UL+((uint32_t)throttle_frame[5]*1000UL)/255UL));
+    last_counter=throttle_frame[6];
     counter_valid=1U;
     esc_serial_frames_ok++;
 }
 
 void escSerialOnRxByte(uint8_t byte)
 {
-    if(swallow_lf && byte=='\n') { swallow_lf=0U; return; }
-    swallow_lf=0U;
     if(throttle_pos!=0U) {
-        if(byte=='\r' || byte=='\n') {
-            swallow_lf=(uint8_t)(byte=='\r');
-            throttle_pos=0U;
-            binary_candidate=0U;
-            return;
-        }
-        if(byte==0x0FU) {
-            throttle_frame[0]=byte;
-            throttle_pos=1U;
-            line_len=0U;
-            binary_candidate=1U;
-            return;
-        }
         throttle_frame[throttle_pos++]=byte;
         if(throttle_pos==ESC_SERIAL_THROTTLE_LEN) {
             finishThrottleFrame();
             throttle_pos=0U;
-            binary_candidate=0U;
             line_len=0U;
         }
         return;
@@ -88,7 +63,6 @@ void escSerialOnRxByte(uint8_t byte)
         throttle_pos=1U;
         line_len=0U;
         line_overflow=0U;
-        binary_candidate=1U;
         return;
     }
     if(byte=='\r' || byte=='\n') {
@@ -106,13 +80,7 @@ void escSerialOnRxByte(uint8_t byte)
     }
 }
 
-bit escSerialTakeThrottle(uint16_t *input_us)
-{
-    if(!input_pending) return 0;
-    *input_us=pending_input;
-    input_pending=0U;
-    return 1;
-}
+bit escSerialStopLatched(void) { return (bit)stop_latched; }
 
 bit escSerialCommandIsForNode(uint8_t address)
 {
@@ -126,7 +94,7 @@ void escSerialReply(const char *text)
     uartTxPush('\r'); uartTxPush('\n');
     uartTxKick();
 #else
-    (void)text;
+    reply_disabled_seen=(uint8_t)(text != (const char *)0);
 #endif
 }
 
@@ -152,11 +120,17 @@ static void processCommand(void)
     if(targeted && address!=ESC_NODE_ADDRESS) return;
     if(broadcast && strcmp(command,"stop")!=0) return;
     if(strcmp(command,"stop")==0) {
+        stop_latched=1U;
         escSerialStopMotor();
         if(targeted) {
             sprintf(response,"OK node=%u stop",(unsigned int)ESC_NODE_ADDRESS);
             escSerialReply(response);
         }
+    } else if(strcmp(command,"resume")==0 && targeted && stop_latched && signalGetInput()==0U &&
+              !driverFaultPresent()) {
+        stop_latched=0U;
+        sprintf(response,"OK node=%u resume",(unsigned int)ESC_NODE_ADDRESS);
+        escSerialReply(response);
     } else if(strcmp(command,"ping")==0 && targeted) {
         sprintf(response,"PONG node=%u fw=2.21",(unsigned int)ESC_NODE_ADDRESS);
         escSerialReply(response);
@@ -179,17 +153,19 @@ static void processCommand(void)
 void escSerialInit(void)
 {
     throttle_pos=0U; counter_valid=0U; line_len=0U;
-    line_overflow=0U; binary_candidate=0U; input_pending=0U; swallow_lf=0U;
+    line_overflow=0U; stop_latched=0U;
     rx_drop_seen=uartRxOverflowCount();
 }
 
 void escSerialPoll(void)
 {
     uint8_t byte;
-    uint16_t input_us;
-    if(rx_drop_seen!=uartRxOverflowCount()) {
-        rx_drop_seen=uartRxOverflowCount();
-        throttle_pos=0U; line_len=0U; line_overflow=0U; binary_candidate=0U;
+    uint16_t overflow_before;
+    uint16_t overflow_after;
+    overflow_before=uartRxOverflowCount();
+    if(rx_drop_seen!=overflow_before) {
+        rx_drop_seen=overflow_before;
+        throttle_pos=0U; line_len=0U; line_overflow=0U;
         uartRxFlush();
         return;
     }
@@ -200,5 +176,10 @@ void escSerialPoll(void)
             line_overflow=0U; line_len=0U;
         }
     }
-    if(escSerialTakeThrottle(&input_us)) signalSetInput(input_us);
+    overflow_after=uartRxOverflowCount();
+    if(overflow_after!=overflow_before) {
+        rx_drop_seen=overflow_after;
+        throttle_pos=0U; line_len=0U; line_overflow=0U;
+        uartRxFlush();
+    }
 }

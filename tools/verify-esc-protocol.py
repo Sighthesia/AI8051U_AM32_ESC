@@ -36,6 +36,8 @@ class Decoder:
         self.buf = bytearray()
         self.ascii = bytearray()
         self.overflow = False
+        self.stop_latched = False
+        self.input_seen = True
 
     def frame(self, frame):
         if len(frame) != 9 or frame[0] != 0x0F:
@@ -46,21 +48,22 @@ class Decoder:
             delta = (frame[6] - self.counter) & 0xFF
             if not 0 < delta < 128:
                 return Decode(False)
+        if self.stop_latched:
+            return Decode(False)
         self.counter = frame[6]
+        self.input_seen = True
         return Decode(True, 1000 + frame[5] * 1000 // 255, self.node - 1)
 
     def feed(self, data):
         frames, lines = [], []
         for byte in data:
             if self.buf:
-                if byte == 0x0F:
-                    self.buf = bytearray([byte])
-                    self.ascii.clear()
-                else:
-                    self.buf.append(byte)
-                    if len(self.buf) == 9:
-                        frames.append(self.frame(self.buf))
-                        self.buf.clear()
+                self.buf.append(byte)
+                if len(self.buf) == 9:
+                    decoded = self.frame(self.buf)
+                    if decoded.accepted:
+                        frames.append(decoded)
+                    self.buf.clear()
                 continue
             if byte == 0x0F:
                 self.buf = bytearray([byte])
@@ -83,6 +86,15 @@ class Decoder:
         self.ascii.clear()
         self.overflow = False
 
+    def command(self, line):
+        result = route_command(line, self.node)
+        if result.execute and line.strip().endswith("stop"):
+            self.stop_latched = True
+        elif result.execute and line.strip().endswith("resume") and self.stop_latched:
+            self.stop_latched = False
+            self.input_seen = False
+        return result
+
 
 @dataclass
 class Route:
@@ -104,6 +116,8 @@ def route_command(line, node):
         return Route(False, "silent")
     if not addressed:
         return Route(line == "stop", "silent")
+    if line not in ("ping", "status", "report", "stop", "resume", "?"):
+        return Route(False, "silent")
     return Route(True, "target")
 
 
@@ -145,6 +159,39 @@ def run_tests():
     assert route_command("@0 stop", 2).execute
     assert route_command("stop", 1).execute
     assert route_command("status", 1).reply == "silent"
+    # Header-valued bytes anywhere after byte zero are payload, not resync.
+    special = Decoder(1)
+    special_frame = bytearray(make_throttle_frame([15, 13, 10, 44], 15, 13))
+    special_frame[8] = 15
+    # Search valid sequences with CR, LF and 0x0F in all binary payload positions.
+    for throttle in range(256):
+        for counter in range(256):
+            candidate = make_throttle_frame([15, 13, 10, 44], throttle, counter)
+            if all(value in candidate[1:] for value in (15, 13, 10)):
+                special_frame = candidate
+                break
+        else:
+            continue
+        break
+    assert all(value in special_frame[1:] for value in (15, 13, 10))
+    assert special.feed(special_frame)[0][0].accepted
+    consecutive = Decoder(1)
+    f1 = make_throttle_frame([1, 2, 3, 4], 10, 1)
+    f2 = make_throttle_frame([1, 2, 3, 4], 20, 2)
+    published, _ = consecutive.feed(f1 + f2)
+    assert [item.input_us for item in published] == [1039, 1078]
+    consecutive.rx_overflow()
+    assert consecutive.feed(f2)[0] == []
+    f3 = make_throttle_frame([1, 2, 3, 4], 30, 3)
+    assert consecutive.feed(f3)[0][0].accepted
+    latched = Decoder(1)
+    latched.command("@* stop")
+    assert latched.stop_latched and latched.feed(f1)[0] == []
+    latched.input_seen = False
+    assert latched.command("@1 resume").execute
+    assert not latched.stop_latched and not latched.input_seen
+    assert latched.feed(f1)[0][0].accepted
+    assert route_command("@* stop", 1).reply == "silent"
     print("OK: frame fields/CRC/slots/counter, streaming recovery, address routing")
 
 

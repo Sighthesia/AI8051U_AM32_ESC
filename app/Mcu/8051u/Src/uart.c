@@ -31,7 +31,7 @@ static volatile uint8_t tx_ren_muted = 0;     /* 1 = REN 被刻意关掉（回�
  * rx>0 而上层无帧 → 分流或协议）。 */
 volatile uint16_t esc_uart_rx_total = 0;
 volatile uint16_t esc_uart_tx_total = 0;
-volatile uint8_t esc_uart_rx_drop = 0;
+volatile uint16_t esc_uart_rx_drop = 0;
 volatile uint8_t esc_uart_tx_overflow = 0;
 
 /* 有界等待的自旋上限。40MHz 1T 下约 60000 次 * 0.25µs ≈ 15ms，
@@ -121,7 +121,7 @@ void uart1IsrBody(void)
             rx_buf[rx_head] = b;
             rx_head = (uint8_t)((rx_head + 1U) & RX_MASK);
         } else {
-            esc_uart_rx_drop++;
+            if (esc_uart_rx_drop != 0xFFFFU) esc_uart_rx_drop++;
         }
     }
     if (TI) {
@@ -204,9 +204,14 @@ void uartRxFlush(void)
     __enable_irq();
 }
 
-uint8_t uartRxOverflowCount(void)
+uint16_t uartRxOverflowCount(void)
 {
-    return esc_uart_rx_drop;
+    uint8_t previous_ea = EA;
+    uint16_t count;
+    EA = 0;
+    count = esc_uart_rx_drop;
+    EA = previous_ea;
+    return count;
 }
 
 /* 启动发送下一个字节。

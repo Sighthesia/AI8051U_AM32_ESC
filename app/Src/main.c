@@ -188,6 +188,13 @@ void setInput(void)
 {
     uint16_t deadband;
     uint16_t input_snapshot;
+    if(escSerialStopLatched()) {
+        input=0U; adjusted_input=0U; duty_cycle_setpoint=0U;
+        if(running) stopMotor();
+        armed=0U; inputSet=0U;
+        SET_DUTY_CYCLE_ALL(0);
+        return;
+    }
     deadband=(uint16_t)eepromBuffer.fields.servo.dead_band<<1;
     input_snapshot=signalGetInput();
     if(eepromBuffer.fields.bi_direction) {

@@ -22,8 +22,11 @@ Node 1 selects slot 0 and node 2 selects slot 1. A valid throttle maps to
 to AM32, clearing its signal timeout. Counters are accepted only when the modulo
 delta from the last accepted value is 1..127; duplicates and backward/ambiguous
 steps are rejected. Any rejected frame leaves input, timeout, and accepted
-counter unchanged. A new `0x0F` while collecting restarts frame synchronization.
-RX overflow discards the partial candidate.
+counter unchanged. Once byte 0 starts a candidate, the parser consumes exactly
+eight more bytes; `0x0F`, CR, and LF inside those bytes are payload and never
+restart or terminate it. A bad candidate is discarded; only subsequent idle
+bytes are searched for the next `0x0F`. RX overflow discards the partial
+candidate and flushes the receive ring before parsing resumes.
 
 The upstream AM32 `kiss_telemetry.c` builds ESC-to-FC telemetry packets; it is
 not the FC-to-ESC throttle parser and its packet layout is different.
@@ -33,7 +36,14 @@ not the FC-to-ESC throttle parser and its packet layout is different.
 Lines end in CR or LF. `@1` and `@2` execute only on that node and may reply;
 `@0`, `@*`, and an unprefixed line are broadcast-compatible and silent. Only
 the safe `stop` command executes without a node address. Commands are `ping`,
-`status`, `report`, `stop`, and `?`. Replies identify the responding node.
+`status`, `report`, `stop`, `resume`, and `?`. Replies identify the responding node.
+`stop` latches a per-node inhibit, immediately shuts down the power stage, and
+ignores subsequent valid throttle frames for re-arming. Only a targeted
+`@<this-node> resume` while the stored input is zero and nFAULT is inactive
+clears the latch; normal AM32 arming conditions then still apply. `resume` is
+never a broadcast command. A subsequent zero-throttle frame alone does not
+release stop. Resume does not clear signal-loss lockout or mark input present;
+a fresh valid throttle frame is required before AM32's arming path can proceed.
 Production compiles reply transmission out; it never emits startup text or
 unsolicited telemetry.
 
@@ -43,6 +53,7 @@ Examples:
 @1 ping       -> PONG node=1 fw=2.21
 @2 stop       -> OK node=2 stop
 @* stop       -> both stop, neither replies
+@1 resume     -> clears node 1 stop latch only when input=0 and nFAULT is clear
 ```
 
 Because TX is physically shared, never issue an unaddressed command expecting
@@ -50,3 +61,6 @@ a reply. Addressed requests are the only permitted response trigger. Replies
 are queued from main-loop polling through the bounded UART TX ring; no ISR,
 20kHz, or comparator path sends serial data. UART TX temporarily mutes REN and
 restores it after the TI tail delay and residual-RX flush.
+The console utility supports `--node 0 --command stop` and
+`--node '*' --command stop` for silent broadcast stop; broadcast mode rejects
+all other commands.

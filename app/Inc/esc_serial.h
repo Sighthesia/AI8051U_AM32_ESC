@@ -8,8 +8,8 @@
 void escSerialInit(void);
 void escSerialPoll(void);
 void escSerialOnRxByte(uint8_t byte);
-bit escSerialTakeThrottle(uint16_t *input_us);
 bit escSerialCommandIsForNode(uint8_t address);
+bit escSerialStopLatched(void);
 void escSerialReply(const char *text);
 
 #endif /* INC_ESC_SERIAL_H_ */

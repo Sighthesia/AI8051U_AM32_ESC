@@ -68,3 +68,41 @@ passed `verify-esc-build-contract.py --source-only`, `verify-app-project.py`,
 3. `ESC_DEBUG_UART_ENABLE` is currently production-off and Task 6 diagnostic
    profiles remain unavailable, so command replies are compiled out in the
    checked-in production build by design.
+
+## Review Round 1 Fixes
+
+- Added a per-node stop latch. Any addressed or broadcast `stop` invokes the
+  AM32 safe shutdown and prevents subsequent throttle frames from being
+  submitted until a targeted `@<node> resume`; resume is accepted only while
+  input remains zero and nFAULT is inactive. Resume does not mark input present
+  or clear signal timeout; a fresh valid throttle frame is required before
+  AM32's normal arming checks can proceed. `resume` is never broadcast.
+- Binary candidates now consume exactly nine bytes from the idle-state `0x0F`
+  header. Payload `0x0F`, CR, and LF do not resynchronize or truncate a frame.
+- UART RX overflow count is a 16-bit saturating counter with an IRQ-protected
+  snapshot. Polling checks before and after consuming the ring; any new loss
+  discards parser state and flushes RX.
+- Each validated frame is published immediately through `signalSetInput()`;
+  there is no single pending-input slot that can collapse multiple accepted
+  frames. Counter advances only after publication, and frames arriving during
+  stop do not advance the accepted counter.
+- Host checks now cover special payload bytes, contiguous frame publication,
+  overflow reset, and stop latch/resume. The CLI supports silent `@0`/`@* stop`
+  and targeted `resume`; protocol semantics are documented.
+
+Round 1 verification was rerun after the resume/lockout tightening:
+
+```text
+python3 tools/verify-esc-protocol.py                         PASS
+python3 -m py_compile tools/verify-esc-protocol.py tools/debug-uart-console.py PASS
+python3 tools/debug-uart-console.py --help                  PASS
+python3 tools/verify-esc-build-contract.py --source-only     PASS; 8 production switches off
+python3 tools/verify-app-project.py                          PASS; both target settings/source groups
+python3 tools/verify-isr-shared-state.py                     PASS; 34 shared variables
+tools/build-app.sh                                           PASS; both targets, 0 errors
+git diff --check                                             PASS
+```
+
+Both target builds report 35 linker warnings (30 L16 unused segments and 5
+L30 vector-slot overlaps), with no C251 `warning C` diagnostics; code size is
+9355 bytes per target. Hardware UART/bus behavior remains unverified on a board.
