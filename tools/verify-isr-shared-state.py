@@ -71,103 +71,22 @@ MEMORY_SPACES = ("code", "xdata", "idata", "pdata", "edata", "hdata", "data")
 #
 # Execution-context audit (why each one is volatile) is recorded in
 # .superpowers/sdd/2026-10-05-am32-coreboard-stabilization/task-3-report.md
-SHARED = {
-    "ADC_raw_volts": (
-        "uint16_t", None, None,
-        "app/Mcu/8051u/Src/adc.c",
-        {"app/Mcu/8051u/Inc/adc.h": None, "app/Inc/signal.h": None},
-    ),
-    "ADC_raw_current": (
-        "uint16_t", None, None,
-        "app/Mcu/8051u/Src/adc.c",
-        {"app/Mcu/8051u/Inc/adc.h": None},
-    ),
-    "commutation_interval": (
-        "uint16_t", None, None,
-        "app/Src/main.c",
-        {"app/Mcu/8051u/Inc/commutate.h": None, "app/Inc/dshot.h": None},
-    ),
-    "commutation_intervals": (
-        "uint16_t", "6", None,
-        "app/Src/main.c",
-        {"app/Mcu/8051u/Inc/commutate.h": None},
-    ),
-    "lastzctime": (
-        "uint16_t", None, None,
-        "app/Src/main.c",
-        {"app/Mcu/8051u/Inc/commutate.h": None},
-    ),
-    "thiszctime": (
-        "uint16_t", None, None,
-        "app/Src/main.c",
-        {"app/Mcu/8051u/Inc/commutate.h": None},
-    ),
-    "waitTime": (
-        "uint16_t", None, None,
-        "app/Src/main.c",
-        {"app/Mcu/8051u/Inc/commutate.h": None},
-    ),
-    "step": (
-        "char", None, None,
-        "app/Src/main.c",
-        {"app/Mcu/8051u/Inc/commutate.h": None},
-    ),
-    "bemfcounter": (
-        "uint8_t", None, None,
-        "app/Src/main.c",
-        {"app/Mcu/8051u/Inc/commutate.h": None},
-    ),
-    "old_routine": (
-        "char", None, None,
-        "app/Src/main.c",
-        {"app/Mcu/8051u/Inc/commutate.h": None},
-    ),
-    "running": (
-        "uint8_t", None, None,
-        "app/Src/main.c",
-        {
-            "app/Inc/common.h": None,
-            "app/Src/motor_test.c": None,
-            "app/Mcu/8051u/Src/debug_uart.c": None,
-        },
-    ),
-    "input": (
-        "uint16_t", None, None,
-        "app/Src/main.c",
-        {"app/Inc/common.h": None},
-    ),
-    "signaltimeout": (
-        "uint16_t", None, None,
-        "app/Src/main.c",
-        {
-            "app/Inc/common.h": None,
-            "app/Src/motor_test.c": None,
-            "app/Src/esc_serial.c": None,
-        },
-    ),
-    "PROCESS_ADC_FLAG": (
-        "uint8_t", None, None,
-        "app/Src/main.c",
-        {},
-    ),
-    # BEMF zero-cross counter. Written from the CMP ISR path in main.c
-    # (interruptRoutine) *and* from the main loop, read from the commutation
-    # timeout decisions in main.c and from the two diagnostic readers
-    # (debug_uart.c's `status` / `report`, esc_serial.c's boot report). Its
-    # definition and those three views are volatile; esc_serial.c's view was
-    # not, which is a type mismatch in C and lets the compiler assume a stale
-    # value across a call in the only translation unit that reported the count
-    # on the shared bus. Pinned here so it cannot come back.
-    "zero_crosses": (
-        "uint32_t", None, None,
-        "app/Src/main.c",
-        {
-            "app/Mcu/8051u/Inc/commutate.h": None,
-            "app/Src/esc_serial.c": None,
-            "app/Mcu/8051u/Src/debug_uart.c": None,
-        },
-    ),
-}
+SHARED = {}
+for _name, _typ in (
+    ("ADC_raw_volts", "uint16_t"), ("ADC_raw_current", "uint16_t"),
+    ("newinput", "uint16_t"), ("input", "uint16_t"),
+    ("adjusted_input", "uint16_t"), ("battery_voltage", "uint16_t"),
+    ("duty_cycle", "uint16_t"), ("waitTime", "uint16_t"),
+    ("lastzctime", "uint16_t"), ("thiszctime", "uint16_t"),
+    ("commutation_interval", "uint32_t"), ("zero_crosses", "uint32_t"),
+    ("running", "uint8_t"), ("armed", "uint8_t"), ("cell_count", "uint8_t"),
+    ("step", "uint8_t"), ("forward", "uint8_t"), ("rising", "uint8_t"),
+    ("zcfound", "uint8_t"), ("bemfcounter", "uint8_t"),
+    ("old_routine", "uint8_t"), ("signaltimeout", "uint16_t"),
+):
+    _definition = "app/Mcu/8051u/Src/adc.c" if _name.startswith("ADC_") else "app/Src/main.c"
+    _externs = {"app/Mcu/8051u/Inc/adc.h": None} if _name.startswith("ADC_") else {"app/Inc/common.h": None}
+    SHARED[_name] = (_typ, None, None, _definition, _externs)
 
 DECL_RE = re.compile(
     r"^[ \t]*"
@@ -443,49 +362,39 @@ MUTATIONS = (
          r"/* \1 */")),
     # ... and neither must a comment that mentions the right qualifier
     ("volatile moved into a comment",
-     "app/Mcu/8051u/Inc/commutate.h",
-     sub(r"^(extern volatile char   step;)",
-         r"extern char   step; /* volatile char step; */")),
+     "app/Inc/common.h",
+     sub(r"^(extern volatile uint8_t step;)",
+         r"extern uint8_t step; /* volatile uint8_t step; */")),
     ("qualifier dropped from one extern view",
-     "app/Src/esc_serial.c",
+     "app/Inc/common.h",
      sub(r"^extern volatile uint16_t signaltimeout;",
          "extern uint16_t signaltimeout;")),
     ("width changed",
      "app/Src/main.c",
-     sub(r"^volatile uint16_t commutation_interval = 12500;",
-         "volatile uint8_t commutation_interval = 12500;")),
-    ("array bound changed",
-     "app/Src/main.c",
-     sub(r"^volatile uint16_t commutation_intervals\[6\]",
-         "volatile uint16_t commutation_intervals[5]")),
+     sub(r"^volatile uint32_t commutation_interval=12500UL;",
+         "volatile uint8_t commutation_interval=12500UL;")),
     ("declaration deleted",
      "app/Inc/common.h",
      sub(r"^extern volatile uint16_t input;\n", "")),
     ("undeclared re-declaration added",
-     "app/Src/esc_serial.c",
+     "app/Inc/common.h",
      sub(r"^(extern volatile uint16_t signaltimeout;)",
-         r"\1\nextern uint16_t commutation_intervals[6];")),
-    # The exact defect the final review found: the esc_serial.c view of
-    # zero_crosses carried no volatile while the definition and the other two
-    # views did.
-    ("qualifier dropped from the zero_crosses view",
-     "app/Src/esc_serial.c",
+          r"\1\nextern uint16_t commutation_interval;")),
+     ("qualifier dropped from the zero_crosses view",
+      "app/Inc/common.h",
      sub(r"^extern volatile uint32_t zero_crosses;",
          "extern uint32_t zero_crosses;")),
     ("zero_crosses declaration deleted",
-     "app/Mcu/8051u/Inc/commutate.h",
+     "app/Inc/common.h",
      sub(r"^extern volatile uint32_t zero_crosses;\n", "")),
     ("zero_crosses narrowed to 16 bits",
      "app/Src/main.c",
-     sub(r"^volatile uint32_t zero_crosses;",
+      sub(r"^volatile uint32_t zero_crosses=0;",
          "volatile uint16_t zero_crosses;")),
-    # ... and the debug_uart.c view is a real expected site, not just a
-    # declaration the parser happens to skip: a shared variable declared
-    # anywhere else is reported.
-    ("undeclared re-declaration added to the debug view",
-     "app/Mcu/8051u/Src/debug_uart.c",
-     sub(r"^(extern volatile uint32_t zero_crosses;)",
-         r"\1\nextern volatile uint16_t thiszctime;")),
+     ("undeclared re-declaration added to the common view",
+      "app/Inc/common.h",
+      sub(r"^(extern volatile uint32_t zero_crosses;)",
+          r"\1\nextern volatile uint16_t ADC_raw_volts;")),
 )
 
 

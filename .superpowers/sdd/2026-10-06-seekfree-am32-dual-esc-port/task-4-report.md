@@ -103,3 +103,100 @@ old `app/Mcu/8051u/Src/eeprom.c` path and is not a valid Task 4 gate.
    and must preserve the existing timeout and safety semantics.
 4. The legacy ISR/shared-state and build-contract checkers need a follow-up
    update to the Task 4 file boundary.
+
+## Task 4 Round 1 Review Fixes
+
+The review findings were corrected in the follow-up commit. The ruling for
+this round is to restore AM32 control decisions and state transitions while
+retaining only the explicitly permitted AI8051U HAL, C251 width, and absent
+hardware adaptations.
+
+1. **AM32 control core restored.** `app/Src/main.c` now carries the AM32-shaped
+   startup/unlock path, polling BEMF path, one-kHz current/stall PID gate,
+   ramp limiting, zero-throttle brake/`temp_comp_pwm`, low-voltage handling,
+   timeout shutdown/software reset, direction changes, bidirectional deadband,
+   RC-car reverse/brake state, commutation interval/desync state, auto/manual
+   advance, and polling-to-comparator transition. `setInput()` still consumes
+   the 1000..2000 microsecond `newinput` seam; Task 5 remains responsible for
+   producing it.
+
+2. **Signal loss restored.** `tenKhzRoutine()` now retains the upper timeout
+   threshold and calls `stopMotor()` plus `escSoftwareReset()` after the AM32
+   timeout interval. `signal.c` provides `signalSetInput()`,
+   `signalResetTimeout()`, and `signalTimeoutTick()` without adding a protocol
+   parser.
+
+3. **Defaults made explicit.** `default_settings[192]` now has exactly 192
+   explicit byte initializers. Bytes 48..191 are explicitly zero-filled as the
+   fixed tune/CAN/reserved region for this target. The matrix checker and build
+   contract both count the initializers.
+
+4. **ISR state contract repaired.** The shared-state checker now describes the
+   actual Task 4 file boundary: 22 shared variables, current widths, and
+   `common.h`/ADC extern views. Its selftest has 10 rejected mutations and
+   passes. The main loop snapshots both 16-bit ADC values with interrupts
+   briefly disabled before arithmetic. Comparator/TMR0/TMR4 paths do not call
+   UART TX.
+
+5. **Build-contract boundary repaired.** `verify-esc-build-contract.py` now
+   points to `app/Src/eeprom.c`, checks the current seven-module HAL ownership,
+   counts the explicit default table, and only checks profile switches actually
+   defined by the still-unimplemented Task 6 profile header. Existing PWM,
+   COM/UG, UART pin, production profile, project, and vector checks remain.
+
+6. **Algorithm and width fixes.** `map()` is again the AM32 recursive midpoint
+   algorithm. Width-sensitive PID and current-limit expressions use explicit
+   32-bit operands, including the current limit target (`* 200L`).
+
+7. **Sine/gimbal ruling.** The board has no AM32 sine table or gimbal output.
+   `AM32_SINE_SUPPORT` is therefore a compile-time constant set to 0. The
+   `advanceincrement()` body remains non-empty and writes safe zero compares in
+   the disabled branch; the matrix and checker require the capability guard.
+
+8. **Startup tune flow restored.** `main()` calls `playStartupTune()` after
+   settings load. The tone functions preserve the call/return sequence and
+   timing path through the valid PWMA HAL; they do not raise ENABLE or bypass
+   live nFAULT gating.
+
+9. **Matrix/checker strengthened.** The matrix now records AM32 source ranges,
+   destination ranges, capability rulings, and explicit default-table layout.
+   The checker validates required control symbols, required control fragments,
+   the 192-byte table, the sine capability guard, and forbidden DShot/DroneCAN
+   paths.
+
+10. **Signal API restored.** `signal.c` is no longer an empty shell. It keeps
+    input-set state, clamps the serial seam to 0/1000..2000 microseconds, and
+    clears timeout only on an accepted input update. No Task 5 `@1` or 9-byte
+    parser was added.
+
+## Round 1 Verification
+
+Commands and results:
+
+```text
+python3 tools/verify-am32-function-matrix.py
+OK: AM32 Task 4 function matrix symbols and excluded input paths
+
+python3 tools/verify-isr-shared-state.py --selftest
+selftest ok: 10 mutations, all rejected
+
+python3 tools/verify-isr-shared-state.py
+OK: 22 shared ISR variables carry volatile in every declaration
+
+python3 tools/verify-esc-build-contract.py --source-only
+esc-build contract checks: PASS
+
+python3 tools/verify-app-project.py
+OK: verify-app-project 通过 (... / 源一致)
+
+tools/build-app.sh
+AM32:   0 Error(s), 40 Warning(s), code=6888
+AM32_B: 0 Error(s), 40 Warning(s), code=6888
+
+git diff --check
+pass
+```
+
+The 40 build warnings are linker L16 unused-segment and L30 vector-slot
+warnings. The final build has no C251 `warning C` compiler warnings. Generated
+hex files are untracked build artifacts and remain outside the commit.

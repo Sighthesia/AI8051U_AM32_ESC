@@ -12,14 +12,14 @@ differences are limited to the listed port adaptations.
 | `PeriodElapsedCallback` | `app/Src/main.c` | TMR0 macros | TMR0 is the 1 us commutation timer |
 | `interruptRoutine` | `app/Src/main.c` | comparator level and timer macros | BEMF is comparator-only on this board |
 | `startMotor` | `app/Src/main.c` | `driverEnable` remains gated | nFAULT must be live-high before power-stage enable |
-| `setInput` | `app/Src/main.c` | serial seam supplies `newinput` | Task 5 owns the 9-byte bus parser; no DShot/servo input |
-| `tenKhzRoutine` | `app/Src/main.c` | TMR4 at 20 kHz, explicit 32-bit scaling | Preserve AM32 loop semantics with 40 MHz/5 V ADC scaling |
-| `advanceincrement` | `app/Src/main.c` | no-op unsupported sine output | This target has no AM32 sine table path; six-step path is unchanged |
+| `setInput` (AM32 2.21:986-1349) | `app/Src/main.c:157-211` | serial seam supplies `newinput` | Direction, deadband, RC reverse/brake, zero-throttle and start/stop decisions retained; only DShot/servo source is absent |
+| `tenKhzRoutine` (AM32 2.21:1353-1590) | `app/Src/main.c:262-323` | TMR4 at 20 kHz, explicit 32-bit scaling | Startup/unlock, BEMF polling, 1 kHz PID, ramp, stall, brake, low-voltage and timeout actions retained |
+| `advanceincrement` (AM32 2.21:1592-1632) | `app/Src/main.c:213-223` | `AM32_SINE_SUPPORT=0` compile-time capability | Board has no sine table/gimbal output; disabled branch writes safe zero compares and is checker-guarded |
 | `zcfoundroutine` | `app/Src/main.c` | TMR1/TMR0 macros | AI8051U timer names replace STM32 registers |
 | `map`, `getAbsDif` | `app/Src/functions.c` | C251-width arithmetic | No algorithmic change; avoid 16-bit intermediate overflow |
 | `get_crc8`, `update_crc8` | `app/Src/functions.c` | none | Byte algorithm copied unchanged |
 | startup tune functions | `app/Src/sounds.c` | PWMA HAL and watchdog feed | Board has no separate buzzer; tones use valid PWM path and never bypass nFAULT |
-| `default_settings[192]` | `app/Src/eeprom.c` | compile-time `code`-eligible const table | No runtime EEPROM/Flash programming in this port |
+| `default_settings[192]` (AM32 2.21:DroneCAN.c:341-345) | `app/Src/eeprom.c:7-22` | explicit 192-byte compile-time table | Bytes 48-191 are explicitly zero-filled tune/CAN/reserved bytes; checker counts all 192 values |
 | `temp_comp_pwm` | `app/Src/main.c` -> `phaseouts.c` | shared runtime value | Replaces Task 2 temporary `phase_comp_pwm=0` |
 | ISR callbacks | `stc8051u_it.c` | direct callback entry | TMR0/TMR4/CMP are the AM32 real-time boundaries; CMP masks before flag clear |
 

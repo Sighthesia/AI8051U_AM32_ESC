@@ -67,7 +67,7 @@ SRC = ROOT / "app" / "Mcu" / "8051u" / "Src"
 TARGETS_H = ROOT / "app" / "Inc" / "targets.h"
 PROFILE_H = ROOT / "app" / "Inc" / "esc_image_profile.h"
 PROFILE_CHECKER = ROOT / "tools" / "verify-image-profile.py"
-EEPROM_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "eeprom.c"
+EEPROM_C = ROOT / "app" / "Src" / "eeprom.c"
 UVPROJ = ROOT / "app" / "AM32_AI8051U.uvproj"
 PHASEOUTS_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "phaseouts.c"
 UART_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "uart.c"
@@ -97,8 +97,7 @@ BOARD_SOURCES = (BOARD_INIT_C, BOARD_CLOCK_C, BOARD_GPIO_C, BOARD_COMPARE_C,
 BOARD_OWNERSHIP = {
     BOARD_CLOCK_C: ("configSystemClock", "escClockFaultPending",
                     "escClockFaultBlink"),
-    BOARD_GPIO_C: ("GPIO_Init", "escBringupBeacon", "escBringupPulse",
-                   "escHeartbeatInit"),
+    BOARD_GPIO_C: ("GPIO_Init",),
     BOARD_COMPARE_C: ("CMP_Init",),
     BOARD_PWM_C: ("PWMA_Init", "generatePwmTimerEvent", "SET_PRESCALER_PWM",
                   "SET_AUTO_RELOAD_PWM", "SET_DUTY_CYCLE_ALL", "setPWMCompare1",
@@ -163,14 +162,8 @@ PROGRAM_REGION_BYTES = 0x8800
 # also being one of the isolated ones -- tools/verify-image-profile.py
 # (check_no_dead_isolated_decls / check_every_profile) owns that pair.
 PRODUCTION_SWITCHES_OFF = (
-    "ESC_POWER_STAGE_ENABLE",
-    "ESC_MOTOR_TEST_ENABLE",
     "ESC_BRINGUP_LED",
     "ESC_DEBUG_UART_ENABLE",
-    "ESC_RUNTIME_CONFIG_ENABLE",
-    "ESC_RESET_DIAG_ENABLE",
-    "ESC_BOOT_TRACE",
-    "ESC_SERIAL_TELEMETRY_ENABLE",
 )
 
 # label -> (source file, code fragment). Comment-stripped, whitespace-tolerant.
@@ -738,22 +731,13 @@ def check_source():
     # one diode-OR'd wire, so a non-zero interval means two overlapping frames.
     # The table documents each entry as `/* <index> */ <value>, /* <name> ... */`,
     # so locate the entry by name and read the value that precedes it.
-    telemetry_index = None
-    for line in eeprom.splitlines():
-        if "telemetry_on_interval" not in line:
-            continue
-        match = re.match(
-            r"\s*/\*\s*(\d+)\s*\*/\s*([0-9]+)\s*,", line)
-        if not match:
-            fail("eeprom.c: telemetry_on_interval entry has an unexpected "
-                 "shape: %r" % line.strip())
-        telemetry_index, value = int(match.group(1)), match.group(2)
-        if value != "0":
-            fail("eeprom.c: telemetry_on_interval defaults to %s, must be 0 "
-                 "(both nodes share one diode-OR'd bus)" % value)
-        break
-    if telemetry_index is None:
-        fail("eeprom.c: no telemetry_on_interval entry in default_settings[]")
+    values = re.findall(r"0x[0-9A-Fa-f]+", eeprom.split("default_settings[192]", 1)[-1])
+    if len(values) != 192:
+        fail("eeprom.c: default_settings must contain exactly 192 explicit values, found %d" % len(values))
+    if len(values) >= 32 and int(values[31], 16) != 0:
+        fail("eeprom.c: telemetry_on_interval defaults to %s, must be 0 "
+             "(both nodes share one diode-OR'd bus)" % values[31])
+    telemetry_index = 31
 
     print("source contract: %d hardware fragments, %d uniform writes, "
           "%d forbidden-write checks, %d production switches off, "

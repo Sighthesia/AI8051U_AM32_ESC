@@ -8,7 +8,13 @@ long map(long x,long in_min,long in_max,long out_min,long out_max)
     if (x <= in_min) return out_min;
     if (in_min > in_max) return map(x,in_max,in_min,out_max,out_min);
     if (out_min == out_max) return out_min;
-    return (long)(((int32_t)(x-in_min)*(int32_t)(out_max-out_min))/(int32_t)(in_max-in_min)+out_min);
+    {
+        long in_mid=(in_min+in_max)>>1;
+        long out_mid=(out_min+out_max)>>1;
+        if (in_min==in_mid) return out_mid;
+        if (x<=in_mid) return map(x,in_min,in_mid,out_min,out_mid);
+        return map(x,in_mid+1,in_max,out_mid,out_max);
+    }
 }
 uint32_t getAbsDif(int a,int b) { int32_t d=(int32_t)a-(int32_t)b; return (uint32_t)(d<0?-d:d); }
 void delayMicros(uint32_t micros) { uint16_t start=TMR1_VALUE(); while ((uint16_t)(TMR1_VALUE()-start)<(uint16_t)micros) { RELOAD_WATCHDOG_COUNTER(); } }

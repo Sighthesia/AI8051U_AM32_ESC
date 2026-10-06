@@ -81,7 +81,7 @@ extern void escSoftwareReset(void);
 #define PWM_CLOCK_MHZ      CPU_FREQUENCY_MHZ
 /* ⚠ 全程 32 位：C251 的 int 是 16 位，`40 * 1000000` 不带 UL 会回绕。 */
 #define PWM_AUTORELOAD     ((uint32_t)(PWM_CLOCK_MHZ * 1000000UL / PWM_FREQUNCY_HZ) - 1UL)
-#define DEAD_TIME          35U
+#define DEAD_TIME          35
 
 /* 三相互补 PWM 栅极输出（AIN_H_1 = P0.0 … CIN_L_1 = P0.5） */
 #define PHASE_A_GPIO_HIGH         P00
