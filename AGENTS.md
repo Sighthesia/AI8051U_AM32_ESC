@@ -119,10 +119,10 @@ APP_HEX=app/Objects/bench/AM32_AI8051U_bench.hex tools/flash-app.sh
 | `AM32_B` | 2 | `AM32_AI8051U_b.hex` | U5（B 路） |
 
 出厂 production 镜像
-`Program Size: data=24.1 edata+hdata=865 xdata=533 const=1305 code=15564`，
+`Program Size: data=24.1 edata+hdata=865 xdata=533 const=1305 code=15600`，
 34KB 程序区用了 60%，`0 Error(s), 43 Warning(s)`（L16=38 / L30=5，
 **编译期零 C 告警**）。service 镜像（= 旧版「默认镜像」，行为逐位相同）
-`code=19806, 32 Warning(s)`。bench 镜像 `code=20030, 29 Warning(s)`。
+`code=19842, 32 Warning(s)`。bench 镜像 `code=20066, 29 Warning(s)`。
 
 Warning 分两类。**编译期零 C 告警** —— `grep -cE 'warning C' <日志>`
 必须是 0，**所有 profile 都成立**。剩下的全是链接器级别的、非致命：
@@ -235,8 +235,8 @@ hex 是 `0x0000` 相对寻址（BSL 会整体加 `0xFF0000`），脚本会校验
 当前镜像落位随构建选项变化，**每次改代码后用
 `grep -o 'FF[0-9A-F]*H' app/Listings/AM32_AI8051U.map | tail -1` 或直接量 hex
 重新确认**，不要照抄历史数字。当前出厂 production 镜像落位约
-`0xFF0000–0xFF4CBD`（code=15564）；34KB 程序区用了 60%，余量约 13.5KB。
-service 镜像 code=19806，落位 `0xFF0000–0xFF5D4F`，用了 76%。
+`0xFF0000–0xFF51FA`（code=15600）；34KB 程序区用了 60%，余量约 13.5KB。
+service 镜像 code=19842，落位 `0xFF0000–0xFF66EB`，用了 76%。
 向量槽数量从 7 降到 5（INT4/TMR3 已删），所以 hex 里的洞变少了。
 
 hex 里的空洞是**向量槽**：`INTVECTOR(0x0000)` 让向量 *n* 落在
@@ -301,9 +301,12 @@ APP_HEX=app/Objects/full-bringup/AM32_AI8051U_b_full-bringup.hex tools/flash-app
 的 RX 脚，转串口芯片的 TX 也在驱动它，本工程把 P3.0 配成推挽输出，两个
 输出顶在一起会打架。出厂固件（=0）不碰这两个脚。
 
-诊断波形版（`ESC_BRINGUP_LED=1` 且 `ESC_DEBUG_UART_ENABLE=0`）
-`code=16494 const=1456`，`0 Error(s), 46 Warning(s)`、**编译期零告警**
-（那 9 条 C138 是 `ESC_BOOT_STEP` 展开成 `((void)(ch))` 的既有现象）。
+`full-bringup` 诊断波形版（service + `ESC_BRINGUP_LED=1`，带 P1.6/P1.7 控制台）
+`Program Size: data=24.1 edata+hdata=937 xdata=1173 const=2430 code=20075`，
+落位 `0xFF0000–0xFF67DA`（34KB 程序区用了 76%），`0 Error(s), 33 Warning(s)`、
+**编译期零 `warning C`**。⚠ 历史上「`ESC_DEBUG_UART_ENABLE=0` + LED」这个
+组合出过一次 9 条 main.c 的 C138，2026-10-04 已用 `do { } while (0)` 消掉，
+见上面 Build 段末尾那段说明。
 
 ⚠ 这一组合曾长期编不过：`stc8051u_it.c` 的 `TWENTY_KHZ_IRQHandler()` 里
 `static volatile uint16_t hb_div = 0;` 原本写在 `debugUartTick()` **之后**，
