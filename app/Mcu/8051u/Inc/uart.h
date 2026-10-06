@@ -42,6 +42,7 @@ extern void uartTxKick(void);
 
 /* 丢弃 RX 环中所有未读字节并清 RI。 */
 extern void uartRxFlush(void);
+extern uint8_t uartRxOverflowCount(void);
 
 /* UART1 中断（向量 4）的服务体：RI 分支收字节进环，TI 分支排空 TX 环。
  * 由 stc8051u_it.c 的 CONTROL_UART_IRQHandler 调用。 */

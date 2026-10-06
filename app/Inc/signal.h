@@ -8,4 +8,5 @@ void signalResetTimeout(void);
 void signalLockout(void);
 void signalTimeoutTick(void);
 uint16_t signalGetInput(void);
+void escSerialStopMotor(void);
 #endif

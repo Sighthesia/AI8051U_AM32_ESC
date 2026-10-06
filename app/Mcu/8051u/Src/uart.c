@@ -204,6 +204,11 @@ void uartRxFlush(void)
     __enable_irq();
 }
 
+uint8_t uartRxOverflowCount(void)
+{
+    return esc_uart_rx_drop;
+}
+
 /* 启动发送下一个字节。
  *
  * ⚠ 必须在 EA=0 的临界区里调用：它改 tx_busy / tx_ren_muted / SCON.REN。

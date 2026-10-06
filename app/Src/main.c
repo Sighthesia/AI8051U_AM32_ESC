@@ -173,6 +173,17 @@ static void stopMotor(void)
     maskPhaseInterrupts(); allOff();
 }
 
+void escSerialStopMotor(void)
+{
+    stopMotor();
+    signalSetInput(0U);
+    signalLockout();
+    armed=0U;
+    inputSet=0U;
+    adjusted_input=0U;
+    zero_input_count=0U;
+}
+
 void setInput(void)
 {
     uint16_t deadband;

@@ -69,6 +69,9 @@ extern void escSoftwareReset(void);
 #define MILLIVOLT_PER_AMP  50U
 #define BAUD_RATE          115200UL
 #define LOOP_FREQUENCY_HZ  20000UL
+#ifndef ESC_DEBUG_UART_ENABLE
+#define ESC_DEBUG_UART_ENABLE 0
+#endif
 #define TARGET_STALL_PROTECTION_INTERVAL 6500U
 
 /* ------------------------------------------------------------------ *
