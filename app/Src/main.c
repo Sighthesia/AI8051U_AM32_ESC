@@ -92,7 +92,14 @@ uint16_t getSmoothedCurrent(void)
     return (uint16_t)(smoothed_current>>2);
 }
 
-void changeCompInput(uint8_t phase) { CMPEXCFG=phase; }
+void changeCompInput(uint8_t phase)
+{
+    /* A commutation changes the floating phase. Drop any old-phase pending
+     * comparator event; the closed-loop caller arms the new expected edge. */
+    maskPhaseInterrupts();
+    CMPIF=0;
+    CMPEXCFG=phase;
+}
 
 void getBemfState(void)
 {
@@ -145,7 +152,14 @@ void interruptRoutine(void)
 {
     uint8_t i;
     esc_irq_state_t irq_state;
-    for(i=0;i<filter_level;i++) if(getCompOutputLevel()==rising) return;
+    for(i=0;i<filter_level;i++) {
+        if(getCompOutputLevel()==rising) {
+            /* A filtered edge was not the AM32 zero crossing. The ISR masked
+             * both CMP edges, so re-arm this same expected edge before exit. */
+            enableCompInterrupts();
+            return;
+        }
+    }
     ESC_IRQ_SAVE(irq_state);
     maskPhaseInterrupts();
     lastzctime=thiszctime;
@@ -158,13 +172,16 @@ void interruptRoutine(void)
 void startMotor(void)
 {
     if (driverFaultLatched() || driverFaultPresent()) {
+        running=0;
         allOff();
+        SET_DUTY_CYCLE_ALL(0);
         return;
     }
     if(!running) {
-        escSetPowerStageEnable(1);
-        if (!escPowerStageEnabled()) {
+        if (!escSetPowerStageEnable(1) || !escPowerStageEnabled()) {
+            running=0;
             allOff();
+            SET_DUTY_CYCLE_ALL(0);
             return;
         }
         commutate();
@@ -409,6 +426,6 @@ int main(void)
     temp_comp_pwm=eepromBuffer.fields.comp_pwm;
     setVolume(eepromBuffer.fields.beep_volume);
     playStartupTune();
-    if(!driverFaultPresent() && escPowerStageEnabled()) driverEnable();
+    if(!driverFaultPresent() && escPowerStageEnabled()) escSetPowerStageEnable(1);
     for(;;) escSerialPoll();
 }

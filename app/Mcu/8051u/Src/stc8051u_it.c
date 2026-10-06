@@ -75,12 +75,10 @@ void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(2)
     tenKhzRoutine();
 }
 
-/* 比较器 —— BEMF 过零，向量 21，寄存器组 2
- *
- * Task 4 在这里接入 interruptRoutine()（它内部先 maskPhaseInterrupts()
- * 再清标志 —— CMPIF 是锁存的，只清标志会立刻被仍满足条件的电平重新置
- * 位，手册 §19.3.1）。当前阶段只清标志，接入 AM32 路径前不应对电机
- * 使能。 */
+/* 比较器 —— BEMF 过零，向量 21，寄存器组 2。
+ * CMPCR1.PIE/NIE 控制本外设中断；P4INTE 是独立 GPIO 中断，保持关闭。
+ * 先屏蔽并清锁存 CMPIF，再运行 AM32 滤波。滤波早退负责重武装同一
+ * 预期边沿；确认过零则保持屏蔽，之后由换相定时链选择并重武装下一沿。 */
 void CMP_IRQHandler(void) INTERRUPT(BEMF_COMP_VECTOR) USING(2)
 {
     /* Disable both comparator edges before clearing the latched flag and

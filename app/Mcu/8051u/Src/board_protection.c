@@ -49,12 +49,18 @@ void driverDisable(void)
     DRIVER_ENABLE_PIN = 0;
 }
 
-void driverEnable(void)
+uint8_t driverEnable(void)
 {
     if (driver_fault_latched || driverFaultPresent()) {
-        return;                 /* 锁死后不接受任何重新使能请求 */
+        return 0;               /* 锁死后不接受任何重新使能请求 */
     }
     DRIVER_ENABLE_PIN = (DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL));
+    if (driver_fault_latched || driverFaultPresent() ||
+        DRIVER_ENABLE_PIN != (DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL))) {
+        driverDisable();
+        return 0;
+    }
+    return 1;
 }
 
 uint8_t driverFaultLatched(void)
@@ -83,12 +89,12 @@ uint8_t escPowerStageEnabled(void)
     return power_stage_enable;
 }
 
-void escSetPowerStageEnable(uint8_t enable)
+uint8_t escSetPowerStageEnable(uint8_t enable)
 {
     if (!enable) {
         power_stage_enable = 0;
         driverDisable();
-        return;
+        return 1;
     }
 
     /* Runtime arming may request enable, but never overrides either the
@@ -96,10 +102,15 @@ void escSetPowerStageEnable(uint8_t enable)
     if (driver_fault_latched || driverFaultPresent()) {
         power_stage_enable = 0;
         driverDisable();
-        return;
+        return 0;
+    }
+    if (!driverEnable()) {
+        power_stage_enable = 0;
+        driverDisable();
+        return 0;
     }
     power_stage_enable = 1;
-    driverEnable();
+    return 1;
 }
 
 /* ------------------------------------------------------------------ *

@@ -17,7 +17,7 @@ The contract (Task 3 scope):
     -> UN_TIM2_Init -> UN_PWMB_Init -> ADC_Init -> UART1_Init
     -> escSerialInit
     -> IWDG_Init -> EA = 1
-    -> clock-fault gate -> driverFaultPresent / optional driverEnable
+    -> clock-fault gate -> driverFaultPresent / optional power-stage setter
 
 Why each link in that chain is load bearing:
 
@@ -66,10 +66,12 @@ passes on the broken version:
   (Task 2 defaults it to 0: the skeleton main loop has no feeder yet;
   Task 4 flips it when the AM32 feed points land.)
 * `escSerialInit()` must carry *no* preprocessor guard -- see above.
-* `if (escPowerStageEnabled() && !driverFaultPresent())` around `driverEnable()`
-  -- the only call that can energise the three-phase bridge.  Dropping the flag
-  arms the stage in factory images; dropping nFAULT releases it onto a faulted
-  gate driver.
+* `if (escPowerStageEnabled() && !driverFaultPresent())` around
+  `escSetPowerStageEnable(1)` -- the only startup request that can reach the
+  guarded board-protection setter.  Dropping the flag arms the stage in factory
+  images; dropping nFAULT releases it onto a faulted gate driver. The setter
+  must report failure before committing its runtime state, which is checked by
+  verify-esc-build-contract.py.
 
 So the guards are asserted too, on the effective body (comments stripped first,
 so a comment that *documents* an `#if` cannot stand in for it, and an `#if`
@@ -183,7 +185,8 @@ GUARD_RATIONALE = {
                   "compiles no feeder would reset in a loop."),
 }
 
-# The one condition allowed to reach driverEnable(), whitespace-insensitive.
+# The one condition allowed to reach the startup power-stage setter,
+# whitespace-insensitive.
 # Kept in the squashed form the parser produces.
 POWER_STAGE_CONDITION = "escPowerStageEnabled()&&!driverFaultPresent()"
 
@@ -533,29 +536,30 @@ def check_orchestrator(board_text):
                         "#if " + " && #if ".join(guards),
                         GUARD_RATIONALE[callee]))
 
-    # --- the power-stage release keeps both of its terms -------------------
-    # `driverEnable()` is the one call in the file that can energise the
-    # three-phase bridge. It must be reachable only through a two-term guard:
+    # --- the startup power-stage request keeps both of its terms -------------
+    # `escSetPowerStageEnable(1)` is the only startup call that can reach the
+    # board-protection enable path. It must be reachable only through a
+    # two-term guard:
     # the runtime enable flag *and* a live nFAULT reading. Either term alone
     # is unsafe -- dropping the flag arms the stage in factory images, dropping
     # nFAULT releases it onto a faulted gate driver.
-    enable_sites = call_sites(init_calls, "driverEnable")
+    enable_sites = call_sites(init_calls, "escSetPowerStageEnable")
     if len(enable_sites) != 1:
-        fail("initCorePeripherals(): driverEnable() must be called exactly "
+        fail("initCorePeripherals(): escSetPowerStageEnable() must be called exactly "
              "once, found %d call(s)" % len(enable_sites))
     enclosing = if_conditions(init_stmts)
     enable_line = enable_sites[0][0]
     if enable_sites[0][2]:
-        fail("initCorePeripherals() line %d: driverEnable() sits inside a "
+        fail("initCorePeripherals() line %d: escSetPowerStageEnable() sits inside a "
              "preprocessor guard %s; it must be reached through the runtime "
              "nFAULT check instead" % (enable_line, enable_sites[0][2]))
     condition = enclosing.get(enable_line)
     if condition is None:
-        fail("initCorePeripherals() line %d: driverEnable() is not inside an "
+        fail("initCorePeripherals() line %d: escSetPowerStageEnable() is not inside an "
              "`if` -- the power stage would be enabled unconditionally, "
              "including on the nFAULT=0 path" % enable_line)
     if condition != POWER_STAGE_CONDITION:
-        fail("initCorePeripherals() line %d: the power-stage release guard "
+        fail("initCorePeripherals() line %d: the startup power-stage guard "
              "must be exactly `if (%s)`, found `if (%s)`. Both terms are load "
              "bearing: dropping the flag energises the stage in factory images, "
              "dropping nFAULT releases it onto a faulted gate driver."
@@ -793,8 +797,8 @@ def selftest():
 
         # --- power-stage release: weakening either term -------------------
         ("power-stage guard dropped entirely",
-         edit(raw, "    if (escPowerStageEnabled() && !driverFaultPresent()) {\n",
-              "")),
+             edit(raw, "    if (escPowerStageEnabled() && !driverFaultPresent()) {\n",
+                  "")),
         ("nFAULT term dropped from the power-stage guard",
          edit(raw, "    if (escPowerStageEnabled() && !driverFaultPresent()) {\n",
               "    if (escPowerStageEnabled()) {\n")),
@@ -807,11 +811,11 @@ def selftest():
         ("power-stage guard hardcoded to always-true",
          edit(raw, "    if (escPowerStageEnabled() && !driverFaultPresent()) {\n",
               "    if (1) {\n")),
-        ("driverEnable hoisted out of its guard",
-         edit(raw,
+        ("power-stage setter hoisted out of its guard",
+             edit(raw,
               "    if (escPowerStageEnabled() && !driverFaultPresent()) {\n"
-              "        driverEnable();\n    }\n",
-              "    driverEnable();\n")),
+              "        escSetPowerStageEnable(1);\n    }\n",
+              "    escSetPowerStageEnable(1);\n")),
 
         # --- comment injection: a comment must never satisfy a check ------
         # The pre-existing bug class this guards against, reproduced on the

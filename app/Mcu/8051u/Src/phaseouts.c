@@ -135,6 +135,8 @@ void phaseAC(void)
 void allOff(void)
 {
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
+    DISABLE_COM_TIMER_INT();
+    TF0 = 0;
     PWMA->CCER1 = 0x00;
     PWMA->CCER2 = 0x00;
     PWMA->EGR   = 0x20;

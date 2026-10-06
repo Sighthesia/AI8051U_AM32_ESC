@@ -75,7 +75,7 @@ void initCorePeripherals(void)
      *
      *   时钟没起振就绝不往下走：PWM ARR、换相计时器分频、延时系数、波特率
      *   全是编译期按 CPU_FREQUENCY_MHZ 算死的，晶振没振的时候跑起来的
-     *   一切时序都是错的。此时功率级还没使能（driverEnable() 还没被调用），
+     *   一切时序都是错的。此时功率级还没使能（功率级 setter 还没被调用），
      *   R17 下拉把驱动器按住，所以停在这里电机状态是安全的 —— 不会转，
      *   也不会被误判成「固件没跑」。 */
     if (escClockFaultPending()) {
@@ -83,15 +83,16 @@ void initCorePeripherals(void)
     }
 
     /* 上电时驱动器保持关断，除非显式允许。
-     * ESC_POWER_STAGE_ENABLE = 1 时也只有在 nFAULT 确认为高之后才使能。
+     * ESC_POWER_STAGE_ENABLE = 1 时也只有在 nFAULT 确认为高之后才请求使能，
+     * 并由 board_protection.c 在成功后才提交运行期开关状态。
      *
      * ⚠ 判据用**运行期变量**而不是宏：写成
-     *     if (ESC_POWER_STAGE_ENABLE && ...) driverEnable();
+     *     if (ESC_POWER_STAGE_ENABLE && ...) escSetPowerStageEnable(1);
      *   宏是 0 时编译器会把整段判成死代码并报 warning C177: unreachable code，
      *   而那块代码恰恰是上电时唯一允许动功率级的地方，不该被优化掉。
      *   做成变量后，调试器或串口命令还能在运行期改主意，不必重烧。 */
     if (escPowerStageEnabled() && !driverFaultPresent()) {
-        driverEnable();
+        escSetPowerStageEnable(1);
     }
 }
 

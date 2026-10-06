@@ -78,6 +78,7 @@ COMMUTATE_H = ROOT / "app" / "Mcu" / "8051u" / "Inc" / "commutate.h"
 BOARD_COMPARE_C = SRC / "board_compare.c"
 BOARD_PROTECTION_C = SRC / "board_protection.c"
 MAIN_C = ROOT / "app" / "Src" / "main.c"
+ISR_C = SRC / "stc8051u_it.c"
 
 # The register HAL is split by responsibility (Task 5).  `peripherals.c` no
 # longer exists; `peripherals.h` is still the single compatibility header every
@@ -217,12 +218,14 @@ REQUIRED_FRAGMENTS = (
     ("CMP positive edge init", BOARD_COMPARE_C, "PIE = 0"),
     ("CMP negative edge init", BOARD_COMPARE_C, "NIE = 0"),
     ("CMP edge mask", COMMUTATE_H, "PIE = 0; NIE = 0"),
-    ("CMP edge select", COMMUTATE_H, "PIE = (rising ? 1 : 0)"),
-    ("CMP edge select inverse", COMMUTATE_H, "NIE = (rising ? 0 : 1)"),
+    ("CMP rising expectation selects falling edge", COMMUTATE_H,
+     "PIE = (rising ? 0 : 1)"),
+    ("CMP rising expectation selects falling edge NIE", COMMUTATE_H,
+     "NIE = (rising ? 1 : 0)"),
     ("P4.1 GPIO interrupt disabled", BOARD_COMPARE_C,
      "P4INTE &= (unsigned char)~CMP_OUTPUT_MODE_PIN"),
-    # Arming opens the runtime gate; allOff closes it again.
-    ("power stage arm", MAIN_C, "escSetPowerStageEnable(1)"),
+    # Arming opens the runtime gate only after success; allOff closes it again.
+    ("power stage arm", MAIN_C, "if (!escSetPowerStageEnable(1) || !escPowerStageEnabled())"),
     ("power stage shutdown", PHASEOUTS_C, "escSetPowerStageEnable(0)"),
 )
 
@@ -465,6 +468,123 @@ def require_forbidden_write(source_text, path, assignment, value, why):
                 len(re.findall(assignment, strip_c_comments(source_text))),
                 why))
     return 0
+
+
+def function_body(source, name):
+    """Return one top-level function body with comments removed."""
+    code = strip_c_comments(source)
+    match = re.search(r"\b" + re.escape(name) + r"\s*\([^{};]*\)\s*\{", code)
+    if not match:
+        fail("missing function definition: %s" % name)
+    start = match.end()
+    depth = 1
+    for index in range(start, len(code)):
+        if code[index] == "{":
+            depth += 1
+        elif code[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return code[start:index]
+    fail("unterminated function definition: %s" % name)
+
+
+def block_body(source, marker):
+    """Return the brace-delimited block immediately following a marker."""
+    start = source.find(marker)
+    if start < 0:
+        fail("missing required block marker: %s" % marker)
+    opening = source.find("{", start + len(marker))
+    if opening < 0:
+        fail("missing block body after marker: %s" % marker)
+    depth = 1
+    for index in range(opening + 1, len(source)):
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[opening + 1:index]
+    fail("unterminated block after marker: %s" % marker)
+
+
+def check_cmp_power_runtime_contract(overrides=None):
+    """Check edge re-arm on filtered CMP events and fail-closed enable flow."""
+    overrides = overrides or {}
+
+    def text(path):
+        return overrides.get(path, read_text(path))
+
+    commutate = strip_c_comments(text(COMMUTATE_H))
+    if "PIE = (rising ? 0 : 1)" not in commutate or \
+       "NIE = (rising ? 1 : 0)" not in commutate:
+        fail("commutate.h: rising=1 must arm only CMP falling edge (NIE); rising=0 only PIE")
+    if "do { PIE = 0; NIE = 0; } while (0)" not in commutate:
+        fail("commutate.h: CMP mask must close both edge enables")
+
+    compare = strip_c_comments(text(BOARD_COMPARE_C))
+    if re.search(r"P4INTE\s*\|=", compare) or \
+       "P4INTE &= (unsigned char)~CMP_OUTPUT_MODE_PIN" not in compare:
+        fail("board_compare.c: P4.1 GPIO interrupt must remain disabled")
+
+    main = text(MAIN_C)
+    change = function_body(main, "changeCompInput")
+    if not (change.index("maskPhaseInterrupts()") < change.index("CMPIF=0") <
+            change.index("CMPEXCFG=phase")):
+        fail("main.c: changeCompInput must mask/clear old CMP event before changing phase")
+    irq = function_body(main, "interruptRoutine")
+    if not re.search(r"if\s*\(\s*getCompOutputLevel\(\)\s*==\s*rising\s*\)\s*\{\s*"
+                     r"enableCompInterrupts\(\)\s*;\s*return\s*;\s*\}", irq):
+        fail("main.c: filtered CMP early return must re-arm the expected edge")
+    if not ("maskPhaseInterrupts()" in irq and "SET_AND_ENABLE_COM_INT" in irq):
+        fail("main.c: accepted CMP zero-cross must stay masked while scheduling commutation")
+    isr = function_body(text(ISR_C), "CMP_IRQHandler")
+    if not (isr.index("maskPhaseInterrupts()") < isr.index("CMPIF = 0") <
+            isr.index("interruptRoutine()")):
+        fail("stc8051u_it.c: CMP ISR must mask, clear CMPIF, then run AM32 filtering")
+
+    protection = text(BOARD_PROTECTION_C)
+    setter = function_body(protection, "escSetPowerStageEnable")
+    if not ("if (!driverEnable())" in setter and
+            setter.index("if (!driverEnable())") < setter.index("power_stage_enable = 1")):
+        fail("board_protection.c: runtime enable state may be committed only after driverEnable succeeds")
+    if not re.search(r"if\s*\(driver_fault_latched\s*\|\|\s*driverFaultPresent\(\)\)", setter):
+        fail("board_protection.c: runtime enable must reject latched/live nFAULT")
+    if not re.search(r"if\s*\(driver_fault_latched\s*\|\|\s*driverFaultPresent\(\)\)\s*\{[^}]*return\s+0\s*;", setter, re.S):
+        fail("board_protection.c: rejected power-stage enable must return failure")
+    driver = function_body(protection, "driverEnable")
+    if not re.search(r"if\s*\(driver_fault_latched\s*\|\|\s*driverFaultPresent\(\)\)\s*\{[^}]*return\s+0\s*;", driver, re.S):
+        fail("board_protection.c: driverEnable must report fault rejection")
+    if not re.search(r"DRIVER_ENABLE_PIN\s*=.*?return\s+1\s*;", driver, re.S):
+        fail("board_protection.c: driverEnable must report success only after ENABLE assertion")
+
+    start = function_body(main, "startMotor")
+    if not ("driverFaultLatched()" in start and "driverFaultPresent()" in start and
+            "if (!escSetPowerStageEnable(1) || !escPowerStageEnabled())" in start and
+            "running=0" in start and "allOff()" in start and "SET_DUTY_CYCLE_ALL(0)" in start):
+        fail("main.c: startMotor failure must check fault/status and leave running/PWM off")
+    start_failure = block_body(start, "if (!escSetPowerStageEnable(1) || !escPowerStageEnabled())")
+    if not all(token in start_failure for token in
+               ("running=0", "allOff()", "SET_DUTY_CYCLE_ALL(0)", "return")):
+        fail("main.c: power-enable failure branch must clear running/PWM and return")
+
+    phaseouts = function_body(text(PHASEOUTS_C), "allOff")
+    if not ("DISABLE_COM_TIMER_INT()" in phaseouts and "PWMA->CCER1 = 0x00" in phaseouts and
+            "PWMA->CCER2 = 0x00" in phaseouts and "escSetPowerStageEnable(0)" in phaseouts):
+        fail("phaseouts.c: allOff must disable commutation, PWM outputs, and runtime enable")
+
+    # driverEnable must be reachable only through the guarded runtime setter.
+    callsites = []
+    for path in (ROOT / "app").rglob("*.c"):
+        code = strip_c_comments(text(path) if path in overrides else
+                                path.read_text(encoding="utf-8", errors="replace"))
+        for match in re.finditer(r"\bdriverEnable\s*\(", code):
+            close = code.find(")", match.end())
+            if close >= 0 and code[close+1:].lstrip().startswith("{"):
+                continue
+            callsites.append((path, match.start()))
+    if len(callsites) != 1 or callsites[0][0] != BOARD_PROTECTION_C or \
+       "if (!driverEnable())" not in setter:
+        fail("driverEnable must be called only by the guarded board protection setter")
 
 
 # ------------------------------------------------------------------- ownership
@@ -718,6 +838,36 @@ def selftest():
     print("profile selftest ok: %d mutations, all rejected"
           % len(PROFILE_MUTATIONS))
 
+    def expect_runtime_contract_reject(label, path, replacement):
+        source = read_text(path)
+        mutated, count = re.subn(*replacement, source, count=1)
+        if count != 1:
+            fail("selftest fixture drift for %s" % label)
+        try:
+            check_cmp_power_runtime_contract({path: mutated})
+        except AssertionError:
+            print("    rejected: %s" % label)
+            return
+        fail("selftest: runtime contract mutation accepted: %s" % label)
+
+    expect_runtime_contract_reject(
+        "CMP filtered early return without re-arm", MAIN_C,
+        (r"enableCompInterrupts\(\);\s*return;", "return;"))
+    expect_runtime_contract_reject(
+        "CMP rising edge mapped to wrong CMPCR1 edge", COMMUTATE_H,
+        (r"NIE = \(rising \? 1 : 0\)", "NIE = (rising ? 0 : 1)"))
+    expect_runtime_contract_reject(
+        "runtime enable state set before driver enable succeeds", BOARD_PROTECTION_C,
+        (r"if \(!driverEnable\(\)\) \{", "power_stage_enable = 1;\n    if (!driverEnable()) {"))
+    expect_runtime_contract_reject(
+        "startMotor no longer closes gate on enable failure", MAIN_C,
+        (r"if \(!escSetPowerStageEnable\(1\) \|\| !escPowerStageEnabled\(\)\) \{",
+         "if (0) {"))
+    expect_runtime_contract_reject(
+        "fault latch removed from runtime enable setter", BOARD_PROTECTION_C,
+        (r"if \(driver_fault_latched \|\| driverFaultPresent\(\)\)",
+         "if (0)"))
+
 
 # --------------------------------------------------------------------- source
 
@@ -780,22 +930,7 @@ def check_source():
     for path, name, value in REQUIRED_DEFINES:
         require_define(targets, path, name, value)
 
-    compare = strip_c_comments(read_text(BOARD_COMPARE_C))
-    commutate = strip_c_comments(read_text(COMMUTATE_H))
-    main = strip_c_comments(read_text(MAIN_C))
-    phaseouts = strip_c_comments(read_text(PHASEOUTS_C))
-    if re.search(r"P4INTE\s*\|=", compare) or re.search(r"P4INTE\s*&=\s*[^;]*\|", compare):
-        fail("board_compare.c: P4INTE must not enable the P4.1 GPIO interrupt")
-    if "P4INTE &= (unsigned char)~CMP_OUTPUT_MODE_PIN" not in compare:
-        fail("board_compare.c: P4.1 GPIO interrupt must remain disabled")
-    if "PIE = 0; NIE = 0" not in commutate:
-        fail("commutate.h: CMP mask must disable PIE and NIE")
-    if "PIE = (rising ? 1 : 0)" not in commutate or "NIE = (rising ? 0 : 1)" not in commutate:
-        fail("commutate.h: CMP enable must select PIE/NIE from rising direction")
-    if "escSetPowerStageEnable(1)" not in main:
-        fail("main.c: startMotor must request runtime power-stage enable")
-    if "escSetPowerStageEnable(0)" not in phaseouts:
-        fail("phaseouts.c: allOff must revoke runtime power-stage enable")
+    check_cmp_power_runtime_contract()
 
     # Factory image profile. A non-zero bench/diagnostic switch silently turns
     # the "production" image into a different firmware; that must be a

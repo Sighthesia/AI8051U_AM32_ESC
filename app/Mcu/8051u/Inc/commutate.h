@@ -7,10 +7,10 @@
  *
  * 参考实现：docs/ref/Icey7122_AM32_AI8051U/AM32_AI8051U_2.18/Mcu/8051u/Inc/commutate.h
  *
- * 本阶段只放不依赖 AM32 全局量的三条宏：
- *   maskPhaseInterrupts / enableCompInterrupts / getCompOutputLevel
- * 选相切换（changeCompInput）、commutate、zcfoundroutine、getBemfState
- * 与全部换相状态量随 commutate.c 在 Task 4 与 AM32 核心一起落地。
+ * maskPhaseInterrupts/enableCompInterrupts 控制 CMPCR1.PIE/NIE；AM32
+ * rising=1 时启用负沿 NIE，否则启用正沿 PIE。CMP_IRQHandler 屏蔽并清
+ * CMPIF 后调用 interruptRoutine：滤波早退重武装当前预期沿，确认过零则
+ * 保持屏蔽，待换相链选好下一相和方向后重武装。P4INTE 始终关闭。
  */
 #ifndef INC_8051U_COMMUTATE_H_
 #define INC_8051U_COMMUTATE_H_
@@ -19,15 +19,16 @@
 #include "nstdint.h"
 
 #define getCompOutputLevel()  (CMPRES)
-/* The CMP peripheral owns vector 21. P4INTE is the GPIO-port interrupt
- * controller for the routed P4.1 output and must remain disabled. */
+/* The CMP peripheral owns vector 21; P4INTE only controls the routed P4.1
+ * GPIO interrupt and remains disabled. AM32 rising=1 means the comparator
+ * output is expected to fall next, so arm NIE; otherwise arm PIE. */
 #define maskPhaseInterrupts() do { PIE = 0; NIE = 0; } while (0)
 #define enableCompInterrupts() do { \
-    PIE = (rising ? 1 : 0); \
-    NIE = (rising ? 0 : 1); \
+    PIE = (rising ? 0 : 1); \
+    NIE = (rising ? 1 : 0); \
 } while (0)
 
-extern void changeCompInput(uint8_t phase);
+extern void changeCompInput(uint8_t phase); /* 屏蔽/清旧事件后切浮空相 */
 extern void getBemfState(void);
 extern void zcfoundroutine(void);
 extern void interruptRoutine(void);

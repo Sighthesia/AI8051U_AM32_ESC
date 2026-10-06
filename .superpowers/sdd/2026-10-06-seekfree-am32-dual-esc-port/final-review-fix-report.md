@@ -4,10 +4,12 @@ Date: 2026-10-07
 
 ## Scope
 
-This focused fix addresses the two blocking findings from the final branch
-review. It does not change the production profile selector, add Task 6
-features, modify `docs/ref/**`, or alter the preserved user deletion and SDD
-progress state.
+This report records two focused final-review fixes. The first addresses the
+initial comparator enable and runtime power-stage link findings. The follow-up
+fix below closes an edge-rearm gap discovered in the CMP filtered early-return
+path and makes power-stage enable failure explicit. Neither changes the
+production profile selector, adds Task 6 features, modifies `docs/ref/**`, or
+alters the preserved user deletion and SDD progress state.
 
 ## Fixes
 
@@ -56,3 +58,113 @@ power-stage switches disabled.
 No physical validation was performed. Crystal startup, comparator edge
 polarity/timing, PWM COM behavior, nFAULT electrical lockout, UART behavior,
 20 kHz budget, and motor operation remain hardware-validation items.
+
+## Follow-up: CMP Re-arm and Failed Enable Safety
+
+The CMP peripheral edge mapping follows the AM32 convention and the board's
+non-inverted comparator output: `rising=1` arms only the falling CMP edge
+(`NIE=1`, `PIE=0`), while `rising=0` arms only the rising edge (`PIE=1`,
+`NIE=0`). `changeCompInput()` masks both edges and clears `CMPIF` before
+switching the floating phase. The ISR masks/clears before filtering. A
+filtered early return re-arms the same expected edge; a confirmed crossing
+keeps CMP masked while TMR0 is scheduled, with the next commutation selecting
+and arming the following phase/direction. GPIO `P4INTE` remains disabled.
+
+`driverEnable()` and `escSetPowerStageEnable()` now report success. Runtime
+state becomes enabled only after the guarded pin assertion succeeds and a
+post-assertion fault/latch check remains clear. `startMotor()` checks that
+result and the runtime state before setting `running`; failure leaves it
+stopped, clears PWM compares, and calls `allOff()`. `allOff()` also disables
+the commutation timer interrupt before clearing PWM and the runtime gate.
+
+Additional source-contract selftest mutations reject a missing filtered-edge
+re-arm, reversed CMP edge mapping, premature runtime-state commit, an omitted
+start failure shutdown, and removed fault-latch protection.
+
+Follow-up verification:
+
+- `tools/verify-esc-build-contract.py --source-only` and `--selftest`
+- `tools/verify-app-project.py`, `verify-isr-vectors.py`,
+  `verify-isr-shared-state.py --selftest` and baseline, protocol,
+  AM32 function matrix, and image profile checks
+- Dual-target `tools/build-app.sh`: both targets `0 Error(s)`, each with 35
+  linker warnings
+- Build-log gate for both targets: `compile_warnings=0`, `L16=30`, `L30=5`
+- Both production HEX/MAP gates and `test-verify-esc-image.py`: passed
+- `test-build-profile.py`, board-init-order gate/selftest, Python syntax, and
+  `git diff --check`: passed
+
+## Final Review Fix Run
+
+Commit under review before this focused fix: `78ba964`.
+
+Implemented the requested blocking fixes without changing `docs/ref/**`, the
+production `ESC_POWER_STAGE_ENABLE` value, the preserved user deletion, or the
+SDD progress edits:
+
+- CMP vector 21 uses `CMPCR1.PIE/NIE`; `rising=1` arms only the falling edge
+  (`NIE`), `rising=0` arms only the rising edge (`PIE`). `changeCompInput()`
+  masks and clears before changing phase, and filtered `interruptRoutine()`
+  returns re-arm the same expected edge. `CMP_IRQHandler` still masks, clears
+  `CMPIF`, then calls the AM32 routine. P4.1 GPIO interrupt and `PCMP/PCMPH`
+  priority are unchanged.
+- Runtime power-stage enable is fail-closed. `driverEnable()` and
+  `escSetPowerStageEnable()` report success; the runtime state is committed
+  only after assertion and fault checks succeed. `startMotor()` leaves
+  `running=0`, clears PWM, and returns on failure. `allOff()` disables TMR0,
+  clears PWM, and revokes the runtime enable. The startup setter remains behind
+  `escPowerStageEnabled() && !driverFaultPresent()`, while production remains
+  `ESC_POWER_STAGE_ENABLE=0`.
+- `verify-esc-build-contract.py` now covers CMP ISR ordering, filtered-edge
+  re-arm, edge polarity, fault latch, failed enable rollback, start failure
+  shutdown, `allOff()` shutdown, and the sole `driverEnable()` call relation.
+  Its selftest rejects five targeted mutations.
+- `verify-board-init-order.py` was updated from the obsolete direct
+  `driverEnable()` startup call to the guarded
+  `escSetPowerStageEnable(1)` request. Its selftest rejects 33 mutations,
+  including removing or weakening either startup gate term.
+
+### Commands and Results
+
+Passed:
+
+```text
+python3 tools/verify-esc-build-contract.py --source-only
+python3 tools/verify-esc-build-contract.py --selftest
+python3 tools/verify-board-init-order.py
+python3 tools/verify-board-init-order.py --selftest
+python3 tools/verify-app-project.py
+python3 tools/verify-isr-vectors.py
+python3 tools/verify-isr-shared-state.py --selftest
+python3 tools/verify-isr-shared-state.py
+python3 tools/verify-esc-protocol.py
+python3 tools/verify-am32-function-matrix.py
+python3 tools/verify-image-profile.py
+python3 tools/verify-esc-image.py --target AM32 --expect-profile production app/Objects/AM32_AI8051U.hex app/Listings/AM32_AI8051U.map
+python3 tools/verify-esc-image.py --target AM32_B --expect-profile production app/Objects/AM32_AI8051U_b.hex app/Listings/AM32_AI8051U_b.map
+python3 tools/test-verify-esc-image.py
+python3 tools/test-build-profile.py
+python3 -m py_compile tools/*.py
+git diff --check
+```
+
+Dual-target builds passed:
+
+```text
+AM32:   0 Error(s), 35 Warning(s), code=9038
+AM32_B: 0 Error(s), 35 Warning(s), code=9038
+AM32:   compile_warnings=0, L16=30, L30=5
+AM32_B: compile_warnings=0, L16=30, L30=5
+```
+
+Both production HEX/MAP image gates passed. Both images contain the five
+expected vectors at `FF000B`, `FF0023`, `FF002B`, `FF00A3`, and `FF00AB`, use
+the production profile, and keep all 14 production switches off.
+
+`python3 tools/test-motor-test-safety.py` was not applicable and failed because
+the current checkout intentionally has no `app/Src/motor_test.c`; this is an
+obsolete Task 6 test, not a regression in the requested production path.
+
+No physical board validation was performed. Crystal startup, comparator
+polarity/timing, PWM COM behavior, nFAULT electrical lockout, UART behavior,
+20 kHz timing margin, and motor operation remain hardware-validation concerns.

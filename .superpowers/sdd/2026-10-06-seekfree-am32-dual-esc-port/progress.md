@@ -37,6 +37,10 @@
 - Task 2: complete (commits 498ab9b..8bb3e2b, review clean; follow-ups carried to Tasks 3/4)
 - Task 3: complete (commits 8bb3e2b..982898a, review clean; ISR/main-context follow-ups carried to Tasks 4/5)
 - Task 4: complete (commits 982898a..744f189, 4 review rounds, final review clean)
-- Task 5: complete through review round 5/5 (unified atomic command commit; all six command types exercise overflow-boundary model tests)
-- Task 6: pending
-- Task 7: pending
+- Task 5: complete (commits 744f189..dbbf220, 5 review rounds, final review clean)
+- Task 6: complete (commits 9b5ade8..8e51f52, review clean; profile failure/content verification follow-up is non-blocking)
+- Task 7: complete (commits 8e51f52..9f935e3, 1 review round, final review clean)
+
+## Final Review Follow-up
+
+- Final whole-branch review found two load-bearing gaps: the CMP ISR gate used `P4INTE` while `CMP_Init()` disabled comparator `PIE/NIE`, and no AM32 start path enabled the DRV8320 power stage after arming. These are reopened for a focused safety/HAL fix before final review.

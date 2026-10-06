@@ -117,14 +117,14 @@ extern void UART1_Init(void);   /* Task 3 拥有定义 */
  *      allOff() → driverDisable() → 置锁存位
  *  并且此后一直返回 1。锁存后不自动重启。
  * ------------------------------------------------------------------ */
-extern void   driverEnable(void);
+extern uint8_t driverEnable(void); /* 1 only if ENABLE was safely asserted */
 extern void   driverDisable(void);
 extern uint8_t driverFaultPresent(void);
 extern uint8_t driverFaultLatched(void);   /* 只读锁存状态，不做动作 */
 
 /* 运行期开关功率级。initCorePeripherals() 按 ESC_POWER_STAGE_ENABLE（=0）
  * 初始化它；escSetPowerStageEnable(1) 在故障锁存后无效。 */
-extern void   escSetPowerStageEnable(uint8_t enable);
+extern uint8_t escSetPowerStageEnable(uint8_t enable); /* requested state reached */
 
 /* 跨翻译单元只读状态（各自只有一个定义处；都不是 ISR 写的，不用 volatile） */
 extern uint8_t escClockFaultPending(void);   /* 1 = 时钟源没起振 */
