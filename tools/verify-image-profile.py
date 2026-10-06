@@ -298,12 +298,18 @@ def active_selector(lines):
     return lineno, value
 
 
-def resolve(profile_const, consts):
+def resolve(profile_const, consts, text=None):
     """Flag values and fired `#error` guards for one profile.
 
     Walks the header the way the preprocessor would: keeps a stack of
     (branch_already_taken, currently_active) and only records `#define`s
     that survive the guards.
+
+    `text` overrides the on-disk header.  tools/verify-esc-build-contract.py
+    imports this evaluator and evaluates *mutated copies* of the header in its
+    selftest, so a gate must be able to ask "what would this header compile to
+    if this one `#define` were 1?" without the mutation having to touch the
+    working tree.
     """
     env = dict(consts)
     env["ESC_IMAGE_PROFILE"] = consts[profile_const]
@@ -311,7 +317,8 @@ def resolve(profile_const, consts):
     errors = []
     # One frame per open #if: [some_branch_already_taken, currently_active].
     stack = []
-    lines = join_continuations(strip_c_comments(read(PROFILE_H)).splitlines())
+    source = read(PROFILE_H) if text is None else text
+    lines = join_continuations(strip_c_comments(source).splitlines())
     consts = parse_constants(lines)
 
     def active():

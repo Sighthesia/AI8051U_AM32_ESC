@@ -110,9 +110,9 @@
  * 3. 派生开关 —— 每个 profile 一段，只写「与上一档不同」的项
  *
  * 语义约定（targets.h 里那些 `#ifndef` 兜底块因此是**死代码**，
- * 但故意保留：它们是 targets.h 不依赖本头文件时的最后一道默认值，
- * 且 tools/verify-esc-build-contract.py 按 targets.h 的字面文本核对
- * 一批开关）：
+ * 但故意保留：它们是 targets.h 不依赖本头文件时的最后一道默认值；
+ * 「本头文件才是唯一定义点」这条约束由
+ * tools/verify-image-profile.py 的 check_targets_unguarded 核对）：
  *
  *   ESC_DEBUG_UART_ENABLE     1 = 编入回复式 P1.6/P1.7 控制台
  *   ESC_RUNTIME_CONFIG_ENABLE 1 = 运行期节点配置写最后一页 Flash

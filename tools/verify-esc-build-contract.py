@@ -10,6 +10,7 @@ Usage:
     python3 tools/verify-esc-build-contract.py                # source + image
     python3 tools/verify-esc-build-contract.py --source-only  # skip map/HEX
     python3 tools/verify-esc-build-contract.py --build-log /tmp/am32.log
+    python3 tools/verify-esc-build-contract.py --selftest     # profile gate only
 
 `--build-log` may be repeated (one log per uVision target) or given as
 `TARGET=PATH`. When omitted, $AM32_BUILD_LOG is used if it exists -- build-app.sh
@@ -41,10 +42,19 @@ Design notes (why these assertions are written the way they are):
 * Map assertions cross-check the HEX: the set of 8-byte vector slots holding an
   `LJMP` (opcode 0x02) must be exactly the five declared ISRs. A sixth ISR
   cannot be added silently, and a missing one is caught in both artefacts.
+* The factory-image switch contract is resolved out of
+  app/Inc/esc_image_profile.h through that file's own preprocessor evaluator
+  (imported, same as tools/verify-esc-image.py does). It used to be pinned on
+  the raw `#ifndef` fallback text in targets.h, which is dead code: three of
+  those fallbacks are 1 while the production profile compiles them to 0, so the
+  old assertion contradicted what actually ships and would have rejected a
+  correct cleanup. `--selftest` proves the new gate is live by flipping each
+  production `#define` to 1 and requiring a failure.
 """
 
 from pathlib import Path
 import argparse
+import importlib.util
 import os
 import re
 import sys
@@ -55,6 +65,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "app" / "Mcu" / "8051u" / "Src"
 
 TARGETS_H = ROOT / "app" / "Inc" / "targets.h"
+PROFILE_H = ROOT / "app" / "Inc" / "esc_image_profile.h"
+PROFILE_CHECKER = ROOT / "tools" / "verify-image-profile.py"
 EEPROM_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "eeprom.c"
 UVPROJ = ROOT / "app" / "AM32_AI8051U.uvproj"
 PHASEOUTS_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "phaseouts.c"
@@ -131,22 +143,34 @@ EXPECTED_VECTORS = {
 # AI8051U-34K64: 34 KB of program flash, written from base 0xFF0000.
 PROGRAM_REGION_BYTES = 0x8800
 
-# 0 = a diagnostic / bench-only switch that must stay off in the factory image.
-FACTORY_FLAGS_OFF = (
+# Every switch the factory image must compile off.
+#
+# These are asserted against the *effective* production profile value, resolved
+# out of app/Inc/esc_image_profile.h by that file's own preprocessor evaluator
+# (shared with tools/verify-image-profile.py and tools/verify-esc-image.py) --
+# **not** against the `#ifndef` compatibility fallbacks in app/Inc/targets.h.
+# Those fallbacks are dead code (the profile header is included first), so a
+# raw-text pin on them is not a contract at all: it can only ever disagree
+# with what ships. It did exactly that -- three of them are 1 in targets.h while
+# the production profile compiles them to 0 -- which would have made a correct
+# cleanup of those dead blocks fail this gate. Deleting dead code is not a
+# hardware regression.
+#
+# The isolated-UART switches (ESC_UART_BRINGUP / _P1 / _RAW_RX_ACK / _RX_PROBE /
+# _SOFT_TEST) are deliberately absent: section 4 of the profile header `#undef`s
+# and re-`#define`s them to 0 for every non-isolated profile, and a
+# non-isolated profile can never turn ESC_IMAGE_ISOLATED_UART_LOOP on without
+# also being one of the isolated ones -- tools/verify-image-profile.py
+# (check_no_dead_isolated_decls / check_every_profile) owns that pair.
+PRODUCTION_SWITCHES_OFF = (
     "ESC_POWER_STAGE_ENABLE",
     "ESC_MOTOR_TEST_ENABLE",
     "ESC_BRINGUP_LED",
-    "ESC_UART_BRINGUP",
-    "ESC_UART_BRINGUP_P1",
-    "ESC_UART_RAW_RX_ACK",
-    "ESC_UART_RX_PROBE",
-    "ESC_UART_SOFT_TEST",
-)
-# 1 = part of the factory image's observable behaviour; must not silently drop.
-FACTORY_FLAGS_ON = (
     "ESC_DEBUG_UART_ENABLE",
+    "ESC_RUNTIME_CONFIG_ENABLE",
     "ESC_RESET_DIAG_ENABLE",
     "ESC_BOOT_TRACE",
+    "ESC_SERIAL_TELEMETRY_ENABLE",
 )
 
 # label -> (source file, code fragment). Comment-stripped, whitespace-tolerant.
@@ -515,6 +539,135 @@ def check_ownership():
     return texts
 
 
+# ------------------------------------------------------------------- profile
+
+def load_profile_evaluator():
+    """Import tools/verify-image-profile.py so this gate cannot drift from it.
+
+    Its `resolve()` walks app/Inc/esc_image_profile.h the way the preprocessor
+    does, so the values asserted below are what an image *compiles*, not what
+    the header text happens to say: a commented-out `#define`, a value sitting
+    in a branch that does not apply, or a later duplicate that re-opens a
+    switch are all caught here because they are caught there. Same import
+    pattern (and the same rationale) as tools/verify-esc-image.py.
+    """
+    if not PROFILE_CHECKER.is_file():
+        fail("cannot load the profile evaluator: %s is missing"
+             % PROFILE_CHECKER.relative_to(ROOT))
+    spec = importlib.util.spec_from_file_location("verify_image_profile",
+                                                  PROFILE_CHECKER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_production_profile(module=None, text=None):
+    """The factory profile must compile every diagnostic/write switch off.
+
+    `text` replaces the on-disk esc_image_profile.h so the selftest can ask
+    "what if this one `#define` were 1?" without editing the tree.
+    """
+    module = module or load_profile_evaluator()
+    source = module.read(module.PROFILE_H) if text is None else text
+    lines = module.join_continuations(
+        module.strip_c_comments(source).splitlines())
+    selector_line, selector = module.active_selector(lines)
+    if selector != "ESC_IMAGE_PROFILE_PRODUCTION":
+        fail("%s:%d: the checked-in selector is %s. This gate only describes the "
+             "factory image, so it must be run on a tree that is actually on "
+             "PRODUCTION. tools/build-profile.sh restores it on exit; if it was "
+             "interrupted, restore it by hand before trusting any result here."
+             % (PROFILE_H.name, selector_line, selector))
+
+    consts = module.parse_constants(lines)
+    defines, errors = module.resolve("ESC_IMAGE_PROFILE_PRODUCTION", consts,
+                                     text=source)
+    if errors:
+        fail("%s: the production profile trips its own #error guard at line %d: "
+             "%s" % (PROFILE_H.name, errors[0][0], errors[0][1]))
+    for name in PRODUCTION_SWITCHES_OFF:
+        value = defines.get(name)
+        if value is None:
+            fail("%s: production does not define %s at all; it would silently "
+                 "fall back to the `#ifndef` guard in targets.h"
+                 % (PROFILE_H.name, name))
+        if not re.fullmatch(r"\d+", value) or int(value) != 0:
+            fail("%s: production compiles %s=%s. The factory image carries KISS "
+                 "receive and the AM32 control loop and nothing else -- a "
+                 "console, a runtime-config write path or the RAM diagnostics "
+                 "here would turn it into a different firmware."
+                 % (PROFILE_H.name, name, value))
+    return {"selector": selector, "defines": defines}
+
+
+def sub_once(pattern, replacement, text):
+    """A mutation that must actually match, so a stale selftest is loud."""
+    mutated, count = re.subn(pattern, replacement, text, count=1,
+                             flags=re.MULTILINE)
+    if count != 1:
+        raise AssertionError("selftest: pattern %r did not match once (%d)"
+                             % (pattern, count))
+    return mutated
+
+
+def flip_production_define(text, name, value):
+    """Set `#define <name>` to `value` inside the PRODUCTION profile block only.
+
+    Scoped to the block on purpose: the same switch is defined in most other
+    profile blocks with the same value, so an unscoped substitution would hit
+    whichever came first and prove nothing about the factory profile.
+    """
+    pattern = r"^#\s*define\s+%s\s+(\S+)" % re.escape(name)
+    start = re.search(r"^#if\s+ESC_IMAGE_PROFILE\s*==\s*"
+                      r"ESC_IMAGE_PROFILE_PRODUCTION\s*$", text, re.M)
+    if not start:
+        raise AssertionError("selftest: no PRODUCTION block in the profile "
+                             "header")
+    head, tail = text[:start.end()], text[start.end():]
+    stop = re.search(r"^#(elif|else|endif)\b", tail, re.M)
+    block = tail[:stop.start()] if stop else tail
+    return head + sub_once(pattern, "#define %s %s" % (name, value), block) \
+        + (tail[stop.start():] if stop else "")
+
+
+PROFILE_MUTATIONS = tuple(
+    ("production switch flipped on: %s" % name,
+     lambda text, _name=name: flip_production_define(text, _name, "1"))
+    for name in PRODUCTION_SWITCHES_OFF
+) + (
+    # The console may not come back by way of the selector either.
+    ("checked-in selector moved off PRODUCTION",
+     lambda text: sub_once(
+         r"^(#define ESC_IMAGE_PROFILE\s+)ESC_IMAGE_PROFILE_PRODUCTION\s*$",
+         r"\1ESC_IMAGE_PROFILE_SERVICE", text)),
+)
+
+
+def selftest():
+    """Prove the production gate is live, not just present.
+
+    Each mutation flips one production `#define` to 1 (and one moves the
+    selector off PRODUCTION). Every one must be rejected, otherwise this gate
+    has quietly become a no-op and the factory image could ship with a console
+    or a diagnostics RAM record and nothing would say so.
+    """
+    module = load_profile_evaluator()
+    source = module.read(module.PROFILE_H)
+    try:
+        check_production_profile(module, text=source)
+    except AssertionError as exc:
+        raise AssertionError("selftest: the real tree must pass, got: %s" % exc)
+    for label, mutate in PROFILE_MUTATIONS:
+        try:
+            check_production_profile(module, text=mutate(source))
+        except AssertionError:
+            print("    rejected: %s" % label)
+            continue
+        raise AssertionError("selftest: mutation %r was accepted" % label)
+    print("profile selftest ok: %d mutations, all rejected"
+          % len(PROFILE_MUTATIONS))
+
+
 # --------------------------------------------------------------------- source
 
 def check_source():
@@ -576,11 +729,10 @@ def check_source():
 
     # Factory image profile. A non-zero bench/diagnostic switch silently turns
     # the "production" image into a different firmware; that must be a
-    # deliberate, reviewed act, never a leftover.
-    for name in FACTORY_FLAGS_OFF:
-        require_define(targets, TARGETS_H, name, "0")
-    for name in FACTORY_FLAGS_ON:
-        require_define(targets, TARGETS_H, name, "1")
+    # deliberate, reviewed act, never a leftover. Checked on the effective
+    # profile value -- see PRODUCTION_SWITCHES_OFF for why the raw fallback
+    # text in targets.h is not an acceptable signal source.
+    profile = check_production_profile()
 
     # Telemetry is the only remaining unsolicited transmitter. Both nodes share
     # one diode-OR'd wire, so a non-zero interval means two overlapping frames.
@@ -604,10 +756,10 @@ def check_source():
         fail("eeprom.c: no telemetry_on_interval entry in default_settings[]")
 
     print("source contract: %d hardware fragments, %d uniform writes, "
-          "%d forbidden-write checks, %d profile flags, "
+          "%d forbidden-write checks, %d production switches off, "
           "telemetry_on_interval[index %d] = 0"
           % (len(REQUIRED_FRAGMENTS), len(UNIFORM_WRITES), len(forbidden),
-             len(FACTORY_FLAGS_OFF) + len(FACTORY_FLAGS_ON), telemetry_index))
+             len(PRODUCTION_SWITCHES_OFF), telemetry_index))
     for label, path, _fragment in REQUIRED_FRAGMENTS:
         print("    %-24s %s:%d" % (label, path.name, hits[label]))
     for path, label, assignment, value, meaning in UNIFORM_WRITES:
@@ -615,6 +767,9 @@ def check_source():
               % (label, path.name, uniform[label], value))
     for label in forbidden:
         print("    %-24s %s" % (label, "clean"))
+    print("    %-24s %s -> %d switch(s) all 0 (resolved from %s)"
+          % ("production profile", profile["selector"],
+             len(PRODUCTION_SWITCHES_OFF), PROFILE_H.name))
     return {"telemetry_index": telemetry_index}
 
 
@@ -990,7 +1145,15 @@ def main():
                         metavar="[TARGET=]PATH",
                         help="uVision -o log to also gate compile warnings "
                              "(repeatable)")
+    parser.add_argument("--selftest", action="store_true",
+                        help="prove the production-profile gate rejects a "
+                             "factory image that switched a diagnostic on")
     args = parser.parse_args()
+
+    if args.selftest:
+        selftest()
+        print("esc-build contract checks: PASS (profile selftest only)")
+        return
 
     check_source()
     check_project()

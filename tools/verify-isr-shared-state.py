@@ -150,6 +150,23 @@ SHARED = {
         "app/Src/main.c",
         {},
     ),
+    # BEMF zero-cross counter. Written from the CMP ISR path in main.c
+    # (interruptRoutine) *and* from the main loop, read from the commutation
+    # timeout decisions in main.c and from the two diagnostic readers
+    # (debug_uart.c's `status` / `report`, esc_serial.c's boot report). Its
+    # definition and those three views are volatile; esc_serial.c's view was
+    # not, which is a type mismatch in C and lets the compiler assume a stale
+    # value across a call in the only translation unit that reported the count
+    # on the shared bus. Pinned here so it cannot come back.
+    "zero_crosses": (
+        "uint32_t", None, None,
+        "app/Src/main.c",
+        {
+            "app/Mcu/8051u/Inc/commutate.h": None,
+            "app/Src/esc_serial.c": None,
+            "app/Mcu/8051u/Src/debug_uart.c": None,
+        },
+    ),
 }
 
 DECL_RE = re.compile(
@@ -448,6 +465,27 @@ MUTATIONS = (
      "app/Src/esc_serial.c",
      sub(r"^(extern volatile uint16_t signaltimeout;)",
          r"\1\nextern uint16_t commutation_intervals[6];")),
+    # The exact defect the final review found: the esc_serial.c view of
+    # zero_crosses carried no volatile while the definition and the other two
+    # views did.
+    ("qualifier dropped from the zero_crosses view",
+     "app/Src/esc_serial.c",
+     sub(r"^extern volatile uint32_t zero_crosses;",
+         "extern uint32_t zero_crosses;")),
+    ("zero_crosses declaration deleted",
+     "app/Mcu/8051u/Inc/commutate.h",
+     sub(r"^extern volatile uint32_t zero_crosses;\n", "")),
+    ("zero_crosses narrowed to 16 bits",
+     "app/Src/main.c",
+     sub(r"^volatile uint32_t zero_crosses;",
+         "volatile uint16_t zero_crosses;")),
+    # ... and the debug_uart.c view is a real expected site, not just a
+    # declaration the parser happens to skip: a shared variable declared
+    # anywhere else is reported.
+    ("undeclared re-declaration added to the debug view",
+     "app/Mcu/8051u/Src/debug_uart.c",
+     sub(r"^(extern volatile uint32_t zero_crosses;)",
+         r"\1\nextern volatile uint16_t thiszctime;")),
 )
 
 

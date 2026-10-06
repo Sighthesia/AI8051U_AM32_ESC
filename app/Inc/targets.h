@@ -360,10 +360,18 @@
  * 在本文件第 14 行就 include 了，所以这些块**永远不生效**。
  *
  * 为什么故意留着不删：
- *   1. 不依赖 profile 头单独 include targets.h 时仍有一组确定的默认值；
- *   2. tools/verify-esc-build-contract.py 按**字面文本**核对下面这批开关
- *      （tools/verify-image-profile.py 另外按 profile 头核对**实际生效值**）。
- *      删掉会让契约检查失去一个独立信号源。
+ *   1. 不依赖 profile 头单独 include targets.h 时仍有一组确定的默认值。
+ *
+ * ⚠ 2026-10-06：这些兜底块的**字面文本不再被任何检查脚本锁定**。
+ *   tools/verify-esc-build-contract.py 曾经要求其中三个是 1
+ *   （ESC_DEBUG_UART_ENABLE / ESC_RESET_DIAG_ENABLE / ESC_BOOT_TRACE），
+ *   而 production 档的**实际生效值**是 0 —— 一条与出厂固件矛盾的门禁，
+ *   只能让正确的清理改动失败。那条断言已改为经 profile 头求值后核对
+ *   production 的生效值（见 tools/verify-esc-build-contract.py 的
+ *   PRODUCTION_SWITCHES_OFF 与 --selftest）。
+ *   「这里会不会偷偷盖掉 profile」这条真正的风险由
+ *   tools/verify-image-profile.py 的 check_targets_unguarded 负责：
+ *   下面每个开关都必须待在 `#ifndef <同名>` 里，否则报未受保护。
  *
  * ⚠ 改任何一个开关都去改 profile 头，不要改这里。改了这里不会有任何效果，
  *   而检查脚本仍然会「通过」—— 那是这类兜底块最危险的性质。 */

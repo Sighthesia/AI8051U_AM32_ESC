@@ -105,7 +105,12 @@
 extern volatile uint16_t newinput;   /* app/Src/main.c */
 extern volatile char input_ready;    /* app/Src/main.c —— 通知主循环跑 setInput() */
 extern volatile uint16_t signaltimeout;  /* app/Src/main.c —— TMR4 循环累加 */
-extern uint32_t zero_crosses;        /* app/Src/main.c（诊断用） */
+/* ⚠ 必须与 app/Src/main.c / app/Mcu/8051u/Inc/commutate.h /
+ *   app/Mcu/8051u/Src/debug_uart.c 的视图一致（**含 volatile**）：
+ *   zero_crosses 由 CMP 零交叉 ISR（main.c 的 interruptRoutine）和主循环写，
+ *   本文件的 escSerialBootReport() 读它去填上电自检行。
+ *   契约见 tools/verify-isr-shared-state.py。 */
+extern volatile uint32_t zero_crosses;
 
 /* 遥测回话。默认关：两颗 MCU 的 TX 是二极管或的，同时回话线上会叠加。
  * ⚠ 取值来自 app/Inc/esc_image_profile.h（profile 开关），这里的 `#ifndef`
