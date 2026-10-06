@@ -2,6 +2,8 @@
 """Host negative tests for strict HEX parsing and address-exact MAP pairing."""
 import importlib.util
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,11 +78,40 @@ def test_map_overlap_and_bad_ranges():
             "Program Size: data=0 edata+hdata=0 xdata=0 const=2 code=2\n",
             encoding="ascii")
         rejected("overlapping MAP load segments",
-                 lambda: IMAGE.parse_map_load_segments(path))
+                  lambda: IMAGE.parse_map_load_segments(path))
+
+
+def test_target_cli_is_required_and_enforced():
+    script = ROOT / "tools" / "verify-esc-image.py"
+    hex_path = ROOT / "app" / "Objects" / "AM32_AI8051U.hex"
+    map_path = ROOT / "app" / "Listings" / "AM32_AI8051U.map"
+    missing_target = subprocess.run(
+        [sys.executable, str(script), str(hex_path), str(map_path)],
+        capture_output=True, text=True)
+    if missing_target.returncode == 0 or "--target" not in missing_target.stderr:
+        raise AssertionError("CLI accepted invocation without required --target")
+
+    wrong_pair = subprocess.run(
+        [sys.executable, str(script), "--target", "AM32_B",
+         str(hex_path), str(map_path)], capture_output=True, text=True)
+    if wrong_pair.returncode == 0 or "requires" not in wrong_pair.stderr:
+        raise AssertionError("CLI accepted AM32 MAP with AM32_B canonical files")
+
+    with tempfile.TemporaryDirectory(prefix="am32-image-target-test-") as tmp:
+        wrong_output_map = Path(tmp) / "AM32_AI8051U_b.map"
+        wrong_output_map.write_text(map_path.read_text(encoding="ascii"),
+                                    encoding="ascii")
+        wrong_linker_output = subprocess.run(
+            [sys.executable, str(script), "--target", "AM32_B",
+             str(ROOT / "app" / "Objects" / "AM32_AI8051U_b.hex"),
+             str(wrong_output_map)], capture_output=True, text=True)
+        if wrong_linker_output.returncode == 0 or "linker output target" not in wrong_linker_output.stderr:
+            raise AssertionError("CLI accepted MAP with wrong linker output target")
 
 
 if __name__ == "__main__":
     test_hex_negative_cases()
     test_pairing_rejects_same_size_wrong_address()
     test_map_overlap_and_bad_ranges()
-    print("image verifier host tests: PASS (10 negative/positive cases)")
+    test_target_cli_is_required_and_enforced()
+    print("image verifier host tests: PASS (13 negative/positive cases)")

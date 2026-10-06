@@ -12,7 +12,7 @@ answers one question -- "is this byte stream the factory image, laid out the
 way the linker contract says?" -- and it answers it by parsing the bytes, not
 by matching text in the MAP.
 
-  usage:  python3 tools/verify-esc-image.py <image.hex> <image.map>
+   usage:  python3 tools/verify-esc-image.py --target AM32 <image.hex> <image.map>
 
 Checks, all of which must pass:
 
@@ -40,10 +40,9 @@ Checks, all of which must pass:
            number of data bytes that image's HEX must hold.  Comparing that
            against the parsed count ties the two files together by content
            rather than by timestamp.
-  8. The image contains what the profile says it contains: the debug console
-           symbol is present in the MAP if and only if the expected profile
-           compiles one.  This catches a console image being passed off as the
-           factory image while the tree happens to sit on PRODUCTION.
+   8. The MAP's debug-console symbol verifies the production/service-console
+            capability. It does not identify every distinct non-production
+            profile. No node identity marker is embedded in the HEX.
   9. The *source* selector is on the expected profile, and that profile's
            switches resolve to the documented values, using the preprocessor
            evaluator from tools/verify-image-profile.py rather than grepping
@@ -51,9 +50,10 @@ Checks, all of which must pass:
 
 Every failure names the exact vector, byte offset, switch or size mismatch.
 
-Profiles: the default expectation is `production`, which keeps the bare
-`verify-esc-image.py HEX MAP` invocation meaning "is this the factory image".
-`--expect-profile timing|full-bringup` runs the same structural checks for
+Target identity is mandatory: the expected target is checked against the MAP
+linker output and canonical HEX/MAP filenames. Source selector/profile checks
+are independent of the HEX bytes; the HEX itself is checked for content,
+addresses, reset and vectors, not node identity. `--expect-profile` runs the same structural checks for
 those images and enforces their switch contract instead.  Only profiles whose
 mapping is pinned by tools/verify-image-profile.py are accepted.  Power stage,
 motor test and telemetry must be off in every case.
@@ -506,12 +506,8 @@ def check_profile_symbols(profile, map_path):
              "the %s profile requires it. This is not the image the profile "
              "describes." % (map_path.name, CONSOLE_SYMBOL, profile))
 
-    # This checkout's named non-production profiles all carry the same
-    # addressed-console capability. The linked symbol is their image marker;
-    # the active source selector below distinguishes the selected profile.
-    if (profile == "production") == has_console:
-        fail("%s console marker does not identify the expected %s image"
-             % (map_path.name, profile))
+    # This symbol establishes console capability only. Other profile switches
+    # are verified from the source selector, not inferred from the MAP marker.
 
 
 def check_placement(mem, hex_name):
@@ -609,12 +605,17 @@ def check_source_profile(profile, module):
 def main():
     parser = argparse.ArgumentParser(
         description="Validate an AI8051U AM32 ESC image against its Intel HEX "
-                    "and Keil MAP.")
+                    "and Keil MAP.",
+        epilog="Target identity is verified from --target, canonical HEX/MAP "
+               "filenames, and the MAP linker output. The HEX has no embedded "
+               "node marker; HEX checks cover its contents and layout. The MAP "
+               "console symbol indicates production/service-console capability "
+               "only, not a unique non-production profile.")
     parser.add_argument("hex", type=Path, help="the Intel HEX image")
     parser.add_argument("map", type=Path, help="the matching Keil .map file")
     parser.add_argument(
-        "--target", choices=sorted(("AM32", "AM32_B")),
-        help="require the canonical HEX/MAP filenames for this project target")
+        "--target", choices=sorted(("AM32", "AM32_B")), required=True,
+        help="required target identity; validates canonical filenames and MAP linker output")
     parser.add_argument(
         "--expect-profile", default=DEFAULT_PROFILE,
         choices=sorted(PROFILE_EXPECTATIONS),
@@ -624,20 +625,19 @@ def main():
              "only the switch expectations differ." % DEFAULT_PROFILE)
     args = parser.parse_args()
 
-    if args.target:
-        expected_hex, expected_map = {
-            "AM32": ("AM32_AI8051U.hex", "AM32_AI8051U.map"),
-            "AM32_B": ("AM32_AI8051U_b.hex", "AM32_AI8051U_b.map"),
-        }[args.target]
-        if args.hex.name != expected_hex or args.map.name != expected_map:
-            fail("target %s requires %s paired with %s, got %s and %s"
-                 % (args.target, expected_hex, expected_map,
-                    args.hex.name, args.map.name))
-        map_text = args.map.read_text(encoding="ascii", errors="replace")
-        output_stem = expected_map[:-4]
-        if not re.search(r"\\Objects\\" + re.escape(output_stem) + r"\b", map_text, re.I):
-            fail("MAP %s does not identify linker output target %s"
-                 % (args.map.name, output_stem))
+    expected_hex, expected_map = {
+        "AM32": ("AM32_AI8051U.hex", "AM32_AI8051U.map"),
+        "AM32_B": ("AM32_AI8051U_b.hex", "AM32_AI8051U_b.map"),
+    }[args.target]
+    if args.hex.name != expected_hex or args.map.name != expected_map:
+        fail("target %s requires %s paired with %s, got %s and %s"
+             % (args.target, expected_hex, expected_map,
+                args.hex.name, args.map.name))
+    map_text = args.map.read_text(encoding="ascii", errors="replace")
+    output_stem = expected_map[:-4]
+    if not re.search(r"\\Objects\\" + re.escape(output_stem) + r"\b", map_text, re.I):
+        fail("MAP %s does not identify linker output target %s"
+             % (args.map.name, output_stem))
 
     # Order matters for the failure message: the structural checks run first so
     # that a bad image is reported as a bad image, not as a profile mismatch.
@@ -663,6 +663,8 @@ def main():
                  vectors[index][2]))
     print("  stray vectors none in slots 0..%d" % MAX_VECTOR)
     print("  pairing      %s accounts for exactly this HEX" % args.map.name)
+    print("  identity     target %s via MAP linker output and canonical filenames; HEX has no node marker"
+          % args.target)
     print("  image        %s"
           % ("contains the debug console"
              if CONSOLE_SYMBOL in args.map.read_text(encoding="ascii",

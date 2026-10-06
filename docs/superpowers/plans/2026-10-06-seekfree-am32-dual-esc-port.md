@@ -539,8 +539,8 @@ Run:
 tools/build-app.sh
 python3 tools/verify-app-project.py
 python3 tools/verify-esc-build-contract.py --source-only
-python3 tools/verify-esc-image.py app/Objects/AM32_AI8051U.hex app/Listings/AM32_AI8051U.map
-python3 tools/verify-esc-image.py app/Objects/AM32_AI8051U_b.hex app/Listings/AM32_AI8051U_b.map
+python3 tools/verify-esc-image.py --target AM32 app/Objects/AM32_AI8051U.hex app/Listings/AM32_AI8051U.map
+python3 tools/verify-esc-image.py --target AM32_B app/Objects/AM32_AI8051U_b.hex app/Listings/AM32_AI8051U_b.map
 python3 tools/verify-isr-vectors.py
 python3 tools/verify-isr-shared-state.py --selftest
 python3 tools/verify-esc-protocol.py
