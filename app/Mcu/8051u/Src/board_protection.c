@@ -85,12 +85,21 @@ uint8_t escPowerStageEnabled(void)
 
 void escSetPowerStageEnable(uint8_t enable)
 {
-    power_stage_enable = enable;
-    if (enable) {
-        driverEnable();
-    } else {
+    if (!enable) {
+        power_stage_enable = 0;
         driverDisable();
+        return;
     }
+
+    /* Runtime arming may request enable, but never overrides either the
+     * latched fault or the live active-low nFAULT input. */
+    if (driver_fault_latched || driverFaultPresent()) {
+        power_stage_enable = 0;
+        driverDisable();
+        return;
+    }
+    power_stage_enable = 1;
+    driverEnable();
 }
 
 /* ------------------------------------------------------------------ *

@@ -83,6 +83,8 @@ void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(2)
  * 使能。 */
 void CMP_IRQHandler(void) INTERRUPT(BEMF_COMP_VECTOR) USING(2)
 {
+    /* Disable both comparator edges before clearing the latched flag and
+     * letting AM32 snapshot/re-arm the next expected edge. */
     maskPhaseInterrupts();
     CMPIF = 0;
     interruptRoutine();

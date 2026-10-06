@@ -19,8 +19,13 @@
 #include "nstdint.h"
 
 #define getCompOutputLevel()  (CMPRES)
-#define maskPhaseInterrupts() (P4INTE &= (unsigned char)~0x02)
-#define enableCompInterrupts() (P4INTE |= 0x02)
+/* The CMP peripheral owns vector 21. P4INTE is the GPIO-port interrupt
+ * controller for the routed P4.1 output and must remain disabled. */
+#define maskPhaseInterrupts() do { PIE = 0; NIE = 0; } while (0)
+#define enableCompInterrupts() do { \
+    PIE = (rising ? 1 : 0); \
+    NIE = (rising ? 0 : 1); \
+} while (0)
 
 extern void changeCompInput(uint8_t phase);
 extern void getBemfState(void);

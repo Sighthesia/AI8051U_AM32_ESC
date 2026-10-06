@@ -74,6 +74,10 @@ UART_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "uart.c"
 ESC_SERIAL_C = ROOT / "app" / "Src" / "esc_serial.c"
 BOARD_INIT_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "board_init.c"
 PERIPHERALS_H = ROOT / "app" / "Mcu" / "8051u" / "Inc" / "peripherals.h"
+COMMUTATE_H = ROOT / "app" / "Mcu" / "8051u" / "Inc" / "commutate.h"
+BOARD_COMPARE_C = SRC / "board_compare.c"
+BOARD_PROTECTION_C = SRC / "board_protection.c"
+MAIN_C = ROOT / "app" / "Src" / "main.c"
 
 # The register HAL is split by responsibility (Task 5).  `peripherals.c` no
 # longer exists; `peripherals.h` is still the single compatibility header every
@@ -208,6 +212,18 @@ REQUIRED_FRAGMENTS = (
     ("UART TX push-pull", BOARD_GPIO_C, "P1_MODE_OUT_PP(GPIO_ModePin_7)"),
     ("UART TX fast edges", BOARD_GPIO_C, "P1_SPEED_HIGH(GPIO_ModePin_7)"),
     ("UART TX enhanced drive", BOARD_GPIO_C, "P1_DRIVE_HIGH(GPIO_ModePin_7)"),
+    # CMP vector 21 is controlled by CMPCR1 PIE/NIE, not the routed P4.1
+    # GPIO-port interrupt enable. P4INTE is required to remain closed.
+    ("CMP positive edge init", BOARD_COMPARE_C, "PIE = 0"),
+    ("CMP negative edge init", BOARD_COMPARE_C, "NIE = 0"),
+    ("CMP edge mask", COMMUTATE_H, "PIE = 0; NIE = 0"),
+    ("CMP edge select", COMMUTATE_H, "PIE = (rising ? 1 : 0)"),
+    ("CMP edge select inverse", COMMUTATE_H, "NIE = (rising ? 0 : 1)"),
+    ("P4.1 GPIO interrupt disabled", BOARD_COMPARE_C,
+     "P4INTE &= (unsigned char)~CMP_OUTPUT_MODE_PIN"),
+    # Arming opens the runtime gate; allOff closes it again.
+    ("power stage arm", MAIN_C, "escSetPowerStageEnable(1)"),
+    ("power stage shutdown", PHASEOUTS_C, "escSetPowerStageEnable(0)"),
 )
 
 # Dead time is a hardware constant of this board, not a tuning knob.
@@ -242,7 +258,7 @@ FORBIDDEN_WRITES = (
     (BOARD_PWM_C, "no COMG in the init path",
      r"PWMA->EGR\s*=\s*(0x[0-9A-Fa-f]+)", "0x20",
      "COMG only belongs in phaseouts.c: the init path must not re-trigger the "
-     "preloaded CCER bits it just wrote"),
+      "preloaded CCER bits it just wrote"),
 )
 
 
@@ -718,7 +734,9 @@ def check_source():
     board_texts = check_ownership()
 
     by_name = {"targets.h": targets, "eeprom.c": eeprom,
-               "phaseouts.c": phaseouts, "uart.c": uart}
+               "phaseouts.c": phaseouts, "uart.c": uart,
+               "commutate.h": read_text(COMMUTATE_H),
+               "main.c": read_text(MAIN_C)}
     for path, text in board_texts.items():
         by_name[path.name] = text
 
@@ -761,6 +779,23 @@ def check_source():
 
     for path, name, value in REQUIRED_DEFINES:
         require_define(targets, path, name, value)
+
+    compare = strip_c_comments(read_text(BOARD_COMPARE_C))
+    commutate = strip_c_comments(read_text(COMMUTATE_H))
+    main = strip_c_comments(read_text(MAIN_C))
+    phaseouts = strip_c_comments(read_text(PHASEOUTS_C))
+    if re.search(r"P4INTE\s*\|=", compare) or re.search(r"P4INTE\s*&=\s*[^;]*\|", compare):
+        fail("board_compare.c: P4INTE must not enable the P4.1 GPIO interrupt")
+    if "P4INTE &= (unsigned char)~CMP_OUTPUT_MODE_PIN" not in compare:
+        fail("board_compare.c: P4.1 GPIO interrupt must remain disabled")
+    if "PIE = 0; NIE = 0" not in commutate:
+        fail("commutate.h: CMP mask must disable PIE and NIE")
+    if "PIE = (rising ? 1 : 0)" not in commutate or "NIE = (rising ? 0 : 1)" not in commutate:
+        fail("commutate.h: CMP enable must select PIE/NIE from rising direction")
+    if "escSetPowerStageEnable(1)" not in main:
+        fail("main.c: startMotor must request runtime power-stage enable")
+    if "escSetPowerStageEnable(0)" not in phaseouts:
+        fail("phaseouts.c: allOff must revoke runtime power-stage enable")
 
     # Factory image profile. A non-zero bench/diagnostic switch silently turns
     # the "production" image into a different firmware; that must be a

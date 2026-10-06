@@ -138,7 +138,7 @@ void allOff(void)
     PWMA->CCER1 = 0x00;
     PWMA->CCER2 = 0x00;
     PWMA->EGR   = 0x20;
-    driverDisable();
+    escSetPowerStageEnable(0);
 }
 
 /* ⚠ 本拓扑下 0x88/0x08 的实际效果是三相全悬空（滑行），不是下管短接制动：

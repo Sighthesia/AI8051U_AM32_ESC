@@ -157,7 +157,16 @@ void interruptRoutine(void)
 
 void startMotor(void)
 {
+    if (driverFaultLatched() || driverFaultPresent()) {
+        allOff();
+        return;
+    }
     if(!running) {
+        escSetPowerStageEnable(1);
+        if (!escPowerStageEnabled()) {
+            allOff();
+            return;
+        }
         commutate();
         commutation_interval=10000UL;
         SET_INTERVAL_TIMER_COUNT(5000);

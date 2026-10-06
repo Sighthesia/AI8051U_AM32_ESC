@@ -39,7 +39,10 @@ void CMP_Init(void)
     P4_DIGIT_IN_ENABLE(CMP_OUTPUT_MODE_PIN);
 
     CMPCR1 = 0x00;
-    NIE   = 0;                       /* 手册 §19.4.1：先关边沿中断 */
+    /* Vector 21 is the comparator peripheral interrupt. Keep both edge
+     * enables closed until AM32 selects the expected BEMF direction; P4.1
+     * remains an output and its GPIO-port interrupt stays disabled below. */
+    NIE   = 0;
     PIE   = 0;
     CMPOE = 1;                       /* 输出到 P4.1 */
     CMPEN = 1;
