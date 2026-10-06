@@ -1,5 +1,5 @@
 /*
- * uart_bringup.c —— 最小串口自检固件（ESC_UART_BRINGUP=1 或 ESC_UART_SOFT_TEST!=0 时启用）
+ * uart_bringup.c —— 最小串口自检固件（ESC_UART_BRINGUP=1 时启用）
  *
  * 为什么单独做一个镜像：
  *   2026-10-03 之前调试控制台用的是 P3.0/P3.1 上的**软件 UART**（TMR3 逐位
@@ -18,7 +18,7 @@
  * ⚠⚠ **和 uart.c 的关系（2026-10-03 之后）**：
  *   调试控制台已经迁到 UART1 的 P1.6/P1.7（115200），而本文件把 UART1 用
  *   `S1_S = 0b00` 挪到 P3.0/P3.1、波特率也是 19200 —— 与 uart.c **直接冲突**。
- *   所以 targets.h 用 #error 把 ESC_UART_BRINGUP / ESC_UART_SOFT_TEST 与
+ *   所以 profile 头用 #error 把 ESC_UART_BRINGUP 与
  *   ESC_DEBUG_UART_ENABLE / ESC_BRINGUP_LED 隔开，两者不能同时编。
  *   ⚠ 本镜像**不删**：它是「P3.0/P3.1 上的 UART1 通路本身是好的」这条历史
  *     证据，也是排查 P1.6/P1.7 那侧问题时唯一的对照组。
@@ -40,7 +40,7 @@
 #include "version.h"       /* VERSION_MAJOR / VERSION_MINOR */
 #include "peripherals.h"  /* RELOAD_WATCHDOG_COUNTER() */
 
-#if ESC_UART_BRINGUP || ESC_UART_SOFT_TEST
+#if ESC_UART_BRINGUP
 
 /* BRT = 65536 - (FOSC/baud + 2)/4，和 uart.c 里 UART1_Init() 同一条公式。 */
 #if ESC_UART_BRINGUP_P1
@@ -112,10 +112,7 @@ static void uartBringupInit(void)
 
     SCON = 0x50;                 /* 模式 0 = 8N1，REN=1。默认不开 ES：全部轮询。 */
 
-    /* ⚠ 必须显式关 ES。ESC_UART_BRINGUP=1 时它本来就是复位值 0；级别 2 的
-     *   ESC_UART_SOFT_TEST 里 uart.c 的 UART1_Init() 已经开过 ES，此时若还
-     *   开着，UART1 的 ISR 会把 RI/TI 抢走（收进 KISS 的 RX 环、发到那个
-     *   我们根本不查的 TX 环），本文件的轮询就永远等不到字节。 */
+    /* 必须显式关 ES，确保轮询路径独占 UART1。 */
     ES = 0;
 
     AUXR |= 0x01;                /* S1BRT = 1 → TMR2 做波特率发生器 */
@@ -231,35 +228,4 @@ void uartBringupRun(void)
 }
 #endif /* ESC_UART_BRINGUP */
 
-#if ESC_UART_SOFT_TEST
-/* ------------------------------------------------------------------ *
- * 历史二分镜像的入口
- *
- * ⚠⚠ **名字和「SOFT」都是历史**：它原本跑 debug_uart.c 的软件 UART
- *   （TMR3 逐位 + INT4 起始边沿）。软件 UART 已于 2026-10-03 删除 ——
- *   手册 §13.3 + §13.4.3 说得很清楚：Timer3 没有优先级位（PS3/PS3H 是
- *   **UART3** 的），INT4 与 Timer4 都是硬件固定 0 级，于是起始边沿会被
- *   20kHz 循环压掉超过一个起始位（52µs）—— 没有任何寄存器位能修。
- *   调试控制台已改走硬件 UART1 的 P1.6/P1.7。
- *
- *   所以这里**不再调 debug_uartInit/Poll/Service**：那些函数现在转发给
- *   uart.c 的 UART1（P1.6/P1.7 + TX 环 + TI 中断），而本镜像把 UART1 挪到了
- *   P3.0/P3.1、波特率 19200、ES=0 全轮询 —— 调过去只会「发得出去但主机在
- *   P3.1 上什么都收不到」，比不调更难查。
- *
- *   改为复用本文件自带的全轮询收发。保留 SOFT 字样的横幅是为了让历史
- *   日志还能对上（那个坑记在 .skills/bisect-image-must-be-true-subset.md
- *   里：脚手架自己的缺陷会被误判成被测代码的缺陷）。
- * ------------------------------------------------------------------ */
-void softUartTestRun(void)
-{
-    uartBringupInit();
-
-    /* 先打一行确定性的。 */
-    uartBringupWriteText("SOFT begin\r\n");
-
-    uartBringupLoop("SOFT AM32-AI8051U soft=", " soft=P3.0/P3.1\r\n");
-}
-#endif /* ESC_UART_SOFT_TEST */
-
-#endif /* ESC_UART_BRINGUP || ESC_UART_SOFT_TEST */
+#endif /* ESC_UART_BRINGUP */

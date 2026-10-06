@@ -45,15 +45,13 @@ profile_const() {
         uart-bringup-p1)   echo UART_BRINGUP_P1 ;;
         uart-bringup-probe) echo UART_BRINGUP_PROBE ;;
         full-bringup)      echo FULL_BRINGUP ;;
-        softtest-1)        echo SOFTTEST_1 ;;
-        softtest-2)        echo SOFTTEST_2 ;;
         timing)            echo TIMING ;;
         *)                 return 1 ;;
     esac
 }
 
 ALL_PROFILES="production service bench uart-bringup uart-bringup-p1 \
- uart-bringup-probe full-bringup softtest-1 softtest-2 timing"
+ uart-bringup-probe full-bringup timing"
 
 case "${1:-}" in
     --list|-l)

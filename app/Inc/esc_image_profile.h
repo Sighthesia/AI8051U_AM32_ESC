@@ -43,8 +43,6 @@
  *  uart-bringup-p1  关     关         关      关      **开**
  *  uart-bringup-probe 关   关         关      **开**  **开**
  *  full-bringup     开     开         关      **开**  关
- *  softtest-1       关     关         关      关      **开**
- *  softtest-2       关     关         关      关      **开**
  *  timing           关     关         关      **开**  关
  *
  * （timing 档：信标列是**开**，但它要的不是开机信标，而是 escHeartbeatInit()
@@ -86,8 +84,6 @@
 #define ESC_IMAGE_PROFILE_UART_BRINGUP_P1      4
 #define ESC_IMAGE_PROFILE_UART_BRINGUP_PROBE   5
 #define ESC_IMAGE_PROFILE_FULL_BRINGUP         6
-#define ESC_IMAGE_PROFILE_SOFTTEST_1           7
-#define ESC_IMAGE_PROFILE_SOFTTEST_2           8
 #define ESC_IMAGE_PROFILE_TIMING               9
 
 /* ------------------------------------------------------------------ *
@@ -188,7 +184,6 @@
 #define ESC_UART_BRINGUP_P1          0
 #define ESC_UART_RAW_RX_ACK          1
 #define ESC_UART_RX_PROBE            0
-#define ESC_UART_SOFT_TEST           0
 #define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_UART_BRINGUP_P1
@@ -207,7 +202,6 @@
 #define ESC_UART_BRINGUP_P1          1
 #define ESC_UART_RAW_RX_ACK          1
 #define ESC_UART_RX_PROBE            0
-#define ESC_UART_SOFT_TEST           0
 #define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_UART_BRINGUP_PROBE
@@ -226,7 +220,6 @@
 #define ESC_UART_BRINGUP_P1          1
 #define ESC_UART_RAW_RX_ACK          1
 #define ESC_UART_RX_PROBE            1
-#define ESC_UART_SOFT_TEST           0
 #define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_FULL_BRINGUP
@@ -242,63 +235,6 @@
 #define ESC_SERIAL_TELEMETRY_ENABLE  0
 #define ESC_POWER_STAGE_ENABLE       0
 #define ESC_IMAGE_ISOLATED_UART_LOOP 0
-#define ESC_ISR_TIMING_PROBE         0
-
-#elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_SOFTTEST_1
-
-/* 历史二分镜像，级别 1：最小环境。不初始化任何电机外设、不开 20kHz 循环。
- * ⚠⚠ 软件 UART（TMR3 + INT4）已于 2026-10-03 删除，本镜像现在跑的是
- *   uart_bringup.c 自带的**全轮询硬件 UART1**，名字里的 SOFT 只是为了让
- *   历史日志对得上。见 .skills/bisect-image-must-be-true-subset.md。 */
-#define ESC_DEBUG_UART_ENABLE        0
-#define ESC_RUNTIME_CONFIG_ENABLE    0
-#define ESC_MOTOR_TEST_ENABLE        0
-#define ESC_BRINGUP_LED              0
-#define ESC_RESET_DIAG_ENABLE        0
-#define ESC_BOOT_TRACE               0
-#define ESC_SERIAL_TELEMETRY_ENABLE  0
-#define ESC_POWER_STAGE_ENABLE       0
-#define ESC_IMAGE_ISOLATED_UART_LOOP 1
-#define ESC_UART_BRINGUP             0
-#define ESC_UART_BRINGUP_P1          0
-#define ESC_UART_RAW_RX_ACK          0
-#define ESC_UART_RX_PROBE            0
-#define ESC_UART_SOFT_TEST           1
-#define ESC_ISR_TIMING_PROBE         0
-
-#elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_SOFTTEST_2
-
-/* 级别 2：加上完整外设初始化（initCorePeripherals + enableCorePeripherals
- * + 参数载入 + 自检报告），但仍然不进 AM32 电机主循环。
- *
- * ⚠⚠ 这一档**必须逐行照抄 service 的启动序列**（main.c 里已经这么写了）：
- *   少一步就会被误判成「串口与 20kHz 循环冲突」—— 20kHz 中断一开就
- *   tenKhzRoutine()，而它要读 loadEEpromSettings() 还没填的 eepromBuffer。
- *   测的是脚手架，不是被测代码。教训见
- *   .skills/bisect-image-must-be-true-subset.md。
- *
- * ⚠ 所以这一档的开关**必须与 service 档一致**（控制台 1 / 运行期配置 1 /
- *   复位诊断 1 / 启动轨迹 1）。它是 service 启动序列的真子集，而不是
- *   production 的 —— 历史上二分镜像对标的「默认镜像」就是控制台镜像。
- *   把控制台关掉会让 initCorePeripherals() 少调 debugUartInit()，
- *   那一行正是「二进制镜像」与「生产镜像」之间被对比的那一处。
- *
- * ⚠ softUartTestRun() 走的是 uart_bringup.c 自带的全轮询收发，
- *   **不**调 debug_uartPoll()，所以控制台在这里只贡献 TX 环初始化。 */
-#define ESC_DEBUG_UART_ENABLE        1
-#define ESC_RUNTIME_CONFIG_ENABLE    1
-#define ESC_MOTOR_TEST_ENABLE        0
-#define ESC_BRINGUP_LED              0
-#define ESC_RESET_DIAG_ENABLE        1
-#define ESC_BOOT_TRACE               1
-#define ESC_SERIAL_TELEMETRY_ENABLE  0
-#define ESC_POWER_STAGE_ENABLE       0
-#define ESC_IMAGE_ISOLATED_UART_LOOP 1
-#define ESC_UART_BRINGUP             0
-#define ESC_UART_BRINGUP_P1          0
-#define ESC_UART_RAW_RX_ACK          0
-#define ESC_UART_RX_PROBE            0
-#define ESC_UART_SOFT_TEST           2
 #define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_TIMING
@@ -352,9 +288,6 @@
 #ifndef ESC_UART_RX_PROBE
 #define ESC_UART_RX_PROBE  0
 #endif
-#ifndef ESC_UART_SOFT_TEST
-#define ESC_UART_SOFT_TEST  0
-#endif
 #endif
 
 /* 非隔离档：这些开关必须全为 0，否则 main() 会同时编进「隔离串口回路」
@@ -364,12 +297,10 @@
 #undef  ESC_UART_BRINGUP_P1
 #undef  ESC_UART_RAW_RX_ACK
 #undef  ESC_UART_RX_PROBE
-#undef  ESC_UART_SOFT_TEST
 #define ESC_UART_BRINGUP      0
 #define ESC_UART_BRINGUP_P1   0
 #define ESC_UART_RAW_RX_ACK   0
 #define ESC_UART_RX_PROBE     0
-#define ESC_UART_SOFT_TEST    0
 #endif
 
 /* ------------------------------------------------------------------ *
@@ -389,18 +320,11 @@
  *     因为引脚组的选择权现在在 profile 头。注意它**只**约束
  *     ESC_UART_BRINGUP 且 !ESC_UART_BRINGUP_P1：
  *       - P1 引脚那两档 UART1 仍在 P1.6/P1.7，不构成引脚冲突；
- *       - softtest 档历史上就允许带控制台（见 5.2b），因为
- *         softUartTestRun() 用 uart_bringup.c 的全轮询收发，
+ *       - UART bring-up 档使用 uart_bringup.c 的独立全轮询收发，
  *         从不调 debug_uartPoll()/debugUartWrite*()。
  *     放宽这里的判据会让 P3 档把 UART1 驱动在两个引脚组上。 */
 #if ESC_UART_BRINGUP && !ESC_UART_BRINGUP_P1 && (ESC_DEBUG_UART_ENABLE || ESC_BRINGUP_LED)
 #error "P3 引脚的 UART bring-up 档独占 UART1：控制台与阶段信标都必须关"
-#endif
-
-/* 5.2b softtest 档不许同时开阶段信标或 bring-up（信标要 P3.0/P3.1，
- *      而这两档的 UART1 正占着这两个脚）。与 targets.h 原有的 #error 同义。 */
-#if ESC_UART_SOFT_TEST && (ESC_BRINGUP_LED || ESC_UART_BRINGUP)
-#error "ESC_UART_SOFT_TEST 独占 UART1：阶段信标与 bring-up 档都必须关"
 #endif
 
 /* 5.3 隔离串口档绝不许带电机测试：测试路径会调 escSetPowerStageEnable(1)
@@ -410,12 +334,12 @@
 #error "隔离串口 profile 不许同时打开 ESC_MOTOR_TEST_ENABLE"
 #endif
 
-#if ESC_IMAGE_ISOLATED_UART_LOOP && !ESC_UART_BRINGUP && !ESC_UART_SOFT_TEST
-#error "ESC_IMAGE_ISOLATED_UART_LOOP=1 时必须有 ESC_UART_BRINGUP 或 ESC_UART_SOFT_TEST"
+#if ESC_IMAGE_ISOLATED_UART_LOOP && !ESC_UART_BRINGUP
+#error "ESC_IMAGE_ISOLATED_UART_LOOP=1 时必须有 ESC_UART_BRINGUP"
 #endif
 
-#if !ESC_IMAGE_ISOLATED_UART_LOOP && (ESC_UART_BRINGUP || ESC_UART_SOFT_TEST)
-#error "ESC_UART_BRINGUP / ESC_UART_SOFT_TEST 只能在隔离串口 profile 里打开"
+#if !ESC_IMAGE_ISOLATED_UART_LOOP && ESC_UART_BRINGUP
+#error "ESC_UART_BRINGUP 只能在隔离串口 profile 里打开"
 #endif
 
 /* 5.4 RX 探针要 P3.1 空闲，所以只允许出现在 P1 引脚的 bring-up 档。 */

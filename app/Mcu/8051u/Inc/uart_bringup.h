@@ -13,13 +13,4 @@
 
 extern void uartBringupRun(void);
 
-/* ESC_UART_SOFT_TEST=1/2：二分定位镜像的入口，永不返回。
- * ⚠ 名字里的「SOFT」指的是**历史**——它原本用 debug_uart.c 的软件 UART
- *   （TMR3 逐位 + INT4 起始边沿）。软件 UART 已于 2026-10-03 删除（INT4 与
- *   TMR3 都是硬件固定 0 级、无法避开 20kHz 循环，无寄存器位可修），
- *   现在这个入口走的是同一套「UART1 在 P3.0/P3.1 + 全轮询」的实现。
- *   入口名与开关名保留下来，是为了不破坏 tools/build-softtest.sh 与
- *   .skills/ 下的排障记录。 */
-extern void softUartTestRun(void);
-
 #endif /* INC_8051U_UART_BRINGUP_H_ */

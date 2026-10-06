@@ -463,30 +463,6 @@
 #error "ESC_UART_RX_PROBE requires the P1 UART bring-up image with ESC_BRINGUP_LED"
 #endif
 
-/* 软件 UART（TMR3 + INT4）二分定位镜像的历史遗留开关，两级：
- *
- *   ⚠⚠ 2026-10-03：**软件 UART 已经不存在了。**
- *   调试控制台已迁到硬件 UART1（P1.6/P1.7，115200），debug_uart.c 里的
- *   INT4 + TMR3 位采样通路全部删除 —— 因为手册说得很清楚：Timer3 没有
- *   优先级位（PS3/PS3H 是 UART3 的），INT4 与 TMR4 同为硬件固定 0 级，
- *   起始边沿会被 20kHz 循环压掉超过一个起始位，**无寄存器位可修**。
- *
- *   保留这个开关只是为了让 tools/build-softtest.sh 仍能构建出一个
- *   「UART1 落在 P3.0/P3.1 + 全轮询」的镜像。它现在的行为与
- *   ESC_UART_BRINGUP 镜像基本一致，只是多了完整外设初始化（级别 2）。
- *
- *   1 = 最小环境，不初始化任何电机外设、不开 20kHz 循环、不开看门狗。
- *   2 = 加上完整外设初始化（initCorePeripherals() + enableCorePeripherals()），
- *       但仍然只跑串口轮询循环、**不进 AM32 电机主循环**。
- */
-#ifndef ESC_UART_SOFT_TEST
-#define ESC_UART_SOFT_TEST  0         /* 兼容兜底，**不是定义点** */
-#endif
-
-#if ESC_UART_SOFT_TEST && (ESC_BRINGUP_LED || ESC_UART_BRINGUP)
-#error "ESC_UART_SOFT_TEST uses P3.0/P3.1 as a hardware UART; turn the other two off"
-#endif
-
 /* 上电是否允许固件拉高 ENABLE。
  * 0 = 保持关断，只能由调试器/命令行显式 driverEnable()；
  * 1 = initCorePeripherals() 末尾在确认 nFAULT 为高后自动使能。

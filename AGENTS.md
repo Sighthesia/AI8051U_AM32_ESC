@@ -458,7 +458,7 @@ AM32-AI8051U node=1 clk=XTAL40MHz pw=0 nf=0 fw=2.21 ep=00
 
 ## 调试控制台（与飞控 KISS 共用 UART1）—— **应答式**
 
-⚠⚠⚠ **控制台只在 service / bench / full-bringup / softtest-2 镜像里存在。
+⚠⚠⚠ **控制台只在 service / bench / full-bringup 镜像里存在。
 出厂 production 镜像没有它**（`ESC_DEBUG_UART_ENABLE=0`）。往 production
 镜像的控制总线上发 `@1 ping` 会得到**完全静默**，这**不是**串口坏了。
 
@@ -835,17 +835,6 @@ RX a
 `build-uart-bringup.sh` 结束会把 profile 选择器恢复成
 **production**（`ESC_IMAGE_PROFILE_PRODUCTION`）并重建出厂镜像，
 `python3 tools/verify-image-profile.py` 可随时确认当前状态。
-
-`tools/build-softtest.sh` 产出的 softtest 镜像（`ESC_UART_SOFT_TEST` 1/2 级）
-现在走同一套全轮询实现，只是多了完整外设初始化（级别 2）。**名字里的
-SOFT 是历史**，它原本测的就是软件 UART；工具脚本和 `.skills/` 里的排障
-记录为了可追溯保留了入口名。
-
-⚠ 这个镜像在 `initAfterJump()` 之后必须自己调 `configSystemClock()`：
-它平时是在 `initCorePeripherals()` 里面调的，而 `initAfterJump()` 只设
-`IAP_TPS`。不补这一步就等于跳过时钟配置，CPU 停在复位默认内部时钟上，
-波特率和 1ms 节拍全是错的。晶振起不来时 `configSystemClock()` 会停住不进
-主循环，所以「一个字都没收到」也能顺带说明晶振没振。
 
 ## 串口油门
 

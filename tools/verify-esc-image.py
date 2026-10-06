@@ -124,7 +124,6 @@ PROFILE_EXPECTATIONS = {
             "ESC_UART_BRINGUP_P1",
             "ESC_UART_RAW_RX_ACK",
             "ESC_UART_RX_PROBE",
-            "ESC_UART_SOFT_TEST",
             "ESC_ISR_TIMING_PROBE",
         ),
     },
@@ -146,7 +145,6 @@ PROFILE_EXPECTATIONS = {
             "ESC_UART_BRINGUP_P1",
             "ESC_UART_RAW_RX_ACK",
             "ESC_UART_RX_PROBE",
-            "ESC_UART_SOFT_TEST",
         ),
     },
     # Boot beacon + console + the two RAM diagnostics the console reads back
@@ -165,7 +163,6 @@ PROFILE_EXPECTATIONS = {
             "ESC_UART_BRINGUP_P1",
             "ESC_UART_RAW_RX_ACK",
             "ESC_UART_RX_PROBE",
-            "ESC_UART_SOFT_TEST",
             "ESC_ISR_TIMING_PROBE",
         ),
     },

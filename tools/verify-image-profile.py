@@ -58,7 +58,6 @@ PROFILE_OWNED = (
     "ESC_UART_BRINGUP_P1",
     "ESC_UART_RAW_RX_ACK",
     "ESC_UART_RX_PROBE",
-    "ESC_UART_SOFT_TEST",
     "ESC_ISR_TIMING_PROBE",
 )
 
@@ -445,8 +444,7 @@ def check_no_dead_isolated_decls(consts):
     # join_continuations yields [lineno, text] pairs; keep only the text.
     texts = [text for _lineno, text in lines]
     isolated_switches = ("ESC_UART_BRINGUP", "ESC_UART_BRINGUP_P1",
-                         "ESC_UART_RAW_RX_ACK", "ESC_UART_RX_PROBE",
-                         "ESC_UART_SOFT_TEST")
+                         "ESC_UART_RAW_RX_ACK", "ESC_UART_RX_PROBE")
     for name in sorted(consts):
         defines, _errors = resolve(name, consts)
         if defines.get("ESC_IMAGE_ISOLATED_UART_LOOP") != "0":

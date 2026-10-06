@@ -1982,49 +1982,13 @@ int main(void)
 #if ESC_IMAGE_ISOLATED_UART_LOOP
 
 /*=======================================================================
- * 隔离串口 profile（uart-bringup / uart-bringup-p1 / uart-bringup-probe /
- * softtest-1 / softtest-2）
+ * 隔离串口 profile（uart-bringup / uart-bringup-p1 / uart-bringup-probe）
  *
  * 契约（app/Inc/esc_image_profile.h 的 5.2/5.3 已在编译期挡住违反它的组合）：
  * **这一段绝不初始化任何 AM32 电机外设** —— 不碰 PWM / ADC / 比较器 /
  * 换相定时器，也不开总中断。所以下面每一个入口要么就地跑一个永不返回的
  * 串口回路，要么逐行照抄 service 的启动序列然后改跑串口回路。
  *=======================================================================*/
-#if ESC_UART_SOFT_TEST == 1
-    /* 级别 1：最小环境。只装时钟 + 调试口，不初始化任何其它外设。 */
-    driverDisable();
-    configSystemClock();
-    softUartTestRun();
-#elif ESC_UART_SOFT_TEST >= 2
-    /* 级别 2：service 启动序列的**忠实子集** —— 从 initAfterJump() 一直
-     * 走到 escSerialBootReport()，一步不差；唯一差别是之后不进
-     * AM32 电机主循环，改跑串口轮询回路。
-     *
-     * ⚠⚠ 这里必须**逐行照抄**下面 #else 分支的启动序列，不要图省事只写
-     *   initCorePeripherals()。第二版就是只调了它就被误判成「软件 UART
-     *   与 20kHz 循环冲突」：20kHz 中断一开就会跑 tenKhzRoutine()，
-     *   而它要读 eepromBuffer —— loadEEpromSettings() 还没跑，
-     *   读的是未初始化数据。脚手架缺陷，不是被测代码的缺陷。
-     *
-     *   教训：二分镜像必须是目标镜像的真子集，否则测的是脚手架。见
-     *   .skills/bisect-image-must-be-true-subset.md。
-     *   ⚠ 也正因为如此，profile 头里这一档的开关与 service 档一致
-     *   （控制台 / 运行期配置都是 1），它是 service 的子集而不是
-     *   production 的。 */
-    initCorePeripherals();
-    enableCorePeripherals();
-    runtimeConfigLoad();
-    loadEEpromSettings();
-    /* ⚠ 2026-10-04：原来这里有一句 `debugUartWriteText("AM32 debug UART
-     * ready\r\n")`，**删掉了**。它原来的作用是「不用主机做任何事就能证明
-     * 固件跑了」，但 CN3 上两颗 MCU 的 TX 经 BAT54 二极管或，两颗都发就叠加
-     * 成乱码，主机一行也读不出来 —— 正好把要证明的事情又证明不了。
-     * 现在由主机发一行命令、拿到应答来证明同样的事（`HS ... echo=`
-     * 同时证明 RX 收到且 TX 真的在驱动），而且是**点名某一片**的，
-     * 不存在叠加。 */
-    escSerialBootReport();
-    softUartTestRun();
-#else
     /* 硬件 UART1 归位 P3.0/P3.1（或留在 P1.6/P1.7）的最小自检，永不返回。
      *
      * ⚠⚠ 必须自己调 configSystemClock()：它平时是在 initCorePeripherals()
@@ -2046,7 +2010,6 @@ int main(void)
     driverDisable();
     configSystemClock();
     uartBringupRun();
-#endif
 
     /* 上面三个入口都不返回。这一段不是「兜底」也不是「死代码」：
      * 它让 main() 在隔离档下没有「掉出末尾」的路径，从而
@@ -2098,7 +2061,7 @@ int main(void)
     ESC_BOOT_STEP('2');
 #if ESC_RUNTIME_CONFIG_ENABLE
     /* 只在运行期配置开启的 profile（service / bench / full-bringup /
-     * softtest-2）执行。production 不读 Flash —— 节点号恒为编译期的
+     * full-bringup）执行。production 不读 Flash —— 节点号恒为编译期的
      * ESC_NODE_ADDRESS（runtime_config.c 的桩分支）。 */
     runtimeConfigLoad();
 #endif
