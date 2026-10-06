@@ -309,6 +309,19 @@ void tenKhzRoutine(void)
     uint16_t snapshot_volts;
     esc_irq_state_t irq_state;
     RELOAD_WATCHDOG_COUNTER();
+    /* nFAULT is a runtime hardware fault, not only an arming-time condition.
+     * Check it before any control/PWM work so the protection layer can latch
+     * the fault and this control tick cannot write a new duty cycle. */
+    if(running && driverFaultPresent()) {
+        running=0;
+        armed=0;
+        input=0;
+        adjusted_input=0;
+        inputSet=0;
+        SET_DUTY_CYCLE_ALL(0);
+        signalLockout();
+        return;
+    }
     ESC_IRQ_SAVE(irq_state); snapshot_current=ADC_raw_current; snapshot_volts=ADC_raw_volts; ESC_IRQ_RESTORE(irq_state);
     if(snapshot_volts<=4095U)
         battery_voltage=(uint16_t)(((uint32_t)snapshot_volts*ADC_MILLIVOLT_REF*(uint32_t)VOLTAGE_DIVIDER)/(4095UL*10UL));

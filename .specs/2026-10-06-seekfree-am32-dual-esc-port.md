@@ -35,7 +35,7 @@ AI8051U 上；保留 AM32 2.21 的换相、启动、闭环、保护等电机控�
 - [x] **AC-08**: 输入注入和信号超时语义通过源门禁及协议 host tests；失联电机行为仍待实测。
 - [x] **AC-09**: 两目标节点头、输出名和 image/MAP 配对静态校验通过。
 - [x] **AC-10**: production profile 开关、映像符号与协议发送路径门禁通过；service 为应答式 console，硬件总线行为待验证。
-- [x] **AC-11**: 双目标构建 0 errors、零 C warning；37 条均为 L16/L30 链接器 warning（当前构建输出）。
+- [x] **AC-11**: 双目标构建 0 errors、零 C warning；35 条均为 L16/L30 链接器 warning（L16=30、L30=5，当前构建输出）。
 - [x] **AC-12**: 函数矩阵、网表 pin map、协议逐字节说明和上板验证记录已具备；实测记录尚未完成。
 
 ## 4. Edge Cases & Boundary Conditions
@@ -67,7 +67,7 @@ AI8051U 上；保留 AM32 2.21 的换相、启动、闭环、保护等电机控�
 
 ### 2026-10-07 Task 7 verification evidence
 
-- Passed: `tools/build-app.sh` (AM32 and AM32_B: each `0 Error(s)`, 37 linker warnings; build-contract log parser confirms zero compile-time C warnings, 32 L16 + 5 L30).
+- Passed: `tools/build-app.sh` (AM32 and AM32_B: each `0 Error(s)`, 35 linker warnings; build-contract log parser confirms zero compile-time C warnings, 30 L16 + 5 L30).
 - Passed: app project, source-only build contract, both production HEX/MAP image gates, ISR vectors, ISR shared-state baseline and 10-mutation self-test, serial protocol host tests, AM32 function-matrix static gate, image profile gate, build-profile transaction tests, Python syntax compilation, and `git diff --check`.
 - Production images are 9706 bytes each in the current tree; reset LJMP, vectors 1/4/5/20/21, erased slot tails, no undeclared vector, IROM boundary and target filename pairing were checked.
 - Generated `app/Objects` and `app/Listings` are ignored, not staged.

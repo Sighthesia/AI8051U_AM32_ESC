@@ -168,3 +168,29 @@ obsolete Task 6 test, not a regression in the requested production path.
 No physical board validation was performed. Crystal startup, comparator
 polarity/timing, PWM COM behavior, nFAULT electrical lockout, UART behavior,
 20 kHz timing margin, and motor operation remain hardware-validation concerns.
+
+## Runtime nFAULT Follow-up
+
+The final branch review found that the existing nFAULT checks covered startup,
+arming, and re-enable requests, but not a fault arriving while the motor was
+already running with no new serial command. `tenKhzRoutine()` now checks live
+nFAULT at the start of each 20 kHz control tick while `running` is set. On a
+fault, `driverFaultPresent()` performs the existing latch, `allOff()`, and
+`driverDisable()` sequence; the control path then clears `running`, `armed`,
+input state, and PWM duty, locks out signal input, and returns before the normal
+PWM update. No UART work is performed from the ISR path and comparator/TMR
+priority ownership is unchanged.
+
+The source contract now requires the complete runtime-fault branch, its early
+position before the regular PWM write, and the return/cleanup behavior. Its
+self-test rejects removal of the runtime check, removal of the early return,
+and removal of the PWM shutdown.
+
+Verification for this follow-up:
+
+- `tools/verify-esc-build-contract.py --source-only` and `--selftest`
+- dual-target `tools/build-app.sh`: both targets `0 Error(s)`, `35` linker warnings,
+  compile-time C warnings `0` (`L16=30`, `L30=5`)
+- both production HEX/MAP gates, protocol/profile/project/ISR gates,
+  Python syntax compilation, and `git diff --check`
+- physical validation remains outstanding and is not represented as complete

@@ -72,6 +72,7 @@ UVPROJ = ROOT / "app" / "AM32_AI8051U.uvproj"
 PHASEOUTS_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "phaseouts.c"
 UART_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "uart.c"
 ESC_SERIAL_C = ROOT / "app" / "Src" / "esc_serial.c"
+SIGNAL_C = ROOT / "app" / "Src" / "signal.c"
 BOARD_INIT_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "board_init.c"
 PERIPHERALS_H = ROOT / "app" / "Mcu" / "8051u" / "Inc" / "peripherals.h"
 COMMUTATE_H = ROOT / "app" / "Mcu" / "8051u" / "Inc" / "commutate.h"
@@ -572,6 +573,32 @@ def check_cmp_power_runtime_contract(overrides=None):
             "PWMA->CCER2 = 0x00" in phaseouts and "escSetPowerStageEnable(0)" in phaseouts):
         fail("phaseouts.c: allOff must disable commutation, PWM outputs, and runtime enable")
 
+    # A live nFAULT can arrive after arming and without any serial command.
+    # The 20kHz control path must sample it before the normal PWM write, latch
+    # and shut down through the protection layer, clear AM32 state, and leave
+    # the control tick before any regular duty update can execute.
+    tick = function_body(main, "tenKhzRoutine")
+    fault_guard = re.search(
+        r"if\s*\(\s*running\s*&&\s*driverFaultPresent\(\)\s*\)\s*\{(.*?)\}",
+        tick, re.S)
+    if not fault_guard:
+        fail("main.c: tenKhzRoutine() must check live nFAULT while running")
+    fault_body = fault_guard.group(1)
+    for token in ("running=0", "armed=0", "input=0", "inputSet=0",
+                  "SET_DUTY_CYCLE_ALL(0)", "signalLockout()", "return"):
+        if token not in fault_body:
+            fail("main.c: runtime nFAULT branch must clear %s and return" % token)
+    normal_pwm = tick.find("SET_DUTY_CYCLE_ALL(adjusted_duty_cycle)")
+    if normal_pwm < 0 or fault_guard.start() > normal_pwm:
+        fail("main.c: runtime nFAULT check must precede the normal PWM update")
+
+    signal = function_body(text(SIGNAL_C), "signalSetInput")
+    if not re.search(r"if\s*\(\s*driverFaultLatched\(\)\s*\)\s*return\s*;", signal):
+        fail("signal.c: signalSetInput() must reject new input after a latched driver fault")
+    lockout = function_body(text(SIGNAL_C), "signalLockout")
+    if not all(token in lockout for token in ("newinput=0", "inputSet=0", "signal_seen=0")):
+        fail("signal.c: signalLockout() must clear stored input and input-seen state")
+
     # driverEnable must be reachable only through the guarded runtime setter.
     callsites = []
     for path in (ROOT / "app").rglob("*.c"):
@@ -867,6 +894,22 @@ def selftest():
         "fault latch removed from runtime enable setter", BOARD_PROTECTION_C,
         (r"if \(driver_fault_latched \|\| driverFaultPresent\(\)\)",
          "if (0)"))
+    expect_runtime_contract_reject(
+        "runtime nFAULT check removed from 20kHz path", MAIN_C,
+        (r"if\(running && driverFaultPresent\(\)", "if(running && 0"))
+    expect_runtime_contract_reject(
+        "runtime nFAULT shutdown no longer returns", MAIN_C,
+        (r"signalLockout\(\);\s*return;", "signalLockout();"))
+    expect_runtime_contract_reject(
+        "runtime nFAULT branch no longer clears PWM", MAIN_C,
+        (r"SET_DUTY_CYCLE_ALL\(0\);\s*signalLockout\(\);\s*return;",
+         "signalLockout();\n        return;"))
+    expect_runtime_contract_reject(
+        "faulted signal input no longer rejected", SIGNAL_C,
+        (r"if\(driverFaultLatched\(\)\) return;", "if(0) return;"))
+    expect_runtime_contract_reject(
+        "signal lockout no longer clears stored input", SIGNAL_C,
+        (r"newinput=0;", "newinput=newinput;"))
 
 
 # --------------------------------------------------------------------- source

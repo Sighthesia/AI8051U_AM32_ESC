@@ -1,11 +1,13 @@
 #include "main.h"
 #include "signal.h"
+#include "peripherals.h"
 volatile uint8_t inputSet=0;
 static uint8_t signal_seen=0;
 void signalSetInput(uint16_t input_us)
 {
     uint16_t accepted;
     esc_irq_state_t irq_state;
+    if(driverFaultLatched()) return;
     if(input_us==0U) accepted=0;
     else if(input_us<1000U) accepted=1000U;
     else if(input_us>2000U) accepted=2000U;
@@ -29,6 +31,7 @@ void signalLockout(void)
     esc_irq_state_t irq_state;
     ESC_IRQ_SAVE(irq_state);
     signal_seen=0;
+    newinput=0;
     signaltimeout=0xFFFFU;
     inputSet=0;
     ESC_IRQ_RESTORE(irq_state);
