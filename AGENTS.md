@@ -96,8 +96,8 @@ tools/build-app.sh AM32          # 只建 A 路（节点 1）
 只会得到完全静默。要用控制台必须显式构建 service 镜像：
 
 ```bash
-tools/build-profile.sh service    # 回复式 P1.6/P1.7 控制台 + 运行期节点配置
-tools/build-profile.sh --list     # 所有 profile 与它们的开关表
+tools/build-profile.sh service    # 仅回复式 P1.6/P1.7 控制台
+tools/build-profile.sh --list     # service + 明确标注的兼容 alias
 python3 tools/verify-image-profile.py   # 静态核对当前 profile 映射
 ```
 
@@ -110,8 +110,13 @@ production → 重建出厂镜像」，并且在重建期间**删掉默认路径
 诊断镜像一律要显式 `APP_HEX=`：
 
 ```bash
-APP_HEX=app/Objects/bench/AM32_AI8051U_bench.hex tools/flash-app.sh
+APP_HEX=app/Objects/service/AM32_AI8051U_service.hex tools/flash-app.sh
 ```
+
+production 归档保留标准文件名：`app/Objects/production/AM32_AI8051U.hex`
+和 `AM32_AI8051U_b.hex`，与 `flash-app.sh` 默认生产镜像命名一致。
+`bench`、`full-bringup` 当前仅是 service console alias，不提供电机测试、LED
+信标、timing probe 或运行期参数写入；需要相应硬件功能时不可使用这些 alias。
 
 | target | 节点 | OutputName | 烧到 |
 | --- | --- | --- | --- |
@@ -252,13 +257,17 @@ hex 里的空洞是**向量槽**：`INTVECTOR(0x0000)` 让向量 *n* 落在
 - **不要传任何 `-o` 选项**：stcgal 会把芯片当前的「类保险丝」选项原样
   写回，不动 `clock_source` / `bsl_pindetect`。
 
-## 上电阶段信标（bring-up LED）+ P3.0/P3.1 示波器心跳
+## Bring-up LED notes (feature currently unavailable)
+
+当前 checkout 未实现阶段信标、P3.0 心跳或 ISR timing probe；
+`full-bringup` 只是 service 控制台别名，不要按下文旧步骤构建/烧录。
+以下硬件引脚与历史验证说明仅作背景，不代表当前镜像具备该功能。
 
 板上唯一的指示灯 LED1 接的是**比较器输出** P4.1（低电平点亮），它
 **不是心跳灯**：「灭」同时兼容「固件没跑（复位弱上拉）」和「固件在跑、
 比较器输出高」两种情况，**无法回答固件到底跑没跑**。
 
-`app/Inc/targets.h` 的 `ESC_BRINGUP_LED`（出厂 0）打开后：
+历史实现中 `ESC_BRINGUP_LED` 打开后：
 
 | 脚 | 角色 |
 | --- | --- |
@@ -268,22 +277,7 @@ hex 里的空洞是**向量槽**：`INTVECTOR(0x0000)` 让向量 *n* 落在
 
 打完信标再把 P4.1 交还比较器，恢复正常语义。
 
-```bash
-# ⚠ 不要再 sed targets.h。开关由 app/Inc/esc_image_profile.h 的 profile 决定，
-#   手动改既会被 tools/verify-image-profile.py 判为「源码树不在 production」，
-#   也留不下痕迹。用 profile helper：
-tools/build-profile.sh full-bringup
-# 它会自动恢复 production 选择器并重建出厂镜像
-```
-
-现成的诊断固件已备好，不用改代码：
-
-```bash
-APP_HEX=app/Objects/full-bringup/AM32_AI8051U_full-bringup.hex   tools/flash-app.sh  # U1
-APP_HEX=app/Objects/full-bringup/AM32_AI8051U_b_full-bringup.hex tools/flash-app.sh  # U5
-```
-
-**读法：数开机时的短闪次数**（LED 或示波器看 P3.1 都行）
+历史信标读法（当前没有对应镜像）：
 
 | 闪几下 | 停在哪 |
 | --- | --- |
@@ -301,7 +295,7 @@ APP_HEX=app/Objects/full-bringup/AM32_AI8051U_b_full-bringup.hex tools/flash-app
 的 RX 脚，转串口芯片的 TX 也在驱动它，本工程把 P3.0 配成推挽输出，两个
 输出顶在一起会打架。出厂固件（=0）不碰这两个脚。
 
-`full-bringup` 诊断波形版（service + `ESC_BRINGUP_LED=1`，带 P1.6/P1.7 控制台）
+旧版 `full-bringup` 诊断波形镜像（当前 profile 不再构建此能力）
 `Program Size: data=24.1 edata+hdata=937 xdata=1173 const=2430 code=20075`，
 落位 `0xFF0000–0xFF67DA`（34KB 程序区用了 76%），`0 Error(s), 33 Warning(s)`、
 **编译期零 `warning C`**。⚠ 历史上「`ESC_DEBUG_UART_ENABLE=0` + LED」这个
@@ -458,7 +452,8 @@ AM32-AI8051U node=1 clk=XTAL40MHz pw=0 nf=0 fw=2.21 ep=00
 
 ## 调试控制台（与飞控 KISS 共用 UART1）—— **应答式**
 
-⚠⚠⚠ **控制台只在 service / bench / full-bringup 镜像里存在。
+⚠⚠⚠ **控制台只在 service 镜像及其 bench/full-bringup 别名里存在。
+bench/full-bringup 当前与 service 能力相同，不包含 motor-test、LED beacon 或 timing probe。
 出厂 production 镜像没有它**（`ESC_DEBUG_UART_ENABLE=0`）。往 production
 镜像的控制总线上发 `@1 ping` 会得到**完全静默**，这**不是**串口坏了。
 
@@ -471,9 +466,8 @@ tools/build-profile.sh service
 APP_HEX=app/Objects/service/AM32_AI8051U_service.hex tools/flash-app.sh   # U1
 ```
 
-⚠ **判断固件是否活着**：production 镜像上没有串口可用，请用
-`tools/build-profile.sh full-bringup` 烧进阶段信标镜像 —— 数开机短闪次数，
-或看 P3.0 是否出 **8Hz**（125ms 周期）方波。
+⚠ **判断固件是否活着**：当前 checkout 没有阶段信标镜像；`full-bringup`
+只是 service console alias，不能用于短闪或 P3.0 心跳诊断。
 
 ⚠⚠⚠ **2026-10-04：改成严格应答式 —— 固件在没收到请求时不发一个字节。**
 
@@ -670,14 +664,12 @@ kick 时会进一次「假完成」ISR，把 `tx_busy` 提前清掉并往正在�
 会被归一化成 `0`（广播 = 旧行为），**向后兼容、不需要迁移或擦写页面**。
 `tools/verify-runtime-config.py` 会把这条契约锁住。
 
-台架推荐流程：
+service console 推荐流程：
 
 ```text
 @1 ping            双向都通？
 @1 report          上电自检行 + trace=
 @1 status          实时状态 + trace= + rst=
-@1 test arm
-@1 test run 15 1000
 @2 status          想看另一片时，显式寻址（不会叠加）
 ```
 
@@ -724,12 +716,10 @@ node=1 回话。台架上要读 console 输出，**一次只接一颗板子**。
 ⚠ 2026-10-04：20kHz 中断里那个 `debugUartTick()` 也删了，所以中断里
 **再没有任何调试口的动作**，换相链与诊断彻底解耦。
 
-可发送：
+service 镜像可发送：
 
 ```text
 ?  ping  report  status
-set node 1|2 / save / load / defaults
-test arm / test run <d> <ms> / test stop
 ```
 
 `status` 返回节点号、armed/running、电压、过零计数、UART1 合法 KISS 帧数，
@@ -741,44 +731,8 @@ test arm / test run <d> <ms> / test stop
 python3 tools/debug-uart-console.py /dev/ttyUSB0
 ```
 
-参数配置命令：
-
-```text
-set node 1|2   # 只改当前运行值
-save           # 写入 Flash，掉电保留
-load           # 从 Flash 重载
-defaults       # 恢复编译期默认值，不自动保存
-```
-
-固定占空比台架测试命令：
-
-```text
-test arm
-test run 10 2000
-test stop
-```
-
-测试上限为 20% 占空比、2000ms。`test arm` 只授权，不直接启动；`test run`
-仍要求 AM32 正常解锁，且 `ESC_MOTOR_TEST_ENABLE=1`、nFAULT 正常。到期、
-nFAULT、信号失联或 `test stop` 都会执行全关断。默认安全镜像保持
-`ESC_MOTOR_TEST_ENABLE=0`，会拒绝电机测试命令；实际台架镜像通过：
-
-```bash
-tools/build-bench.sh
-APP_HEX=app/Objects/bench/AM32_AI8051U_bench.hex tools/flash-app.sh       # U1/A
-APP_HEX=app/Objects/bench/AM32_AI8051U_b_bench.hex tools/flash-app.sh     # U5/B
-```
-
-bench 镜像不会上电自动使能功率级，只有合法的 `test run` 在 nFAULT 正常时
-才调用运行期开关；停止、超时和故障都会关闭功率级。
-
-需要重新观察 P3.0/P3.1 波形时，用 profile helper 构建信标镜像，**不要再手动
-sed `ESC_DEBUG_UART_ENABLE` / `ESC_BRINGUP_LED`**：
-
-```bash
-tools/build-full-bringup.sh
-APP_HEX=app/Objects/full-bringup/AM32_AI8051U_full-bringup.hex tools/flash-app.sh
-```
+当前 bench profile 只是 service console alias，不含运行期参数或电机台架能力。
+当前 full-bringup profile 只是 service console alias，不含信标或 timing probe。
 
 ⚠ **出厂默认镜像是 production，没有调试控制台**
 （`ESC_DEBUG_UART_ENABLE=0` / `ESC_BRINGUP_LED=0`）。要 P1.6/P1.7 控制台就得

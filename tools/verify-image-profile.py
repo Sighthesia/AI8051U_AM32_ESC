@@ -14,10 +14,9 @@ actually compiles, and asserts:
      silently ships a bench image as the factory firmware.
   2. The production profile compiles every diagnostic / write / bench
      switch to 0.
-  3. The service profile compiles exactly the console, runtime config, reset
-     diagnostics and boot trace on -- and in particular keeps motor test,
-     power stage, telemetry, the LED beacon and the raw UART diagnostics
-     off.  The bench profile is service plus motor test, and nothing else.
+   3. The service profile compiles only the addressed console. Bench and
+      full-bringup are console-only aliases; unavailable test, beacon, timing,
+      runtime-write and raw UART capabilities stay disabled.
   4. No profile anywhere turns on ESC_POWER_STAGE_ENABLE (power stage
      auto-enable).  See the header for why that one is a hard stop.
   5. The header's own `#error` invariants hold for every profile, so the
@@ -70,18 +69,17 @@ PROFILE_OWNED = (
 # a commented-out `#define`, or a duplicate that re-opens a switch all fail
 # here rather than passing on a text match.
 #
-# The production / service / bench rows are the three profiles that decide
-# what ships and what a technician may do to a board, so they are pinned
+# The production and service rows decide what ships and what a technician may
+# do to a board, so they are pinned
 # explicitly instead of being derived.  A profile that is not listed here is
 # still structurally checked by `check_every_profile` (every switch defined
 # and plain 0/1, power stage off, own `#error` guards satisfied).
 #
 # Semantics of each column, from the brief:
 #   production  KISS receive + AM32 control loop, and nothing else
-#   service     production + the reply-only P1.6/P1.7 console and runtime
-#               node configuration; power stage and motor test still off
-#   bench       service + the fixed-duty test command; still boots with the
-#               power stage disabled
+#   service     production + the addressed P1.6/P1.7 console
+#   bench       service alias; motor test is not implemented
+#   full-bringup service alias; beacon/timing probe are not implemented
 
 # Switches that must be 0 in production.  This is the whole point of the
 # profile split: the factory image carries KISS receive and the AM32 control
@@ -92,19 +90,12 @@ PRODUCTION_ALL_OFF = PROFILE_OWNED
 # in the profile list belongs in the factory image.
 PRODUCTION_ALLOWED_NONZERO = ()
 
-# The four switches service adds on top of production: the reply-only
-# console, the runtime node configuration, and the two RAM diagnostics that
-# only the console can read back (`@1 status` prints rst= and trace=).
+# Service adds only the addressed reply console.
 SERVICE_ON = ("ESC_DEBUG_UART_ENABLE",)
 
-# Everything else must stay 0 in service -- in particular the power stage
-# and the motor test.  This is the safety half of the service mapping: a
-# service image may be talked to, but it must not be made to spin a motor by
-# anything short of a bench image's explicit test command.
+# Unsupported capabilities stay disabled in every console profile.
 SERVICE_OFF = tuple(n for n in PROFILE_OWNED if n not in SERVICE_ON)
 
-# Bench is service plus exactly one switch.
-BENCH_EXTRA_ON = ()
 BENCH_OFF = tuple(n for n in PROFILE_OWNED if n not in SERVICE_ON)
 
 DEFINE_RE = re.compile(r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+(.*?)\s*$")
@@ -509,19 +500,11 @@ def require_exact(profile_const, consts, on, off):
 
 
 def check_service_and_bench(consts):
-    """Pin the service and bench mappings from the brief.
-
-    production being all-off is not sufficient.  These two profiles are
-    where a mistake actually hurts: a service image that quietly gained
-    ESC_MOTOR_TEST_ENABLE would give a technician a motor-test build with no
-    bench marking, and a bench image that lost ESC_POWER_STAGE_ENABLE=0
-    semantics would enable the gate drivers at boot on an un-propelled
-    board.  Both are asserted explicitly here.
-    """
+    """Pin service and aliases; all unimplemented paths remain disabled."""
     service = require_exact("ESC_IMAGE_PROFILE_SERVICE", consts,
                             on=SERVICE_ON, off=SERVICE_OFF)
     bench = require_exact("ESC_IMAGE_PROFILE_BENCH", consts,
-                          on=SERVICE_ON + BENCH_EXTRA_ON, off=BENCH_OFF)
+                          on=SERVICE_ON, off=BENCH_OFF)
     bringup = require_exact("ESC_IMAGE_PROFILE_FULL_BRINGUP", consts,
                             on=SERVICE_ON, off=SERVICE_OFF)
     return service, bench, bringup
@@ -583,6 +566,21 @@ def check_build_helper(consts):
         if "ESC_IMAGE_PROFILE_" + suffix not in consts:
             fail("build-profile.sh maps %r to ESC_IMAGE_PROFILE_%s, which "
                  "esc_image_profile.h does not define" % (name, suffix))
+    if "production" not in mapping or "service" not in mapping:
+        fail("build-profile.sh must expose production and service profiles")
+    if not re.search(r'ARCHIVE_A="\$OUT_DIR/AM32_AI8051U\.hex"', text) or \
+       not re.search(r'ARCHIVE_B="\$OUT_DIR/AM32_AI8051U_b\.hex"', text):
+        fail("build-profile.sh production archives must retain canonical "
+             "AM32_AI8051U.hex / AM32_AI8051U_b.hex names")
+    flash = read(ROOT / "tools" / "flash-app.sh")
+    if 'REPO/app/Objects/AM32_AI8051U.hex' not in flash:
+        fail("flash-app.sh default path no longer matches production image name")
+    if not re.search(r'ARCHIVE_A="\$OUT_DIR/AM32_AI8051U_\$PROFILE\.hex"', text) or \
+       not re.search(r'ARCHIVE_B="\$OUT_DIR/AM32_AI8051U_b_\$PROFILE\.hex"', text):
+        fail("build-profile.sh diagnostic archive names must match the "
+             "documented APP_HEX paths")
+    if 'console-only aliases' not in text or 'motor-test commands are unavailable' not in text:
+        fail("build-profile.sh must disclose unsupported bench/full-bringup aliases")
     missing = sorted(name[len("ESC_IMAGE_PROFILE_"):] for name in consts
                      if name not in full)
     if missing:
@@ -597,7 +595,18 @@ def main():
         description="Verify the checked-in AM32 ESC image profile.")
     parser.add_argument("--quiet", action="store_true",
                         help="only print the verdict line")
+    parser.add_argument("--selftest-build-profile", action="store_true",
+                        help="exercise profile helper failure/success cleanup in a temporary copy")
     args = parser.parse_args()
+
+    if args.selftest_build_profile:
+        import subprocess
+        result = subprocess.run([sys.executable,
+                                 str(ROOT / "tools" / "test-build-profile.py")],
+                                check=False)
+        if result.returncode:
+            raise AssertionError("build-profile host selftest failed")
+        return
 
     lines = join_continuations(strip_c_comments(read(PROFILE_H)).splitlines())
     consts = parse_constants(lines)
@@ -615,8 +624,8 @@ def main():
         print("  locked profiles (effective values, not header text):")
         for label, values, on in (("production", production, ()),
                                   ("service", service, SERVICE_ON),
-                                  ("bench", bench, SERVICE_ON),
-                                  ("full-bringup", bringup, SERVICE_ON)):
+                                  ("bench alias", bench, SERVICE_ON),
+                                  ("full-bringup alias", bringup, SERVICE_ON)):
             on_txt = ",".join(on) if on else "(none)"
             print("    %-10s on: %-96s off: all others"
                   % (label, on_txt))

@@ -24,6 +24,7 @@ case "${1:-}" in
         for p in $ALL_PROFILES; do
             printf '  %-16s ESC_IMAGE_PROFILE_%s\n' "$p" "$(profile_const "$p")"
         done
+        echo "  bench/full-bringup are console-only aliases; motor-test commands are unavailable; beacon/timing probes are unavailable."
         exit 0 ;;
     -h|--help|help)
         echo "Usage: tools/build-profile.sh <profile> | --list"
@@ -50,14 +51,18 @@ fi
 BACKUP="$(mktemp /tmp/opencode/am32-image-profile.XXXXXX)"
 cp "$PROFILE_H" "$BACKUP"
 DIRTY=0
-RESTORED=0
+PRODUCTION_VALID=0
+PHASE=PREPARE
 cleanup() {
     status=$?
     trap - EXIT INT TERM HUP
-    if [ "$DIRTY" = 1 ]; then
+    if [ "$PRODUCTION_VALID" != 1 ]; then
+        echo "Profile build interrupted/failed in phase $PHASE; removing default HEX files." >&2
+    fi
+    if [ "$PRODUCTION_VALID" != 1 ]; then
         rm -f "$DEFAULT_A" "$DEFAULT_B"
     fi
-    if [ "$RESTORED" = 0 ]; then
+    if [ "$DIRTY" = 1 ] && [ "$PRODUCTION_VALID" != 1 ]; then
         cp "$BACKUP" "$PROFILE_H"
     fi
     rm -f "$BACKUP"
@@ -73,31 +78,57 @@ set_selector() {
     grep -qxF "$line" "$PROFILE_H"
 }
 
+run_build_app() {
+    if [ -n "${AM32_PROFILE_TEST_BUILD_APP:-}" ]; then
+        AM32_PROFILE_BUILD=1 "$AM32_PROFILE_TEST_BUILD_APP" "${BUILD_TARGETS:-all}"
+    else
+        AM32_PROFILE_BUILD=1 tools/build-app.sh "${BUILD_TARGETS:-all}"
+    fi
+}
+
 # Once the selector is switched, default-path images are untrusted until the
 # production rebuild completes; never leave a profile HEX available to bare flash.
 rm -f "$DEFAULT_A" "$DEFAULT_B"
 DIRTY=1
+PHASE=PROFILE_BUILD
 set_selector "$SELECTOR_LINE"
 echo "==> Building profile $PROFILE"
-AM32_PROFILE_BUILD=1 tools/build-app.sh
+run_build_app
 
 OUT_DIR="$REPO/app/Objects/$PROFILE"
 mkdir -p "$OUT_DIR"
-cp "$DEFAULT_A" "$OUT_DIR/AM32_AI8051U_$PROFILE.hex"
-cp "$DEFAULT_B" "$OUT_DIR/AM32_AI8051U_b_$PROFILE.hex"
+if [ "$PROFILE" = production ]; then
+    ARCHIVE_A="$OUT_DIR/AM32_AI8051U.hex"
+    ARCHIVE_B="$OUT_DIR/AM32_AI8051U_b.hex"
+else
+    ARCHIVE_A="$OUT_DIR/AM32_AI8051U_$PROFILE.hex"
+    ARCHIVE_B="$OUT_DIR/AM32_AI8051U_b_$PROFILE.hex"
+fi
+cp "$DEFAULT_A" "$ARCHIVE_A"
+cp "$DEFAULT_B" "$ARCHIVE_B"
 rm -f "$DEFAULT_A" "$DEFAULT_B"
+PHASE=RESTORE_PRODUCTION
 echo "==> Profile HEX copied to $OUT_DIR; default HEX removed"
 
 set_selector '#define ESC_IMAGE_PROFILE  ESC_IMAGE_PROFILE_PRODUCTION'
-RESTORED=1
-rm -f "$BACKUP"
+PHASE=PRODUCTION_BUILD
 echo "==> Rebuilding production images"
-tools/build-app.sh
+run_build_app
+PHASE=PRODUCTION_VALIDATE
 test -f "$DEFAULT_A" && test -f "$DEFAULT_B"
 python3 tools/verify-image-profile.py --quiet
+PRODUCTION_VALID=1
 DIRTY=0
+PHASE=COMPLETE
+rm -f "$BACKUP"
 
 echo "Profile $PROFILE saved under app/Objects/$PROFILE/; production restored."
+echo "Archive A: $ARCHIVE_A"
+echo "Archive B: $ARCHIVE_B"
+case "$PROFILE" in
+    bench) echo "NOTE: bench is a console-only alias; motor-test commands are unavailable." ;;
+    full-bringup) echo "NOTE: full-bringup is a console-only alias; LED beacon and timing probe are unavailable." ;;
+esac
 if [ "$PROFILE" != production ]; then
-    echo "Flash explicitly with APP_HEX=app/Objects/$PROFILE/AM32_AI8051U_$PROFILE.hex"
+    echo "Diagnostic archive; flash explicitly with APP_HEX=<archive path>."
 fi

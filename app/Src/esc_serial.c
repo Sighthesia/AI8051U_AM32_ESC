@@ -118,7 +118,7 @@ void escSerialReply(const char *text)
     uartTxPush('\r'); uartTxPush('\n');
     uartTxKick();
 #else
-    { }
+    if(text) { }
 #endif
 }
 
