@@ -1,0 +1,6 @@
+#ifndef AM32_VERSION_H
+#define AM32_VERSION_H
+#define VERSION_MAJOR 2
+#define VERSION_MINOR 21
+#define EEPROM_VERSION 4
+#endif

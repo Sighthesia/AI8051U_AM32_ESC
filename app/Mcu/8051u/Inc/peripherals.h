@@ -129,5 +129,7 @@ extern void   escSetPowerStageEnable(uint8_t enable);
 /* 跨翻译单元只读状态（各自只有一个定义处；都不是 ISR 写的，不用 volatile） */
 extern uint8_t escClockFaultPending(void);   /* 1 = 时钟源没起振 */
 extern uint8_t escPowerStageEnabled(void);   /* 上电是否允许自动使能功率级 */
+extern void PeriodElapsedCallback(void);
+extern void tenKhzRoutine(void);
 
 #endif /* INC_8051U_PERIPHERALS_H_ */

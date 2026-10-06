@@ -20,6 +20,9 @@
 #include "targets.h"
 #include "adc.h"
 #include "uart.h"
+#include "common.h"
+#include "peripherals.h"
+#include "commutate.h"
 
 /* 寄存器组分配（每次改动都要重新核对）：
  *
@@ -48,6 +51,7 @@
  *   Task 4 在这里接入 PeriodElapsedCallback()。 */
 void COM_TIMER_IRQHandler(void) INTERRUPT(COM_TIMER_VECTOR) USING(0)
 {
+    PeriodElapsedCallback();
 }
 
 /* UART1 —— 控制总线收发，向量 4，寄存器组 1（与 ADC 同级，互不抢占） */
@@ -69,6 +73,7 @@ void ADC_IRQHandler(void) INTERRUPT(ADC_SAMPLE_VECTOR) USING(1)
 void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(2)
 {
     T4IF = 0;
+    tenKhzRoutine();
 }
 
 /* 比较器 —— BEMF 过零，向量 21，寄存器组 2
@@ -79,5 +84,7 @@ void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(2)
  * 使能。 */
 void CMP_IRQHandler(void) INTERRUPT(BEMF_COMP_VECTOR) USING(2)
 {
+    maskPhaseInterrupts();
     CMPIF = 0;
+    interruptRoutine();
 }

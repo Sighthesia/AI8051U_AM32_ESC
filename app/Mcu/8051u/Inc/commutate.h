@@ -16,9 +16,15 @@
 #define INC_8051U_COMMUTATE_H_
 
 #include "mcu.h"
+#include "nstdint.h"
 
 #define getCompOutputLevel()  (CMPRES)
 #define maskPhaseInterrupts() (P4INTE &= (unsigned char)~0x02)
 #define enableCompInterrupts() (P4INTE |= 0x02)
+
+extern void changeCompInput(uint8_t phase);
+extern void getBemfState(void);
+extern void zcfoundroutine(void);
+extern void interruptRoutine(void);
 
 #endif /* INC_8051U_COMMUTATE_H_ */

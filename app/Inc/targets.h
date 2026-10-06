@@ -46,7 +46,7 @@
  *   本阶段 skeleton 主循环没有任何喂狗，装上就复位循环。
  *   Task 4 在喂狗路径落地后把默认值翻成 1。 */
 #ifndef ESC_WATCHDOG_ENABLE
-#define ESC_WATCHDOG_ENABLE  0
+#define ESC_WATCHDOG_ENABLE  1
 #endif
 #ifndef ESC_WATCHDOG_PS
 #define ESC_WATCHDOG_PS      7

@@ -334,6 +334,12 @@
               <FileType>1</FileType>
               <FilePath>.\Src\esc_serial.c</FilePath>
             </File>
+            <File><FileName>functions.c</FileName><FileType>1</FileType><FilePath>./Src/functions.c</FilePath></File>
+            <File><FileName>eeprom.c</FileName><FileType>1</FileType><FilePath>./Src/eeprom.c</FilePath></File>
+            <File><FileName>firmwareversion.c</FileName><FileType>1</FileType><FilePath>./Src/firmwareversion.c</FilePath></File>
+            <File><FileName>kiss_telemetry.c</FileName><FileType>1</FileType><FilePath>./Src/kiss_telemetry.c</FilePath></File>
+            <File><FileName>signal.c</FileName><FileType>1</FileType><FilePath>./Src/signal.c</FilePath></File>
+            <File><FileName>sounds.c</FileName><FileType>1</FileType><FilePath>./Src/sounds.c</FilePath></File>
           </Files>
         </Group>
         <Group>
@@ -756,6 +762,12 @@
               <FileType>1</FileType>
               <FilePath>.\Src\esc_serial.c</FilePath>
             </File>
+            <File><FileName>functions.c</FileName><FileType>1</FileType><FilePath>./Src/functions.c</FilePath></File>
+            <File><FileName>eeprom.c</FileName><FileType>1</FileType><FilePath>./Src/eeprom.c</FilePath></File>
+            <File><FileName>firmwareversion.c</FileName><FileType>1</FileType><FilePath>./Src/firmwareversion.c</FilePath></File>
+            <File><FileName>kiss_telemetry.c</FileName><FileType>1</FileType><FilePath>./Src/kiss_telemetry.c</FilePath></File>
+            <File><FileName>signal.c</FileName><FileType>1</FileType><FilePath>./Src/signal.c</FilePath></File>
+            <File><FileName>sounds.c</FileName><FileType>1</FileType><FilePath>./Src/sounds.c</FilePath></File>
           </Files>
         </Group>
         <Group>

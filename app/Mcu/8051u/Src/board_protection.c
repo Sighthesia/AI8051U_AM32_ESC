@@ -51,7 +51,7 @@ void driverDisable(void)
 
 void driverEnable(void)
 {
-    if (driver_fault_latched) {
+    if (driver_fault_latched || driverFaultPresent()) {
         return;                 /* 锁死后不接受任何重新使能请求 */
     }
     DRIVER_ENABLE_PIN = (DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL));
