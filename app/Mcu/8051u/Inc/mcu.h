@@ -360,8 +360,4 @@ extern void TMR11_RELOAD(uint16_t time);
 extern void halDelayUs(uint16_t us);
 extern void halDelayMs(uint16_t ms);
 
-/* 阶段 1 临时声明：no-op 定义在 mcu.c。Task 2 把定义移到
- * board_protection.c 后随之移走本声明，改由 peripherals.h 统一声明。 */
-extern void driverDisable(void);
-
 #endif /* INC_8051U_MCU_H_ */

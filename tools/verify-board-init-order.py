@@ -10,12 +10,13 @@ firmware building, keeps every compiler warning at zero, and produces an image
 that passes every other gate in this repository while quietly changing what the
 power stage does at reset.  So the order is pinned here instead.
 
-The contract (identical to the pre-refactor body):
+The contract (Task 2 scope; Task 3 inserts ADC_Init / UART1_Init between
+UN_PWMB_Init() and escSerialInit() without moving the existing order):
 
     driverDisable -> configSystemClock -> GPIO_Init -> driverDisable
     -> CMP_Init -> PWMA_Init -> TMR0_Init -> TMR1_Init -> TMR4_Init
-    -> UN_TIM2_Init -> UN_PWMB_Init -> ADC_Init -> UART1_Init
-    -> debugUartInit (service images only) -> IWDG_Init -> EA = 1
+    -> UN_TIM2_Init -> UN_PWMB_Init -> escSerialInit
+    -> IWDG_Init -> EA = 1
     -> clock-fault gate -> driverFaultPresent / optional driverEnable
 
 Why each link in that chain is load bearing:
@@ -33,10 +34,16 @@ Why each link in that chain is load bearing:
   conditional must stay exactly where it is.
 * Timers before `ADC_Init()`: the ADC is triggered by a PWM update event
   (PWMA CR2.MMS), so the PWM has to exist first.
+* `escSerialInit()` after `UN_PWMB_Init()`: the serial protocol boundary.
+  Task 2 links the Task 1 no-op stub; Task 5 replaces its body with the
+  9-byte throttle parser, keeping the interface. It is deliberately
+  *unguarded*: factory images must parse KISS throttle, so gating it by a
+  console switch would silently kill the throttle path. Task 3 inserts
+  `ADC_Init()` / `UART1_Init()` ahead of it.
 * `IWDG_Init()` after every peripheral: it is the first write to WDT_CONTR and
   starts the ~157 ms timeout that the rest of the board has to be serviced
   within.
-* `EA = 1` only after `UART1_Init()` / `debugUartInit()` / `IWDG_Init()`: no
+* `EA = 1` only after `escSerialInit()` / `IWDG_Init()`: no
   ISR may run against an unconfigured peripheral.  Checked separately, because
   an `EA = 1` (or `__enable_irq()`) anywhere earlier is exactly the failure
   this gate exists to catch.
@@ -53,11 +60,11 @@ passes on the broken version:
 
 * `#if !ESC_BRINGUP_LED` around `CMP_Init()` -- in bring-up images P4.1 belongs
   to the stage beacon and `main()` initialises the comparator itself afterwards.
-* `#if ESC_DEBUG_UART_ENABLE` around `debugUartInit()` -- the console shares one
-  diode-OR'd wire with the other node and with the flight controller's KISS bus;
-  factory images must compile it out.
 * `#if ESC_WATCHDOG_ENABLE` around `IWDG_Init()` -- it arms a ~157 ms timeout,
   and a profile that compiles no feeder for it would reset in a loop.
+  (Task 2 defaults it to 0: the skeleton main loop has no feeder yet;
+  Task 4 flips it when the AM32 feed points land.)
+* `escSerialInit()` must carry *no* preprocessor guard -- see above.
 * `if (escPowerStageEnabled() && !driverFaultPresent())` around `driverEnable()`
   -- the only call that can energise the three-phase bridge.  Dropping the flag
   arms the stage in factory images; dropping nFAULT releases it onto a faulted
@@ -118,6 +125,8 @@ RETIRED_SOURCES = (SRC / "peripherals.c",)
 
 # The unconditional chain, in order.  `driverDisable` appears twice on purpose:
 # the second call is the one that survives GPIO_Init()'s port-wide sweep.
+# Task 3 inserts ADC_Init() / UART1_Init() between UN_PWMB_Init() and
+# escSerialInit() without moving any entry below.
 EXPECTED_ORDER = (
     "driverDisable",
     "configSystemClock",
@@ -130,15 +139,14 @@ EXPECTED_ORDER = (
     "TMR4_Init",
     "UN_TIM2_Init",
     "UN_PWMB_Init",
-    "ADC_Init",
-    "UART1_Init",
+    "escSerialInit",
 )
 
-# Profile-conditional steps that must sit between UART1_Init() and EA = 1.
-TAIL_STEPS = ("debugUartInit", "IWDG_Init")
+# Profile-conditional steps that must sit after escSerialInit() and before EA = 1.
+TAIL_STEPS = ("escSerialInit", "IWDG_Init")
 
 # Nothing may enable interrupts before these have been called.
-PRE_IRQ_STEPS = ("UART1_Init", "debugUartInit", "IWDG_Init")
+PRE_IRQ_STEPS = ("escSerialInit", "IWDG_Init")
 
 # Words that look like calls but are statements.
 CONTROL_KEYWORDS = ("if", "while", "for", "switch", "sizeof", "return")
@@ -153,9 +161,6 @@ REQUIRED_GUARDS = (
     # CMP_Init() itself once the beacon is done. Calling it here would take the
     # pin away from the beacon in the middle of the flash sequence.
     ("CMP_Init", "!ESC_BRINGUP_LED"),
-    # The console shares one diode-OR'd wire with the other node and with the
-    # flight controller's KISS bus; factory images must compile it out.
-    ("debugUartInit", "ESC_DEBUG_UART_ENABLE"),
     # IWDG_Init() arms a ~157 ms timeout. Some profiles compile no feeder for
     # it, so arming it unconditionally is a reset loop.
     ("IWDG_Init", "ESC_WATCHDOG_ENABLE"),
@@ -166,8 +171,6 @@ REQUIRED_GUARDS = (
 GUARD_RATIONALE = {
     "CMP_Init": ("In ESC_BRINGUP_LED images P4.1 belongs to the stage beacon "
                  "and main() initialises the comparator itself afterwards."),
-    "debugUartInit": ("The console must not exist in factory images: it shares "
-                      "the diode-OR'd control bus with the other node."),
     "IWDG_Init": ("IWDG_Init() starts the ~157 ms timeout; a profile that "
                   "compiles no feeder would reset in a loop."),
 }
@@ -452,11 +455,21 @@ def check_orchestrator(board_text):
         if line is None:
             fail("initCorePeripherals(): %s() is never called" % step)
         tail_lines[step] = line
-    uart_line = dict(positions)["UART1_Init"]
-    if not uart_line < tail_lines["debugUartInit"] < tail_lines["IWDG_Init"]:
-        fail("initCorePeripherals(): debugUartInit()@%d must sit between "
-             "UART1_Init()@%d and IWDG_Init()@%d"
-             % (tail_lines["debugUartInit"], uart_line, tail_lines["IWDG_Init"]))
+    anchor_line = dict(positions)["UN_PWMB_Init"]
+    if not anchor_line < tail_lines["escSerialInit"] < tail_lines["IWDG_Init"]:
+        fail("initCorePeripherals(): escSerialInit()@%d must sit between "
+             "UN_PWMB_Init()@%d and IWDG_Init()@%d"
+             % (tail_lines["escSerialInit"], anchor_line, tail_lines["IWDG_Init"]))
+
+    # escSerialInit() must be reachable in every profile: factory images parse
+    # KISS throttle through it, so hiding it behind a console/profile guard
+    # would silently kill the throttle path while keeping the call sequence.
+    for lineno, _name, guards in call_sites(init_calls, "escSerialInit"):
+        if guards:
+            fail("initCorePeripherals() line %d: escSerialInit() sits inside "
+                 "#if %s; the serial protocol boundary must be unconditional "
+                 "(factory images parse throttle through it)"
+                 % (lineno, " && #if ".join(guards)))
 
     # --- no interrupt enable before the peripherals are ready --------------
     enables = irq_lines(init_stmts)
@@ -491,14 +504,13 @@ def check_orchestrator(board_text):
              "the gate driver reported no fault")
 
     # --- profile guards ----------------------------------------------------
-    # Order alone cannot express these three. An unguarded `CMP_Init()` keeps
+    # Order alone cannot express these two. An unguarded `CMP_Init()` keeps
     # the call sequence byte-identical while stealing P4.1 from the stage
-    # beacon; an unguarded `debugUartInit()` puts the console on the shared
-    # bus in images that must stay silent; an unguarded `IWDG_Init()` arms a
-    # ~157 ms timeout whose only feeder (`RELOAD_WATCHDOG_COUNTER`) lives in
-    # code paths some profiles do not compile. Each guard is therefore part of
-    # the contract, checked on the *effective* body after comment stripping --
-    # a comment that documents the `#if` cannot stand in for the `#if`.
+    # beacon; an unguarded `IWDG_Init()` arms a ~157 ms timeout whose only
+    # feeder lives in code paths some profiles do not compile. Each guard is
+    # therefore part of the contract, checked on the *effective* body after
+    # comment stripping -- a comment that documents the `#if` cannot stand in
+    # for the `#if`.
     for callee, expected in REQUIRED_GUARDS:
         sites = call_sites(init_calls, callee)
         if not sites:
@@ -717,15 +729,23 @@ def selftest():
               "    GPIO_Init();\n    configSystemClock();\n")),
         ("CMP_Init removed",
          drop(raw, "    CMP_Init();\n")),
-        ("interrupt enable moved before UART1_Init",
+        ("interrupt enable moved before escSerialInit",
          edit(drop(raw, "    __enable_irq();\n"),
-              "    ADC_Init();\n", "    ADC_Init();\n    __enable_irq();\n")),
-        ("IWDG_Init moved before UART1_Init",
-         edit(raw, "    UART1_Init();\n", "    IWDG_Init();\n    UART1_Init();\n")),
-        ("debugUartInit moved before UART1_Init",
-         edit(drop(raw, "    UART1_Init();\n"),
+              "    escSerialInit();\n",
+              "    __enable_irq();\n    escSerialInit();\n")),
+        ("IWDG_Init moved before UN_PWMB_Init",
+         edit(raw, "    UN_PWMB_Init();\n",
+              "    IWDG_Init();\n    UN_PWMB_Init();\n")),
+        ("escSerialInit moved before UN_PWMB_Init",
+         edit(drop(raw, "    escSerialInit();\n"),
               "    UN_PWMB_Init();\n",
-              "    UN_PWMB_Init();\n    debugUartInit();\n    UART1_Init();\n")),
+              "    escSerialInit();\n    UN_PWMB_Init();\n")),
+        ("escSerialInit removed",
+         drop(raw, "    escSerialInit();\n")),
+        ("escSerialInit hidden under a profile guard",
+         edit(raw, "    escSerialInit();\n",
+              "#if ESC_DEBUG_UART_ENABLE\n"
+              "    escSerialInit();\n#endif\n")),
         ("clock-fault gate moved to the top of the function",
          edit(drop(raw, "        escClockFaultBlink();        /* 不返回 */\n"),
               "    driverDisable();\n\n    configSystemClock();",
@@ -756,12 +776,6 @@ def selftest():
          edit(raw, "#if !ESC_BRINGUP_LED\n    CMP_Init();\n#endif\n",
               "#if ESC_WATCHDOG_ENABLE\n#if !ESC_BRINGUP_LED\n"
               "    CMP_Init();\n#endif\n#endif\n")),
-        ("debugUartInit guard removed",
-         edit(raw, "#if ESC_DEBUG_UART_ENABLE\n    debugUartInit();\n#endif\n",
-              "    debugUartInit();\n")),
-        ("debugUartInit guard inverted",
-         edit(raw, "#if ESC_DEBUG_UART_ENABLE\n    debugUartInit();\n#endif\n",
-              "#if !ESC_DEBUG_UART_ENABLE\n    debugUartInit();\n#endif\n")),
         ("IWDG_Init guard removed",
          edit(raw, "#if ESC_WATCHDOG_ENABLE\n    IWDG_Init();\n#endif\n",
               "    IWDG_Init();\n")),
@@ -959,8 +973,9 @@ def main():
 
     print("board init order (%s):" % ", ".join(names))
     print("  " + " -> ".join("%s@%d" % pair for pair in positions))
-    print("  debugUartInit@%d -> IWDG_Init@%d -> EA=1 (profile-conditional)"
-          % (tail_lines["debugUartInit"], tail_lines["IWDG_Init"]))
+    print("  escSerialInit@%d -> IWDG_Init@%d -> EA=1 (serial boundary, "
+          "then profile-conditional watchdog)"
+          % (tail_lines["escSerialInit"], tail_lines["IWDG_Init"]))
     print("  HAL ownership: %d modules, orchestrator only in board_init.c, "
           "retired peripherals.c absent" % len(BOARD_SOURCES))
     print("OK: initCorePeripherals() keeps the board bring-up order and "

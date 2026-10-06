@@ -349,6 +349,41 @@
               <FileType>1</FileType>
               <FilePath>.\Mcu\8051u\Src\board_init.c</FilePath>
             </File>
+            <File>
+              <FileName>board_clock.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_clock.c</FilePath>
+            </File>
+            <File>
+              <FileName>board_compare.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_compare.c</FilePath>
+            </File>
+            <File>
+              <FileName>board_gpio.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_gpio.c</FilePath>
+            </File>
+            <File>
+              <FileName>board_protection.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_protection.c</FilePath>
+            </File>
+            <File>
+              <FileName>board_pwm.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_pwm.c</FilePath>
+            </File>
+            <File>
+              <FileName>board_timers.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_timers.c</FilePath>
+            </File>
+            <File>
+              <FileName>phaseouts.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\phaseouts.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -720,6 +755,41 @@
               <FileName>board_init.c</FileName>
               <FileType>1</FileType>
               <FilePath>.\Mcu\8051u\Src\board_init.c</FilePath>
+            </File>
+            <File>
+              <FileName>board_clock.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_clock.c</FilePath>
+            </File>
+            <File>
+              <FileName>board_compare.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_compare.c</FilePath>
+            </File>
+            <File>
+              <FileName>board_gpio.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_gpio.c</FilePath>
+            </File>
+            <File>
+              <FileName>board_protection.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_protection.c</FilePath>
+            </File>
+            <File>
+              <FileName>board_pwm.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_pwm.c</FilePath>
+            </File>
+            <File>
+              <FileName>board_timers.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\board_timers.c</FilePath>
+            </File>
+            <File>
+              <FileName>phaseouts.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Mcu\8051u\Src\phaseouts.c</FilePath>
             </File>
           </Files>
         </Group>
