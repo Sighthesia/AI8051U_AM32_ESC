@@ -81,9 +81,6 @@ for t in targets:
     for f in t.findall('./Groups/Group/Files/File'):
         ftype = f.findtext('FileType')
         path = f.findtext('FilePath') or ''
-        disk = os.path.normpath(
-            os.path.join(REPO, 'app', path.replace('\\', '/').lstrip('./').replace('..', '.', 0))
-        )
         # 路径以 .\ 开头，直接基于 app/ 拼
         disk = os.path.normpath(os.path.join(REPO, 'app', path.replace('\\', '/').lstrip('./')))
         if ftype == '1' and path.lower().endswith('.c'):

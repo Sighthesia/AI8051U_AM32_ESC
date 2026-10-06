@@ -6,7 +6,7 @@
  * 上游对照：docs/ref/AM32/Mcu/{v203,g431}/Inc/main.h
  * 参考实现：docs/ref/Icey7122_AM32_AI8051U/AM32_AI8051U_2.18/Mcu/8051u/Inc/mcu.h
  * 厂商头  ：app/libraries/zf_common/stc8051u_32bit.h
- * 寄存器  ：/home/Sighthesia/Downloads/Firefox/Ai8051U.pdf（STC32G 系列，本文引作「手册 §x.y」）
+ * 寄存器  ：STC AI8051U 系列数据手册（STC 官方发布，本文引作「手册 §x.y」）
  */
 #ifndef INC_8051U_MCU_H_
 #define INC_8051U_MCU_H_

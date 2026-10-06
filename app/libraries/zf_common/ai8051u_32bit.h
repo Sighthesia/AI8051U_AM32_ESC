@@ -8,8 +8,14 @@
 #include "string.h"
 
 //修正编译器的LCALL 0x0000异常
-extern void _m(void);
-#define main(x) main(x){_m();sprintf(0, "0");strlen("0");}; void _m(x)
+// 下方两行是上游 Seekfree SDK 的 `main(x)` 宏 hack：每个 `int main(...)`
+// 都会被重写成 `main(...){_m();sprintf(0,"0");strlen("0");}; void _m(...)`，
+// 会污染链接入口并与本工程真实的 main()/ISR 声明冲突。
+// 2026-10-06 移植修订：在此 vendored 副本中禁用该 hack 与 `_m` 声明，
+// 启动由 Keil C251 内置的 START251.A51（uvproj StartupFile）承担。
+// 上游原始文本保留如下以供溯源：
+// extern void _m(void);
+// #define main(x) main(x){_m();sprintf(0, "0");strlen("0");}; void _m(x)
 
 /////////////////////////////////////////////////
 

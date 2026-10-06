@@ -36,6 +36,16 @@
 #ifndef __HEADFILE_H_
 #define __HEADFILE_H_
 
+
+/*********************************************************************************************************************
+ * WARNING / CAUTION (2026-10-06): zf_common_headfile.h is the Seekfree SDK's
+ * AGGREGATE header that pulls in every zf_driver_* module. The AM32 ESC firmware
+ * does NOT include this header and does NOT compile the zf_driver tree; all
+ * hardware access is implemented explicitly under app/Mcu/8051u/. Do not
+ * #include this header from app code, and do not vendor the unused zf_driver
+ * directory just to satisfy it. The file is kept only for upstream provenance.
+ *********************************************************************************************************************/
+
 #pragma warning disable = 115
 #pragma warning disable = 188
 
