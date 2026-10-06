@@ -56,6 +56,16 @@ is still required, followed by AM32's ordinary zero-throttle arming qualificatio
 Production compiles reply transmission out; it never emits startup text or
 unsolicited telemetry.
 
+Each complete command has one linearization point in a short IRQ-save section:
+the parser takes the sticky RX-overflow flag, validates eligibility, commits
+stop/resume state when applicable, and snapshots a bounded reply intent plus
+status fields. If overflow is observed there, parser state is invalidated and
+the command produces neither state changes nor a reply. TX and response string
+formatting happen only after interrupts are restored. An overflow arriving after
+that section does not revoke an already accepted command; it invalidates the
+next parser/polling work instead. The protected section performs no TX, long
+formatting, delay, or blocking operation.
+
 Examples:
 
 ```text

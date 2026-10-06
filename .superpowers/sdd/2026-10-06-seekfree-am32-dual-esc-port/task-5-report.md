@@ -217,3 +217,43 @@ git diff --check                                             PASS
 Both target builds report 36 linker warnings and code=9673 bytes; no C251
 `warning C` diagnostics. Hardware UART/bus behavior remains unverified on a
 board.
+
+## Review Round 5 Fixes (Final)
+
+- Replaced check-then-act command paths with one `commitCommand()` linearization
+  section for `stop`, `resume`, `ping`, `status`, `report`, and `?`. It saves IRQ
+  state, takes sticky overflow, validates eligibility, commits stop/resume state,
+  and stores a bounded result/reply intent and status snapshot before restoring
+  IRQ state. Overflow clears both parser candidates, marks the drain aborted, and
+  produces no command result or reply intent.
+- `stop` commits the latch and zero input inside the section; AM32 motor shutdown,
+  response formatting, and UART TX occur outside it. `resume` eligibility,
+  latch release, and counter re-baselining are committed together. Status/report
+  values are snapshotted atomically. No TX, string formatting, delay, or blocking
+  operation is in the command commit section.
+- Documented the linearization rule: overflow after IRQ restoration does not
+  revoke the accepted command; it invalidates later parser work. Extended the
+  host model with commit-boundary overflow and clean-commit cases for all six
+  commands, asserting unchanged state/no reply intent on failure and reply intent
+  on successful targeted commands. The source-contract gate binds each command
+  dispatch branch to the single commit call and checks the protected region.
+- Task 6 profiles remain unimplemented. The pre-existing deletion of
+  `docs/bringup/ai8051u-am32-validation.md` remains untouched.
+
+Round 5 verification:
+
+```text
+python3 tools/verify-esc-protocol.py                         PASS
+python3 -m py_compile tools/verify-esc-protocol.py tools/debug-uart-console.py PASS
+python3 tools/debug-uart-console.py --help                  PASS
+python3 tools/verify-esc-build-contract.py --source-only     PASS
+python3 tools/verify-app-project.py                          PASS
+python3 tools/verify-isr-shared-state.py                     PASS
+tools/build-app.sh                                           PASS; AM32 and AM32_B, 0 errors each
+rg 'warning C[0-9]+' /tmp/opencode/task5-round5-final-build.log NO MATCH
+git diff --check                                             PASS
+```
+
+Both target builds report 36 linker warnings and code=9879 bytes; the build log
+contains zero C251 `warning C` diagnostics. Hardware UART/REN timing and
+simultaneous two-node bus behavior remain unverified on hardware.

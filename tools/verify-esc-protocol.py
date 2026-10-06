@@ -48,6 +48,7 @@ class Decoder:
         self.executed_commands = []
         self.published_inputs = []
         self.commit_overflow = False
+        self.reply_intents = []
 
     def frame(self, frame):
         if len(frame) != 9 or frame[0] != 0x0F:
@@ -116,20 +117,26 @@ class Decoder:
         return frames, lines, False
 
     def command(self, line):
-        if self.commit_overflow:
-            self.commit_overflow = False
-            return Route(False, "silent")
-        self.executed_commands.append(line)
         route = route_command(line, self.node)
         if not route.execute:
             return Route(False, "silent")
         command = line.strip().partition(" ")[2] if line.strip().startswith("@") else line.strip()
+        if command not in ("stop", "resume", "ping", "status", "report", "?"):
+            return Route(False, "silent")
+        # Model the C commitCommand() boundary: overflow aborts before any state
+        # mutation or reply intent; after acceptance, later overflow is separate.
+        if self.commit_overflow:
+            self.commit_overflow = False
+            return Route(False, "silent")
+        self.executed_commands.append(line)
         if command == "stop":
             self.stop_latched = True
             self.input_us = 0
             self.signal_timeout = 0xFFFF
             self.armed = False
             self.zero_throttle_ticks = 0
+            if route.reply == "target":
+                self.reply_intents.append("stop")
             return route
         if command == "resume":
             if (line.strip().startswith("@") and route.reply == "target" and
@@ -137,8 +144,10 @@ class Decoder:
                     self.input_us == 0 and not self.nfault_active):
                 self.stop_latched = False
                 self.counter = None
+                self.reply_intents.append("resume")
                 return route
             return Route(False, "silent")
+        self.reply_intents.append(command)
         return route
 
 @dataclass
@@ -169,10 +178,11 @@ def route_command(line, node):
 def verify_c_contract():
     source = (ROOT / "app/Src/esc_serial.c").read_text()
     main = (ROOT / "app/Src/main.c").read_text()
-    assert "signalGetInput()==0U" in source and "!driverFaultPresent()" in source
+    assert "signalGetInput()!=0U" in source and "driverFaultPresent()" in source
     resume = source[source.index('strcmp(command,"resume")'):source.index('strcmp(command,"ping")')]
     assert "signalSetInput" not in resume and "signaltimeout" not in resume
-    assert "counter_valid=0U" in resume
+    commit_marker = "static bit commitCommand(command_kind_t kind, uint8_t targeted, uint8_t address,\n                         command_result_t *result)\n{"
+    assert "counter_valid=0U" in source[source.index(commit_marker):]
     assert "if(escSerialStopLatched())" in main
     gate = main[main.index("if(!armed && inputSet && adjusted_input==0U)"):]
     assert "++zero_input_count>30U" in gate and "armed=1" in gate
@@ -194,17 +204,25 @@ def verify_c_contract():
     protected_publish = finish[finish.index("ESC_IRQ_SAVE(irq_state)"):]
     assert protected_publish.index("uartRxOverflowTake()") < protected_publish.index("signalSetInput(input_us)") < protected_publish.rindex("ESC_IRQ_RESTORE(irq_state)")
     assert "uartTx" not in protected_publish and "halDelay" not in protected_publish
-    assert "commitCommandIfNoRxOverflow" in source
-    command_commit = source[source.index("static bit commitCommandIfNoRxOverflow"):source.index("void escSerialInit")]
-    assert "ESC_IRQ_SAVE(irq_state)" in command_commit
-    assert command_commit.index("uartRxOverflowTake()") < command_commit.rindex("ESC_IRQ_RESTORE(irq_state)")
-    stop_branch = source[source.index('if(strcmp(command,"stop")==0)'):source.index('} else if(strcmp(command,"resume")')]
-    stop_guard = stop_branch[stop_branch.index("ESC_IRQ_SAVE(irq_state)"):]
-    stop_commit = stop_guard[stop_guard.index("stop_latched=1U"):]
-    assert stop_guard.index("uartRxOverflowTake()") < stop_guard.index("stop_latched=1U")
-    assert stop_commit.index("ESC_IRQ_RESTORE(irq_state)") < stop_commit.index("escSerialStopMotor()")
-    assert "uartTx" not in stop_guard[:stop_guard.index("ESC_IRQ_RESTORE(irq_state)")]
     assert "stop_latched=1U" in source and "stop_latched=0U" in source
+    commit_start = source.index(commit_marker)
+    commit_end = source.index("void escSerialInit(void)", commit_start)
+    commit = source[commit_start:commit_end]
+    assert commit.index("ESC_IRQ_SAVE(irq_state)") < commit.index("uartRxOverflowTake()")
+    assert commit.index("uartRxOverflowTake()") < commit.index("result->kind=kind") < commit.rindex("ESC_IRQ_RESTORE(irq_state)")
+    assert "signalSetInput(0U)" in commit and "stop_latched=0U" in commit
+    assert "result->reply=" in commit and "result->input_snapshot=" in commit
+    assert not any(token in commit for token in ("uartTx", "sprintf", "halDelay"))
+    assert "while(" not in commit
+    process = source[source.index("static void processCommand(void)"):source.index("static void resetParserAfterRxOverflow")]
+    assert process.count("commitCommand(kind,targeted,address,&result)") == 1
+    for command in ("CMD_STOP", "CMD_RESUME", "CMD_PING", "CMD_STATUS", "CMD_REPORT", "CMD_HELP"):
+        assert f"kind={command}" in process
+    assert "commitCommandIfNoRxOverflow" not in source
+    for branch in ("CMD_STOP", "CMD_RESUME", "CMD_PING", "CMD_STATUS", "CMD_REPORT", "CMD_HELP"):
+        assert f"result.kind=={branch}" in process
+    assert process.index("commitCommand(kind,targeted,address,&result)") < process.index("escSerialStopMotor()")
+    assert process.index("commitCommand(kind,targeted,address,&result)") < process.index("sprintf(response")
 
 
 def run_tests():
@@ -317,13 +335,25 @@ def run_tests():
     assert frame_commit_race.published_inputs == [] and frame_commit_race.counter is None
     assert frame_commit_race.frame(frame_after_loss).accepted
     assert len(frame_commit_race.published_inputs) == 1
-    command_commit_race = Decoder(1)
-    command_commit_race.commit_overflow = True
-    assert command_commit_race.command("@1 stop").reply == "silent"
-    assert command_commit_race.executed_commands == []
-    assert not command_commit_race.stop_latched
-    _, recovered_lines, recovered_overflow = command_commit_race.poll_with_overflow(b"@1 ping\r\n", 99)
-    assert not recovered_overflow and recovered_lines == ["@1 ping"]
+    for command in ("stop", "resume", "ping", "status", "report", "?"):
+        raced = Decoder(1)
+        if command == "resume":
+            raced.stop_latched = True
+            raced.input_us = 0
+        before = (raced.stop_latched, raced.input_us, raced.signal_timeout,
+                  raced.counter, list(raced.reply_intents))
+        raced.commit_overflow = True
+        assert raced.command(f"@1 {command}").reply == "silent"
+        assert raced.executed_commands == []
+        assert (raced.stop_latched, raced.input_us, raced.signal_timeout,
+                raced.counter, raced.reply_intents) == before
+        clean = Decoder(1)
+        if command == "resume":
+            clean.stop_latched = True
+            clean.input_us = 0
+        accepted = clean.command(f"@1 {command}")
+        assert accepted.reply == "target"
+        assert clean.reply_intents == [command]
     assert route_command("@* stop", 1).reply == "silent"
     print("OK: frame fields/CRC/slots/counter, streaming recovery, address routing")
 

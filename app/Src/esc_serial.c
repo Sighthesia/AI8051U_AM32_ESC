@@ -23,7 +23,19 @@ static volatile uint8_t reply_disabled_seen=0U;
 volatile uint16_t esc_serial_frames_ok=0U;
 volatile uint16_t esc_serial_frames_bad=0U;
 
-static bit commitCommandIfNoRxOverflow(void);
+typedef enum { CMD_NONE, CMD_STOP, CMD_RESUME, CMD_PING, CMD_STATUS, CMD_REPORT, CMD_HELP } command_kind_t;
+typedef struct {
+    command_kind_t kind;
+    uint8_t reply;
+    uint8_t armed_snapshot;
+    uint8_t running_snapshot;
+    uint8_t fault_snapshot;
+    uint16_t input_snapshot;
+    uint16_t voltage_snapshot;
+} command_result_t;
+
+static bit commitCommand(command_kind_t kind, uint8_t targeted, uint8_t address,
+                         command_result_t *result);
 
 static uint8_t counterIsForward(uint8_t counter)
 {
@@ -117,10 +129,11 @@ static void processCommand(void)
     uint8_t targeted=0U;
     uint8_t broadcast=1U;
     uint8_t i=0U;
-    uint8_t irq_state;
+    command_kind_t kind=CMD_NONE;
+    command_result_t result;
     char *command=(char *)line_buf;
     char response[ESC_SERIAL_LINE_MAX];
-    if(!commitCommandIfNoRxOverflow()) return;
+    memset(&result,0,sizeof(result));
     if(command[0]=='@') {
         i=1U;
         if(command[i]=='1' || command[i]=='2') {
@@ -132,52 +145,37 @@ static void processCommand(void)
         i++;
         command+=i;
     }
-    if(targeted && address!=ESC_NODE_ADDRESS) return;
-    if(broadcast && strcmp(command,"stop")!=0) return;
-    if(strcmp(command,"stop")==0) {
-        ESC_IRQ_SAVE(irq_state);
-        if(uartRxOverflowTake()) {
-            line_len=0U; line_overflow=0U; overflow_abort=1U;
-            ESC_IRQ_RESTORE(irq_state);
-            return;
-        }
-        stop_latched=1U;
-        ESC_IRQ_RESTORE(irq_state);
+    if(strcmp(command,"stop")==0) kind=CMD_STOP;
+    else if(targeted && strcmp(command,"resume")==0) kind=CMD_RESUME;
+    else if(targeted && strcmp(command,"ping")==0) kind=CMD_PING;
+    else if(targeted && strcmp(command,"status")==0) kind=CMD_STATUS;
+    else if(targeted && strcmp(command,"report")==0) kind=CMD_REPORT;
+    else if(targeted && strcmp(command,"?")==0) kind=CMD_HELP;
+    if(kind==CMD_NONE || (broadcast && kind!=CMD_STOP) ||
+       (targeted && address!=ESC_NODE_ADDRESS)) return;
+    if(!commitCommand(kind,targeted,address,&result)) return;
+    if(result.kind==CMD_STOP) {
         escSerialStopMotor();
-        if(targeted) {
+        if(result.reply) {
             sprintf(response,"OK node=%u stop",(unsigned int)ESC_NODE_ADDRESS);
             escSerialReply(response);
         }
-    } else if(strcmp(command,"resume")==0 && targeted && stop_latched && signalGetInput()==0U &&
-              !driverFaultPresent()) {
-        ESC_IRQ_SAVE(irq_state);
-        if(uartRxOverflowTake()) {
-            line_len=0U; line_overflow=0U; overflow_abort=1U;
-            ESC_IRQ_RESTORE(irq_state);
-            return;
-        }
-        stop_latched=0U;
-        counter_valid=0U;
-        ESC_IRQ_RESTORE(irq_state);
+    } else if(result.kind==CMD_RESUME) {
         sprintf(response,"OK node=%u resume",(unsigned int)ESC_NODE_ADDRESS);
         escSerialReply(response);
-    } else if(strcmp(command,"ping")==0 && targeted) {
-        if(!commitCommandIfNoRxOverflow()) return;
+    } else if(result.kind==CMD_PING) {
         sprintf(response,"PONG node=%u fw=2.21",(unsigned int)ESC_NODE_ADDRESS);
         escSerialReply(response);
-    } else if(strcmp(command,"status")==0 && targeted) {
-        if(!commitCommandIfNoRxOverflow()) return;
+    } else if(result.kind==CMD_STATUS) {
         sprintf(response,"STATUS node=%u a=%u r=%u i=%u v=%u",
-                (unsigned int)ESC_NODE_ADDRESS,(unsigned int)armed,(unsigned int)running,
-                (unsigned int)signalGetInput(),(unsigned int)battery_voltage);
+                (unsigned int)ESC_NODE_ADDRESS,(unsigned int)result.armed_snapshot,(unsigned int)result.running_snapshot,
+                (unsigned int)result.input_snapshot,(unsigned int)result.voltage_snapshot);
         escSerialReply(response);
-    } else if(strcmp(command,"report")==0 && targeted) {
-        if(!commitCommandIfNoRxOverflow()) return;
+    } else if(result.kind==CMD_REPORT) {
         sprintf(response,"REPORT node=%u clk=%uM nf=%u",(unsigned int)ESC_NODE_ADDRESS,
-                (unsigned int)CPU_FREQUENCY_MHZ,(unsigned int)driverFaultPresent());
+                (unsigned int)CPU_FREQUENCY_MHZ,(unsigned int)result.fault_snapshot);
         escSerialReply(response);
-    } else if(strcmp(command,"?")==0 && targeted) {
-        if(!commitCommandIfNoRxOverflow()) return;
+    } else if(result.kind==CMD_HELP) {
         sprintf(response,"HELP node=%u ping status report stop ?",
                 (unsigned int)ESC_NODE_ADDRESS);
         escSerialReply(response);
@@ -191,15 +189,35 @@ static void resetParserAfterRxOverflow(void)
     uartRxFlush();
 }
 
-static bit commitCommandIfNoRxOverflow(void)
+static bit commitCommand(command_kind_t kind, uint8_t targeted, uint8_t address,
+                         command_result_t *result)
 {
     uint8_t irq_state;
     ESC_IRQ_SAVE(irq_state);
     if(uartRxOverflowTake()) {
-        line_len=0U; line_overflow=0U; overflow_abort=1U;
+        throttle_pos=0U; line_len=0U; line_overflow=0U; overflow_abort=1U;
         ESC_IRQ_RESTORE(irq_state);
         return 0;
     }
+    if(targeted && address!=ESC_NODE_ADDRESS) { ESC_IRQ_RESTORE(irq_state); return 0; }
+    if(kind==CMD_RESUME) {
+        if(!stop_latched || signalGetInput()!=0U || driverFaultPresent()) {
+            ESC_IRQ_RESTORE(irq_state); return 0;
+        }
+        stop_latched=0U;
+        counter_valid=0U;
+    } else if(kind==CMD_STOP) {
+        stop_latched=1U;
+        signalSetInput(0U);
+    }
+    result->kind=kind;
+    result->reply=(uint8_t)(targeted && kind!=CMD_NONE);
+    if(kind==CMD_STATUS) {
+        result->armed_snapshot=(uint8_t)armed;
+        result->running_snapshot=(uint8_t)running;
+        result->input_snapshot=signalGetInput();
+        result->voltage_snapshot=battery_voltage;
+    } else if(kind==CMD_REPORT) result->fault_snapshot=(uint8_t)driverFaultPresent();
     ESC_IRQ_RESTORE(irq_state);
     return 1;
 }
