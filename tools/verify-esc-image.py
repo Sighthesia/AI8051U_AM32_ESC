@@ -555,6 +555,9 @@ def main():
     parser.add_argument("hex", type=Path, help="the Intel HEX image")
     parser.add_argument("map", type=Path, help="the matching Keil .map file")
     parser.add_argument(
+        "--target", choices=sorted(("AM32", "AM32_B")),
+        help="require the canonical HEX/MAP filenames for this project target")
+    parser.add_argument(
         "--expect-profile", default=DEFAULT_PROFILE,
         choices=sorted(PROFILE_EXPECTATIONS),
         help="profile the source selector must be on, and whose switch "
@@ -562,6 +565,16 @@ def main():
              "reset entry and the vector table are checked for every profile; "
              "only the switch expectations differ." % DEFAULT_PROFILE)
     args = parser.parse_args()
+
+    if args.target:
+        expected_hex, expected_map = {
+            "AM32": ("AM32_AI8051U.hex", "AM32_AI8051U.map"),
+            "AM32_B": ("AM32_AI8051U_b.hex", "AM32_AI8051U_b.map"),
+        }[args.target]
+        if args.hex.name != expected_hex or args.map.name != expected_map:
+            fail("target %s requires %s paired with %s, got %s and %s"
+                 % (args.target, expected_hex, expected_map,
+                    args.hex.name, args.map.name))
 
     # Order matters for the failure message: the structural checks run first so
     # that a bad image is reported as a bad image, not as a profile mismatch.

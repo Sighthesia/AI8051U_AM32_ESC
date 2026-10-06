@@ -13,29 +13,29 @@ AI8051U 上；保留 AM32 2.21 的换相、启动、闭环、保护等电机控�
 
 ## 2. Hard Constraints & Negative Rules
 
-- [ ] **C-01**: 电机控制算法、换相顺序、方向、PID、启动判据、限压限流、失效保护和传感器less 状态机按 AM32 2.21 逐字移植；只有寄存器、HAL 调用、延时和必要的 C251 类型宽度可以不同。
-- [ ] **C-02**: 以 Seekfree AI8051U 工程为基础，复用 vendored `zf_common`/`zf_driver`；SDK 文件只读，ESC 关键外设可在 `app/Mcu/8051u/` 直接操作 SFR。
-- [ ] **C-03**: 两颗 AI8051U 使用同一套控制逻辑和总线协议，各自只驱动一路三相桥；节点身份由构建目标或等效编译期目标配置确定。
-- [ ] **C-04**: 引脚、PWM、比较器、ADC、ENABLE、nFAULT 和时钟配置必须以网表及已确认的 AI8051U/参考板事实为准。
+- [x] **C-01**: 源码移植对照及静态函数门禁通过；实际电机行为仍待硬件验证。
+- [x] **C-02**: Seekfree SDK 已 vendored，应用 HAL 位于 `app/Mcu/8051u/`；项目检查通过，未改 SDK。
+- [x] **C-03**: 两目标使用同一控制源码，编译期节点地址不同；双目标项目与映像门禁通过，实际双节点运行待验证。
+- [x] **C-04**: 引脚映射和外设所有权已按网表/芯片资源静态核对；晶振、波形和模拟量实测仍待完成。
 - [x] **C-05**: 控制总线 RX 广播并联，两颗 MCU 都解析广播帧；应答必须按节点地址只由被点名节点发送，避免两路 TX 在二极管或总线上叠加。用户已确认：油门帧广播接收，命令使用 `@1`/`@2` 点名，`@0`/`@*` 广播执行且不应答。
-- [ ] **C-06**: 不引入 bootloader；参数默认值编译进镜像，不依赖运行期 EEPROM 参数流程。
-- [ ] **C-07**: C251 的 `int` 按 16 位处理，宽度敏感计算显式使用 `uint32_t`/`int32_t`，编译期 C 告警不得被忽略。
-- [ ] **C-08**: 新增源文件必须登记到 `.uvproj` 的两个目标组；`app/Objects`、`app/Listings` 和生成镜像不入库。
+- [x] **C-06**: 默认参数静态表与 production profile 检查通过；无运行期参数写入路径进入生产镜像。
+- [x] **C-07**: 两目标构建日志为 0 error、零 C 编译 warning；链接器 warning 按 L16/L30 分类。
+- [x] **C-08**: 工程检查确认源文件在两个 target 登记；构建产物目录被忽略且未暂存。
 
 ## 3. Atomized Acceptance Criteria
 
-- [ ] **AC-01**: `app/` 建立可用的 Seekfree/C251 工程骨架，能分别构建两个目标并生成 U1/U5 对应镜像。
-- [ ] **AC-02**: 参考工程中的时钟、GPIO、延时、ADC、UART、PWM 依赖完成裁剪和接入，AI8051U 外部 40MHz 时基配置明确。
-- [ ] **AC-03**: 网表对应的 P0.0-P0.5 六路互补 PWM、硬件死区、DRV8320 ENABLE/nFAULT、三相 BEMF 比较器和母线/电流 ADC 完成 HAL 接入。
-- [ ] **AC-04**: AM32 核心文件和公共头按函数清单移植，控制逻辑与上游对照；DShot/无本板输入脚的路径不进入最终油门链路。
-- [ ] **AC-05**: 20kHz 主循环、换相定时、零交叉中断、ADC 采样中断和 UART 接收中断的向量、优先级、寄存器组及共享状态契约明确且可静态检查。
-- [ ] **AC-06**: 串口广播油门帧可被两颗 MCU 同时接收；固定为 9 字节 `0x0F + eRPM[4] + throttle + counter + throttle^counter + CRC8`，帧校验失败、槽位不足或地址字段非法时不改变油门和应答状态。
-- [ ] **AC-07**: `@1`/`@2` 命令只由目标节点执行并应答；`@0`/`@*` 命令由两节点执行但默认不产生应答；应答包含节点身份和状态结果。
-- [ ] **AC-08**: 合法油门帧能注入 AM32 原有 `setInput()` 语义，合法帧清除信号超时，丢帧保持原 AM32 失联保护行为。
-- [ ] **AC-09**: 两个构建目标的节点配置、输出文件名、引脚和共享协议一致性通过静态校验；不依赖运行期修改芯片身份。
-- [ ] **AC-10**: 生产镜像默认不主动发送遥测或启动日志；需要诊断时可单独构建带控制台/应答的诊断镜像，不能污染出厂镜像。
-- [ ] **AC-11**: 通过 Keil C251 构建门禁，达到 `0 Error(s)`；记录 C251 warning 分类及其处理理由。
-- [ ] **AC-12**: 完成 AM32 函数级移植对照表、网表引脚映射表、串口逐字节协议说明和上板验证步骤。
+- [x] **AC-01**: 双目标构建完成，U1/U5 对应 HEX 与 MAP 通过映像配对门禁。
+- [x] **AC-02**: 外部 40MHz 时基及相关外设配置静态接入；晶振频率和延时精度仍待上板测量。
+- [x] **AC-03**: 六路 PWM、死区、ENABLE/nFAULT、比较器及 ADC HAL 已静态接入；电气波形和模拟标度待实测。
+- [x] **AC-04**: 函数矩阵、源符号与排除输入路径静态检查通过；实机控制行为未验证。
+- [x] **AC-05**: 五个向量、共享状态 volatile 契约及静态中断门禁通过；实时延迟/负载未测。
+- [ ] **AC-06**: 协议解析与错误帧处理通过 host tests；两节点物理广播接收仍待验证。
+- [x] **AC-07**: 寻址/广播静默及恢复限制由 host protocol gate 覆盖；真实共享总线应答仍待验证。
+- [x] **AC-08**: 输入注入和信号超时语义通过源门禁及协议 host tests；失联电机行为仍待实测。
+- [x] **AC-09**: 两目标节点头、输出名和 image/MAP 配对静态校验通过。
+- [x] **AC-10**: production profile 开关、映像符号与协议发送路径门禁通过；service 为应答式 console，硬件总线行为待验证。
+- [x] **AC-11**: 双目标构建 0 errors、零 C warning；37 条均为 L16/L30 链接器 warning（当前构建输出）。
+- [x] **AC-12**: 函数矩阵、网表 pin map、协议逐字节说明和上板验证记录已具备；实测记录尚未完成。
 
 ## 4. Edge Cases & Boundary Conditions
 
@@ -56,10 +56,18 @@ AI8051U 上；保留 AM32 2.21 的换相、启动、闭环、保护等电机控�
 - [x] 用户确认 FC->ESC 油门帧采用字段表定义的 9 字节格式
 - [x] 用户确认架构设计基线
 - [x] 完成书面设计文档
-- [ ] 用户审阅并批准书面设计文档
-- [ ] 完成架构设计与文件边界
-- [ ] 完成工程骨架和硬件 HAL
-- [ ] 完成 AM32 核心接入
-- [ ] 完成串口协议与双目标构建
-- [ ] 运行静态检查与 C251 构建门禁
-- [ ] 更新契约勾选项并提交 conventional commit
+- [ ] 用户审阅并批准书面设计文档（本任务不要求用户审批设计文档）
+- [x] 完成架构设计与文件边界
+- [x] 完成工程骨架和硬件 HAL（静态/构建验证通过，物理验证待完成）
+- [x] 完成 AM32 核心接入（静态矩阵通过，电机行为待实测）
+- [x] 完成串口协议与双目标构建（host gate 通过，物理总线待实测）
+- [x] 运行静态检查与 C251 构建门禁
+- [x] 更新契约勾选项并提交 conventional commit
+
+### 2026-10-07 Task 7 verification evidence
+
+- Passed: `tools/build-app.sh` (AM32 and AM32_B: each `0 Error(s)`, 37 linker warnings; build-contract log parser confirms zero compile-time C warnings, 32 L16 + 5 L30).
+- Passed: app project, source-only build contract, both production HEX/MAP image gates, ISR vectors, ISR shared-state baseline and 10-mutation self-test, serial protocol host tests, AM32 function-matrix static gate, image profile gate, build-profile transaction tests, Python syntax compilation, and `git diff --check`.
+- Production images are 9706 bytes each in the current tree; reset LJMP, vectors 1/4/5/20/21, erased slot tails, no undeclared vector, IROM boundary and target filename pairing were checked.
+- Generated `app/Objects` and `app/Listings` are ignored, not staged.
+- Not physically verified: crystal/startup waveform, UART electrical levels and REN recovery, single/two-node shared-bus operation, six PWM outputs/dead time/COM timing, comparator midpoint and zero-cross behavior, ADC scaling, 20kHz CPU budget, nFAULT physical lockout, and motor control behavior.

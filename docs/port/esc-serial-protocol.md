@@ -6,7 +6,7 @@ addressed command may produce a reply.
 
 ## FC-to-ESC throttle frame
 
-The fixed frame is nine bytes:
+The fixed frame is nine bytes (not the separate AM32 telemetry packet):
 
 | Offset | Bytes | Field | Meaning |
 |---:|---:|---|---|
@@ -41,6 +41,10 @@ Lines end in CR or LF. `@1` and `@2` execute only on that node and may reply;
 `@0`, `@*`, and an unprefixed line are broadcast-compatible and silent. Only
 the safe `stop` command executes without a node address. Commands are `ping`,
 `status`, `report`, `stop`, `resume`, and `?`. Replies identify the responding node.
+Commands addressed to the other node are fully silent, including no error or
+handshake. Unprefixed read/diagnostic commands do not reply; only broadcast
+`stop` is permitted. This routing is host-tested but remains unverified on the
+physical shared bus.
 `stop` latches a per-node inhibit, immediately shuts down the power stage, and
 ignores subsequent valid throttle frames for re-arming. Only a targeted
 `@<this-node> resume` while the stored input is zero and nFAULT is inactive

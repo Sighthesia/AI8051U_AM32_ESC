@@ -7,8 +7,8 @@ AM32 2.21 固件移植到 **AI8051U-34K64-QFN48**，跑在五寸六旋翼**双�
 
 | 文件 | 内容 |
 | --- | --- |
-| `.specs/2026-09-29-am32-ai8051u-port.md` | 需求契约（硬性约束、验收标准、边界条件） |
-| `.specs/2026-09-30-am32-ai8051u-design.md` | 移植设计书（硬件事实、C251 纪律、HAL 契约、串口协议逐字节定义） |
+| `.specs/2026-10-06-seekfree-am32-dual-esc-port.md` | 当前移植需求契约与验收记录 |
+| `docs/superpowers/specs/2026-10-06-seekfree-am32-dual-esc-design.md` | 当前移植设计书（硬件事实、C251 纪律、HAL 契约、串口协议逐字节定义） |
 
 **改代码前先读设计书。** 里面记着几处「看起来是 bug 其实是刻意」的决策，
 以及几处已经踩过一次的坑。
@@ -37,7 +37,7 @@ app/
   AM32_AI8051U.uvproj
 tools/
   build-app.sh    构建两个 target（= production 出厂镜像，无控制台）
-  build-profile.sh 按 profile 构建（service / bench / uart-bringup / ...）
+  build-profile.sh 按 profile 构建（production / service / bench alias / full-bringup alias / uart-bringup）
   verify-image-profile.py 静态核对 profile 映射与入库状态
   verify-isr-shared-state.py 静态核对跨 ISR 共享状态的 volatile 契约
   flash-app.sh    经 stcgal 串口 ISP 烧录
@@ -117,6 +117,7 @@ production 归档保留标准文件名：`app/Objects/production/AM32_AI8051U.he
 和 `AM32_AI8051U_b.hex`，与 `flash-app.sh` 默认生产镜像命名一致。
 `bench`、`full-bringup` 当前仅是 service console alias，不提供电机测试、LED
 信标、timing probe 或运行期参数写入；需要相应硬件功能时不可使用这些 alias。
+`tools/build-bench.sh` 也只生成该 console alias，不能用于台架固定占空比测试。
 
 | target | 节点 | OutputName | 烧到 |
 | --- | --- | --- | --- |
@@ -380,7 +381,7 @@ INT4 级别更低、**抢不到 ADC**，所以那次的根因不是寄存器组�
 
 `CN3` = `CTRL_RX = U1.3 = P1.6`、`CTRL_TX = U1.4 = P1.7`。
 TX 经 R2 33Ω 到总线、对端 RX 经 R1 100Ω 挂同一线、两片 MCU 的 TX 各经一颗
-BAT54 二极管或。三根线缺一不可，全部在 `peripherals.c` 的 `GPIO_Init()`：
+BAT54 二极管或。三根线缺一不可，全部在 `app/Mcu/8051u/Src/board_gpio.c` 的 `GPIO_Init()`：
 
 ```c
 P1_MODE_IN_HIZ(GPIO_ModePin_6);      /* RX：高阻 */
@@ -737,7 +738,8 @@ python3 tools/debug-uart-console.py /dev/ttyUSB0
 ⚠ **出厂默认镜像是 production，没有调试控制台**
 （`ESC_DEBUG_UART_ENABLE=0` / `ESC_BRINGUP_LED=0`）。要 P1.6/P1.7 控制台就得
 显式构建 service 镜像（`tools/build-profile.sh service`）；纯串口通路排查用
-`tools/build-uart-bringup.sh`；台架固定占空比用 `tools/build-bench.sh`。
+`tools/build-uart-bringup.sh`。当前仓库没有可用于台架固定占空比/电机测试的镜像，
+不要把 `tools/build-bench.sh` 当作该功能入口。
 这些 helper 都只**临时**改 `app/Inc/esc_image_profile.h` 里的 profile 选择器，
 结束时恢复成 production 并重建出厂镜像，所以默认烧录路径上永远是出厂固件。
 
@@ -792,11 +794,11 @@ RX a
 
 ## 串口油门
 
-节流唯一来源是控制总线，**收 KISS 协议 FC→ESC 方向 10 字节帧**：
+节流唯一来源是控制总线，**收 FC→ESC 方向 9 字节广播帧**：
 `0x0F` / eRPM×4 / `throttle`(0..255) / `counter` / `throttle^counter` / CRC8。
 两颗 MCU 各取各的 eRPM 字节，不抢油门。逐字节定义见设计书 §5b。
 
-⚠ 上游 `Src/kiss_telemetry.c` 是**发送**方向，同样 10 字节但字段完全不同
+⚠ 上游 `Src/kiss_telemetry.c` 是**发送**方向，字段与收帧完全不同
 （没有 `0x0F` 帧头、没有 throttle、没有 counter）。**不要把它当收帧格式用。**
 
 **遥测默认关闭**：TX 是二极管或的，两颗同时驱动不会损坏硬件，但两路信号
