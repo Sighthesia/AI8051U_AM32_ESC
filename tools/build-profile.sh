@@ -47,21 +47,13 @@ profile_const() {
         full-bringup)      echo FULL_BRINGUP ;;
         softtest-1)        echo SOFTTEST_1 ;;
         softtest-2)        echo SOFTTEST_2 ;;
+        timing)            echo TIMING ;;
         *)                 return 1 ;;
     esac
 }
 
 ALL_PROFILES="production service bench uart-bringup uart-bringup-p1 \
-uart-bringup-probe full-bringup softtest-1 softtest-2"
-
-# ⚠ timing 只有常量、还没有探针（Task 6 才实现，探针要落在最终的
-#   board_gpio.c 上）。现在给它一个「能编但没探针」的镜像比不给更糟：
-#   烧上去量到的 8Hz 心跳会被当成探针波形。所以显式拒绝。
-if [ "${1:-}" = "timing" ]; then
-    echo "timing profile 还没有实现（Task 6）。" >&2
-    echo "常量 ESC_IMAGE_PROFILE_TIMING 已在本文件里占位，见头文件说明。" >&2
-    exit 2
-fi
+ uart-bringup-probe full-bringup softtest-1 softtest-2 timing"
 
 case "${1:-}" in
     --list|-l)
@@ -69,8 +61,6 @@ case "${1:-}" in
             printf '  %-20s %s\n' "$p" \
                 "ESC_IMAGE_PROFILE_$(profile_const "$p")"
         done
-        echo
-        echo "  timing              (Task 6 实现，探针未就绪)"
         echo
         echo "各 profile 的开关表见 app/Inc/esc_image_profile.h 的文件头注释。"
         echo "出厂固件 = production；台架/诊断镜像必须显式指定 APP_HEX 烧录。"
@@ -239,3 +229,15 @@ if [ "$PROFILE" != "production" ]; then
     echo "烧 '$PROFILE' 镜像**必须**显式指定 APP_HEX，例如："
     echo "  APP_HEX=$OUT_DIR/AM32_AI8051U_$PROFILE.hex tools/flash-app.sh"
 fi
+
+# timing 与 full-bringup 把 P3.0/P3.1 配成推挽输出。P3.0 是 ISP 的 RX 脚，
+# U4/U8 上 USB 转串口芯片的 TX 也在驱动它 —— 两个输出顶在一起会打架。
+# 这条提醒放在构建脚本里是因为它是**这个脚本产出的镜像**的特有前置条件，
+# 而拿到 hex 的人未必读过 profile 头文件。
+case "$PROFILE" in
+    timing|full-bringup)
+        echo
+        echo "⚠⚠ 烧 '$PROFILE' 镜像前**必须拔掉 U4/U8 上的 USB 转串口线再上电**："
+        echo "   P3.0 是 ISP 的 RX 脚，该镜像把它配成推挽输出，"
+        echo "   而转串口芯片的 TX 同时在驱动它。" ;;
+esac

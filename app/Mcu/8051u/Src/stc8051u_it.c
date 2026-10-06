@@ -119,7 +119,7 @@ void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(2)
     /* ⚠ 必须留在所有语句之前：C251 是严格 C89，函数体内一旦出现语句，
      *   后面再写声明会报 error C25（顺带把 tenKhzRoutine 的重定义也带出来）。 */
     extern void tenKhzRoutine(void);
-#if ESC_BRINGUP_LED
+#if ESC_BRINGUP_LED && !ESC_ISR_TIMING_PROBE
     /* P3.0 存活心跳的分频计数器。⚠⚠ 它**必须和上面的 extern 一起**放在
      *   所有语句之前 —— 它的 #if 块在 motorTestTick() 之后，只要上面多出
      *   任何一个语句（例如 ESC_DEBUG_UART_ENABLE 打开时的 debugUartTick()），
@@ -137,7 +137,7 @@ void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(2)
      * ⚠ 上面 hb_div 那段注释提到的「只要上面多出任何一个语句，static 声明
      *   就会变成『语句之后的声明』并报 error C25」这个坑，现在少了一个触发
      *   源，但 hb_div 本身**必须**继续留在所有语句之前（C251 是严格 C89）。 */
-#if ESC_BRINGUP_LED
+#if ESC_BRINGUP_LED && !ESC_ISR_TIMING_PROBE
     /* P3.0 存活心跳：**从 20kHz 中断里**分频出 8Hz 方波。
      *
      * 为什么挂在这里而不挂主循环：
@@ -156,7 +156,26 @@ void TWENTY_KHZ_IRQHandler(void) INTERRUPT(TWENTY_KHZ_VECTOR) USING(2)
         HEARTBEAT_LIVE_PIN = !HEARTBEAT_LIVE_PIN;
     }
 #endif
+#if ESC_ISR_TIMING_PROBE
+    /* ⚠⚠ 20kHz ISR 占空比探针（ESC_ISR_TIMING_PROBE，只由 timing profile
+     *   打开）。这**只**是一个编译期 gated 的 P3.0 高脉冲，包住 tenKhzRoutine()：
+     *   不写 PWM / 比较器 / ADC / UART，不碰任何 AM32 状态，不改 PID。
+     *   示波器上 P3.0 的高脉冲宽度 = 20kHz 窗口被 ISR 吃掉多少，
+     *   周期必须是 50µs。见 docs/bringup/ai8051u-am32-validation.md §3。
+     *
+     * ⚠ 与上面的 8Hz 存活心跳**互斥**（两处都是 `ESC_BRINGUP_LED &&
+     *   !ESC_ISR_TIMING_PROBE`）：否则 hb_div 分频和这个探针会同时驱动
+     *   P3.0，量到的是一个既非 8Hz 也非 ISR 占空比的合成波形。
+     *
+     * ⚠ 探针的高电平覆盖的是 tenKhzRoutine() 本身，不含 ISR 进出开销
+     *   （约 40–70 时钟）。所以示波器读数是**下界**，真实占用略高一点；
+     *   结论看「离 50µs 还有多远」，不要把读数当成精确周期数。 */
+    HEARTBEAT_LIVE_PIN = 1;
+#endif
     tenKhzRoutine();
+#if ESC_ISR_TIMING_PROBE
+    HEARTBEAT_LIVE_PIN = 0;
+#endif
 }
 
 /* ------------------------------------------------------------------ *

@@ -59,6 +59,7 @@ PROFILE_OWNED = (
     "ESC_UART_RAW_RX_ACK",
     "ESC_UART_RX_PROBE",
     "ESC_UART_SOFT_TEST",
+    "ESC_ISR_TIMING_PROBE",
 )
 
 # Expected effective flag values, per profile.
@@ -111,6 +112,23 @@ SERVICE_OFF = tuple(n for n in PROFILE_OWNED if n not in SERVICE_ON)
 BENCH_EXTRA_ON = ("ESC_MOTOR_TEST_ENABLE",)
 BENCH_OFF = tuple(n for n in PROFILE_OWNED
                   if n not in SERVICE_ON and n not in BENCH_EXTRA_ON)
+
+# The timing profile: the 20kHz ISR entry/exit probe on P3.0.
+#
+#   ESC_ISR_TIMING_PROBE  the probe itself (entry/exit toggle in the ISR)
+#   ESC_BRINGUP_LED       required *because of* the probe, not for its own
+#                         sake: escHeartbeatInit() is what drives P3.0/P3.1 as
+#                         push-pull outputs and holds P3.1 idle high, and it is
+#                         compiled under ESC_BRINGUP_LED. With the probe on and
+#                         the beacon off, P3.0 would stay a quasi-bidirectional
+#                         pin and the scope would read the weak pull-up, not
+#                         the ISR.
+#
+# Everything else stays off, console included: this image exists to answer
+# "how much of the 50us window does tenKhzRoutine() use", and a console
+# answering on the same UART would corrupt the very KISS timing being measured.
+TIMING_ON = ("ESC_ISR_TIMING_PROBE", "ESC_BRINGUP_LED")
+TIMING_OFF = tuple(n for n in PROFILE_OWNED if n not in TIMING_ON)
 
 DEFINE_RE = re.compile(r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+(.*?)\s*$")
 
@@ -521,17 +539,23 @@ def check_service_and_bench(consts):
                             on=SERVICE_ON, off=SERVICE_OFF)
     bench = require_exact("ESC_IMAGE_PROFILE_BENCH", consts,
                           on=SERVICE_ON + BENCH_EXTRA_ON, off=BENCH_OFF)
+    timing = require_exact("ESC_IMAGE_PROFILE_TIMING", consts,
+                           on=TIMING_ON, off=TIMING_OFF)
 
     # Belt and braces: bench must be service plus motor test, never service
     # minus something.  This catches a future edit that, say, drops
     # ESC_BOOT_TRACE from bench while leaving every individual pin satisfied.
+    #
+    # The timing profile is pinned for the same reason: it is the image the
+    # 20kHz load budget gets read off, so both its probe switch and the
+    # console it must *not* have are assertions, not suggestions.
     drift = sorted(n for n in SERVICE_ON
                    if service.get(n) == "1" and bench.get(n) != "1")
     if drift:
         fail("esc_image_profile.h: bench is defined as service plus %s, but "
              "bench drops %s relative to service"
              % (", ".join(BENCH_EXTRA_ON), ", ".join(drift)))
-    return service, bench
+    return service, bench, timing
 
 
 def check_targets_unguarded(consts):
@@ -591,8 +615,7 @@ def check_build_helper(consts):
             fail("build-profile.sh maps %r to ESC_IMAGE_PROFILE_%s, which "
                  "esc_image_profile.h does not define" % (name, suffix))
     missing = sorted(name[len("ESC_IMAGE_PROFILE_"):] for name in consts
-                     if name not in full
-                     and name != "ESC_IMAGE_PROFILE_TIMING")
+                     if name not in full)
     if missing:
         fail("build-profile.sh cannot build profile(s) %s; add them to the "
              "mapping table so every profile stays reachable"
@@ -611,7 +634,7 @@ def main():
     consts = parse_constants(lines)
 
     production = check_production(consts)
-    service, bench = check_service_and_bench(consts)
+    service, bench, timing = check_service_and_bench(consts)
     rows = check_every_profile(consts)
     check_no_dead_isolated_decls(consts)
     check_targets_unguarded(consts)
@@ -624,7 +647,8 @@ def main():
         for label, values, on in (("production", production, ()),
                                   ("service", service, SERVICE_ON),
                                   ("bench", bench,
-                                   SERVICE_ON + BENCH_EXTRA_ON)):
+                                   SERVICE_ON + BENCH_EXTRA_ON),
+                                  ("timing", timing, TIMING_ON)):
             on_txt = ",".join(on) if on else "(none)"
             print("    %-10s on: %-96s off: all others"
                   % (label, on_txt))

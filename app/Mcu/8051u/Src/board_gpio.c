@@ -220,21 +220,29 @@ void escBringupPulse(uint8_t count)
     }
 }
 
-/* P3.0 / P3.1 示波器心跳
+/* P3.0 / P3.1 示波器输出
  *
  * 为什么加这一路：LED1 接的是比较器输出，本来就不是心跳；而且 LED 只有
  * 两个状态，示波器上什么也看不出来。P3.0/P3.1 是 U4/U8 排针上的 ISP 脚，
  * **物理上最容易探测**，而固件本来不用它们（UART1 已重映射到 P1.6/P1.7）：
  *   P3.1 = 开机阶段信标（与 LED 同节奏，示波器单通道能数出短/长）
- *   P3.0 = 主循环存活心跳，由 main() 反复翻转 → 干净方波
+ *   P3.0 = 诊断输出，随 ESC_ISR_TIMING_PROBE 而语义不同：
+ *            0（默认）      → 主循环存活心跳，由 20kHz 中断分频出 8Hz 方波
+ *            1（timing 档） → 20kHz ISR 占空比探针，只在 tenKhzRoutine()
+ *                             运行期间为高，见 stc8051u_it.c
  *
  * ⚠⚠ **烧完必须把 U4/U8 上的 USB 转串口线拔掉再上电。**
  *   P3.0 是 ISP 的 RX 脚，转串口芯片的 TX 也在驱动它。本工程把 P3.0 配成
  *   推挽输出，两个输出顶在一起会打架。只在 bring-up 模式下有这个问题，
- *   出厂固件不碰这两个脚。
+ *   出厂固件不碰这两个脚。timing 档同样适用。
  *
  * ⚠ 初值让 P3.1 为高、P3.0 为低。手册 p.55：上电时 P3.0/P3.1/P3.2 不能
- *   同时为低，否则进 USB 下载模式。P3.1 给高正是为了避开它。 */
+ *   同时为低，否则进 USB 下载模式。P3.1 给高正是为了避开它。
+ *
+ * ⚠ 这个函数同时是 timing 档**把 P3.0 配成推挽输出**的地方。所以 timing
+ *   档必须 ESC_BRINGUP_LED=1（尽管它不要开机信标）：否则 P3.0 会停在准双向
+ *   态，示波器读到的是弱上拉而不是 ISR 的脉冲。
+ *   tools/verify-image-profile.py 把这个依赖锁成了断言。 */
 void escHeartbeatInit(void)
 {
     gpio_mode_set(HEARTBEAT_PORT, GPIO_ModePin_0 | GPIO_ModePin_1, GPIO_Mode_Out_PP);

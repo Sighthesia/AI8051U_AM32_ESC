@@ -45,7 +45,14 @@
  *  full-bringup     开     开         关      **开**  关
  *  softtest-1       关     关         关      关      **开**
  *  softtest-2       关     关         关      关      **开**
- *  timing           （Task 6 实现，本版只有常量）
+ *  timing           关     关         关      **开**  关
+ *
+ * （timing 档：信标列是**开**，但它要的不是开机信标，而是 escHeartbeatInit()
+ *   把 P3.0/P3.1 配成推挽输出、P3.1 拉高。P3.0 的波形由
+ *   ESC_ISR_TIMING_PROBE 决定 —— 高电平只覆盖 tenKhzRoutine()，
+ *   用来在示波器上量 20kHz 窗口的占空比。控制台/遥测/电机测试/功率级全关：
+ *   量占空比时同一条 UART 上的任何流量都会污染这个数。校准步骤见
+ *   docs/bringup/ai8051u-am32-validation.md §3。）
  *
  * 三档的分工：
  *   production —— 装机的固件。只保留 KISS 收帧 + AM32 控制逻辑，
@@ -135,6 +142,7 @@
 #define ESC_SERIAL_TELEMETRY_ENABLE  0
 #define ESC_POWER_STAGE_ENABLE       0
 #define ESC_IMAGE_ISOLATED_UART_LOOP 0
+#define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_SERVICE
 
@@ -148,6 +156,7 @@
 #define ESC_SERIAL_TELEMETRY_ENABLE  0
 #define ESC_POWER_STAGE_ENABLE       0
 #define ESC_IMAGE_ISOLATED_UART_LOOP 0
+#define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_BENCH
 
@@ -161,6 +170,7 @@
 #define ESC_SERIAL_TELEMETRY_ENABLE  0
 #define ESC_POWER_STAGE_ENABLE       0
 #define ESC_IMAGE_ISOLATED_UART_LOOP 0
+#define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_UART_BRINGUP
 
@@ -179,6 +189,7 @@
 #define ESC_UART_RAW_RX_ACK          1
 #define ESC_UART_RX_PROBE            0
 #define ESC_UART_SOFT_TEST           0
+#define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_UART_BRINGUP_P1
 
@@ -197,6 +208,7 @@
 #define ESC_UART_RAW_RX_ACK          1
 #define ESC_UART_RX_PROBE            0
 #define ESC_UART_SOFT_TEST           0
+#define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_UART_BRINGUP_PROBE
 
@@ -215,6 +227,7 @@
 #define ESC_UART_RAW_RX_ACK          1
 #define ESC_UART_RX_PROBE            1
 #define ESC_UART_SOFT_TEST           0
+#define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_FULL_BRINGUP
 
@@ -229,6 +242,7 @@
 #define ESC_SERIAL_TELEMETRY_ENABLE  0
 #define ESC_POWER_STAGE_ENABLE       0
 #define ESC_IMAGE_ISOLATED_UART_LOOP 0
+#define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_SOFTTEST_1
 
@@ -250,6 +264,7 @@
 #define ESC_UART_RAW_RX_ACK          0
 #define ESC_UART_RX_PROBE            0
 #define ESC_UART_SOFT_TEST           1
+#define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_SOFTTEST_2
 
@@ -284,23 +299,33 @@
 #define ESC_UART_RAW_RX_ACK          0
 #define ESC_UART_RX_PROBE            0
 #define ESC_UART_SOFT_TEST           2
+#define ESC_ISR_TIMING_PROBE         0
 
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_TIMING
 
-/* ⚠ Task 6 实现（20kHz 中断占空比示波器探针）。
- *   本版只留常量：探针要落在最终的 board_gpio.c 上，而那要等 Task 5 的
- *   HAL 拆分。现在给一个「能编但没探针」的 timing 镜像，比不给更糟 ——
- *   烧上去量到的 8Hz 心跳会被当成探针波形。 */
+/* 20kHz ISR entry/exit probe.
+ *
+ * ⚠ ESC_BRINGUP_LED=1 在这一档是**手段**而不是目的：它让 main() 调
+ *   escHeartbeatInit()，而那个函数正是把 P3.0/P3.1 配成推挽输出、把 P3.1
+ *   拉高（避开 USB 下载模式）的地方。探针直接写 P3.0，所以 P3.0 必须先
+ *   是输出态；否则示波器读到的是准双向口的弱上拉，不是 ISR 的脉冲。
+ *   开机的阶段信标照样会跑完（约 3.5s），之后 P3.0 才是 20kHz 探针。
+ *
+ * ⚠⚠ 必须拔掉 U4/U8 上的 USB 转串口线再上电：P3.0 是 ISP 的 RX 脚，
+ *   转串口芯片的 TX 也在驱动它，本档把 P3.0 配成推挽输出，两个输出打架。
+ *
+ * ⚠ 控制台/遥测都关：探针量的是 tenKhzRoutine() 占掉多少 50µs 窗口，
+ *   同一条 UART 上任何流量都会污染这个数。功率级与电机测试同样关。 */
 #define ESC_DEBUG_UART_ENABLE        0
 #define ESC_RUNTIME_CONFIG_ENABLE    0
 #define ESC_MOTOR_TEST_ENABLE        0
-#define ESC_BRINGUP_LED              0
+#define ESC_BRINGUP_LED              1
 #define ESC_RESET_DIAG_ENABLE        0
 #define ESC_BOOT_TRACE               0
 #define ESC_SERIAL_TELEMETRY_ENABLE  0
 #define ESC_POWER_STAGE_ENABLE       0
 #define ESC_IMAGE_ISOLATED_UART_LOOP 0
-#define ESC_TIMING_PROBE_ENABLE      0
+#define ESC_ISR_TIMING_PROBE         1
 
 #else
 
