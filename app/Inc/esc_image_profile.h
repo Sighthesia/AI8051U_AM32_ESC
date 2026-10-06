@@ -1,30 +1,103 @@
-/*
- * esc_image_profile.h —— 固件镜像 profile 选择器（阶段 1 最小集）
- *
- * 阶段 1 固定为 production（无控制台、无主动遥测、无电机测试、无阶段信标）。
- * Task 6 把本文件扩成完整的 profile 表，并让 tools/build-profile.sh 与
- * tools/verify-image-profile.py 消费同一份定义。
- *
- * ⚠ 不要用 C251 命令行 -D 切换 profile：本工程实测 C251 命令行不接受 -D 宏。
- */
+/* Compile-time image profiles. Select profiles only through build-profile.sh. */
 #ifndef INC_ESC_IMAGE_PROFILE_H_
 #define INC_ESC_IMAGE_PROFILE_H_
 
-#define ESC_IMAGE_PROFILE_PRODUCTION  0
-#define ESC_IMAGE_PROFILE_SERVICE     1
+#define ESC_IMAGE_PROFILE_PRODUCTION   0
+#define ESC_IMAGE_PROFILE_SERVICE      1
+#define ESC_IMAGE_PROFILE_BENCH        2
+#define ESC_IMAGE_PROFILE_FULL_BRINGUP 3
 
+/* The checked-in selector must remain production. */
 #define ESC_IMAGE_PROFILE  ESC_IMAGE_PROFILE_PRODUCTION
 
-/* Production safety switches. Task 6 may add profiles, but these names and
- * their production values stay explicit so the safety gate cannot fall back
- * silently through targets.h. */
-#define ESC_POWER_STAGE_ENABLE    0
-#define ESC_MOTOR_TEST_ENABLE     0
-#define ESC_RUNTIME_CONFIG_ENABLE 0
-#define ESC_RESET_DIAG_ENABLE     0
-#define ESC_BOOT_TRACE            0
-#define ESC_SERIAL_TELEMETRY_ENABLE 0
-#define ESC_BRINGUP_LED           0
-#define ESC_DEBUG_UART_ENABLE     0
+/* Production contains only the KISS receiver and AM32 control path. */
+#if ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_PRODUCTION
+#define ESC_DEBUG_UART_ENABLE          0
+#define ESC_RUNTIME_CONFIG_ENABLE      0
+#define ESC_MOTOR_TEST_ENABLE          0
+#define ESC_BRINGUP_LED                0
+#define ESC_RESET_DIAG_ENABLE          0
+#define ESC_BOOT_TRACE                 0
+#define ESC_SERIAL_TELEMETRY_ENABLE    0
+#define ESC_POWER_STAGE_ENABLE         0
+#define ESC_IMAGE_ISOLATED_UART_LOOP   0
+#define ESC_UART_BRINGUP               0
+#define ESC_UART_BRINGUP_P1            0
+#define ESC_UART_RAW_RX_ACK             0
+#define ESC_UART_RX_PROBE               0
+#define ESC_UART_SOFT_TEST              0
+#define ESC_ISR_TIMING_PROBE            0
+
+/* Service adds only addressed, read-only UART replies. */
+#elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_SERVICE
+#define ESC_DEBUG_UART_ENABLE          1
+#define ESC_RUNTIME_CONFIG_ENABLE      0
+#define ESC_MOTOR_TEST_ENABLE          0
+#define ESC_BRINGUP_LED                0
+#define ESC_RESET_DIAG_ENABLE          0
+#define ESC_BOOT_TRACE                 0
+#define ESC_SERIAL_TELEMETRY_ENABLE    0
+#define ESC_POWER_STAGE_ENABLE         0
+#define ESC_IMAGE_ISOLATED_UART_LOOP   0
+#define ESC_UART_BRINGUP               0
+#define ESC_UART_BRINGUP_P1            0
+#define ESC_UART_RAW_RX_ACK             0
+#define ESC_UART_RX_PROBE               0
+#define ESC_UART_SOFT_TEST              0
+#define ESC_ISR_TIMING_PROBE            0
+
+/* Bench label is reserved; unsupported write/test paths stay absent. */
+#elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_BENCH
+#define ESC_DEBUG_UART_ENABLE          1
+#define ESC_RUNTIME_CONFIG_ENABLE      0
+#define ESC_MOTOR_TEST_ENABLE          0
+#define ESC_BRINGUP_LED                0
+#define ESC_RESET_DIAG_ENABLE          0
+#define ESC_BOOT_TRACE                 0
+#define ESC_SERIAL_TELEMETRY_ENABLE    0
+#define ESC_POWER_STAGE_ENABLE         0
+#define ESC_IMAGE_ISOLATED_UART_LOOP   0
+#define ESC_UART_BRINGUP               0
+#define ESC_UART_BRINGUP_P1            0
+#define ESC_UART_RAW_RX_ACK             0
+#define ESC_UART_RX_PROBE               0
+#define ESC_UART_SOFT_TEST              0
+#define ESC_ISR_TIMING_PROBE            0
+
+/* Console-only bring-up; no GPIO beacon or UART pin remap is implied. */
+#elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_FULL_BRINGUP
+#define ESC_DEBUG_UART_ENABLE          1
+#define ESC_RUNTIME_CONFIG_ENABLE      0
+#define ESC_MOTOR_TEST_ENABLE          0
+#define ESC_BRINGUP_LED                0
+#define ESC_RESET_DIAG_ENABLE          0
+#define ESC_BOOT_TRACE                 0
+#define ESC_SERIAL_TELEMETRY_ENABLE    0
+#define ESC_POWER_STAGE_ENABLE         0
+#define ESC_IMAGE_ISOLATED_UART_LOOP   0
+#define ESC_UART_BRINGUP               0
+#define ESC_UART_BRINGUP_P1            0
+#define ESC_UART_RAW_RX_ACK             0
+#define ESC_UART_RX_PROBE               0
+#define ESC_UART_SOFT_TEST              0
+#define ESC_ISR_TIMING_PROBE            0
+
+#else
+#error "Unknown ESC_IMAGE_PROFILE"
+#endif
+
+#if ESC_POWER_STAGE_ENABLE
+#error "No image profile may enable the power stage automatically"
+#endif
+
+#if ESC_DEBUG_UART_ENABLE && ESC_IMAGE_ISOLATED_UART_LOOP
+#error "The addressed console cannot share UART1 with an isolated UART image"
+#endif
+
+#if ESC_RUNTIME_CONFIG_ENABLE || ESC_MOTOR_TEST_ENABLE || \
+    ESC_SERIAL_TELEMETRY_ENABLE || ESC_BRINGUP_LED || \
+    ESC_RESET_DIAG_ENABLE || ESC_BOOT_TRACE
+#error "Diagnostic write, telemetry, and bring-up paths are not implemented in this port"
+#endif
 
 #endif /* INC_ESC_IMAGE_PROFILE_H_ */

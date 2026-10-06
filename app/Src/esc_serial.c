@@ -19,7 +19,6 @@ static uint8_t line_len=0U;
 static uint8_t line_overflow=0U;
 static uint8_t overflow_abort=0U;
 static volatile uint8_t stop_latched=0U;
-static volatile uint8_t reply_disabled_seen=0U;
 volatile uint16_t esc_serial_frames_ok=0U;
 volatile uint16_t esc_serial_frames_bad=0U;
 
@@ -119,7 +118,7 @@ void escSerialReply(const char *text)
     uartTxPush('\r'); uartTxPush('\n');
     uartTxKick();
 #else
-    reply_disabled_seen=(uint8_t)(text != (const char *)0);
+    { }
 #endif
 }
 
@@ -131,8 +130,12 @@ static void processCommand(void)
     uint8_t i=0U;
     command_kind_t kind=CMD_NONE;
     command_result_t result;
+#if ESC_DEBUG_UART_ENABLE
     char *command=(char *)line_buf;
     char response[ESC_SERIAL_LINE_MAX];
+#else
+    char *command=(char *)line_buf;
+#endif
     memset(&result,0,sizeof(result));
     if(command[0]=='@') {
         i=1U;
@@ -156,29 +159,41 @@ static void processCommand(void)
     if(!commitCommand(kind,targeted,address,&result)) return;
     if(result.kind==CMD_STOP) {
         escSerialStopMotor();
+#if ESC_DEBUG_UART_ENABLE
         if(result.reply) {
             sprintf(response,"OK node=%u stop",(unsigned int)ESC_NODE_ADDRESS);
             escSerialReply(response);
         }
+#endif
     } else if(result.kind==CMD_RESUME) {
+#if ESC_DEBUG_UART_ENABLE
         sprintf(response,"OK node=%u resume",(unsigned int)ESC_NODE_ADDRESS);
         escSerialReply(response);
+#endif
     } else if(result.kind==CMD_PING) {
+#if ESC_DEBUG_UART_ENABLE
         sprintf(response,"PONG node=%u fw=2.21",(unsigned int)ESC_NODE_ADDRESS);
         escSerialReply(response);
+#endif
     } else if(result.kind==CMD_STATUS) {
+#if ESC_DEBUG_UART_ENABLE
         sprintf(response,"STATUS node=%u a=%u r=%u i=%u v=%u",
                 (unsigned int)ESC_NODE_ADDRESS,(unsigned int)result.armed_snapshot,(unsigned int)result.running_snapshot,
                 (unsigned int)result.input_snapshot,(unsigned int)result.voltage_snapshot);
         escSerialReply(response);
+#endif
     } else if(result.kind==CMD_REPORT) {
+#if ESC_DEBUG_UART_ENABLE
         sprintf(response,"REPORT node=%u clk=%uM nf=%u",(unsigned int)ESC_NODE_ADDRESS,
                 (unsigned int)CPU_FREQUENCY_MHZ,(unsigned int)result.fault_snapshot);
         escSerialReply(response);
+#endif
     } else if(result.kind==CMD_HELP) {
+#if ESC_DEBUG_UART_ENABLE
         sprintf(response,"HELP node=%u ping status report stop ?",
                 (unsigned int)ESC_NODE_ADDRESS);
         escSerialReply(response);
+#endif
     }
 }
 

@@ -45,6 +45,12 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 PROJ="$REPO/app/AM32_AI8051U.uvproj"
 LOG="${AM32_BUILD_LOG:-/tmp/am32-build.log}"
 
+# Default-path images are production-only. Profile builds are allowed only via
+# build-profile.sh, which removes these HEX files before restoring production.
+if [ "${AM32_PROFILE_BUILD:-0}" != 1 ]; then
+    python3 "$REPO/tools/verify-image-profile.py" --quiet
+fi
+
 # ---------------------------------------------------------------- 工具 --
 export WINEPREFIX="${WINEPREFIX:-$HOME/.local/share/c251-wine}"
 UV4="$WINEPREFIX/drive_c/users/$USER/AppData/Local/Keil_v5/UV4/uVision.com"

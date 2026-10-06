@@ -71,6 +71,7 @@ EEPROM_C = ROOT / "app" / "Src" / "eeprom.c"
 UVPROJ = ROOT / "app" / "AM32_AI8051U.uvproj"
 PHASEOUTS_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "phaseouts.c"
 UART_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "uart.c"
+ESC_SERIAL_C = ROOT / "app" / "Src" / "esc_serial.c"
 BOARD_INIT_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "board_init.c"
 PERIPHERALS_H = ROOT / "app" / "Mcu" / "8051u" / "Inc" / "peripherals.h"
 
@@ -170,6 +171,12 @@ PRODUCTION_SWITCHES_OFF = (
     "ESC_SERIAL_TELEMETRY_ENABLE",
     "ESC_BRINGUP_LED",
     "ESC_DEBUG_UART_ENABLE",
+    "ESC_UART_BRINGUP",
+    "ESC_UART_BRINGUP_P1",
+    "ESC_UART_RAW_RX_ACK",
+    "ESC_UART_RX_PROBE",
+    "ESC_UART_SOFT_TEST",
+    "ESC_ISR_TIMING_PROBE",
 )
 
 # label -> (source file, code fragment). Comment-stripped, whitespace-tolerant.
@@ -599,6 +606,24 @@ def check_production_profile(module=None, text=None):
     return {"selector": selector, "defines": defines}
 
 
+def check_production_reply_is_noop(text=None):
+    """Production reply code must not retain any UART transmit call."""
+    source = (ESC_SERIAL_C.read_text(encoding="utf-8", errors="replace")
+              if text is None else text)
+    code = strip_c_comments(source)
+    match = re.search(r"void\s+escSerialReply\s*\([^)]*\)\s*\{(.*?)\n\}",
+                      code, re.S)
+    if not match:
+        fail("esc_serial.c: escSerialReply() definition is missing")
+    body = match.group(1)
+    production_else = re.search(r"#else\s*(.*?)#endif", body, re.S)
+    if not production_else:
+        fail("esc_serial.c: escSerialReply() must retain an explicit production #else")
+    if re.search(r"\b(?:uartTxPush|uartTxKick|SBUF|TI|SCON)\b",
+                 production_else.group(1)):
+        fail("esc_serial.c: production escSerialReply() path touches UART TX")
+
+
 def sub_once(pattern, replacement, text):
     """A mutation that must actually match, so a stale selftest is loud."""
     mutated, count = re.subn(pattern, replacement, text, count=1,
@@ -639,6 +664,16 @@ PROFILE_MUTATIONS = tuple(
      lambda text: sub_once(
          r"^(#define ESC_IMAGE_PROFILE\s+)ESC_IMAGE_PROFILE_PRODUCTION\s*$",
          r"\1ESC_IMAGE_PROFILE_SERVICE", text)),
+) + tuple(
+    ("production reserved switch flipped on: %s" % name,
+     lambda text, _name=name: flip_production_define(text, _name, "1"))
+    for name in PRODUCTION_SWITCHES_OFF
+    if name not in (
+        "ESC_POWER_STAGE_ENABLE", "ESC_MOTOR_TEST_ENABLE",
+        "ESC_RUNTIME_CONFIG_ENABLE", "ESC_RESET_DIAG_ENABLE",
+        "ESC_BOOT_TRACE", "ESC_SERIAL_TELEMETRY_ENABLE",
+        "ESC_BRINGUP_LED", "ESC_DEBUG_UART_ENABLE",
+    )
 )
 
 
@@ -663,6 +698,7 @@ def selftest():
             print("    rejected: %s" % label)
             continue
         raise AssertionError("selftest: mutation %r was accepted" % label)
+    check_production_reply_is_noop()
     print("profile selftest ok: %d mutations, all rejected"
           % len(PROFILE_MUTATIONS))
 
