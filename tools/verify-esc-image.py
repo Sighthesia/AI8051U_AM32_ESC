@@ -187,6 +187,11 @@ VECTOR_ROW_RE = re.compile(
 # the linker near the end of the MAP.  `code` is the used CODE class and
 # `const` is HCONST, which is also placed in the 0xFF0000 CODE space, so the
 # two together are exactly what the HEX carries.
+SEGMENT_ROW_RE = re.compile(
+    r"^(?P<start>[0-9A-F]{6})H\s+"
+    r"(?P<end>[0-9A-F]{6})H\s+"
+    r"(?P<size>[0-9A-F]{6})H\s+\S+\s+\S+\s+"
+    r"(?P<class>CODE|HCONST)\s+(?P<name>\S+)$")
 PROGRAM_SIZE_RE = re.compile(r"^Program Size:.*?\bcode=(?P<code>\d+)\s*$")
 CONST_RE = re.compile(r"\bconst=(?P<const>\d+)")
 
@@ -269,6 +274,10 @@ def read_hex(path):
 
         if seen_eof:
             fail("%s:%d: data record after the EOF record" % (path.name, lineno))
+
+        if count == 0:
+            fail("%s:%d: zero-length data records are not valid image payload"
+                 % (path.name, lineno))
 
         for i in range(count):
             address = offset + i
@@ -400,6 +409,46 @@ def parse_program_size(path):
          "this HEX." % path.name)
 
 
+def parse_map_load_segments(path):
+    """Return absolute addresses emitted by loadable CODE/HCONST MAP segments."""
+    if not path.is_file():
+        fail("MAP file not found: %s" % path)
+    addresses = set()
+    totals = {"CODE": 0, "HCONST": 0}
+    segments = {"CODE": 0, "HCONST": 0}
+    for lineno, line in enumerate(path.read_text(encoding="ascii", errors="replace").splitlines(), 1):
+        match = SEGMENT_ROW_RE.match(line.strip())
+        if not match:
+            continue
+        start, end, size = (int(match.group("start"), 16),
+                            int(match.group("end"), 16),
+                            int(match.group("size"), 16))
+        kind = match.group("class")
+        if size == 0 or end - start + 1 != size:
+            fail("%s:%d: %s segment %s has invalid address/size range"
+                 % (path.name, lineno, kind, match.group("name")))
+        if start < BASE or end >= BASE + IROM_BYTES:
+            fail("%s:%d: %s segment %s lies outside 34KB IROM"
+                 % (path.name, lineno, kind, match.group("name")))
+        part = set(range(start, end + 1))
+        overlap = addresses.intersection(part)
+        if overlap:
+            fail("%s:%d: loadable MAP segments overlap at 0x%06X"
+                 % (path.name, lineno, min(overlap)))
+        addresses.update(part)
+        totals[kind] += size
+        segments[kind] += 1
+    if not segments["CODE"] or not segments["HCONST"]:
+        fail("%s: expected loadable CODE and HCONST segment rows, found %d/%d"
+             % (path.name, segments["CODE"], segments["HCONST"]))
+    code, const = parse_program_size(path)
+    if totals["CODE"] != code or totals["HCONST"] != const:
+        fail("%s: parsed MAP segment totals CODE=%d/HCONST=%d disagree with "
+             "Program Size code=%d/const=%d"
+             % (path.name, totals["CODE"], totals["HCONST"], code, const))
+    return addresses, totals
+
+
 def check_hex_map_pairing(mem, hex_path, map_path):
     """The MAP must be the one that produced this HEX.
 
@@ -421,15 +470,17 @@ def check_hex_map_pairing(mem, hex_path, map_path):
     data bytes a HEX of that image must contain, holes and all.  Comparing
     that against the parsed byte count ties the two files together by content.
     """
-    code, const = parse_program_size(map_path)
-    expected = code + const
-    actual = len(mem)
-    if actual != expected:
-        fail("this HEX and this MAP are from different builds: %s holds %d "
-             "data bytes, but %s accounts for code=%d + const=%d = %d. Gate "
-             "them immediately after the build that produced both, or pass the "
-             "matching pair explicitly."
-             % (hex_path.name, actual, map_path.name, code, const, expected))
+    expected_absolute, totals = parse_map_load_segments(map_path)
+    expected = {address - BASE for address in expected_absolute}
+    actual = set(mem)
+    missing = sorted(expected - actual)
+    extra = sorted(actual - expected)
+    if missing or extra:
+        where = "missing HEX offset 0x%04X" % missing[0] if missing else \
+                "unexpected HEX offset 0x%04X" % extra[0]
+        fail("this HEX and this MAP do not describe the same loaded bytes: %s; "
+             "MAP CODE=%d HCONST=%d (%d addresses), HEX has %d addresses"
+             % (where, totals["CODE"], totals["HCONST"], len(expected), len(actual)))
 
 
 def check_profile_symbols(profile, map_path):
@@ -454,6 +505,13 @@ def check_profile_symbols(profile, map_path):
         fail("%s does not contain %s, so this image has no debug console, but "
              "the %s profile requires it. This is not the image the profile "
              "describes." % (map_path.name, CONSOLE_SYMBOL, profile))
+
+    # This checkout's named non-production profiles all carry the same
+    # addressed-console capability. The linked symbol is their image marker;
+    # the active source selector below distinguishes the selected profile.
+    if (profile == "production") == has_console:
+        fail("%s console marker does not identify the expected %s image"
+             % (map_path.name, profile))
 
 
 def check_placement(mem, hex_name):
@@ -575,6 +633,11 @@ def main():
             fail("target %s requires %s paired with %s, got %s and %s"
                  % (args.target, expected_hex, expected_map,
                     args.hex.name, args.map.name))
+        map_text = args.map.read_text(encoding="ascii", errors="replace")
+        output_stem = expected_map[:-4]
+        if not re.search(r"\\Objects\\" + re.escape(output_stem) + r"\b", map_text, re.I):
+            fail("MAP %s does not identify linker output target %s"
+                 % (args.map.name, output_stem))
 
     # Order matters for the failure message: the structural checks run first so
     # that a bad image is reported as a bad image, not as a profile mismatch.

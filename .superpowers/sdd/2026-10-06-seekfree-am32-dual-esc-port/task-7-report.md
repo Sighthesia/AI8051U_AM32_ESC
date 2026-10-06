@@ -6,7 +6,7 @@ Date: 2026-10-07
 
 Implemented a strict Intel HEX/MAP gate in `tools/verify-esc-image.py`, added the netlist pin map, synchronized the protocol/function matrices, and updated `AGENTS.md` and the spec contract. Existing hardware safety constraints and all prior source/profile/protocol assertions were retained. `verify-esc-build-contract.py` was not weakened or modified.
 
-The image gate parses Intel HEX framing/checksums and rejects extended-address records, requires the reset LJMP at relative offset 0, checks only vectors 1/4/5/20/21 at `base + 8*n + 3`, verifies erased vector slot padding, enforces the 34KB IROM bound, pairs HEX data size to MAP `code + const`, checks profile symbols/selector and can require canonical target filenames with `--target AM32|AM32_B`.
+The image gate parses Intel HEX framing/checksums and rejects extended-address records, duplicate and zero-length data records, malformed/repeated/early EOF, requires the reset LJMP at relative offset 0, checks only vectors 1/4/5/20/21 at `base + 8*n + 3`, verifies erased vector slot padding, enforces the 34KB IROM bound, and requires exact equality between MAP loadable CODE/HCONST address sets and rebased HEX data addresses. It checks linker output target, canonical target filenames, the linked console profile marker and source selector.
 
 Documentation now records MCU package pads, package pin numbers, net names, functions, firmware owners and validation methods. It explicitly calls out comparator-only BEMF, P3.0/P3.1 remaining ISP, nine-byte throttle frames, addressed-only replies and silent broadcasts. The function matrix includes AM32 source and destination ranges. Repository instructions no longer present `build-bench.sh` as a fixed-duty motor-test image; bench and full-bringup remain service console aliases only.
 
@@ -20,6 +20,7 @@ All requested automated checks passed:
 - `python3 tools/verify-esc-build-contract.py --build-log AM32=app/Objects/AM32_AI8051U.build_log.htm --build-log AM32_B=app/Objects/AM32_AI8051U_b.build_log.htm`
 - `python3 tools/verify-esc-image.py --target AM32 app/Objects/AM32_AI8051U.hex app/Listings/AM32_AI8051U.map`
 - `python3 tools/verify-esc-image.py --target AM32_B app/Objects/AM32_AI8051U_b.hex app/Listings/AM32_AI8051U_b.map`
+- `python3 tools/test-verify-esc-image.py` (HEX/MAP negative selftests)
 - `python3 tools/verify-isr-vectors.py`
 - `python3 tools/verify-isr-shared-state.py --selftest` and baseline
 - `python3 tools/verify-esc-protocol.py`
@@ -29,7 +30,44 @@ All requested automated checks passed:
 - `python3 -m py_compile tools/*.py`
 - `git diff --check`
 
-Each target emitted 37 linker warnings: 32 L16 uncalled segments and 5 L30 vector-slot overlap warnings. The build log parser verified zero C compiler warnings for both targets. Each production HEX contained 9706 data bytes, reached relative offset `0x35DB`, remained inside the 34KB region, and passed reset/vector/slot-tail/MAP pairing checks. Both targets had the expected canonical output and production profile. `app/Objects/` and `app/Listings/` are ignored and were not staged.
+Each target emitted 37 linker warnings: 32 L16 uncalled segments and 5 L30 vector-slot overlap warnings. The build log parser verified zero C compiler warnings for both targets. Each production HEX contained 9706 data bytes, reached relative offset `0x35DB`, remained inside the 34KB region, and passed reset/vector/slot-tail/address-exact MAP pairing checks. Both targets had the expected canonical output and production profile. `app/Objects/` and `app/Listings/` are ignored and were not staged.
+
+## Task 7 Round 1 Review Fixes
+
+1. AC-06 is split: AC-06a records completed parser/invalid-frame host validation;
+   AC-06b remains unchecked for physical two-node broadcast/electrical testing.
+2. HEX/MAP pairing compares the complete set of loadable CODE/HCONST MAP
+   addresses with every HEX data address rebased by `0xFF0000`, after checking
+   segment ranges, overlap, extent, and agreement with Program Size totals.
+   Canonical target names, linker output target identity, active profile selector
+   and linked console marker are checked. Existing checksum, relative-address,
+   reset, vector, slot-tail and IROM checks remain.
+3. The new image-verifier host suite checks same-size wrong-address pairings,
+   duplicate addresses, zero-length data records, duplicate/invalid/missing EOF,
+   data after EOF, bad checksums and overlapping MAP segments.
+4. The design status is “confirmed, implementation in progress”; physical
+   hardware validation remains explicitly incomplete. Repository guidance was
+   checked against the current tree; the user deletion and `docs/ref/**` were
+   preserved.
+
+## Round 1 Verification
+
+Round 1 gates completed:
+
+- `verify-app-project.py`: PASS.
+- `verify-esc-build-contract.py --source-only`: PASS; 14 production switches off.
+- `verify-esc-build-contract.py --build-log ...`: PASS for A/B; compile warnings 0, L16=32, L30=5 per target.
+- `verify-esc-image.py --target AM32|AM32_B`: PASS; 9706 HEX data addresses, exact CODE/HCONST address set, reset/vector/slot-tail/IROM checks, output target and production marker.
+- `verify-esc-protocol.py`, `verify-am32-function-matrix.py`, `verify-image-profile.py`, `test-build-profile.py`: PASS.
+- `verify-isr-vectors.py`, shared-state baseline and `--selftest`: PASS; 10 mutations rejected.
+- `test-verify-esc-image.py`: PASS; 10 positive/negative parser and pairing cases.
+- `python3 -m py_compile tools/*.py`: PASS.
+- `git diff --check`: PASS.
+
+Complete build logs are retained at:
+
+- `.superpowers/sdd/2026-10-06-seekfree-am32-dual-esc-port/task-7-round1-AM32.log`
+- `.superpowers/sdd/2026-10-06-seekfree-am32-dual-esc-port/task-7-round1-AM32_B.log`
 
 ## Physical Validation Not Performed
 

@@ -1,7 +1,7 @@
 # Seekfree AI8051U 双路电调 AM32 移植设计
 
 - **日期**：2026-10-06
-- **状态**：已完成设计，待用户审阅书面文档
+- **状态**：已确认，实施中；物理验证待上板
 - **关联契约**：`.specs/2026-10-06-seekfree-am32-dual-esc-port.md`
 - **硬件依据**：`docs/Netlist_五寸六旋翼_双路BLDC电调_2026-09-14.tel`
 - **参考工程**：`docs/ref/AI8051U_BLDC_Project/SEEKFREE_AI8051U_BLDC`
@@ -101,14 +101,18 @@ app/
       adc.h               ADC 采样接口
       uart.h              UART1 收发接口
       stc8051u_it.h       ISR 声明和共享状态
-    Src/
-      mcu.c               时钟和基础 MCU 初始化
-      peripherals.c       PWMA、TMR0/TMR1/TMR4、GPIO、ENABLE/nFAULT
-      phaseouts.c         PWM 状态和安全关断
-      commutate.c         比较器输入切换和零交叉
-      adc.c               ADC14/ADC0 采样和中断数据
-      uart.c              UART1/P1.6/P1.7 环形收发
-      stc8051u_it.c       5 个运行期中断入口
+     Src/
+       board_init.c        板级初始化编排
+       board_clock.c       时钟和启动故障路径
+       board_gpio.c        GPIO 与 UART 引脚模式
+       board_compare.c    比较器输入和初始化
+       board_pwm.c        PWMA 初始化和 PWM 访问器
+       board_timers.c     TMR0/TMR1/TMR4 与定时器关断
+       board_protection.c ENABLE/nFAULT、看门狗和复位
+       phaseouts.c         PWM 状态和安全关断
+       adc.c               ADC14/ADC0 采样和中断数据
+       uart.c              UART1/P1.6/P1.7 环形收发
+       stc8051u_it.c       5 个运行期中断入口
     Lib/
       AI8051U_32_MDU32.LIB
   target/
