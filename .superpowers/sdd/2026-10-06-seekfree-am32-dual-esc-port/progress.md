@@ -33,14 +33,21 @@
 
 ## Task Status
 
-- Task 1: complete (commits 81b7f95..498ab9b, review clean)
-- Task 2: complete (commits 498ab9b..8bb3e2b, review clean; follow-ups carried to Tasks 3/4)
-- Task 3: complete (commits 8bb3e2b..982898a, review clean; ISR/main-context follow-ups carried to Tasks 4/5)
-- Task 4: complete (commits 982898a..744f189, 4 review rounds, final review clean)
-- Task 5: complete (commits 744f189..dbbf220, 5 review rounds, final review clean)
-- Task 6: complete (commits 9b5ade8..8e51f52, review clean; profile failure/content verification follow-up is non-blocking)
-- Task 7: complete (commits 8e51f52..9f935e3, 1 review round, final review clean)
+- Task 1: complete (dual-target C251 skeleton; review clean after one scoped fix round)
+- Task 2: complete (safety HAL and startup ordering; review clean)
+- Task 3: complete (ADC/UART and five ISR vectors; review clean)
+- Task 4: complete (AM32 core and parameter table; four review/fix rounds, final review clean)
+- Task 5: complete (9-byte broadcast and addressed replies; five review/fix rounds, final review clean)
+- Task 6: complete (transactional production/service image isolation; review clean after one fix round)
+- Task 7: complete (HEX/MAP, source, protocol and project gates; review clean after one fix round)
 
-## Final Review Follow-up
+## Final Review Resolution
 
-- Final whole-branch review found two load-bearing gaps: the CMP ISR gate used `P4INTE` while `CMP_Init()` disabled comparator `PIE/NIE`, and no AM32 start path enabled the DRV8320 power stage after arming. These are reopened for a focused safety/HAL fix before final review.
+- Final whole-branch review initially found these blocking gaps; all were fixed, statically gated and re-reviewed:
+  - CMP zero-cross used the comparator's `PIE/NIE` edge enables, not P4.1 GPIO interrupts; the filtered early-return path re-arms the expected edge.
+  - AM32 motor start requests runtime power-stage enable only after live nFAULT/fault-latch checks; failed enable rolls back to all-off. Production profiles remain `ESC_POWER_STAGE_ENABLE=0`, so startup never auto-enables the bridge.
+  - Running nFAULT is checked at the start of each control tick. A detected fault shuts down outputs and enters a non-returning halt with interrupts/watchdog disabled, avoiding a software reset that would clear the RAM fault latch.
+  - HEX/MAP image checks require a target argument, validate MAP segment address sets against HEX records, and reject target/profile mismatches and malformed record boundaries.
+- Final whole-branch review: **Spec compliance PASS; Code quality APPROVED; no Critical or Important findings.**
+- Static/build acceptance is complete. Physical validation is still outstanding: crystal startup and delay accuracy; UART electrical levels/REN recovery and two-node bus behavior; six PWM outputs/dead time/COM timing; comparator midpoint/zero-cross polarity; ADC scaling; 20kHz CPU load; physical nFAULT lockout; motor operation.
+- Verification records distinguish MAP `code=9134` bytes, HEX data-record payload `9964` bytes, and relative image address span `14046` bytes (`0x0000..0x36DD`).
