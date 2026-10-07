@@ -14,17 +14,19 @@ profile_const() {
         service) echo SERVICE ;;
         bench) echo BENCH ;;
         full-bringup) echo FULL_BRINGUP ;;
+        p17-bringup) echo P17_BRINGUP ;;
         *) return 1 ;;
     esac
 }
 
-ALL_PROFILES="production service bench full-bringup"
+ALL_PROFILES="production service bench full-bringup p17-bringup"
 case "${1:-}" in
     --list|-l)
         for p in $ALL_PROFILES; do
             printf '  %-16s ESC_IMAGE_PROFILE_%s\n' "$p" "$(profile_const "$p")"
         done
         echo "  bench/full-bringup are console-only aliases; motor-test commands are unavailable; beacon/timing probes are unavailable."
+        echo "  p17-bringup is an isolated P1.7/UART1 idle-level diagnostic; it cannot run the ESC."
         exit 0 ;;
     -h|--help|help)
         echo "Usage: tools/build-profile.sh <profile> | --list"

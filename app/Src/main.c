@@ -403,8 +403,58 @@ void tenKhzRoutine(void)
     }
 }
 
+#if ESC_P17_BRINGUP
+static void p17BringupLedInit(void)
+{
+    P41 = 1;
+    P4_MODE_OUT_PP(GPIO_ModePin_1);
+    P4_SPEED_HIGH(GPIO_ModePin_1);
+    P4_DRIVE_HIGH(GPIO_ModePin_1);
+}
+
+static void p17BringupFlash(uint8_t count)
+{
+    uint8_t i;
+
+    for (i = 0; i < count; i++) {
+        P41 = 0;                 /* LED1 is active low. */
+        halDelayMs(1000);        /* HAL delay unit is 200us in this port. */
+        P41 = 1;
+        halDelayMs(1000);
+    }
+    halDelayMs(2500);
+}
+#endif
+
 int main(void)
 {
+#if ESC_P17_BRINGUP
+    /* Keep this image below the AM32 startup chain. It isolates the MCU pin,
+     * UART1 mux, and LED marker from PWM/ADC/CMP/watchdog behavior. */
+    configSystemClock();
+    EA = 0;
+
+    P17 = 1;
+    P1_MODE_IN_HIZ(GPIO_ModePin_6);
+    P1_PULL_UP_DISABLE(GPIO_ModePin_6);
+    P1_PULL_DOWN_DISABLE(GPIO_ModePin_6);
+    P1_MODE_OUT_PP(GPIO_ModePin_7);
+    P1_SPEED_HIGH(GPIO_ModePin_7);
+    P1_DRIVE_HIGH(GPIO_ModePin_7);
+    p17BringupLedInit();
+
+    /* One flash: P1.7 was driven high as a GPIO before UART muxing. */
+    p17BringupFlash(1);
+
+    UART1_Init();
+
+    /* Two flashes: UART1_Init returned after selecting P1.6/P1.7. */
+    p17BringupFlash(2);
+    P41 = 1;
+    for (;;) {
+        ;
+    }
+#else
     uint8_t configured_ramp;
     initAfterJump(); initCorePeripherals(); loadEEpromSettings();
     forward=eepromBuffer.fields.dir_reversed?0U:1U;
@@ -443,4 +493,5 @@ int main(void)
     playStartupTune();
     if(!driverFaultPresent() && escPowerStageEnabled()) escSetPowerStageEnable(1);
     for(;;) escSerialPoll();
+#endif
 }
