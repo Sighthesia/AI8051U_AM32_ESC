@@ -76,13 +76,13 @@ docs/ref/         参考工程副本（AM32 上游 / Icey7122 旧移植 / Seekfr
   （VCC 是 5V 不是 3.3V）。填错 `VOLTAGE_DIVIDER` 不会只是读数偏大，
   **会把低压保护静默关掉**，见 `app/Inc/targets.h` 里的推导。
 - **IRAM 只有 2KB。** 大数组（正弦表等）放 `code` 段。
-- **时钟没有运行期 fallback，这是刻意的。** 晶振起不来时**不切** IRC，
-  停在复位默认时钟、功率级永不放行、P4.1 打「两短一长」故障码。
-  降级到 IRC48M 不安全：40→48 是 +20%，而 PWM ARR、换相计时器分频、
+- **默认内部 IRC48M，时钟没有运行期 fallback，这是刻意的。** 时钟源没起振时
+  **不换源**，停在复位默认时钟、功率级永不放行、P4.1 打「两短一长」故障码。
+  混用时基不安全：40↔48 差 20%，而 PWM ARR、换相计时器分频、
   延时系数、波特率全是**编译期**按 `CPU_FREQUENCY_MHZ` 算死的，带着错
   时基驱动三相桥是炸机。Icey7122 参考工程正是栽在这里（跑 IRC48M 却按
-  40MHz 算）。台架上没晶振就重新编译 `ESC_CLOCK_SOURCE = ESC_CLOCK_IRC`，
-  `CPU_FREQUENCY_MHZ` 会自动跟着变成 48。
+  40MHz 算）。有晶振的板子重新编译 `ESC_CLOCK_SOURCE = ESC_CLOCK_CRYSTAL`，
+  `CPU_FREQUENCY_MHZ` 会自动跟着变成 40。
 
 ## Build
 
@@ -163,7 +163,7 @@ C251 命令行不接受 `-D`（试过 `INTVECTOR(0x0000) ESC_NODE_ADDRESS=2`，
 | C251 `MiscControls` | `INTVECTOR(0x0000)` | 见下 |
 | L251 `ReserveString` | `0xFF0003-0xFF1003` | 给向量表留位 |
 | `Optim` | **7** | 20kHz 中断的 CPU 预算靠它 |
-| `CLOCK` | `40000000` | Seekfree 模板里写的是过时的 35MHz |
+| `CLOCK` | `48000000` | 默认 IRC48M；晶振板重编译时同步改回 40000000 |
 
 ⚠ 复制 target 块时**不能裸搜 `'    </Target>\n'`**：`<TargetOption>` 内部
 有个 10 空格缩进的同名嵌套 `<Target>`（uVision 的 target 选择器），
@@ -252,8 +252,8 @@ hex 里的空洞是**向量槽**：`INTVECTOR(0x0000)` 让向量 *n* 落在
 
 - 烧录接 **U4/U8**（P3.0/P3.1），**不要接 CN3**。CN3 是两颗 MCU 共享的
   飞控油门总线上电后跑的是固件不是 BSL。
-- `-t 48000` 校准的是 **BSL 自己跑的那颗 IRC**，跟固件用外部 40MHz 晶振
-  无关。填 40 是错的。
+- `-t 48000` 校准的是 **BSL 自己跑的那颗 IRC**，跟固件时钟源选择无关
+  （默认就是 IRC48M）。
 - 板子没有自动断电也没有复位键，必须手动断电上电。
 - **不要传任何 `-o` 选项**：stcgal 会把芯片当前的「类保险丝」选项原样
   写回，不动 `clock_source` / `bsl_pindetect`。
@@ -436,7 +436,7 @@ PY
 它现在**只填 RAM 缓冲**，主机用 `@1 report` 来取：
 
 ```text
-AM32-AI8051U node=1 clk=XTAL40MHz pw=0 nf=0 fw=2.21 ep=00
+AM32-AI8051U node=1 clk=IRC48MHz pw=0 nf=0 fw=2.21 ep=00
 # no-signal = no KISS frame on CN3 yet
 ```
 
@@ -496,7 +496,7 @@ CN3 上**两颗 MCU 的 RX 并联**，TX 各自经 BAT54 二极管或到同一�
 
 | 命令 | 返回 |
 | --- | --- |
-| `@1 ping` | `HS …` + `PONG node=1 fw=2.21 clk=40M nf=0 armed=0 run=0 v=2550 zc=0 ok=0 boot=0 tele=0` |
+| `@1 ping` | `HS …` + `PONG node=1 fw=2.21 clk=48M nf=0 armed=0 run=0 v=2550 zc=0 ok=0 boot=0 tele=0` |
 | `@1 report` | `HS …` + 上电自检行 + `trace=2345678` |
 | `@1 status` | 原有字段 + `trace=` + `rst=` |
 
@@ -679,8 +679,8 @@ service console 推荐流程：
 主机发 `@1 ping`，固件先无条件回一条握手，再回 `PONG`：
 
 ```text
-HS node=1 fw=2.21 clk=40M rx=4 echo=ping
-PONG node=1 fw=2.21 clk=40M nf=0 armed=0 run=0 v=2550 zc=0 ok=0 boot=0 tele=0
+HS node=1 fw=2.21 clk=48M rx=4 echo=ping
+PONG node=1 fw=2.21 clk=48M nf=0 armed=0 run=0 v=2550 zc=0 ok=0 boot=0 tele=0
 ```
 
 这两条同时证明两个方向：`rx=`/`echo=` 说明 P1.6 收到且回显一致，

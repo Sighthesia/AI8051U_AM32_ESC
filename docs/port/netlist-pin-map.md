@@ -10,7 +10,7 @@ Hardware source: `docs/Netlist_五寸六旋翼_双路BLDC电调_2026-09-14.tel`.
 | 8 | U1.8/U5.8 | TXD_1/TXD_2 | ISP UART TX, P3.1; retained for programming | `board_clock.c` deliberately leaves P3 mode untouched | Netlist continuity to U4/U8; ISP programming test |
 | 10 | U1.10/U5.10 | nFAULT_1/nFAULT_2 | DRV8320 active-low fault input, P3.3 | `board_gpio.c`, `board_protection.c` | Netlist/pull-up check; assert fault and verify latched shutdown |
 | 12 | U1.12/U5.12 | ENABLE_1/ENABLE_2 | DRV8320 enable, P3.5; external 10k pulldown | `board_gpio.c`, `board_protection.c` | Netlist/pulldown check; scope reset and fault state low |
-| 15/16 | U1.15/16, U5.15/16 | OSC_OUT_1/OSC_IN_1 and OSC_OUT_2/OSC_IN_2 | P5.6/P5.7 external 40MHz crystal connections | `board_clock.c` | Netlist continuity; verify crystal oscillation/frequency on hardware |
+| 15/16 | U1.15/16, U5.15/16 | OSC_OUT_1/OSC_IN_1 and OSC_OUT_2/OSC_IN_2 | P5.6/P5.7 crystal footprint (default firmware uses IRC48M, crystal is compile-time opt-in) | `board_clock.c` | Netlist continuity; verify IRC frequency on hardware |
 | 24 | U1.24/U5.24 | C_BMEF_1/C_BMEF_2 | Phase C back-EMF, P5.0; comparator positive input | `board_compare.c` | Netlist continuity; scope comparator response while phase floats |
 | 25 | U1.25/U5.25 | B_BMEF_1/B_BMEF_2 | Phase B back-EMF, P5.1; comparator positive input | `board_compare.c` | Netlist continuity; scope comparator response while phase floats |
 | 29/32 | U1.29/32, U5.29/32 | `$1N91`/`$1N89`, A_BMEF_1/A_BMEF_2 | Phase A BEMF return/routing; A_BMEF reaches P4.6 comparator positive input | `board_compare.c` | Trace netlist and MCU pin-mux; scope comparator response while phase floats |

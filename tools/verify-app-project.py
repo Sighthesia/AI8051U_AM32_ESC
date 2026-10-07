@@ -4,7 +4,7 @@
 Task 1 门禁。拒绝：
   - 缺 target（必须恰好 AM32 和 AM32_B 两个顶层 target）
   - 内存模型不对（MemoryModel != 3）
-  - CLOCK 不是 40000000
+  - CLOCK 不是 48000000
   - Optim != 7
   - C251 MiscControls 不是 INTVECTOR(0x0000)
   - Lx51 ReserveString 不是 0xFF0003-0xFF1003
@@ -44,8 +44,8 @@ for t in targets:
     name = t.findtext('TargetName')
 
     cpu_text = t.findtext('./TargetOption/TargetCommonOption/Cpu') or ''
-    if 'CLOCK(40000000)' not in cpu_text:
-        fail(f'{name}: Cpu 时钟不是 CLOCK(40000000): {cpu_text!r}')
+    if 'CLOCK(48000000)' not in cpu_text:
+        fail(f'{name}: Cpu 时钟不是 CLOCK(48000000): {cpu_text!r}')
     for frag in ('IRAM(0-0x7FF)', 'XRAM(0x10000-0x17FFF)', 'IROM(0xFF0000-0xFFFFFF)'):
         if frag not in cpu_text:
             fail(f'{name}: Cpu 缺 {frag}')
@@ -112,4 +112,4 @@ if errors:
         print(f'FAIL: {e}')
     sys.exit(1)
 print('OK: verify-app-project 通过（2 targets / MemoryModel=3 / Optim=7 / '
-      'INTVECTOR(0x0000) / CLOCK(40000000) / include heads / OutputNames / 源一致）')
+      'INTVECTOR(0x0000) / CLOCK(48000000) / include heads / OutputNames / 源一致）')

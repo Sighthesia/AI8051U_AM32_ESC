@@ -44,7 +44,7 @@
  *
  * ⚠ 1µs LSB 是硬要求：上游 main.c 的换相时间常数全部按 1µs 算。
  * TM0PS/TM1PS/TM4PS 一律 CPU_FREQUENCY_MHZ - 1 且 1T 模式，
- * tick = 40/40MHz = 1.000µs。
+ * tick = CPU_FREQUENCY_MHZ/CPU_FREQUENCY_MHZ = 1.000µs。
  * ------------------------------------------------------------------ */
 
 /* COM_TIMER：装入 waitTime+1 µs 后开中断。顺带清 TF0，避免残留标志误触发。 */

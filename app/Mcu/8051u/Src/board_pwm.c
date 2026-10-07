@@ -29,7 +29,7 @@ void PWMA_Init(void)
 {
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
 
-    /* 六路栅极输出 P0.0..P0.5：推挽 + 快驱动（40MHz 边沿，减小开关损耗）。 */
+    /* 六路栅极输出 P0.0..P0.5：推挽 + 快驱动（高速边沿，减小开关损耗）。 */
     gpio_mode_set(P0, GPIO_ModePin_0 | GPIO_ModePin_2 | GPIO_ModePin_4, GPIO_Mode_Out_PP);
     gpio_mode_set(P0, GPIO_ModePin_1 | GPIO_ModePin_3 | GPIO_ModePin_5, GPIO_Mode_Out_PP);
     gpio_mode_set(P0, GPIO_ModePin_0 | GPIO_ModePin_2 | GPIO_ModePin_4, GPIO_Mode_Out_FAST);

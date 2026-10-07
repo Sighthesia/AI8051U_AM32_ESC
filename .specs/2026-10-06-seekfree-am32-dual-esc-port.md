@@ -25,7 +25,7 @@ AI8051U 上；保留 AM32 2.21 的换相、启动、闭环、保护等电机控�
 ## 3. Atomized Acceptance Criteria
 
 - [x] **AC-01**: 双目标构建完成，U1/U5 对应 HEX 与 MAP 通过映像配对门禁。
-- [x] **AC-02**: 外部 40MHz 时基及相关外设配置静态接入；晶振频率和延时精度仍待上板测量。
+- [x] **AC-02**: 内部 IRC48M 时基及相关外设配置静态接入；IRC 频率和延时精度仍待上板测量。
 - [x] **AC-03**: 六路 PWM、死区、ENABLE/nFAULT、比较器及 ADC HAL 已静态接入；电气波形和模拟标度待实测。
 - [x] **AC-04**: 函数矩阵、源符号与排除输入路径静态检查通过；实机控制行为未验证。
 - [x] **AC-05**: 五个向量、共享状态 volatile 契约及静态中断门禁通过；实时延迟/负载未测。
@@ -45,7 +45,7 @@ AI8051U 上；保留 AM32 2.21 的换相、启动、闭环、保护等电机控�
 - nFAULT 低电平必须立即关断功率级并保持锁死；复位默认 ENABLE 低电平。
 - BEMF 只能通过硬件比较器处理，不能误把 P4/P5 BEMF 引脚当成 ADC 退路。
 - PWM 换相后的预装载位必须通过 COM 事件生效，不能用普通 UG 事件替代。
-- 40MHz 计算、ADC 5V 参考、母线分压和电流标度不能发生 16 位整数回绕或单位缩放错误。
+- 48MHz 计算、ADC 5V 参考、母线分压和电流标度不能发生 16 位整数回绕或单位缩放错误。
 - 参考工程和 AM32 中的同名文件若职责不同，必须按硬件层/控制层边界合并，不得直接覆盖导致控制逻辑漂移。
 - 当前工作区已有用户删除 `docs/bringup/ai8051u-am32-validation.md` 的未提交变更，实施时保留，不回滚。
 
@@ -69,6 +69,6 @@ AI8051U 上；保留 AM32 2.21 的换相、启动、闭环、保护等电机控�
 
 - Passed: `tools/build-app.sh` (AM32 and AM32_B: each `0 Error(s)`, 35 linker warnings; build-contract log parser confirms zero compile-time C warnings, 30 L16 + 5 L30).
 - Passed: app project, source-only build contract, both production HEX/MAP image gates, ISR vectors, ISR shared-state baseline and 10-mutation self-test, serial protocol host tests, AM32 function-matrix static gate, image profile gate, build-profile transaction tests, Python syntax compilation, and `git diff --check`.
-- Production image baseline before the runtime fault-lockout follow-up was 9706 bytes each; the final non-returning fault-halt build has a MAP `code=9134` bytes, HEX data-record payload of 9964 bytes, and a relative-address span of 14046 bytes per target (highest relative address `0x36DD`, span `0x36DE`; 35 linker warnings: L16=30, L30=5). Reset LJMP, vectors 1/4/5/20/21, erased slot tails, no undeclared vector, IROM boundary and target filename pairing were checked.
+- Production image baseline (default IRC48M clock): MAP `code=9148` bytes, HEX data-record payload of 9978 bytes, and a relative-address span of 14060 bytes per target (highest relative address `0x36EB`, span `0x36EC`; 35 linker warnings: L16=30, L30=5). Reset LJMP, vectors 1/4/5/20/21, erased slot tails, no undeclared vector, IROM boundary and target filename pairing were checked.
 - Generated `app/Objects` and `app/Listings` are ignored, not staged.
-- Not physically verified: crystal/startup waveform, UART electrical levels and REN recovery, single/two-node shared-bus operation, six PWM outputs/dead time/COM timing, comparator midpoint and zero-cross behavior, ADC scaling, 20kHz CPU budget, nFAULT physical lockout, and motor control behavior.
+- Not physically verified: IRC/startup timing, UART electrical levels and REN recovery, single/two-node shared-bus operation, six PWM outputs/dead time/COM timing, comparator midpoint and zero-cross behavior, ADC scaling, 20kHz CPU budget, nFAULT physical lockout, and motor control behavior.

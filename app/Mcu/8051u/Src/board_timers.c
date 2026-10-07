@@ -30,13 +30,14 @@
 
 /* TMR0 = COM_TIMER（换相定时器），中断向量 1
  *
- * 模式 1（16 位不可重装载）+ 1T + TM0PS = 39 → tick = 40/40MHz = **1.000µs**。
+ * 模式 1（16 位不可重装载）+ 1T + TM0PS = CPU_FREQUENCY_MHZ-1
+ * → tick = 48/48MHz = **1.000µs**。
  *
  * 优先级：级别 3（PT0=1, PT0H=1），与比较器同级 —— 换相链整体在
  * 20kHz 主循环之上（TMR4 硬件固定 0 级，见 TMR4_Init 的注释）。 */
 void TMR0_Init(void)
 {
-    TM0PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1UL);   /* ÷40 */
+    TM0PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1UL);   /* ÷48 → 1µs/tick */
     AUXR &= (unsigned char)~0x80;                /* T0x12 = 0 → 1T 模式 */
     TMOD &= 0xF0;
     TMOD |= 0x01;                                /* T0 模式 1 = 16 位不可重装载 */
@@ -53,10 +54,10 @@ void TMR0_Init(void)
  *
  * 上游把它当「距上次换相过了多少 µs」直接读，所以它不能自动重装载，
  * 只能被 SET_INTERVAL_TIMER_COUNT(0) 归零。
- * 模式 1 + 1T + TM1PS = 39 → 1.000µs/tick。 */
+ * 模式 1 + 1T + TM1PS = CPU_FREQUENCY_MHZ-1 → 1.000µs/tick。 */
 void TMR1_Init(void)
 {
-    TM1PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1UL);   /* ÷40 */
+    TM1PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1UL);   /* ÷48 → 1µs/tick */
     AUXR &= (unsigned char)~0x40;                /* T1x12 = 0 → 1T 模式 */
     TMOD &= 0x0F;
     TMOD |= 0x10;                                /* T1 模式 1 = 16 位不可重装载 */
@@ -70,10 +71,10 @@ void TMR1_Init(void)
  *
  * 手册 §15.4：TMR4 是 16 位自动重装载定时器，TM4PS 是 8 位预分频，
  * T4T3M[5] = T4x12 选 12T/1T，T4T3M[7] = T4R 启动，IE2[6] = ET4 开中断。
- * TM4PS = 39 且 1T → 1µs/tick，装载 50 → 50µs = **20.000kHz**。 */
+ * TM4PS = CPU_FREQUENCY_MHZ-1 且 1T → 1µs/tick，装载 50 → 50µs = **20.000kHz**。 */
 void TMR4_Init(void)
 {
-    TM4PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1UL);   /* ÷40 → 1µs/tick */
+    TM4PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1UL);   /* ÷48 → 1µs/tick */
     T4T3M |= 0x20;                               /* T4x12 = 0 → 1T 模式 */
     T4T3M &= (unsigned char)~0x80;
     TMR4_RELOAD((uint16_t)(1000000UL / LOOP_FREQUENCY_HZ));

@@ -35,7 +35,7 @@ volatile uint16_t esc_uart_rx_drop = 0;
 static volatile uint8_t rx_overflow_sticky = 0;
 volatile uint8_t esc_uart_tx_overflow = 0;
 
-/* 有界等待的自旋上限。40MHz 1T 下约 60000 次 * 0.25µs ≈ 15ms，
+/* 有界等待的自旋上限。48MHz 1T 下约 60000 次 * 0.2µs ≈ 12ms，
  * 仍然是有界的：UART1 没在移位时不能把整块板子挂死。 */
 #define ESC_UART_SPIN_GUARD   60000U
 
@@ -74,8 +74,8 @@ void UART1_Init(void)
     SCON = 0x50;
 
     /* 波特率发生器用 **TMR2**（不能用 TMR1 —— TMR1 是换相间隔计时器）。
-     * 40MHz / 115200 → BAUD_RATE_RELOAD = 65536 - 86 = 0xFFAA，
-     * 实际波特率 ≈ 116.3k，误差约 +0.9%，可以接受。 */
+     * 48MHz / 115200 → BAUD_RATE_RELOAD = 65536 - 104 = 0xFF98，
+     * 实际波特率 ≈ 115.4k，误差约 +0.2%，可以接受。 */
     AUXR |= 0x01;                              /* S1BRT = 1 → TMR2 做波特率发生器 */
     T2_CT = 0;                                 /* TMR2 作定时器，不是计数器 */
     AUXR |= 0x04;                              /* T2x12 = 1 → 1T 模式 */

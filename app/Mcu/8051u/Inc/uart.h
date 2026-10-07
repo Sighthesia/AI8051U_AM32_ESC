@@ -14,7 +14,7 @@
 #include "mcu.h"
 #include "targets.h"
 
-/* ⚠ 全程 32 位：40MHz/4/115200 先算再反减，16 位中间值会回绕。 */
+/* ⚠ 全程 32 位：48MHz/4/115200 先算再反减，16 位中间值会回绕。 */
 #define BAUD_RATE_RELOAD \
     ((uint16_t)(0x10000UL - (CPU_FREQUENCY_MHZ * 1000000UL / 4UL / BAUD_RATE)))
 

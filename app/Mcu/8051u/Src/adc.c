@@ -45,13 +45,14 @@ void ADC_Init(void)
 
     /* 手册 §21.1.2 ADCCFG：b5 RESFMT = 1 → 结果右对齐
      *   ADC_RES[3:0] = D11..D8，ADC_RESL[7:0] = D7..D0
-     * b3:b0 SPEED = 15 → F_ADC = SYSclk/2/16 = 1.25MHz（见手册 §21.3.1
-     * 建议 12 位不高于 800kHz，40MHz 下达不到，噪声靠 AM32 侧滑动窗口压）。
+     * b3:b0 SPEED = 15 → F_ADC = SYSclk/2/16 = 1.5MHz（见手册 §21.3.1
+     * 建议 12 位不高于 800kHz，48MHz 下达不到，噪声靠 AM32 侧滑动窗口压）。
      * ⚠⚠ RESFMT 必须显式置 1，否则 12 位结果是左对齐，下面的读取假设全错。 */
     ADCCFG = 0x20 | 0x10 | 0x0F;
 
     /* 手册 §21.1.4 ADCTIM：CSSETUP=0，CSHOLD=01(2)，SMPDUTY=01111(16)
-     * → 0x2F。一次 12 位转换约 24.8µs，一个 PWM 周期 41.7µs，
+     * → 0x2F。一次 12 位转换约 21µs（48MHz 下的估算，待示波器核对），
+     * 一个 PWM 周期 50µs（20kHz），
      * 所以两个通道轮换，每通道 12kHz，对 1kHz 电流环绰绰有余。 */
     ADCTIM = 0x2F;
 

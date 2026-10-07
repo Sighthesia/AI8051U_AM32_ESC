@@ -7,8 +7,8 @@
  * 职责：唯一拥有 `esc_clock_fault` 这份状态的地方。编排层（board_init.c）
  * 通过 peripherals.h 的 escClockFaultPending() 读它。
  *
- * ⚠ escClockFaultBlink() 也归本文件而不是 board_gpio.c：它是「晶振没起振」
- *   这条决策的**终点**（不切回 IRC、功率级永不放行、P4.1 打两短一长故障码）。
+ * ⚠ escClockFaultBlink() 也归本文件而不是 board_gpio.c：它是「时钟源没起振」
+ *   这条决策的**终点**（不换源、功率级永不放行、P4.1 打两短一长故障码）。
  */
 #include "peripherals.h"
 #include "targets.h"
@@ -18,7 +18,7 @@
 static uint8_t esc_clock_fault = 0;
 
 /* ================================================================== *
- * 时钟：外部 40MHz 晶振
+ * 时钟：默认内部 IRC48M，外部晶振为编译期 opt-in
  * ================================================================== */
 
 void configSystemClock(void)
@@ -32,7 +32,7 @@ void configSystemClock(void)
     WTST   = 0x00;          /* 取指不等待，CPU 全速 */
 
 #if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC
-    /* 台架模式：没有晶振的板子。IRCDIV 选 48MHz 档，CLKSEL 选内部 IRC。
+    /* 默认模式：内部 IRC48M（免晶振）。
      * CPU_FREQUENCY_MHZ 在 targets.h 里同步变成 48，所有时基常数随之正确。 */
     IRC48MCR = 0x80;                 /* 使能 IRC48M */
     guard = 60000;
@@ -47,7 +47,7 @@ void configSystemClock(void)
     _nop_(); _nop_(); _nop_(); _nop_(); _nop_();
     esc_clock_fault = (guard == 0) ? 1 : 0;
 #else
-    /* 外部 40MHz 晶振（X1 -> XTALO/XTALI）。
+    /* 编译期 opt-in：外部 40MHz 晶振（X1 -> XTALO/XTALI）。
      * XOSCCR 位定义见手册 §6.3.5：
      *   b7 ENXOSC=1  使能外部晶体振荡器
      *   b6 XITYPE=1  源是晶体（不是外部有源时钟信号）
@@ -60,8 +60,8 @@ void configSystemClock(void)
      *     - P4.1 打可辨认的故障闪烁，和「正常运行」一眼能分开
      *   降级到 IRC48M 不是一个选项：40->48 是 +20%，而 PWM ARR、换相
      *   计时器分频、延时系数、波特率全是编译期按 CPU_FREQUENCY_MHZ 算死的，
-     *   带着错的时基驱动三相桥是炸机。台架需要 IRC 就重新编译
-     *   ESC_CLOCK_SOURCE = ESC_CLOCK_IRC，常数会同步跟上。 */
+     *   带着错的时基驱动三相桥是炸机。有晶振的板子就重新编译
+     *   ESC_CLOCK_SOURCE = ESC_CLOCK_CRYSTAL，常数会同步跟上（40MHz）。 */
     XOSCCR = 0xC0;
     guard  = 60000;
     while ((XOSCCR & 0x01) == 0) {

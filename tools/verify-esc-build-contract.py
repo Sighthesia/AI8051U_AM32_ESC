@@ -1093,8 +1093,8 @@ def check_project():
         # is derived from CPU_FREQUENCY_MHZ, so a wrong CLOCK mis-times the
         # three-phase bridge.
         cpu = field("TargetCommonOption/Cpu") or ""
-        if "CLOCK(40000000)" not in cpu:
-            fail("%s: Cpu must declare CLOCK(40000000), got %r" % (where, cpu))
+        if "CLOCK(48000000)" not in cpu:
+            fail("%s: Cpu must declare CLOCK(48000000), got %r" % (where, cpu))
         # Node addressing rides on the IncludePath head, because C251 rejects
         # -D on the command line. If this drifts, both nodes report node 1.
         include = field("C251/VariousControls/IncludePath") or ""
@@ -1142,7 +1142,7 @@ def check_project():
     if len(set(outputs)) != len(outputs):
         fail("uvproj: both targets write the same OutputName %r" % outputs)
     print("project contract: %s -> %s (MemoryModel=3, Optim=7, "
-          "INTVECTOR(0x0000), ReserveString, CLOCK(40000000))"
+          "INTVECTOR(0x0000), ReserveString, CLOCK(48000000))"
           % (", ".join(names), ", ".join(outputs)))
     return dict(zip(names, outputs))
 

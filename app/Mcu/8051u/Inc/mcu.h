@@ -170,7 +170,7 @@ typedef uint8_t esc_irq_state_t;
 #define P6_ST_DISABLE(Pin)         P6NCS |=  (Pin)
 #define P7_ST_DISABLE(Pin)         P7NCS |=  (Pin)
 
-/* 口线速度 / 驱动能力：栅极驱动走 40MHz 边沿，必须 HIGH 档 */
+/* 口线速度 / 驱动能力：栅极驱动走高速边沿，必须 HIGH 档 */
 #define P0_SPEED_LOW(Pin)          P0SR |=  (Pin)
 #define P1_SPEED_LOW(Pin)          P1SR |=  (Pin)
 #define P2_SPEED_LOW(Pin)          P2SR |=  (Pin)
@@ -357,8 +357,8 @@ extern void TMR11_RELOAD(uint16_t time);
 /* ------------------------------------------------------------------ *
  * 硬件层内部延时（不与 AM32 移植层的 delayMicros / delayMillis 抢符号）
  *
- * 精度：AI8051U 1T 模式下 40MHz，MOV R,#imm 约 1 个时钟，DJNZ 约 2 个，
- * 下面的系数是按 40MHz 标定的量级值，只用于「等晶振起振」和
+ * 精度：AI8051U 1T 模式下 48MHz，MOV R,#imm 约 1 个时钟，DJNZ 约 2 个，
+ * 下面的系数是按 48MHz 标定的量级值，只用于「等时钟稳定」和
  * 「等 ADC 电源稳定」这类不要求精度的场合。AC-02 的 <5% 精度要求
  * 由 AM32 移植层自己的延时函数负责，不要用这里的。
  * ------------------------------------------------------------------ */

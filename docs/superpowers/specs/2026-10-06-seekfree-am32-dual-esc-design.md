@@ -41,7 +41,7 @@ AM32 控制逻辑保持上游行为。允许的差异仅限于：
 - AI8051U 寄存器和位操作。
 - AI8051U HAL 函数名和中断入口。
 - C251 类型宽度、C89 语法和存储区修正。
-- 由 40MHz 外部晶振重新计算的时间基准。
+- 由内部 IRC48M（默认；晶振板为 40MHz 外部晶振）重新计算的时间基准。
 - 没有本板硬件的输入、温度和 bootloader 分支被关闭或删除。
 
 任何控制律、换相方向、启动判据、PID 增益、状态机顺序或保护阈值的改变都不属于本设计。
@@ -132,16 +132,16 @@ app/
 启动顺序固定为：
 
 1. 复位后保持 PWMA 关闭、P3.5 ENABLE 输出低电平。
-2. 打开扩展 SFR 访问并配置外部 40MHz 晶振。
-3. 验证晶振稳定；失败时不切换到 IRC，保持功率级禁止并进入故障状态。
+2. 打开扩展 SFR 访问并配置默认内部 IRC48M（晶振板编译期切换外部 40MHz）。
+3. 验证时钟源稳定；失败时不换源，保持功率级禁止并进入故障状态。
 4. 配置 GPIO、PWMA、ADC、UART1、TMR0/TMR1/TMR4 和比较器。
 5. 清空换相状态、采样状态和串口状态。
 6. 确认 nFAULT 为高后才允许 AM32 启动链继续；nFAULT 为低时锁死。
 7. 最后开启中断。
 
-外部晶振路径使用 `XOSCCR=0xC0`、`CLKDIV=0`、`CLKSEL=0x01` 的 40MHz 配置。运行期
-不允许从 40MHz 降级到 IRC48M，因为 PWM ARR、换相时间、延时和波特率均按编译期时钟
-计算。
+晶振板编译期 opt-in 路径使用 `XOSCCR=0xC0`、`CLKDIV=0`、`CLKSEL=0x01` 的 40MHz
+配置。运行期不允许在 40MHz 与 IRC48M 之间切换，因为 PWM ARR、换相时间、延时和
+波特率均按编译期时钟计算。
 
 ### 4.2 引脚和外设
 
@@ -161,10 +161,11 @@ app/
 | 控制总线 TX | UART1/P1.7 | 高速强推挽输出 |
 | ISP | P3.0/P3.1 | 固件不配置为应用调试 UART |
 
-目标常量使用：
+目标常量使用（默认内部 IRC48M；晶振板重编译 `ESC_CLOCK_SOURCE =
+ESC_CLOCK_CRYSTAL` 时为 40UL）：
 
 ```c
-#define CPU_FREQUENCY_MHZ  40UL
+#define CPU_FREQUENCY_MHZ  48UL
 #define ADC_MILLIVOLT_REF  5000UL
 #define VOLTAGE_DIVIDER    80U
 #define MILLIVOLT_PER_AMP  50U
@@ -436,7 +437,7 @@ Keil C251 两个 target 必须达到 `0 Error(s)` 并生成对应 hex。编译�
 
 ### 上板验证
 
-1. 单片验证 40MHz 晶振、ENABLE 低电平和 nFAULT 锁死。
+1. 单片验证 IRC48M 时钟、ENABLE 低电平和 nFAULT 锁死。
 2. 示波器验证 P0.0-P0.5 互补 PWM、死区和 COM 换相更新。
 3. 量测 P4.5 合成中点和三相 BEMF，确认比较器零交叉方向。
 4. 验证 ADC 母线、电流标度和低压/限流行为。

@@ -20,18 +20,17 @@
 #endif
 
 /* ------------------------------------------------------------------ *
- * 时钟：外部 40MHz 晶振是唯一的生产路径（网表 X1 -> XTALO/XTALI）。
- *   XOSCCR = 0xC0（ENXOSC=1，晶体，GAIN=1，XCFILTER=00 -> 48~24M）
- *   CLKDIV = 0x00（不分频），CLKSEL = 0x01（MCKSEL=01 -> 外部高速晶振）
- * 起振失败不切 IRC（时基全是编译期按 CPU_FREQUENCY_MHZ 算死的），
- * 由 board_clock.c 置故障标志、功率级永不放行。台架无晶振板重编译
- * ESC_CLOCK_SOURCE = ESC_CLOCK_IRC，常数同步跟上。
+ * 时钟：默认内部 IRC48M（免晶振生产路径）。
+ *   IRCDIV = 48M 档，CLKDIV = 0x00（不分频），CLKSEL = 0x0C（内部 IRC）
+ * 起振失败不切其它源（时基全是编译期按 CPU_FREQUENCY_MHZ 算死的），
+ * 由 board_clock.c 置故障标志、功率级永不放行。有晶振的板子重编译
+ * ESC_CLOCK_SOURCE = ESC_CLOCK_CRYSTAL，常数同步跟上（40MHz）。
  * ------------------------------------------------------------------ */
 #define ESC_CLOCK_CRYSTAL  0
 #define ESC_CLOCK_IRC      1
 
 #ifndef ESC_CLOCK_SOURCE
-#define ESC_CLOCK_SOURCE  ESC_CLOCK_CRYSTAL
+#define ESC_CLOCK_SOURCE  ESC_CLOCK_IRC
 #endif
 
 #if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC
@@ -41,7 +40,7 @@
 #endif
 
 /* 看门狗：手册 §8，溢出时间 = 12*32768*2*(PS+1)/SYSclk，
- * PS=7 -> 40MHz 下约 157ms。
+ * PS=7 -> 48MHz 下约 131ms。
  * ⚠ Task 2 默认 0（关闭）：喂狗点在 Task 4 的 AM32 主循环与延时里，
  *   本阶段 skeleton 主循环没有任何喂狗，装上就复位循环。
  *   Task 4 在喂狗路径落地后把默认值翻成 1。 */
@@ -77,13 +76,13 @@ extern void escSoftwareReset(void);
 /* ------------------------------------------------------------------ *
  * PWM：PWMA 三对互补输出落在 P0.0-P0.5（PWMA_PS = 0x55）。
  * DEAD_TIME 直接是 PWMA->DTR 的 DTG[7:0]：DTG[7:5]=000 时
- * 死区 = DTG × tCK_PSC；PSCR=0 时 tCK_PSC=25ns，35 -> 875ns。
+ * 死区 = DTG × tCK_PSC；PSCR=0 时 tCK_PSC=20.83ns，35 -> 729ns。
  * PWM_FREQUNCY_HZ 的拼写沿用参考移植（Icey targets.h:132），
  * 改名会让对照注释失效，故保留。
  * ------------------------------------------------------------------ */
 #define PWM_FREQUNCY_HZ    20000UL
 #define PWM_CLOCK_MHZ      CPU_FREQUENCY_MHZ
-/* ⚠ 全程 32 位：C251 的 int 是 16 位，`40 * 1000000` 不带 UL 会回绕。 */
+/* ⚠ 全程 32 位：C251 的 int 是 16 位，`48 * 1000000` 不带 UL 会回绕。 */
 #define PWM_AUTORELOAD     ((uint32_t)(PWM_CLOCK_MHZ * 1000000UL / PWM_FREQUNCY_HZ) - 1UL)
 #define DEAD_TIME          35
 

@@ -180,7 +180,7 @@ void escSoftwareReset(void)
 
 /* 看门狗
  * 手册 §8：WDT_CONTR[2:0] 是预分频，溢出时间 = 12*32768*2*(PS+1)/SYSclk。
- * ESC_WATCHDOG_PS=7 → 40MHz 下约 157ms。
+ * ESC_WATCHDOG_PS=7 → 48MHz 下约 131ms。
  * ⚠ 本阶段默认关闭（ESC_WATCHDOG_ENABLE = 0）：喂狗点在 Task 4 的
  *   AM32 主循环与长延时里，此前装上就是复位循环。 */
 void IWDG_Init(void)
