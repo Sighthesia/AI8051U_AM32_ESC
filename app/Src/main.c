@@ -412,6 +412,19 @@ static void p17BringupLedInit(void)
     P4_DRIVE_HIGH(GPIO_ModePin_1);
 }
 
+static void p17BringupFastToggle(void)
+{
+    /* No-delay toggle prelude: proves instruction execution even if the
+     * software delay calibration or clock is wrong. On a scope P4.1 shows
+     * a fast square wave; naked eye sees dim glow instead of full on. */
+    uint8_t i;
+
+    for (i = 0; i < 200; i++) {
+        P41 = 0;
+        P41 = 1;
+    }
+}
+
 static void p17BringupFlash(uint8_t count)
 {
     uint8_t i;
@@ -442,6 +455,7 @@ int main(void)
     P1_SPEED_HIGH(GPIO_ModePin_7);
     P1_DRIVE_HIGH(GPIO_ModePin_7);
     p17BringupLedInit();
+    p17BringupFastToggle();
 
     /* Repeat the whole sequence so a single power-on is impossible to
      * miss. One flash = GPIO stage done, two flashes = UART1_Init
