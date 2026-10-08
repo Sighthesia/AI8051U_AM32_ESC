@@ -451,9 +451,9 @@ int main(void)
     P_SW2 = 0x80;                /* EAXFR = 1 (same first step as Seekfree) */
     EA = 0;
 
-    /* Output SYSCLK/1 on P4.7 (NC on this board) for scope measurement.
-     * This also tests whether MCLKOCR alone affects survival. */
-    MCLKOCR = 0x01;
+    /* NOTE: P4.7 has no test point on this board, so the system clock
+     * is measured via the UART1 baud rate on P1.7 instead (see below).
+     * MCLKOCR is deliberately left untouched in this revision. */
 
     P17 = 1;
     P1_MODE_IN_HIZ(GPIO_ModePin_6);
@@ -465,10 +465,21 @@ int main(void)
     p17BringupLedInit();
     p17BringupFastToggle();
 
-    /* Repeat the GPIO-only blink. UART1_Init is deliberately NOT called
-     * in this minimal revision. */
+    /* Bisect step: still NO clock switch, but UART1_Init IS called now.
+     * Then send 0x55 in a polled loop (EA stays 0, so no TI interrupt).
+     * The actual baud on P1.7 gives the true SYSCLK:
+     *   SYSCLK = measured_baud * 416
+     * (reload assumes 48MHz: 65536-104 = 0xFF98, baud = SYSCLK/416).
+     * Blink first, then send: blinks without TX bytes = UART hang;
+     * no blinks at all = died at/before UART1_Init. */
+    UART1_Init();
     for (;;) {
         p17BringupFlash(1);
+        TI = 0;
+        SBUF = 0x55;
+        while (!TI) {
+            ;
+        }
     }
 #else
     uint8_t configured_ramp;
