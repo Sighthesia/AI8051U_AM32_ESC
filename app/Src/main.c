@@ -417,9 +417,9 @@ static void p17BringupFlash(uint8_t count)
     uint8_t i;
 
     for (i = 0; i < count; i++) {
-        P41 = 0;                 /* LED1 is active low. */
+        P41 = 1;                 /* LED1 is active high: P4.1 -> LED -> R25 -> GND. */
         halDelayMs(1000);        /* HAL delay unit is 200us in this port. */
-        P41 = 1;
+        P41 = 0;
         halDelayMs(1000);
     }
     halDelayMs(2500);
@@ -443,16 +443,13 @@ int main(void)
     P1_DRIVE_HIGH(GPIO_ModePin_7);
     p17BringupLedInit();
 
-    /* One flash: P1.7 was driven high as a GPIO before UART muxing. */
-    p17BringupFlash(1);
-
-    UART1_Init();
-
-    /* Two flashes: UART1_Init returned after selecting P1.6/P1.7. */
-    p17BringupFlash(2);
-    P41 = 1;
+    /* Repeat the whole sequence so a single power-on is impossible to
+     * miss. One flash = GPIO stage done, two flashes = UART1_Init
+     * returned; P41 rests high (LED on) between patterns. */
     for (;;) {
-        ;
+        p17BringupFlash(1);
+        UART1_Init();
+        p17BringupFlash(2);
     }
 #else
     uint8_t configured_ramp;

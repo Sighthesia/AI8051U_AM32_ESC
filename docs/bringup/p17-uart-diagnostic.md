@@ -19,8 +19,9 @@ using the default flash path.
 
 ## LED and P1.7 Meaning
 
-`LED1` is connected to comparator output `P4.1` and is active low. In this
-diagnostic image it is temporarily used as a marker:
+`LED1` is wired `P4.1 -> LED -> R25 -> GND`, so it is **active high**:
+P4.1 high lights it. In this diagnostic image it is temporarily used as a
+marker, repeating forever:
 
 | LED pattern | Meaning | P1.7 measurement |
 | --- | --- | --- |
