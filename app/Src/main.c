@@ -451,6 +451,10 @@ int main(void)
     P_SW2 = 0x80;                /* EAXFR = 1 (same first step as Seekfree) */
     EA = 0;
 
+    /* Output SYSCLK/1 on P4.7 (NC on this board) for scope measurement.
+     * This also tests whether MCLKOCR alone affects survival. */
+    MCLKOCR = 0x01;
+
     P17 = 1;
     P1_MODE_IN_HIZ(GPIO_ModePin_6);
     P1_PULL_UP_DISABLE(GPIO_ModePin_6);
