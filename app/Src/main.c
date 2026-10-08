@@ -444,7 +444,11 @@ int main(void)
 #if ESC_P17_BRINGUP
     /* Keep this image below the AM32 startup chain. It isolates the MCU pin,
      * UART1 mux, and LED marker from PWM/ADC/CMP/watchdog behavior. */
-    configSystemClock();
+    /* Minimal life test: NO clock switch, NO UART init. Runs on the
+     * reset-default HIRC (same condition as the Seekfree reference, which
+     * never touches clock registers). If this blinks forever, the clock
+     * switch sequence is what kills the chip. */
+    P_SW2 = 0x80;                /* EAXFR = 1 (same first step as Seekfree) */
     EA = 0;
 
     P17 = 1;
@@ -457,13 +461,10 @@ int main(void)
     p17BringupLedInit();
     p17BringupFastToggle();
 
-    /* Repeat the whole sequence so a single power-on is impossible to
-     * miss. One flash = GPIO stage done, two flashes = UART1_Init
-     * returned; P41 rests high (LED on) between patterns. */
+    /* Repeat the GPIO-only blink. UART1_Init is deliberately NOT called
+     * in this minimal revision. */
     for (;;) {
         p17BringupFlash(1);
-        UART1_Init();
-        p17BringupFlash(2);
     }
 #else
     uint8_t configured_ramp;
