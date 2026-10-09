@@ -442,10 +442,11 @@ static void p17BringupFlash(uint8_t count)
 int main(void)
 {
 #if ESC_P17_BRINGUP
-    /* Clock bisect: manual-exact IRC48M sequence lives in
-     * configSystemClock() now (no MCLKOCR/IRCBAND writes, no switch on
-     * timeout). The fault flag decides the rest, so one image separates
-     * "IRC48M never stabilised" from "the switch kills a live clock". */
+    /* Bisect 1: proven-alive image plus ONLY the fixed
+     * configSystemClock(). No fault branch yet: proceed to UART and the
+     * 1-blink + 0x55 loop unconditionally.
+     * Dark  => configSystemClock() itself kills.
+     * Blinks => the killer is elsewhere (fault flag/branch). */
     configSystemClock();
     EA = 0;
 
@@ -463,17 +464,7 @@ int main(void)
     p17BringupLedInit();
     p17BringupFastToggle();
 
-    /* Bisect step: UART1_Init runs only when the IRC48M switch really
-     * took effect. Fault = stay on the reset-default clock and triple-
-     * blink forever (plus 5.2k-class "U" if UART still initialises).
-     * No fault = 1-blink + 0x55 loop; a 115200 "U" on the scope means
-     * 48MHz is truly running. Single blip then dead = the switch itself
-     * kills a live clock. */
-    if (escClockFaultPending()) {
-        for (;;) {
-            p17BringupFlash(3);
-        }
-    }
+    /* Bisect 1 runs the UART loop unconditionally (fault flag ignored). */
     UART1_Init();
     for (;;) {
         p17BringupFlash(1);
