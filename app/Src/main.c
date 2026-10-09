@@ -171,7 +171,7 @@ void interruptRoutine(void)
 
 void startMotor(void)
 {
-    if (driverFaultLatched() || driverFaultPresent()) {
+    if (driverFaultPresent()) {
         running=0;
         allOff();
         SET_DUTY_CYCLE_ALL(0);
@@ -309,10 +309,11 @@ void tenKhzRoutine(void)
     uint16_t snapshot_volts;
     esc_irq_state_t irq_state;
     RELOAD_WATCHDOG_COUNTER();
-    /* nFAULT is a runtime hardware fault, not only an arming-time condition.
-     * The protection layer persists the latch; keep both this tick and every
-     * later tick out of the control/PWM path, even after nFAULT returns high. */
-    if(driverFaultLatched() || (running && driverFaultPresent())) {
+    /* nFAULT is a live hardware level, not a latched state. While it reads
+     * low with the motor running, cut PWM and disarm; recovery is automatic
+     * once the pin returns high. Never halt: the debug console and the
+     * control loop must stay alive through a fault. */
+    if(driverFaultPresent() && running) {
         allOff();
         running=0;
         armed=0;
@@ -321,7 +322,6 @@ void tenKhzRoutine(void)
         inputSet=0;
         SET_DUTY_CYCLE_ALL(0);
         signalLockout();
-        escDriverFaultHalt();
     }
     ESC_IRQ_SAVE(irq_state); snapshot_current=ADC_raw_current; snapshot_volts=ADC_raw_volts; ESC_IRQ_RESTORE(irq_state);
     if(snapshot_volts<=4095U)
@@ -391,7 +391,7 @@ void tenKhzRoutine(void)
     SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
     adjusted_duty_cycle=(uint16_t)(((uint32_t)duty_cycle*(uint32_t)PWM_AUTORELOAD)/2000UL);
     SET_DUTY_CYCLE_ALL(adjusted_duty_cycle); last_duty_cycle=duty_cycle;
-    if(driverFaultLatched()) return;
+    if(driverFaultPresent()) return;
     if(signaltimeout>(LOOP_FREQUENCY_HZ>>1)) {
         if(armed) {
             stopMotor(); armed=0; input=0; adjusted_input=0; inputSet=0; zero_input_count=0;

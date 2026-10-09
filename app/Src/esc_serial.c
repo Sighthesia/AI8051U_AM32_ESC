@@ -216,7 +216,7 @@ static bit commitCommand(command_kind_t kind, uint8_t targeted, uint8_t address,
     }
     if(targeted && address!=ESC_NODE_ADDRESS) { ESC_IRQ_RESTORE(irq_state); return 0; }
     if(kind==CMD_RESUME) {
-        if(!stop_latched || signalGetInput()!=0U || driverFaultPresent()) {
+        if(!stop_latched || signalGetInput()!=0U) {
             ESC_IRQ_RESTORE(irq_state); return 0;
         }
         stop_latched=0U;

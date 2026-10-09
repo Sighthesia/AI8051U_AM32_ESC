@@ -18,7 +18,7 @@
 - PWM 使用 P0.0-P0.5 的 PWMA 三对互补输出，硬件死区由 `PWMA->DTR` 插入；换相必须使用 `PWMA->EGR=0x20` COM 事件，普通初始化更新只使用 `PWMA->EGR=0x01` UG 事件。
 - BEMF 比较器使用 A=P4.6、B=P5.1、C=P5.0、合成中点 P4.5/P4.4 通路、输出 P4.1；BEMF 不作为 ADC 输入。
 - ADC 使用 P0.6/ADC14 电流和 P1.0/ADC0 母线，`ADC_MILLIVOLT_REF=5000`、`VOLTAGE_DIVIDER=80`、`MILLIVOLT_PER_AMP=50`。
-- P3.5 ENABLE 复位和故障时保持低；P3.3 nFAULT 为低时立即 `allOff()`、拉低 ENABLE 并锁死。
+- P3.5 ENABLE 复位和故障时保持低；P3.3 nFAULT 为低时立即 `allOff()`、拉低 ENABLE 并解除 armed，回高自恢复，不锁死不停机。
 - UART1 重映射到 P1.6/P1.7，P3.0/P3.1 保留 ISP；P1.6 高阻且上下拉关闭，P1.7 高速强推挽。
 - FC->ESC 油门广播帧固定为 9 字节：`0x0F + eRPM[4] + throttle + counter + (throttle ^ counter) + CRC8`；节点 1/2 各取自己的 eRPM 槽位。
 - `@1`/`@2` 命令只由目标节点执行并应答；`@0`/`@*` 和无地址行按广播执行且静默，不能让两颗 MCU 同时驱动应答总线。
@@ -157,7 +157,7 @@ In `mcu.h`, define `INTERRUPT(n) interrupt n`, `__enable_irq()`, `__disable_irq(
 
 - [ ] **Step 2: Implement clock and protection before enabling any peripheral.**
 
-`board_clock.c` shall configure the external 40MHz oscillator and expose `configSystemClock()`, `escClockFaultPending()`, and `escClockFaultBlink()`. It must not switch to IRC on failure. `board_protection.c` shall own `driverDisable()`, `driverEnable()`, `driverFaultLatched()`, `driverFaultPresent()`, `escPowerStageEnabled()`, `escSetPowerStageEnable()`, `escResetCauseWdtFlag()`, `initAfterJump()`, `escSoftwareReset()`, and `IWDG_Init()`.
+`board_clock.c` shall configure the external 40MHz oscillator and expose `configSystemClock()`, `escClockFaultPending()`, and `escClockFaultBlink()`. It must not switch to IRC on failure. `board_protection.c` shall own `driverDisable()`, `driverEnable()`, `driverFaultPresent()` (pure live read, no latch, no halt), `escPowerStageEnabled()`, `escSetPowerStageEnable()`, `escResetCauseWdtFlag()`, `initAfterJump()`, `escSoftwareReset()`, and `IWDG_Init()`.
 
 `driverDisable()` must set P3.5 low before PWM setup. `driverFaultPresent()` must read P3.3 active-low. The software reset path must use `IAP_CONTR=0x20` with `SWBS=0`, never an infinite loop or ISP reset.
 

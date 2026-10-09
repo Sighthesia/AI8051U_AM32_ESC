@@ -7,7 +7,7 @@ void signalSetInput(uint16_t input_us)
 {
     uint16_t accepted;
     esc_irq_state_t irq_state;
-    if(driverFaultLatched()) return;
+    if(driverFaultPresent()) return;
     if(input_us==0U) accepted=0;
     else if(input_us<1000U) accepted=1000U;
     else if(input_us>2000U) accepted=2000U;

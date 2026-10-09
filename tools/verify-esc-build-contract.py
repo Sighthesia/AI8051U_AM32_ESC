@@ -111,7 +111,7 @@ BOARD_OWNERSHIP = {
                   "setPWMCompare2", "setPWMCompare3"),
     BOARD_TIMERS_C: ("TMR0_Init", "TMR1_Init", "TMR4_Init", "UN_TIM2_Init",
                      "UN_PWMB_Init"),
-    BOARD_PROTECTION_C: ("driverDisable", "driverEnable", "driverFaultLatched",
+    BOARD_PROTECTION_C: ("driverDisable", "driverEnable",
                          "driverFaultPresent", "escPowerStageEnabled",
                          "escSetPowerStageEnable", "escResetCauseWdtFlag",
                          "initAfterJump", "escSoftwareReset", "IWDG_Init"),
@@ -549,26 +549,34 @@ def check_cmp_power_runtime_contract(overrides=None):
     if not ("if (!driverEnable())" in setter and
             setter.index("if (!driverEnable())") < setter.index("power_stage_enable = 1")):
         fail("board_protection.c: runtime enable state may be committed only after driverEnable succeeds")
-    if not re.search(r"if\s*\(driver_fault_latched\s*\|\|\s*driverFaultPresent\(\)\)", setter):
-        fail("board_protection.c: runtime enable must reject latched/live nFAULT")
-    if not re.search(r"if\s*\(driver_fault_latched\s*\|\|\s*driverFaultPresent\(\)\)\s*\{[^}]*return\s+0\s*;", setter, re.S):
+    if not re.search(r"if\s*\(\s*driverFaultPresent\(\)\s*\)", setter):
+        fail("board_protection.c: runtime enable must reject live nFAULT")
+    if not re.search(r"if\s*\(\s*driverFaultPresent\(\)\s*\)\s*\{[^}]*return\s+0\s*;", setter, re.S):
         fail("board_protection.c: rejected power-stage enable must return failure")
     driver = function_body(protection, "driverEnable")
-    if not re.search(r"if\s*\(driver_fault_latched\s*\|\|\s*driverFaultPresent\(\)\)\s*\{[^}]*return\s+0\s*;", driver, re.S):
+    if not re.search(r"if\s*\(\s*driverFaultPresent\(\)\s*\)\s*\{[^}]*return\s+0\s*;", driver, re.S):
         fail("board_protection.c: driverEnable must report fault rejection")
     if not re.search(r"DRIVER_ENABLE_PIN\s*=.*?return\s+1\s*;", driver, re.S):
         fail("board_protection.c: driverEnable must report success only after ENABLE assertion")
 
+    # nFAULT is observation-only: no latch variable, no halt routine, and
+    # driverFaultPresent() must be a pure pin read (no allOff/driverDisable
+    # side effects inside it; momentary protection lives in tenKhzRoutine).
+    if "driver_fault_latched" in protection or "driverFaultLatched" in protection:
+        fail("board_protection.c: nFAULT latch must stay removed")
+    if "escDriverFaultHalt" in protection:
+        fail("board_protection.c: nFAULT halt must stay removed")
     fault_present = function_body(protection, "driverFaultPresent")
-    if not (re.search(r"if\s*\(\s*driver_fault_latched\s*\)", fault_present) and
-            fault_present.index("DRIVER_FAULT_PIN") < fault_present.index("allOff()")):
-        fail("board_protection.c: latched faults must persist and stay latched")
-    halt = function_body(protection, "escDriverFaultHalt")
-    if not all(token in halt for token in ("EA = 0", "EN_WDT = 0", "driverDisable()", "for (;;)", ";")):
-        fail("board_protection.c: fault halt must disable interrupts/watchdog, hold ENABLE low, and never return")
+    if "DRIVER_FAULT_PIN" not in fault_present:
+        fail("board_protection.c: driverFaultPresent must read the live pin")
+    for token in ("allOff()", "driverDisable()", "for (;;)"):
+        if token in fault_present:
+            fail("board_protection.c: driverFaultPresent must stay side-effect free")
 
     start = function_body(main, "startMotor")
-    if not ("driverFaultLatched()" in start and "driverFaultPresent()" in start and
+    if "driverFaultLatched()" in start:
+        fail("main.c: nFAULT latch must stay removed from startMotor")
+    if not ("driverFaultPresent()" in start and
             "if (!escSetPowerStageEnable(1) || !escPowerStageEnabled())" in start and
             "running=0" in start and "allOff()" in start and "SET_DUTY_CYCLE_ALL(0)" in start):
         fail("main.c: startMotor failure must check fault/status and leave running/PWM off")
@@ -583,30 +591,33 @@ def check_cmp_power_runtime_contract(overrides=None):
         fail("phaseouts.c: allOff must disable commutation, PWM outputs, and runtime enable")
 
     # A live nFAULT can arrive after arming and without any serial command.
-    # The 20kHz control path must sample it before the normal PWM write, latch
-    # and shut down through the protection layer, clear AM32 state, and leave
-    # the control tick before any regular duty update can execute.
+    # The 20kHz control path must sample it before the normal PWM write,
+    # cut PWM and disarm through momentary protection, and leave the tick
+    # before any regular duty update can execute. No halt, no latch: the
+    # loop and the console stay alive and recovery is automatic.
     tick = function_body(main, "tenKhzRoutine")
     fault_guard = re.search(
-        r"if\s*\(\s*(?:driverFaultLatched\(\)\s*\|\|\s*)?\(?\s*running\s*&&\s*driverFaultPresent\(\)\s*\)?\s*\)\s*\{(.*?)\}",
+        r"if\s*\(\s*driverFaultPresent\(\)\s*&&\s*running\s*\)\s*\{(.*?)\}",
         tick, re.S)
     if not fault_guard:
         fail("main.c: tenKhzRoutine() must check live nFAULT while running")
     fault_body = fault_guard.group(1)
     for token in ("running=0", "armed=0", "input=0", "inputSet=0",
-                  "SET_DUTY_CYCLE_ALL(0)", "signalLockout()", "escDriverFaultHalt()"):
+                  "SET_DUTY_CYCLE_ALL(0)", "signalLockout()"):
         if token not in fault_body:
             fail("main.c: runtime nFAULT branch must clear %s and return" % token)
+    for token in ("driverFaultLatched", "escDriverFaultHalt"):
+        if token in tick:
+            fail("main.c: nFAULT latch/halt must stay removed from tenKhzRoutine")
     normal_pwm = tick.find("SET_DUTY_CYCLE_ALL(adjusted_duty_cycle)")
     if normal_pwm < 0 or fault_guard.start() > normal_pwm:
         fail("main.c: runtime nFAULT check must precede the normal PWM update")
-    timeout_start = tick.find("if(signaltimeout>(LOOP_FREQUENCY_HZ>>1))")
-    if timeout_start < 0 or tick.index("escDriverFaultHalt()") > timeout_start:
-        fail("main.c: a latched driver fault must halt before automatic signal-timeout reset")
 
     signal = function_body(text(SIGNAL_C), "signalSetInput")
-    if not re.search(r"if\s*\(\s*driverFaultLatched\(\)\s*\)\s*return\s*;", signal):
-        fail("signal.c: signalSetInput() must reject new input after a latched driver fault")
+    if "driverFaultLatched()" in signal:
+        fail("signal.c: nFAULT latch must stay removed from signalSetInput")
+    if not re.search(r"if\s*\(\s*driverFaultPresent\(\)\s*\)\s*return\s*;", signal):
+        fail("signal.c: signalSetInput() must ignore new input while nFAULT reads low")
     lockout = function_body(text(SIGNAL_C), "signalLockout")
     if not all(token in lockout for token in ("newinput=0", "inputSet=0", "signal_seen=0")):
         fail("signal.c: signalLockout() must clear stored input and input-seen state")
@@ -903,33 +914,30 @@ def selftest():
         (r"if \(!escSetPowerStageEnable\(1\) \|\| !escPowerStageEnabled\(\)\) \{",
          "if (0) {"))
     expect_runtime_contract_reject(
-        "fault latch removed from runtime enable setter", BOARD_PROTECTION_C,
-        (r"if \(driver_fault_latched \|\| driverFaultPresent\(\)\)",
-         "if (0)"))
+        "live nFAULT check removed from runtime enable setter", BOARD_PROTECTION_C,
+        (r"if \(driverFaultPresent\(\)\) \{\n        power_stage_enable = 0;",
+         "if (0) {\n        power_stage_enable = 0;"))
     expect_runtime_contract_reject(
         "runtime nFAULT check removed from 20kHz path", MAIN_C,
-        (r"if\(driverFaultLatched\(\) \|\| \(running && driverFaultPresent\(\)\)\)",
-         "if(0)"))
+        (r"if\(driverFaultPresent\(\) && running\)", "if(0)"))
     expect_runtime_contract_reject(
-        "runtime nFAULT shutdown no longer halts", MAIN_C,
-        (r"signalLockout\(\);\s*escDriverFaultHalt\(\);", "signalLockout();"))
+        "nFAULT latch reintroduced in protection layer", BOARD_PROTECTION_C,
+        (r"return \(uint8_t\)\(DRIVER_FAULT_PIN == DRIVER_FAULT_ACTIVE\);",
+         "driver_fault_latched = 1; return (uint8_t)(DRIVER_FAULT_PIN == DRIVER_FAULT_ACTIVE);"))
+    expect_runtime_contract_reject(
+        "nFAULT halt reintroduced in 20kHz path", MAIN_C,
+        (r"inputSet=0;\n        SET_DUTY_CYCLE_ALL\(0\);\s*signalLockout\(\);",
+         "inputSet=0;\n        SET_DUTY_CYCLE_ALL(0); signalLockout(); escDriverFaultHalt();"))
     expect_runtime_contract_reject(
         "runtime nFAULT branch no longer clears PWM", MAIN_C,
-        (r"SET_DUTY_CYCLE_ALL\(0\);\s*signalLockout\(\);\s*escDriverFaultHalt\(\);",
-         "signalLockout();\n        return;"))
+        (r"inputSet=0;\n        SET_DUTY_CYCLE_ALL\(0\);\s*signalLockout\(\);",
+         "inputSet=0;\n        signalLockout();"))
     expect_runtime_contract_reject(
         "faulted signal input no longer rejected", SIGNAL_C,
-        (r"if\(driverFaultLatched\(\)\) return;", "if(0) return;"))
+        (r"if\(driverFaultPresent\(\)\) return;", "if(0) return;"))
     expect_runtime_contract_reject(
         "signal lockout no longer clears stored input", SIGNAL_C,
         (r"newinput=0;", "newinput=newinput;"))
-    expect_runtime_contract_reject(
-        "runtime nFAULT halt can return", BOARD_PROTECTION_C,
-        (r"for \(;;\) \{", "if (0) {"))
-    expect_runtime_contract_reject(
-        "runtime fault path no longer halts", MAIN_C,
-        (r"signalLockout\(\);\s*escDriverFaultHalt\(\);",
-         "signalLockout(); return;"))
 
 
 # --------------------------------------------------------------------- source

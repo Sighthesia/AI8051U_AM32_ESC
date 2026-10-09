@@ -113,18 +113,16 @@ extern void UART1_Init(void);   /* Task 3 拥有定义 */
  * 栅极驱动硬保护（本板独有，上游与参考移植都没有）
  *
  *  nFAULT_1 低有效（DRV8320 开漏 + R16 10k 上拉到 5V）。
- *  driverFaultPresent() **不是纯读**：一旦读到低就立刻
- *      allOff() → driverDisable() → 置锁存位
- *  并且此后一直返回 1。锁存后不自动重启。
+ *  driverFaultPresent() 是**纯读**：只返回引脚当前电平，不锁存、
+ *  不做动作、不停机。瞬时保护由 20kHz 环路完成（读低即 allOff +
+ *  解除 armed，引脚回高后自动恢复）。
  * ------------------------------------------------------------------ */
 extern uint8_t driverEnable(void); /* 1 only if ENABLE was safely asserted */
 extern void   driverDisable(void);
-extern uint8_t driverFaultPresent(void);
-extern uint8_t driverFaultLatched(void);   /* 只读锁存状态，不做动作 */
-extern void escDriverFaultHalt(void);       /* 故障锁存后停机，不复位 */
+extern uint8_t driverFaultPresent(void); /* live nFAULT level, no side effects */
 
 /* 运行期开关功率级。initCorePeripherals() 按 ESC_POWER_STAGE_ENABLE（=0）
- * 初始化它；escSetPowerStageEnable(1) 在故障锁存后无效。 */
+ * 初始化它；nFAULT 当前为低时 escSetPowerStageEnable(1) 拒绝但不锁存。 */
 extern uint8_t escSetPowerStageEnable(uint8_t enable); /* requested state reached */
 
 /* 跨翻译单元只读状态（各自只有一个定义处；都不是 ISR 写的，不用 volatile） */

@@ -4,18 +4,18 @@
  * 蓝本：docs/ref/Icey7122_AM32_AI8051U/AM32_AI8051U_2.18/Mcu/8051u/Src/peripherals.c
  * 寄存器依据：手册 §8（WDT_CONTR）、§17/§21（IAP_CONTR 复位）
  *
- * 职责：唯一拥有下面这三份状态的地方
- *   · driver_fault_latched  —— nFAULT 锁存
+ * 职责：唯一拥有下面这两份状态的地方
  *   · power_stage_enable    —— 运行期功率级开关
  *   · reset_cause_wdt_flag  —— 复位原因采样
  *
  * ⚠ **这是全工程唯一能把三相桥放行的代码。** driverEnable() /
  *   driverFaultPresent() 的判据由 tools/verify-board-init-order.py 钉住
  *   （`escPowerStageEnabled() && !driverFaultPresent()` 双项条件，
- *   任何一项被拿掉门禁都会失败）。driverFaultPresent() 自身**不是纯读**：
- *   读到低就立刻 allOff() → driverDisable() → 置锁存位，并且此后永远返回 1。
- *   锁存后不自动重启：nFAULT 可能来自过流/过温/欠压/栅极欠压，
- *   都不是「再等一会儿就好」的瞬态，宁可锁死也不能反复拉满电流。
+ *   任何一项被拿掉门禁都会失败）。driverFaultPresent() 是**纯读**：
+ *   只返回 P3.3 当前电平，不锁存、不做动作、不停机。
+ *   nFAULT 只做瞬时保护（20kHz 环路里读低就 allOff + 解除 armed，
+ *   引脚回高后自动恢复），**永不锁死、永不停机** —— 2026-10-09 整改：
+ *   上电毛刺+m粘性锁存曾把串口一起闷死，调试口必须和故障判据解耦。
  *
  * ⚠ initAfterJump() 在这里而不是 board_clock.c：它是复位边界的入口，
  *   而它唯一的工作就是把 WDT_FLAG 采下来（必须在任何 WDT_CONTR 写入之前）。
@@ -27,9 +27,6 @@
 #include "peripherals.h"
 #include "targets.h"
 #include "phaseouts.h"
-
-/* 栅极驱动故障锁存。1 = 已因 nFAULT 拉低而永久关断，不再自动重启。 */
-static uint8_t driver_fault_latched = 0;
 
 /* 编译期默认值 ESC_POWER_STAGE_ENABLE（=0）落到运行期变量。
  * 见 board_init.c 末尾的注释：写成 `if (宏 && …)` 会被判成死代码。 */
@@ -51,11 +48,11 @@ void driverDisable(void)
 
 uint8_t driverEnable(void)
 {
-    if (driver_fault_latched || driverFaultPresent()) {
-        return 0;               /* 锁死后不接受任何重新使能请求 */
+    if (driverFaultPresent()) {
+        return 0;               /* nFAULT 当前为低，不放行；回高后自动恢复 */
     }
     DRIVER_ENABLE_PIN = (DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL));
-    if (driver_fault_latched || driverFaultPresent() ||
+    if (driverFaultPresent() ||
         DRIVER_ENABLE_PIN != (DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL))) {
         driverDisable();
         return 0;
@@ -63,36 +60,13 @@ uint8_t driverEnable(void)
     return 1;
 }
 
-uint8_t driverFaultLatched(void)
-{
-    return driver_fault_latched;
-}
-
-void escDriverFaultHalt(void)
-{
-    EA = 0;
-    EN_WDT = 0;
-    driverDisable();
-    for (;;) {
-        ;
-    }
-}
-
 uint8_t driverFaultPresent(void)
 {
     /* nFAULT 低有效。DRV8320 的 nFAULT 是开漏 + R16(10k) 上拉到 5V，
      * 所以 P3.3 平时读到 1，故障时读到 0。
-     * ⚠ P3.3 必须配成数字输入（施密特 + 数字缓冲开），见 GPIO_Init()。 */
-    if (driver_fault_latched) {
-        return 1;
-    }
-    if (DRIVER_FAULT_PIN == DRIVER_FAULT_ACTIVE) {
-        driver_fault_latched = 1;
-        allOff();                     /* 先断 PWM，再断使能 */
-        driverDisable();
-        return 1;
-    }
-    return 0;
+     * ⚠ P3.3 必须配成数字输入（施密特 + 数字缓冲开），见 GPIO_Init()。
+     * 纯读：无锁存、无动作，调用方按需做瞬时保护。 */
+    return (uint8_t)(DRIVER_FAULT_PIN == DRIVER_FAULT_ACTIVE);
 }
 
 uint8_t escPowerStageEnabled(void)
@@ -108,9 +82,10 @@ uint8_t escSetPowerStageEnable(uint8_t enable)
         return 1;
     }
 
-    /* Runtime arming may request enable, but never overrides either the
-     * latched fault or the live active-low nFAULT input. */
-    if (driver_fault_latched || driverFaultPresent()) {
+    /* Runtime arming may request enable, but never overrides the live
+     * active-low nFAULT input. No latch: a transient low only fails
+     * this call, it never poisons later calls. */
+    if (driverFaultPresent()) {
         power_stage_enable = 0;
         driverDisable();
         return 0;
