@@ -31,9 +31,8 @@ void configSystemClock(void)
     CKCON = 0x00;           /* 外部数据总线最快 */
     WTST   = 0x00;          /* 取指不等待，CPU 全速 */
 
-#if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC /* BISECT-6 TEMP: full switch with
-         * Flash waits set before stepping up. Survives => WTST was the
-         * killer and 48M IRC works; dark => switch itself kills. */
+#if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC /* BISECT-7 TEMP: full switch with
+         * WTST=1. Survives => use 1; dark => try 2..3 (4 known good). */
     /* 默认模式：内部 IRC48M（免晶振）。
      * CPU_FREQUENCY_MHZ 在 targets.h 里同步变成 48，所有时基常数随之正确。
      *
@@ -53,11 +52,10 @@ void configSystemClock(void)
         guard--;
     }
     if (guard != 0) {
-        /* BISECT-6: give Flash wait clocks BEFORE stepping up to 48M.
-         * WTST=0 is proven only at slow clocks; a 48M fetch with zero
-         * wait crashes the CPU right after the switch (single blip
-         * then dead). If this survives, WTST was the killer. */
-        WTST     = 0x04;
+        /* BISECT-7: lowest candidate first. WTST=0 dies at 48M, WTST=4
+         * survives; find the minimum that survives to protect the
+         * 20kHz loop budget (every wait clock slows all Flash code). */
+        WTST     = 0x01;
         CLKDIV   = 0x00;
         CLKSEL   = 0x0C;             /* MCK2SEL=11 + MCKSEL=00 -> 内部 IRC48M */
         _nop_(); _nop_(); _nop_(); _nop_(); _nop_();
