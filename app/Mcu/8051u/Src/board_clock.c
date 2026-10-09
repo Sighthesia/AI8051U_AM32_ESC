@@ -33,19 +33,31 @@ void configSystemClock(void)
 
 #if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC
     /* 默认模式：内部 IRC48M（免晶振）。
-     * CPU_FREQUENCY_MHZ 在 targets.h 里同步变成 48，所有时基常数随之正确。 */
+     * CPU_FREQUENCY_MHZ 在 targets.h 里同步变成 48，所有时基常数随之正确。
+     *
+     * 严格按手册 §8.6.4 的四步序列，不多写寄存器：
+     *   IRC48MCR=0x80 → 等稳定 → CLKDIV → CLKSEL
+     * 刻意不碰 MCLKOCR（会无故打开 P4.7 主时钟输出）和 IRCBAND
+     *（切换前系统时钟仍是 HIRC，此时改它的频段选择位是在全速
+     * 运行的时钟上动源头，实测可致切换后失稳）。
+     *
+     * ⚠ 起振失败**不切换**（与下面晶振分支同契约）：CLKSEL 一个字
+     * 不动 = 留在复位默认时钟，只是时基按 48M 算的 peripheral 会不准，
+     * 但 CPU 活着并能打故障码。切到一个没起振的源上等于直接停机。 */
     IRC48MCR = 0x80;                 /* 使能 IRC48M */
     guard = 60000;
     while ((IRC48MCR & 0x01) == 0) { /* 等 IRC 稳定 */
         if (guard == 0) { break; }
         guard--;
     }
-    MCLKOCR  = 0x01;                 /* 48M 档 */
-    IRCBAND &= 0x3F;                 /* 频段切到 48M */
-    CLKDIV   = 0x00;
-    CLKSEL   = 0x0C;                 /* MCK2SEL=11 + MCKSEL=00 -> 内部 IRC */
-    _nop_(); _nop_(); _nop_(); _nop_(); _nop_();
-    esc_clock_fault = (guard == 0) ? 1 : 0;
+    if (guard != 0) {
+        CLKDIV   = 0x00;
+        CLKSEL   = 0x0C;             /* MCK2SEL=11 + MCKSEL=00 -> 内部 IRC48M */
+        _nop_(); _nop_(); _nop_(); _nop_(); _nop_();
+        esc_clock_fault = 0;
+    } else {
+        esc_clock_fault = 1;        /* CLKSEL 不动 = 留在复位默认时钟 */
+    }
 #else
     /* 编译期 opt-in：外部 40MHz 晶振（X1 -> XTALO/XTALI）。
      * XOSCCR 位定义见手册 §6.3.5：
@@ -108,8 +120,8 @@ uint8_t escClockFaultPending(void)
  *
  * P4.1 在正常路径上是比较器输出（`CMPO_S=1`），而这里**不初始化比较器**，
  * 所以 P4.1 归我们当普通 GPIO 用。
- * LED1 是低电平点亮（网表：阴极接 P4.1，阳极经 R25 接地），
- * 所以下面写 1 = 灭，写 0 = 亮。
+ * LED1 的实际接法是 P4.1 -> LED -> R25 -> GND（R25.2 在 GND 网络内），
+ * 所以是**高电平点亮**：写 1 = 亮，写 0 = 灭。
  *
  * 两短一长的节奏：和正常运行时 LED 的表现完全不同，不会认错。
  */
@@ -121,14 +133,14 @@ void escClockFaultBlink(void)
 
     while (1) {
         for (i = 0; i < 2; i++) {           /* 短闪 ×2 = 亮 */
-            CMP_OUTPUT_PIN = 0;
-            halDelayMs(120);
             CMP_OUTPUT_PIN = 1;
             halDelayMs(120);
+            CMP_OUTPUT_PIN = 0;
+            halDelayMs(120);
         }
-        CMP_OUTPUT_PIN = 0;                  /* 长闪 ×1 = 亮 720ms */
+        CMP_OUTPUT_PIN = 1;                  /* 长闪 ×1 = 亮 720ms */
         halDelayMs(720);
-        CMP_OUTPUT_PIN = 1;
+        CMP_OUTPUT_PIN = 0;
         halDelayMs(360);
     }
 }

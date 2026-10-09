@@ -442,18 +442,16 @@ static void p17BringupFlash(uint8_t count)
 int main(void)
 {
 #if ESC_P17_BRINGUP
-    /* Keep this image below the AM32 startup chain. It isolates the MCU pin,
-     * UART1 mux, and LED marker from PWM/ADC/CMP/watchdog behavior. */
-    /* Minimal life test: NO clock switch, NO UART init. Runs on the
-     * reset-default HIRC (same condition as the Seekfree reference, which
-     * never touches clock registers). If this blinks forever, the clock
-     * switch sequence is what kills the chip. */
-    P_SW2 = 0x80;                /* EAXFR = 1 (same first step as Seekfree) */
+    /* Clock bisect: manual-exact IRC48M sequence lives in
+     * configSystemClock() now (no MCLKOCR/IRCBAND writes, no switch on
+     * timeout). The fault flag decides the rest, so one image separates
+     * "IRC48M never stabilised" from "the switch kills a live clock". */
+    configSystemClock();
     EA = 0;
 
     /* NOTE: P4.7 has no test point on this board, so the system clock
-     * is measured via the UART1 baud rate on P1.7 instead (see below).
-     * MCLKOCR is deliberately left untouched in this revision. */
+     * is measured via the UART1 baud rate on P1.7 (baud = SYSCLK/416
+     * with the 48MHz-assumed reload). */
 
     P17 = 1;
     P1_MODE_IN_HIZ(GPIO_ModePin_6);
@@ -465,13 +463,17 @@ int main(void)
     p17BringupLedInit();
     p17BringupFastToggle();
 
-    /* Bisect step: still NO clock switch, but UART1_Init IS called now.
-     * Then send 0x55 in a polled loop (EA stays 0, so no TI interrupt).
-     * The actual baud on P1.7 gives the true SYSCLK:
-     *   SYSCLK = measured_baud * 416
-     * (reload assumes 48MHz: 65536-104 = 0xFF98, baud = SYSCLK/416).
-     * Blink first, then send: blinks without TX bytes = UART hang;
-     * no blinks at all = died at/before UART1_Init. */
+    /* Bisect step: UART1_Init runs only when the IRC48M switch really
+     * took effect. Fault = stay on the reset-default clock and triple-
+     * blink forever (plus 5.2k-class "U" if UART still initialises).
+     * No fault = 1-blink + 0x55 loop; a 115200 "U" on the scope means
+     * 48MHz is truly running. Single blip then dead = the switch itself
+     * kills a live clock. */
+    if (escClockFaultPending()) {
+        for (;;) {
+            p17BringupFlash(3);
+        }
+    }
     UART1_Init();
     for (;;) {
         p17BringupFlash(1);
