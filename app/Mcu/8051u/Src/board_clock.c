@@ -31,8 +31,7 @@ void configSystemClock(void)
     CKCON = 0x00;           /* 外部数据总线最快 */
     WTST   = 0x00;          /* 取指不等待，CPU 全速 */
 
-#if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC /* BISECT-7 TEMP: full switch with
-         * WTST=1. Survives => use 1; dark => try 2..3 (4 known good). */
+#if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC
     /* 默认模式：内部 IRC48M（免晶振）。
      * CPU_FREQUENCY_MHZ 在 targets.h 里同步变成 48，所有时基常数随之正确。
      *
@@ -52,9 +51,11 @@ void configSystemClock(void)
         guard--;
     }
     if (guard != 0) {
-        /* BISECT-7: lowest candidate first. WTST=0 dies at 48M, WTST=4
-         * survives; find the minimum that survives to protect the
-         * 20kHz loop budget (every wait clock slows all Flash code). */
+        /* ⚠ 48M 下 WTST 必须 ≥1（2026-10-09 上板结论）：WTST=0 跑慢时钟
+         * 没事，但切到 48M 后 Flash 取指跟不上，CPU 在切换后几十 ms 内
+         * 跑飞停机（单闪后永灭）。WTST=1 经上板验证为最小可用值；
+         * 每个等待时钟都会拖慢全部 Flash 常驻代码，20kHz 环路预算按此
+         * 重测，不要再往上加。等待必须在 CLKSEL 切换**之前**生效。 */
         WTST     = 0x01;
         CLKDIV   = 0x00;
         CLKSEL   = 0x0C;             /* MCK2SEL=11 + MCKSEL=00 -> 内部 IRC48M */

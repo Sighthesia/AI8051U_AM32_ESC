@@ -431,7 +431,7 @@ static void p17BringupFlash(uint8_t count)
 
     for (i = 0; i < count; i++) {
         P41 = 1;                 /* LED1 is active high: P4.1 -> LED -> R25 -> GND. */
-        halDelayMs(1000);        /* HAL delay unit is 200us in this port. */
+        halDelayMs(1000);        /* nominal unit; stretches with Flash waits. */
         P41 = 0;
         halDelayMs(1000);
     }
@@ -442,11 +442,10 @@ static void p17BringupFlash(uint8_t count)
 int main(void)
 {
 #if ESC_P17_BRINGUP
-    /* Bisect 1: proven-alive image plus ONLY the fixed
-     * configSystemClock(). No fault branch yet: proceed to UART and the
-     * 1-blink + 0x55 loop unconditionally.
-     * Dark  => configSystemClock() itself kills.
-     * Blinks => the killer is elsewhere (fault flag/branch). */
+    /* Isolated P1.7/UART1/clock diagnostic. Runs the product
+     * configSystemClock(), then reports the outcome on LED1 and P1.7:
+     * fault (IRC never stable) => slow 3-blink groups, no UART;
+     * ok    => 2-blink groups + polled 0x55 bytes, baud = SYSCLK/416. */
     configSystemClock();
     EA = 0;
 
@@ -464,12 +463,8 @@ int main(void)
     p17BringupLedInit();
     p17BringupFastToggle();
 
-    /* BISECT-5: enable + wait + REPORT ONLY, never switch.
-     * IRC stable   => fast 2-blink groups + 0x55 (byte baud gives the
-     *                   true full-HIRC frequency).
-     * IRC dead     => slow 3-blink groups, no UART (stay on default).
-     * This separates "IRC48M dead on this unit" from "the CLKSEL write
-     * itself kills a live clock". */
+    /* Fault = IRC never stabilised: stay on the reset-default clock
+     * and triple-blink forever (no UART: its baud would be wrong). */
     if (escClockFaultPending()) {
         for (;;) {
             p17BringupFlash(3);
