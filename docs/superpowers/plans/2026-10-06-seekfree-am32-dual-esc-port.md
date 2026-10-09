@@ -41,7 +41,9 @@
 - `app/Mcu/8051u/Src/board_*.c`: 按职责拆分的板级寄存器实现。
 - `app/Mcu/8051u/Src/phaseouts.c`: AM32 六步输出和 COM 事件。
 - `app/Mcu/8051u/Src/adc.c`: ADC14/ADC0 配置和采样 ISR 共享值。
-- `app/Mcu/8051u/Src/uart.c`: UART1/P1.6/P1.7 环形 RX/TX。
+- `app/Mcu/8051u/Src/uart.c`: UART1/P1.6/P1.7 环形 RX/TX。service 镜像关闭
+  PWM/ADC/比较器/TMR4，只保留 UART 控制台和 P4.1 约 1Hz 心跳，避免诊断口被
+  20kHz 电机控制路径压住；production 保持完整控制链。
 - `app/Mcu/8051u/Src/stc8051u_it.c`: 5 个 ISR 入口。
 - `app/target/A/esc_node.h`、`app/target/B/esc_node.h`: 编译期节点地址。
 - `app/libraries/`: 指定 Seekfree SDK 的只读副本。

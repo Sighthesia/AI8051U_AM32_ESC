@@ -5,7 +5,7 @@ Hardware source: `docs/Netlist_五寸六旋翼_双路BLDC电调_2026-09-14.tel`.
 | Pad | Pin | Net | Function | Firmware owner | Validation method |
 |---|---:|---|---|---|---|
 | 3 | U1.3/U5.3 | CTRL_RX (`$1N151`/`$1N149`) | CN3 shared control-bus RX, UART1 P1.6 | `board_gpio.c`, `uart.c`, `esc_serial.c` | Netlist continuity; scope RX idle/edges; addressed UART host test |
-| 4 | U1.4/U5.4 | CTRL_TX (`$1N152`/`$1N150`) | CN3 diode-OR control-bus TX, UART1 P1.7 | `board_gpio.c`, `uart.c`, `esc_serial.c` | Netlist continuity; scope TX high/low levels; single-node reply test |
+| 4 | U1.4/U5.4 | CTRL_TX (`$1N152`/`$1N150`) | CN3 diode-OR control-bus TX, UART1 P1.7; BAT54 cathode is P1.7 and anode is CTRL_TX | `board_gpio.c`, `uart.c`, `esc_serial.c` | Netlist continuity; scope both diode sides; single-node reply test |
 | 6 | U1.6/U5.6 | RXD_1/RXD_2 | ISP UART RX, P3.0; retained for programming | `board_clock.c` deliberately leaves P3 mode untouched | Netlist continuity to U4/U8; ISP programming test |
 | 8 | U1.8/U5.8 | TXD_1/TXD_2 | ISP UART TX, P3.1; retained for programming | `board_clock.c` deliberately leaves P3 mode untouched | Netlist continuity to U4/U8; ISP programming test |
 | 10 | U1.10/U5.10 | nFAULT_1/nFAULT_2 | DRV8320 active-low fault input, P3.3 | `board_gpio.c`, `board_protection.c` | Netlist/pull-up check; assert fault and verify latched shutdown |

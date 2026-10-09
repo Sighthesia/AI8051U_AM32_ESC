@@ -94,7 +94,9 @@ tools/build-app.sh AM32          # 只建 A 路（节点 1）
 
 ⚠⚠ **`tools/build-app.sh` 产出的是 production 镜像，它没有调试控制台。**
 `@1 ping` / `@1 status` / `@1 report` / `set node` 全部不存在，裸连控制总线
-只会得到完全静默。要用控制台必须显式构建 service 镜像：
+只会得到完全静默。要用控制台必须显式构建 service 镜像。service 是 UART-only
+诊断镜像：关闭 PWM/ADC/比较器/TMR4，只保留 UART 控制台和 P4.1 约 1Hz 心跳，
+不具备电机控制能力；production 的 AM32 控制链不受影响：
 
 ```bash
 tools/build-profile.sh service    # 仅回复式 P1.6/P1.7 控制台

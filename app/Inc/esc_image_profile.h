@@ -30,7 +30,8 @@
 #define ESC_ISR_TIMING_PROBE            0
 #define ESC_P17_BRINGUP                 0
 
-/* Service adds only addressed, read-only UART replies. */
+/* Service adds addressed UART replies and removes motor-control load so the
+ * console can be tested independently of the 20kHz control path. */
 #elif ESC_IMAGE_PROFILE == ESC_IMAGE_PROFILE_SERVICE
 #define ESC_DEBUG_UART_ENABLE          1
 #define ESC_RUNTIME_CONFIG_ENABLE      0

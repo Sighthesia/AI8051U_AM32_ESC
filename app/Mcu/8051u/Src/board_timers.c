@@ -37,6 +37,11 @@
  * 20kHz 主循环之上（TMR4 硬件固定 0 级，见 TMR4_Init 的注释）。 */
 void TMR0_Init(void)
 {
+#if ESC_DEBUG_UART_ENABLE
+    /* Service images do not run commutation. */
+    TR0 = 0;
+    ET0 = 0;
+#else
     TM0PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1UL);   /* ÷48 → 1µs/tick */
     AUXR &= (unsigned char)~0x80;                /* T0x12 = 0 → 1T 模式 */
     TMOD &= 0xF0;
@@ -48,6 +53,7 @@ void TMR0_Init(void)
                                                  由 SET_AND_ENABLE_COM_INT 装值后开 */
     PT0   = 1;
     PT0H  = 1;
+#endif
 }
 
 /* TMR1 = INTERVAL_TIMER（自由运行的 16 位计数器）
@@ -74,6 +80,12 @@ void TMR1_Init(void)
  * TM4PS = CPU_FREQUENCY_MHZ-1 且 1T → 1µs/tick，装载 50 → 50µs = **20.000kHz**。 */
 void TMR4_Init(void)
 {
+#if ESC_DEBUG_UART_ENABLE
+    /* Do not let the 20kHz AM32 interrupt compete with the service console. */
+    T4T3M &= (unsigned char)~0x80;
+    T4IF = 0;
+    IE2 &= (unsigned char)~0x40;
+#else
     TM4PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1UL);   /* ÷48 → 1µs/tick */
     T4T3M |= 0x20;                               /* T4x12 = 0 → 1T 模式 */
     T4T3M &= (unsigned char)~0x80;
@@ -99,6 +111,7 @@ void TMR4_Init(void)
      * 不依赖任何软件配置。 */
     PX4  = 1;
     PX4H = 1;
+#endif
 }
 
 /* TMR2 = UART1 波特率发生器（无中断）。

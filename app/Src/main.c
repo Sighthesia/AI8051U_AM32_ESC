@@ -480,8 +480,37 @@ int main(void)
         }
     }
 #else
+    uint16_t service_led_tick;
+#if !ESC_DEBUG_UART_ENABLE
     uint8_t configured_ramp;
+#else
+    uint8_t service_led_div;
+#endif
     initAfterJump(); initCorePeripherals(); loadEEpromSettings();
+#if ESC_DEBUG_UART_ENABLE
+    /* Service/bench/full-bringup are UART-only images. Keep P4.1 as a
+     * software heartbeat so comparator output cannot mask a dead CPU. */
+    P41 = 0;
+    P4_MODE_OUT_PP(GPIO_ModePin_1);
+    P4_SPEED_HIGH(GPIO_ModePin_1);
+    P4_DRIVE_HIGH(GPIO_ModePin_1);
+    service_led_tick = INTERVAL_TIMER_COUNT();
+    service_led_div = 0;
+    for(;;) {
+        RELOAD_WATCHDOG_COUNTER();
+        escSerialPoll();
+        /* TMR1 is a 16-bit 1 us counter: 50,000 us is the largest
+         * convenient visible interval without a second timer. */
+        if((uint16_t)(INTERVAL_TIMER_COUNT()-service_led_tick)>=50000U) {
+            service_led_tick=INTERVAL_TIMER_COUNT();
+            if(++service_led_div>=5U) {
+                service_led_div = 0;
+                if (P41) P41 = 0;
+                else P41 = 1;
+            }
+        }
+    }
+#else
     forward=eepromBuffer.fields.dir_reversed?0U:1U;
     temp_advance=(eepromBuffer.fields.advance_level<4U)?
                  (uint16_t)(eepromBuffer.fields.advance_level<<3):
@@ -518,5 +547,6 @@ int main(void)
     playStartupTune();
     if(!driverFaultPresent() && escPowerStageEnabled()) escSetPowerStageEnable(1);
     for(;;) escSerialPoll();
+#endif
 #endif
 }

@@ -30,6 +30,12 @@ static volatile uint8_t adc_channel_index = 1;
 
 void ADC_Init(void)
 {
+#if ESC_DEBUG_UART_ENABLE
+    /* Service images have no PWM trigger and do not need ADC interrupts. */
+    ADC_CONTR = 0x00;
+    EADC = 0;
+    return;
+#else
     /* 引脚已在 GPIO_Init() 里配成模拟输入（P0.6 / P1.0 高阻 + 关数字输入）。
      * 手册 §21.1.1 特别要求这两点，务必保持。 */
 
@@ -64,6 +70,7 @@ void ADC_Init(void)
     PADCH = 0;
 
     ADC_FLAG = 0;
+#endif
 }
 
 /* 由 stc8051u_it.c 的 ADC_IRQHandler（向量 5）调用。

@@ -25,6 +25,10 @@
  * ================================================================== */
 void CMP_Init(void)
 {
+#if ESC_DEBUG_UART_ENABLE
+    /* Service images are UART-only; P4.1 is reserved for the heartbeat. */
+    return;
+#else
     /* BEMF 输入与虚拟中点：高阻 + 关施密特 + 关数字输入。
      * 施密特必须关 —— 它会在 BEMF 的慢沿上制造多个假过零点。 */
     gpio_mode_set(P4, GPIO_ModePin_4 | GPIO_ModePin_5 | GPIO_ModePin_6, GPIO_Mode_AIN);
@@ -69,4 +73,5 @@ void CMP_Init(void)
     /* 比较器中断优先级：级别 3（PCMP=1, PCMPH=1）。 */
     PCMP  = 1;
     PCMPH = 1;
+#endif
 }

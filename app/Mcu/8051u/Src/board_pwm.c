@@ -27,6 +27,10 @@
  * ================================================================== */
 void PWMA_Init(void)
 {
+#if ESC_DEBUG_UART_ENABLE
+    /* Service images do not run the motor-control PWM peripheral. */
+    return;
+#else
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
 
     /* 六路栅极输出 P0.0..P0.5：推挽 + 快驱动（高速边沿，减小开关损耗）。 */
@@ -81,6 +85,7 @@ void PWMA_Init(void)
 
     PWMA->EGR = 0x01;                /* UG：装载 ARR/CCR 影子并清计数器 */
     PWMA_ENO = 0x3F;                 /* 手册 §27.9.3：ENO1P..ENO3N 六路全使能 */
+#endif
 }
 
 /* ================================================================== *

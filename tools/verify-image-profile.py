@@ -78,7 +78,7 @@ PROFILE_OWNED = (
 #
 # Semantics of each column, from the brief:
 #   production  KISS receive + AM32 control loop, and nothing else
-#   service     production + the addressed P1.6/P1.7 console
+#   service     UART-only addressed P1.6/P1.7 console with motor-control load off
 #   bench       service alias; motor test is not implemented
 #   full-bringup service alias; beacon/timing probe are not implemented
 
@@ -91,7 +91,8 @@ PRODUCTION_ALL_OFF = PROFILE_OWNED
 # in the profile list belongs in the factory image.
 PRODUCTION_ALLOWED_NONZERO = ()
 
-# Service adds only the addressed reply console.
+# Service adds the addressed reply console; the source-level ESC_DEBUG_UART_ENABLE
+# guard also makes this profile independent of the 20kHz motor-control workload.
 SERVICE_ON = ("ESC_DEBUG_UART_ENABLE",)
 
 # Unsupported capabilities stay disabled in every console profile.
