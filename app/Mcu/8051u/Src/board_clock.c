@@ -31,8 +31,9 @@ void configSystemClock(void)
     CKCON = 0x00;           /* 外部数据总线最快 */
     WTST   = 0x00;          /* 取指不等待，CPU 全速 */
 
-#if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC /* BISECT-4 TEMP: CLKDIV write
-         * only (full HIRC speed, no source switch). See inner #if 0. */
+#if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC /* BISECT-6 TEMP: full switch with
+         * Flash waits set before stepping up. Survives => WTST was the
+         * killer and 48M IRC works; dark => switch itself kills. */
     /* 默认模式：内部 IRC48M（免晶振）。
      * CPU_FREQUENCY_MHZ 在 targets.h 里同步变成 48，所有时基常数随之正确。
      *
@@ -52,14 +53,14 @@ void configSystemClock(void)
         guard--;
     }
     if (guard != 0) {
-        CLKDIV   = 0x00;             /* 提速到 HIRC 全速，但不换源 */
-#if 0 /* BISECT-4 TEMP: CLKDIV only, no source switch.
-         * Blinks => CLKDIV innocent, CLKSEL kills (IRC48M source bad).
-         * Dark   => full HIRC speed with WTST=0 kills (flash wait
-         * marginal) even without any source switch. */
+        /* BISECT-6: give Flash wait clocks BEFORE stepping up to 48M.
+         * WTST=0 is proven only at slow clocks; a 48M fetch with zero
+         * wait crashes the CPU right after the switch (single blip
+         * then dead). If this survives, WTST was the killer. */
+        WTST     = 0x04;
+        CLKDIV   = 0x00;
         CLKSEL   = 0x0C;             /* MCK2SEL=11 + MCKSEL=00 -> 内部 IRC48M */
         _nop_(); _nop_(); _nop_(); _nop_(); _nop_();
-#endif
         esc_clock_fault = 0;
     } else {
         esc_clock_fault = 1;        /* CLKSEL 不动 = 留在复位默认时钟 */
