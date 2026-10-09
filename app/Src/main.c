@@ -464,10 +464,20 @@ int main(void)
     p17BringupLedInit();
     p17BringupFastToggle();
 
-    /* Bisect 1 runs the UART loop unconditionally (fault flag ignored). */
+    /* BISECT-5: enable + wait + REPORT ONLY, never switch.
+     * IRC stable   => fast 2-blink groups + 0x55 (byte baud gives the
+     *                   true full-HIRC frequency).
+     * IRC dead     => slow 3-blink groups, no UART (stay on default).
+     * This separates "IRC48M dead on this unit" from "the CLKSEL write
+     * itself kills a live clock". */
+    if (escClockFaultPending()) {
+        for (;;) {
+            p17BringupFlash(3);
+        }
+    }
     UART1_Init();
     for (;;) {
-        p17BringupFlash(1);
+        p17BringupFlash(2);
         TI = 0;
         SBUF = 0x55;
         while (!TI) {
