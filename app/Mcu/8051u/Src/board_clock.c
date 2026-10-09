@@ -31,6 +31,9 @@ void configSystemClock(void)
     CKCON = 0x00;           /* 外部数据总线最快 */
     WTST   = 0x00;          /* 取指不等待，CPU 全速 */
 
+#if 0 /* BISECT-2 TEMP: skip the whole IRC/clock-switch block to test
+         * whether the killer is inside it. Everything else (proven-safe
+         * housekeeping shared with the Seekfree reference) still runs. */
 #if ESC_CLOCK_SOURCE == ESC_CLOCK_IRC
     /* 默认模式：内部 IRC48M（免晶振）。
      * CPU_FREQUENCY_MHZ 在 targets.h 里同步变成 48，所有时基常数随之正确。
@@ -90,6 +93,7 @@ void configSystemClock(void)
         esc_clock_fault = 1;        /* CLKSEL 一个字都不动 = 复位默认 IRC */
     }
 #endif
+#endif /* BISECT-2 TEMP end */
 
     /* ⚠ 故意**不动** P3M0/P3M1。
      *   把 P3 整口清零会让 P3.5（ENABLE）从推挽变回准双向（内部弱上拉 = 高），
