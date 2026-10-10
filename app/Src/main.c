@@ -16,6 +16,7 @@
 
 #define AM32_SINE_SUPPORT 0
 #define AM32_BEMF_THRESHOLD 2U
+#define MOTOR_START_WAKE_TICKS 40U
 /* 上游 PID_LOOP_DIVIDER = LOOP_FREQUENCY_HZ/1000 = 20，配 `>` 使用即 21 拍
  * 一次（约 952Hz，参考 docs/ref/AM32/Inc/targets.h:5692-5696）。此处取 19
  * 即整 20 拍/1.000ms：差 50µs、可忽略，不为复刻上游的 off-by-one 而动 PID 时基。 */
@@ -47,6 +48,10 @@ volatile uint16_t signaltimeout=0;
  * __disable_irq()，绝不能在 ISR 上下文执行（曾导致零油门约 2 秒后给油门即
  * P4.1 熄灭、P1.7 长低、必须断电）。值 = 待播次数（上游按电芯数连播语义）。 */
 volatile uint8_t input_tune_pending=0;
+/* startMotor() runs from the 20kHz ISR. ENABLE wake-up must settle before
+ * the first commutation; keep this state separate from AM32 running. */
+volatile uint8_t motor_start_pending=0;
+volatile uint8_t motor_start_wait_ticks=0;
 volatile uint32_t commutation_interval=12500UL;
 volatile uint32_t zero_crosses=0;
 volatile uint8_t running=0;
@@ -334,6 +339,7 @@ void interruptRoutine(void)
 
 void startMotor(void)
 {
+    if(motor_start_pending) return;
     if (driverFaultPresent()) {
         running=0;
         allOff();
@@ -347,18 +353,51 @@ void startMotor(void)
             SET_DUTY_CYCLE_ALL(0);
             return;
         }
-        commutate();
-        commutation_interval=10000UL;
-        SET_INTERVAL_TIMER_COUNT(5000);
-        running=1;
+        /* DRV8320 tWAKE is up to 1ms. Do not start PWM/commutation in the
+         * same ISR tick as ENABLE; motorStartTick() completes this later. */
+        motor_start_pending=1;
+        motor_start_wait_ticks=MOTOR_START_WAKE_TICKS;
+        return;
     }
+    enableCompInterrupts();
+}
+
+static void motorStartTick(void)
+{
+    if(!motor_start_pending) return;
+    if(!armed || input<47U) {
+        motor_start_pending=0;
+        motor_start_wait_ticks=0;
+        allOff();
+        return;
+    }
+    if(motor_start_wait_ticks!=0U) {
+        motor_start_wait_ticks--;
+        return;
+    }
+    if(driverFaultPresent()) {
+        motor_start_pending=0;
+        armed=0;
+        input=0;
+        adjusted_input=0;
+        inputSet=0;
+        signalLockout();
+        allOff();
+        return;
+    }
+    motor_start_pending=0;
+    commutate();
+    commutation_interval=10000UL;
+    SET_INTERVAL_TIMER_COUNT(5000);
+    running=1;
     enableCompInterrupts();
 }
 
 static void stopMotor(void)
 {
     input=0; duty_cycle_setpoint=0; duty_cycle=0;
-    running=0; old_routine=1; zero_crosses=0;
+    running=0; motor_start_pending=0; motor_start_wait_ticks=0;
+    old_routine=1; zero_crosses=0;
     maskPhaseInterrupts(); allOff();
 }
 
@@ -513,6 +552,7 @@ void tenKhzRoutine(void)
     actual_current=(int16_t)(((uint32_t)getSmoothedCurrent()*ADC_MILLIVOLT_REF)/(4095UL*(uint32_t)MILLIVOLT_PER_AMP));
     setInput();
     signalTimeoutTick();
+    motorStartTick();
     duty_cycle=duty_cycle_setpoint; ramp_count++; one_khz_loop_counter++;
     if(!armed && inputSet && adjusted_input==0U) {
         /* 参考 docs/ref/AM32/Src/signal.c:175-177：上游在每次输入帧回调

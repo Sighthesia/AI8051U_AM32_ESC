@@ -683,6 +683,39 @@ def check_arming_beep_deferral(overrides=None):
              "deferred consumer")
 
 
+def check_motor_start_wake_deferral(overrides=None):
+    """Do not commutate in the same tick as DRV8320 ENABLE."""
+    overrides = overrides or {}
+
+    def text(path):
+        return overrides.get(path, read_text(path))
+
+    main = text(MAIN_C)
+    start = function_body(main, "startMotor")
+    tick = function_body(main, "motorStartTick")
+    if "motor_start_pending=1" not in start or \
+       "motor_start_wait_ticks=MOTOR_START_WAKE_TICKS" not in start:
+        fail("main.c: startMotor must defer after enabling the gate driver")
+    deferred_start = start[:start.index("motor_start_pending=1")]
+    for token in ("commutate()", "enableCompInterrupts()", "running=1"):
+        if token in deferred_start:
+            fail("main.c: startMotor must not %s before wake delay" % token)
+    if "motor_start_wait_ticks--" not in tick or \
+       "motor_start_wait_ticks!=0U" not in tick:
+        fail("main.c: motorStartTick must implement a bounded wake wait")
+    for token in ("commutate()", "SET_INTERVAL_TIMER_COUNT(5000)",
+                  "running=1", "enableCompInterrupts()"):
+        if token not in tick:
+            fail("main.c: motorStartTick must complete startup with %s" % token)
+    if not (tick.index("commutate()") < tick.index("running=1") <
+            tick.index("enableCompInterrupts()")):
+        fail("main.c: startup order must be commutate, running, comparator")
+    if "driverFaultPresent()" not in tick or "signalLockout()" not in tick:
+        fail("main.c: wake-time fault must abort and disarm pending start")
+    if "motorStartTick();" not in function_body(main, "tenKhzRoutine"):
+        fail("main.c: tenKhzRoutine must service pending motor startup")
+
+
 def check_cmp_power_runtime_contract(overrides=None):
     """Check edge re-arm on filtered CMP events and fail-closed enable flow."""
     overrides = overrides or {}
@@ -1130,28 +1163,28 @@ def selftest():
         (r"playStartupTuneWithPowerStageWindow\(\);", "playStartupTune();"))
     expect_window_reject(
         "window leaves the stage enabled", SOUNDS_C,
-        (r"    startupTuneKeepEnable\(\);\n    allOff\(\);\n    escSetPowerStageEnable\(0\);",
-         "    startupTuneKeepEnable();\n    allOff();"))
+        (r"    \(void\)startupTuneKeepEnable\(\);\n    allOff\(\);\n    escSetPowerStageEnable\(0\);",
+         "    (void)startupTuneKeepEnable();\n    allOff();"))
     expect_window_reject(
         "window starts the motor", SOUNDS_C,
-        (r"    startupTuneKeepEnable\(\);",
-         "    startupTuneKeepEnable();\n    startMotor();"))
+        (r"    \(void\)startupTuneKeepEnable\(\);",
+         "    (void)startupTuneKeepEnable();\n    startMotor();"))
     expect_window_reject(
         "mid-beep allOff kills ENABLE", SOUNDS_C,
-        (r"    startupTuneKeepEnable\(\);",
-         "    startupTuneKeepEnable();\n    allOff();"))
+        (r"    \(void\)startupTuneKeepEnable\(\);",
+         "    (void)startupTuneKeepEnable();\n    allOff();"))
     expect_window_reject(
         "silence helper touches ENABLE", SOUNDS_C,
         (r"    PWMA->EGR = 0x20;\n\}",
          "    PWMA->EGR = 0x20;\n    escSetPowerStageEnable(0);\n}"))
     expect_window_reject(
         "silence helper called outside window tune", SOUNDS_C,
-        (r"static void startupTuneKeepEnable\(void\)",
-         "static void buzzerHook(void){ beepSilenceKeepEnable(); }\nstatic void startupTuneKeepEnable(void)"))
+        (r"static bit startupToneKeepEnable\(uint16_t prescale, uint8_t phase\)",
+         "static void buzzerHook(void){ beepSilenceKeepEnable(); }\nstatic bit startupToneKeepEnable(uint16_t prescale, uint8_t phase)"))
     expect_window_reject(
         "window tune not irq-bracketed", SOUNDS_C,
-        (r"\n    __disable_irq\(\);\n    SET_AUTO_RELOAD_PWM\(\(uint16_t\)PWM_AUTORELOAD\);\n    SET_PRESCALER_PWM\(55\)",
-         "\n    SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);\n    SET_PRESCALER_PWM(55)"))
+        (r"\n    __disable_irq\(\);\n    delayMillis\(2U\);",
+         "\n    delayMillis(2U);"))
     expect_window_reject(
         "window compiled into service", SOUNDS_C,
         (r"#if !ESC_DEBUG_UART_ENABLE", "#if 1"))
@@ -1198,6 +1231,29 @@ def selftest():
         "main loop no longer consumes the pending chime", MAIN_C,
         (r"        pending_tunes=input_tune_pending;\n        input_tune_pending=0;",
          "        pending_tunes=input_tune_pending;"))
+
+    def expect_motor_start_reject(label, path, replacement):
+        source = read_text(path)
+        mutated, count = re.subn(*replacement, source, count=1)
+        if count != 1:
+            fail("selftest fixture drift for %s" % label)
+        try:
+            check_motor_start_wake_deferral({path: mutated})
+        except AssertionError:
+            print("    rejected: %s" % label)
+            return
+        fail("selftest: motor-start mutation accepted: %s" % label)
+
+    expect_motor_start_reject(
+        "startMotor commutates before wake delay", MAIN_C,
+        (r"motor_start_pending=1;",
+         "motor_start_pending=1;\n        commutate();"))
+    expect_motor_start_reject(
+        "motorStartTick no longer waits", MAIN_C,
+        (r"if\(motor_start_wait_ticks!=0U\)", "if(0)"))
+    expect_motor_start_reject(
+        "pending start no longer serviced by TMR4", MAIN_C,
+        (r"motorStartTick\(\);", ""))
 
 
 # --------------------------------------------------------------------- source
@@ -1268,6 +1324,8 @@ def check_source():
     check_commutation_gating()
 
     check_arming_beep_deferral()
+
+    check_motor_start_wake_deferral()
 
     # Factory image profile. A non-zero bench/diagnostic switch silently turns
     # the "production" image into a different firmware; that must be a
