@@ -185,7 +185,27 @@ def verify_c_contract():
     assert "counter_valid=0U" in source[source.index(commit_marker):]
     assert "if(escSerialStopLatched())" in main
     gate = main[main.index("if(!armed && inputSet && adjusted_input==0U)"):]
-    assert "++zero_input_count>30U" in gate and "armed=1" in gate
+    assert "armed=1" in gate
+    unlock = gate[:gate.index("} else {")]
+    assert "playInputTune()" in unlock and "playStartupTune()" not in unlock
+    # zero_input_count grows every zero-throttle control cycle, outside the
+    # ~1 s armed_timeout_count gate: incrementing only past the gate needs
+    # ~31 s to arm.
+    assert "++zero_input_count>30U" not in gate
+    assert "zero_input_count++" in gate
+    assert "armed_timeout_count>LOOP_FREQUENCY_HZ" in gate
+    assert gate.index("zero_input_count++") < gate.index("armed_timeout_count>LOOP_FREQUENCY_HZ")
+    # Non-zero input while unarmed clears both the gate and the count.
+    reset = gate[gate.index("} else if(!armed && inputSet)"):]
+    assert "armed_timeout_count=0" in reset and "zero_input_count=0" in reset
+    # Serial throttle arrives as servo microseconds (1000..2000, design 5.3);
+    # the unidirectional branch must convert to AM32 input scale through the
+    # servo thresholds (upstream signal.c:96-101). A bare copy leaves zero
+    # throttle at adjusted_input=1000: the arming gate never opens, and a
+    # forced arm would run ~half throttle at zero stick.
+    setinput = main[main.index("void setInput(void)"):main.index("void advanceincrement(void)")]
+    assert "} else adjusted_input=input_snapshot;" not in setinput
+    assert "fields.servo.low_threshold" in setinput and "fields.servo.high_threshold" in setinput
     uart = (ROOT / "app/Mcu/8051u/Src/uart.c").read_text()
     assert "rx_overflow_sticky = 1" in uart
     assert "if (esc_uart_rx_drop != 0xFFFFU)" in uart

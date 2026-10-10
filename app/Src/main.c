@@ -247,7 +247,26 @@ void setInput(void)
                 adjusted_input=(uint16_t)map(input_snapshot,0L,1000L-deadband,2047L,47L);
             } else { adjusted_input=0; }
         }
-    } else adjusted_input=input_snapshot;
+    } else {
+        /* UART 油门是舵机微秒刻度（设计书 §5.3：1000..2000），与上游
+         * computeServoInput() 吃的脉宽是同一刻度
+         *（参考 docs/ref/AM32/Src/signal.c:96-101）。按舵机阈值
+         *（参考 docs/ref/AM32/Src/main.c:675-676：
+         * low = low_threshold*2+750，high = high_threshold*2+1750）
+         * 换算成 AM32 输入刻度，低于低阈值即为零油门。直接复制微秒值会让
+         * 零油门停在 1000：解锁门（adjusted_input==0）永远打不开，
+         * 一旦 armed 又会被当成大油门。 */
+        uint16_t servo_low;
+        uint16_t servo_high;
+        servo_low=(uint16_t)((uint16_t)eepromBuffer.fields.servo.low_threshold*2U+750U);
+        servo_high=(uint16_t)((uint16_t)eepromBuffer.fields.servo.high_threshold*2U+1750U);
+        if(input_snapshot<=servo_low) adjusted_input=0;
+        else if(input_snapshot>=servo_high) adjusted_input=2047;
+        else {
+            adjusted_input=(uint16_t)map((long)input_snapshot,(long)servo_low,(long)servo_high,47L,2047L);
+            if(adjusted_input<=48U) adjusted_input=0;
+        }
+    }
 
     if(adjusted_input<47U) input=0;
 #if AM32_SINE_SUPPORT
@@ -333,10 +352,42 @@ void tenKhzRoutine(void)
     signalTimeoutTick();
     duty_cycle=duty_cycle_setpoint; ramp_count++; one_khz_loop_counter++;
     if(!armed && inputSet && adjusted_input==0U) {
+        /* 参考 docs/ref/AM32/Src/signal.c:175-177：上游在每次输入帧回调
+         *（transfercomplete）里对零油门递增 zero_input_count；本移植没有
+         * 逐帧回调，等价地在每个零油门控制周期递增。armed_timeout_count
+         * 只做约 1 秒门控（参考 docs/ref/AM32/Src/main.c:1364-1365）。
+         * 无信号时 inputSet 为 0，门直接关闭，不会误解锁。 */
+        zero_input_count++;
         if(++armed_timeout_count>LOOP_FREQUENCY_HZ) {
-            if(++zero_input_count>30U) { armed=1; playStartupTune(); }
-            else armed_timeout_count=0;
+            if(zero_input_count>30U) {
+                uint8_t cells;
+                armed=1;
+                /* 解锁音是 playInputTune，不是 playStartupTune
+                 *（参考 docs/ref/AM32/Src/main.c:1376-1389；
+                 * playStartupTune 只在上电调用一次，见 main() 尾部）。 */
+                if(cell_count==0U && eepromBuffer.fields.low_voltage_cut_off==1U) {
+                    cell_count=(uint8_t)(battery_voltage/370U);
+                    for(cells=0; cells<cell_count; cells++) {
+                        playInputTune();
+                        delayMillis(100);
+                        RELOAD_WATCHDOG_COUNTER();
+                    }
+                } else {
+                    playInputTune();
+                }
+                /* 串行输入既不是舵机 PWM 也不是 DShot，对应上游
+                 * main.c:1390-1392 的 !servoPwm && !dshot 分支。 */
+                eepromBuffer.fields.rc_car_reverse=0;
+            } else {
+                inputSet=0;
+                armed_timeout_count=0;
+            }
         }
+    } else if(!armed && inputSet) {
+        /* 非零油门：门控清零（参考上游 main.c:1398-1400），计数清零
+         *（参考上游 transfercomplete，signal.c:178-180）。 */
+        armed_timeout_count=0;
+        zero_input_count=0;
     }
     if(!old_routine && running) { maskPhaseInterrupts(); getBemfState(); if(!zcfound && bemfcounter>min_bemf_counts_up) { zcfound=1; zcfoundroutine(); } }
     if(one_khz_loop_counter>AM32_PID_DIVIDER) {
@@ -546,6 +597,11 @@ int main(void)
     }
     temp_comp_pwm=eepromBuffer.fields.comp_pwm;
     setVolume(eepromBuffer.fields.beep_volume);
+    /* 上电音保留：这是上游唯一一次 playStartupTune
+     *（参考 docs/ref/AM32/Src/main.c:1893），语义是“复位向量+启动代码正常”，
+     * 不是解锁音。ESC_POWER_STAGE_ENABLE=0 的 production 默认关闭功率级是
+     * 刻意的安全策略（见 board_protection.c），此时相线无驱动，物理上不一定
+     * 能听见；不要为了听见它而无条件放行 DRV8320。 */
     playStartupTune();
     if(!driverFaultPresent() && escPowerStageEnabled()) escSetPowerStageEnable(1);
     for(;;) escSerialPoll();
