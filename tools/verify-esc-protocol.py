@@ -85,13 +85,18 @@ class Decoder:
                 self.buf = bytearray([byte])
                 self.ascii.clear()
             elif byte in (10, 13):
-                if self.ascii and not self.overflow:
-                    lines.append(self.ascii.decode("ascii"))
+                # CR/LF is compatibility noise, not the command delimiter.
                 self.ascii.clear()
                 self.overflow = False
             elif 0x20 <= byte <= 0x7E and not self.overflow:
+                if byte == ord("@") and self.ascii:
+                    self.ascii.clear()
                 if len(self.ascii) < 47:
                     self.ascii.append(byte)
+                    candidate = self.ascii.decode("ascii")
+                    if command_complete(candidate):
+                        lines.append(candidate)
+                        self.ascii.clear()
                 else:
                     self.ascii.clear()
                     self.overflow = True
@@ -175,6 +180,21 @@ def route_command(line, node):
     return Route(True, "target")
 
 
+def command_complete(line):
+    """Mirror the firmware's delimiter-free complete-command recognition."""
+    target = None
+    command = line
+    if line.startswith("@"):
+        prefix, sep, command = line.partition(" ")
+        if not sep or prefix not in ("@0", "@*", "@1", "@2"):
+            return False
+        target = prefix[1:]
+    addressed = target in ("1", "2")
+    if command == "stop":
+        return True
+    return addressed and command in ("resume", "ping", "status", "report", "?")
+
+
 def verify_c_contract():
     source = (ROOT / "app/Src/esc_serial.c").read_text()
     main = (ROOT / "app/Src/main.c").read_text()
@@ -245,6 +265,9 @@ def verify_c_contract():
     assert not any(token in commit for token in ("uartTx", "sprintf", "halDelay"))
     assert "while(" not in commit
     process = source[source.index("static void processCommand(void)"):source.index("static void resetParserAfterRxOverflow")]
+    assert "static bit commandBufferIsComplete(void)" in source
+    assert "if(commandBufferIsComplete())" in source
+    assert "if(byte=='\\r' || byte=='\\n')" in source
     assert process.count("commitCommand(kind,targeted,address,&result)") == 1
     for command in ("CMD_STOP", "CMD_RESUME", "CMD_PING", "CMD_STATUS", "CMD_REPORT", "CMD_HELP"):
         assert f"kind={command}" in process
@@ -275,8 +298,8 @@ def run_tests():
     badxor = bytearray(make_throttle_frame([1, 2, 3, 4], 4, 9)); badxor[7] ^= 2
     assert Decoder(1).frame(badxor).accepted is False
     stream = Decoder(1)
-    frames, lines = stream.feed(b"@1 pi\r\n@2 ping\n" + bytes(badxor))
-    assert lines == ["@1 pi", "@2 ping"]
+    frames, lines = stream.feed(b"@1 pi\r\n@2 ping" + bytes(badxor))
+    assert lines == ["@2 ping"]
     assert frames == []
     embedded = Decoder(1)
     embedded.feed(bytes([0x0F, ord('A'), ord('@'), ord('1'), 0, 0, 1, 1, 0]))
@@ -286,7 +309,7 @@ def run_tests():
     overflow.rx_overflow()
     assert overflow.feed(frame)[0][0].accepted
     multi = Decoder(1)
-    _, multi_lines = multi.feed(b"@1 ping\r\n@1 status\n")
+    _, multi_lines = multi.feed(b"@1 ping@1 status\r\n")
     assert multi_lines == ["@1 ping", "@1 status"]
     assert route_command("@1 ping", 1).reply == "target"
     assert route_command("@1 ping", 2).reply == "silent"
@@ -355,7 +378,7 @@ def run_tests():
     frames, lines, overflowed = interrupted.poll_with_overflow(frame_after_loss, 99)
     assert not overflowed and frames and frames[0].accepted and lines == []
     command_recovery = Decoder(1)
-    _, lines, overflowed = command_recovery.poll_with_overflow(b"@1 ping\r\n", 99)
+    _, lines, overflowed = command_recovery.poll_with_overflow(b"@1 ping", 99)
     assert not overflowed and lines == ["@1 ping"]
     assert command_recovery.executed_commands == ["@1 ping"]
     # Overflow is injected at the final-check/commit boundary for complete frames and commands.

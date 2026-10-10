@@ -36,7 +36,7 @@ def main():
 
     try:
         port.reset_input_buffer()
-        command = ("@%d ping\r\n" % args.node).encode("ascii")
+        command = ("@%d ping" % args.node).encode("ascii")
         port.write(command)
         port.flush()
         reply = read_window(port, args.timeout)
@@ -52,7 +52,7 @@ def main():
         if args.check_wrong_node:
             wrong_node = 2 if args.node == 1 else 1
             port.reset_input_buffer()
-            port.write(("@%d ping\r\n" % wrong_node).encode("ascii"))
+            port.write(("@%d ping" % wrong_node).encode("ascii"))
             port.flush()
             wrong_reply = read_window(port, args.timeout)
             if wrong_reply:

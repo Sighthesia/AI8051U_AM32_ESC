@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Send an addressed command or a silent broadcast stop over the ESC bus."""
+"""Send an addressed command or a silent broadcast stop over the ESC bus.
+
+The ESC recognizes complete command text directly; CR/LF is not required.
+"""
 
 import argparse
 import sys
@@ -25,7 +28,7 @@ def main():
                            write_timeout=args.timeout) as port:
             if args.node in ("0", "*") and args.command != "stop":
                 parser.error("broadcast mode only permits stop")
-            port.write(("@%s %s\r\n" % (args.node, args.command)).encode("ascii"))
+            port.write(("@%s %s" % (args.node, args.command)).encode("ascii"))
             port.flush()
             while True:
                 line = port.readline()

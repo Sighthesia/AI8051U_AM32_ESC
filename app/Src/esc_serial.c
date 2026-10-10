@@ -36,6 +36,42 @@ typedef struct {
 static bit commitCommand(command_kind_t kind, uint8_t targeted, uint8_t address,
                          command_result_t *result);
 
+/* Commands are self-delimiting: execute as soon as the complete command text
+ * is present. CR/LF remains compatibility noise, not the command terminator. */
+static bit commandBufferIsComplete(void)
+{
+    uint8_t i=0U;
+    uint8_t targeted=0U;
+    char *command=(char *)line_buf;
+
+    if(command[0]=='@') {
+        i=1U;
+        if(command[i]=='1' || command[i]=='2') {
+            targeted=1U;
+            i++;
+        } else if(command[i]=='0' || command[i]=='*') i++;
+        else return 0;
+        if(command[i]!=' ') return 0;
+        i++;
+        command+=i;
+    }
+    if(strcmp(command,"stop")==0) return 1;
+    if(!targeted) return 0;
+    if(strcmp(command,"resume")==0 || strcmp(command,"ping")==0 ||
+       strcmp(command,"status")==0 || strcmp(command,"report")==0 ||
+       strcmp(command,"?")==0) return 1;
+#if ESC_POWER_BRINGUP_ENABLE
+    if(strcmp(command,"alloff")==0 || strcmp(command,"pwm off")==0 ||
+       strcmp(command,"gate off")==0 || strcmp(command,"gate on")==0 ||
+       strcmp(command,"pwm test 5")==0 || strcmp(command,"cmp on")==0 ||
+       strcmp(command,"cmp off")==0) return 1;
+    if(command[0]=='s' && command[1]=='t' && command[2]=='e' &&
+       command[3]=='p' && command[4]==' ' && command[5]>='1' &&
+       command[5]<='6' && command[6]==0) return 1;
+#endif
+    return 0;
+}
+
 static uint8_t counterIsForward(uint8_t counter)
 {
     uint8_t delta=(uint8_t)(counter-last_counter);
@@ -56,7 +92,7 @@ static void finishThrottleFrame(void)
     input_us=(uint16_t)(1000UL+((uint32_t)throttle_frame[5]*1000UL)/255UL);
     ESC_IRQ_SAVE(irq_state);
     if(uartRxOverflowTake()) {
-        throttle_pos=0U; line_len=0U; line_overflow=0U; overflow_abort=1U;
+        throttle_pos=0U; line_len=0U; line_overflow=0U; line_buf[0]=0U; overflow_abort=1U;
         ESC_IRQ_RESTORE(irq_state);
         return;
     }
@@ -80,6 +116,7 @@ void escSerialOnRxByte(uint8_t byte)
             finishThrottleFrame();
             throttle_pos=0U;
             line_len=0U;
+            line_buf[0]=0U;
         }
         return;
     }
@@ -88,19 +125,34 @@ void escSerialOnRxByte(uint8_t byte)
         throttle_pos=1U;
         line_len=0U;
         line_overflow=0U;
+        line_buf[0]=0U;
         return;
     }
     if(byte=='\r' || byte=='\n') {
-        if(!line_overflow && line_len!=0U) {
-            line_buf[line_len]=0U;
-            /* Command evaluation occurs in escSerialPoll(), not in the RX ISR. */
-            line_overflow=2U;
+        if(line_overflow!=2U) {
+            line_len=0U;
+            line_overflow=0U;
+            line_buf[0]=0U;
         }
         return;
     }
     if(byte>=0x20U && byte<=0x7EU && !line_overflow) {
-        if(line_len<ESC_SERIAL_LINE_MAX-1U) line_buf[line_len++]=byte;
-        else { line_overflow=1U; line_len=0U; }
+        if(byte=='@' && line_len!=0U) {
+            line_len=0U;
+            line_buf[0]=0U;
+        }
+        if(line_len<ESC_SERIAL_LINE_MAX-1U) {
+            line_buf[line_len++]=byte;
+            line_buf[line_len]=0U;
+            if(commandBufferIsComplete()) {
+                /* Command evaluation occurs in escSerialPoll(), not in the RX ISR. */
+                line_overflow=2U;
+            }
+        } else {
+            line_overflow=1U;
+            line_len=0U;
+            line_buf[0]=0U;
+        }
     }
 }
 
@@ -206,7 +258,7 @@ static void processCommand(void)
 
 static void resetParserAfterRxOverflow(void)
 {
-    throttle_pos=0U; line_len=0U; line_overflow=0U;
+    throttle_pos=0U; line_len=0U; line_overflow=0U; line_buf[0]=0U;
     overflow_abort=0U;
     uartRxFlush();
 }
@@ -217,7 +269,7 @@ static bit commitCommand(command_kind_t kind, uint8_t targeted, uint8_t address,
     uint8_t irq_state;
     ESC_IRQ_SAVE(irq_state);
     if(uartRxOverflowTake()) {
-        throttle_pos=0U; line_len=0U; line_overflow=0U; overflow_abort=1U;
+        throttle_pos=0U; line_len=0U; line_overflow=0U; line_buf[0]=0U; overflow_abort=1U;
         ESC_IRQ_RESTORE(irq_state);
         return 0;
     }
@@ -246,7 +298,7 @@ static bit commitCommand(command_kind_t kind, uint8_t targeted, uint8_t address,
 
 void escSerialInit(void)
 {
-    throttle_pos=0U; counter_valid=0U; line_len=0U;
+    throttle_pos=0U; counter_valid=0U; line_len=0U; line_buf[0]=0U;
     line_overflow=0U; stop_latched=0U;
     (void)uartRxOverflowTake();
 }
