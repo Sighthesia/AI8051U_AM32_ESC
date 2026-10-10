@@ -43,7 +43,7 @@ void TMR0_Init(void)
     ET0 = 0;
 #else
     TM0PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1UL);   /* ÷48 → 1µs/tick */
-    AUXR &= (unsigned char)~0x80;                /* T0x12 = 0 → 1T 模式 */
+    AUXR |= 0x80;                                /* T0x12 = 1 → 1T 模式 */
     TMOD &= 0xF0;
     TMOD |= 0x01;                                /* T0 模式 1 = 16 位不可重装载 */
     TMR0_SET(0);
@@ -64,7 +64,7 @@ void TMR0_Init(void)
 void TMR1_Init(void)
 {
     TM1PS = (uint8_t)(CPU_FREQUENCY_MHZ - 1UL);   /* ÷48 → 1µs/tick */
-    AUXR &= (unsigned char)~0x40;                /* T1x12 = 0 → 1T 模式 */
+    AUXR |= 0x40;                                /* T1x12 = 1 → 1T 模式 */
     TMOD &= 0x0F;
     TMOD |= 0x10;                                /* T1 模式 1 = 16 位不可重装载 */
     TMR1_SET(0);

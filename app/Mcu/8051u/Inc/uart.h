@@ -50,6 +50,11 @@ extern bit uartRxOverflowTake(void);
  * 由 stc8051u_it.c 的 CONTROL_UART_IRQHandler 调用。 */
 extern void uart1IsrBody(void);
 
+/* Service-only fallback: the console profile polls the same RI/TI service
+ * body from its main loop with ES disabled, isolating UART behavior from the
+ * interrupt-vector path. Production continues to use CONTROL_UART_IRQHandler. */
+extern void uartServicePoll(void);
+
 /* 诊断计数器。volatile 全局 → 留在映像里， Watch 窗口可直接看。 */
 extern volatile uint16_t esc_uart_rx_total;
 extern volatile uint16_t esc_uart_tx_total;

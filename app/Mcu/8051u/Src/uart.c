@@ -136,6 +136,13 @@ void uart1IsrBody(void)
     }
 }
 
+void uartServicePoll(void)
+{
+    /* Service image calls this with ES=0. Keeping one service body avoids
+     * giving the diagnostic image a second RX/TX implementation. */
+    uart1IsrBody();
+}
+
 bit uartRxPop(uint8_t *byte)
 {
     if (rx_tail == rx_head) {

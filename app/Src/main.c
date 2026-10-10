@@ -480,11 +480,11 @@ int main(void)
         }
     }
 #else
+#if ESC_DEBUG_UART_ENABLE
     uint16_t service_led_tick;
-#if !ESC_DEBUG_UART_ENABLE
-    uint8_t configured_ramp;
-#else
     uint8_t service_led_div;
+#else
+    uint8_t configured_ramp;
 #endif
     initAfterJump(); initCorePeripherals(); loadEEpromSettings();
 #if ESC_DEBUG_UART_ENABLE
@@ -494,16 +494,18 @@ int main(void)
     P4_MODE_OUT_PP(GPIO_ModePin_1);
     P4_SPEED_HIGH(GPIO_ModePin_1);
     P4_DRIVE_HIGH(GPIO_ModePin_1);
+    ES = 0;
     service_led_tick = INTERVAL_TIMER_COUNT();
     service_led_div = 0;
     for(;;) {
         RELOAD_WATCHDOG_COUNTER();
+        uartServicePoll();
         escSerialPoll();
         /* TMR1 is a 16-bit 1 us counter: 50,000 us is the largest
          * convenient visible interval without a second timer. */
         if((uint16_t)(INTERVAL_TIMER_COUNT()-service_led_tick)>=50000U) {
             service_led_tick=INTERVAL_TIMER_COUNT();
-            if(++service_led_div>=5U) {
+            if(++service_led_div>=10U) {
                 service_led_div = 0;
                 if (P41) P41 = 0;
                 else P41 = 1;
