@@ -187,7 +187,17 @@ def verify_c_contract():
     gate = main[main.index("if(!armed && inputSet && adjusted_input==0U)"):]
     assert "armed=1" in gate
     unlock = gate[:gate.index("} else {")]
-    assert "playInputTune()" in unlock and "playStartupTune()" not in unlock
+    # 解锁音是 playInputTune（上游 main.c:1376-1389），不是 playStartupTune
+    #（上电窗口专用）。但它阻塞约 300ms 且内部 __disable_irq()，绝不能在
+    # TMR4 ISR 里执行：ISR 只置 input_tune_pending，production 主循环在
+    # escSerialPoll() 后消费并播放。
+    assert "playStartupTune()" not in unlock
+    assert "playInputTune()" not in unlock
+    assert "delayMillis" not in unlock and "delayMicros" not in unlock
+    assert "__disable_irq" not in unlock and "__enable_irq" not in unlock
+    assert "input_tune_pending" in unlock
+    tail = main[main.index("playStartupTuneWithPowerStageWindow();"):]
+    assert tail.index("escSerialPoll()") < tail.index("input_tune_pending=0") < tail.index("playInputTune()")
     # zero_input_count grows every zero-throttle control cycle, outside the
     # ~1 s armed_timeout_count gate: incrementing only past the gate needs
     # ~31 s to arm.

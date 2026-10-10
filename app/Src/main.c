@@ -40,6 +40,11 @@ volatile uint16_t armed_timeout_count=0;
 volatile uint16_t zero_input_count=0;
 volatile uint16_t brake_countdown=0;
 volatile uint16_t signaltimeout=0;
+/* 解锁蜂鸣递延标志：tenKhzRoutine()（TMR4 ISR）只置位，production 主循环
+ * 在 escSerialPoll() 后取走并执行 playInputTune()。蜂鸣阻塞约 300ms 且内部
+ * __disable_irq()，绝不能在 ISR 上下文执行（曾导致零油门约 2 秒后给油门即
+ * P4.1 熄灭、P1.7 长低、必须断电）。值 = 待播次数（上游按电芯数连播语义）。 */
+volatile uint8_t input_tune_pending=0;
 volatile uint32_t commutation_interval=12500UL;
 volatile uint32_t zero_crosses=0;
 volatile uint8_t running=0;
@@ -370,23 +375,24 @@ void tenKhzRoutine(void)
         zero_input_count++;
         if(++armed_timeout_count>LOOP_FREQUENCY_HZ) {
             if(zero_input_count>30U) {
-                uint8_t cells;
                 armed=1;
-                /* 解锁音是 playInputTune，不是 playStartupTune
+                /* 解锁音是 input chime，不是 playStartupTune
                  *（参考 docs/ref/AM32/Src/main.c:1376-1389；
                  * playStartupTune 只在上电窗口调用，见 main() 尾部）。
+                 * 但本函数跑在 TMR4 ISR 里（20kHz，硬件固定 0 级、最低），
+                 * 而解锁蜂鸣阻塞约 300ms 并在内部关总中断：
+                 * 在 ISR 里执行会卡死换相链与串口（零油门约 2 秒后给油门即
+                 * P4.1 熄灭、P1.7 长低、必须断电）。此处只置 pending（次数
+                 * 沿用上游语义：需报电芯数时连播，否则单次），production
+                 * 主循环在 escSerialPoll() 后消费执行。
                  * 此处沿用已有功率级状态：production 默认关闭时本音物理静默
                  * 但语义正确，其段尾 allOff() 只会重申关闭；功率级之后由
                  * startMotor() 按需使能，不在这里动。 */
                 if(cell_count==0U && eepromBuffer.fields.low_voltage_cut_off==1U) {
                     cell_count=(uint8_t)(battery_voltage/370U);
-                    for(cells=0; cells<cell_count; cells++) {
-                        playInputTune();
-                        delayMillis(100);
-                        RELOAD_WATCHDOG_COUNTER();
-                    }
+                    input_tune_pending=cell_count;
                 } else {
-                    playInputTune();
+                    input_tune_pending=1;
                 }
                 /* 串行输入既不是舵机 PWM 也不是 DShot，对应上游
                  * main.c:1390-1392 的 !servoPwm && !dshot 分支。 */
@@ -565,6 +571,8 @@ int main(void)
     uint8_t service_led_div;
 #else
     uint8_t configured_ramp;
+    uint8_t pending_tunes;
+    esc_irq_state_t irq_state;
 #endif
     initAfterJump(); initCorePeripherals(); loadEEpromSettings();
 #if ESC_DEBUG_UART_ENABLE
@@ -631,7 +639,24 @@ int main(void)
      * 只允许短暂蜂鸣，不启动电机（解锁后由 startMotor() 按需使能）。
      * ESC_POWER_STAGE_ENABLE=0 的语义不变：默认不保持功率级开启。 */
     playStartupTuneWithPowerStageWindow();
-    for(;;) escSerialPoll();
+    for(;;) {
+        escSerialPoll();
+        /* 解锁蜂鸣递延执行（置位见 tenKhzRoutine）：ISR 只置
+         * input_tune_pending，这里关中断取走并清零（避免与 20kHz 中断的
+         * 置位竞态造成重复播放），再开中断执行阻塞蜂鸣。蜂鸣沿用上游
+         * 时序（单次约 300ms，连播时段间 100ms，参考
+         * docs/ref/AM32/Src/main.c:1376-1389）；段内 delayMicros() 自带
+         * 喂狗，段尾再显式喂一次。service 分支是 UART-only，不经过这里。 */
+        ESC_IRQ_SAVE(irq_state);
+        pending_tunes=input_tune_pending;
+        input_tune_pending=0;
+        ESC_IRQ_RESTORE(irq_state);
+        while(pending_tunes--) {
+            playInputTune();
+            delayMillis(100);
+            RELOAD_WATCHDOG_COUNTER();
+        }
+    }
 #endif
 #endif
 }

@@ -89,6 +89,7 @@ for _name, _typ in (
     ("step", "uint8_t"), ("forward", "uint8_t"), ("rising", "uint8_t"),
     ("zcfound", "uint8_t"), ("bemfcounter", "uint8_t"),
     ("old_routine", "uint8_t"), ("signaltimeout", "uint16_t"),
+    ("input_tune_pending", "uint8_t"),
 ):
     _definition = "app/Mcu/8051u/Src/adc.c" if _name.startswith("ADC_") else "app/Src/main.c"
     _externs = {"app/Mcu/8051u/Inc/adc.h": None} if _name.startswith("ADC_") else {"app/Inc/common.h": None}

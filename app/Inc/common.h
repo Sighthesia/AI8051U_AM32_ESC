@@ -39,6 +39,7 @@ extern volatile uint16_t brake_countdown;
 extern volatile int16_t use_current_limit_adjust;
 extern volatile int16_t actual_current;
 extern volatile uint16_t signaltimeout;
+extern volatile uint8_t input_tune_pending;
 extern volatile uint8_t temp_comp_pwm;
 extern uint16_t e_rpm;
 extern volatile uint16_t esc_serial_frames_ok;

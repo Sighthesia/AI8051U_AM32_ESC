@@ -617,6 +617,64 @@ def check_commutation_gating(overrides=None):
              "low-speed return to polling")
 
 
+def check_arming_beep_deferral(overrides=None):
+    """The arming chime must not execute inside the 20kHz ISR.
+
+    tenKhzRoutine() runs in the TMR4 ISR (hardware-fixed priority 0, the
+    lowest). playInputTune() blocks ~300ms and disables IRQs internally, and
+    the cell-count loop stretches that past two seconds -- inside the ISR
+    that wedges the commutation chain and the serial port (zero throttle for
+    ~2s, then throttle, leaves P4.1 dark and P1.7 wedged low until power
+    cycle). The ISR therefore only raises input_tune_pending (keeping the
+    upstream cell-count/single-chime semantics); the production main loop
+    takes-and-clears it after escSerialPoll() and plays the chime there.
+    The service/UART-only branch must never play a motor chime.
+    """
+    overrides = overrides or {}
+
+    def text(path):
+        return overrides.get(path, read_text(path))
+
+    main = text(MAIN_C)
+    tick = function_body(main, "tenKhzRoutine")
+    for token in ("playInputTune(", "playInputTune2(", "playStartupTune(",
+                  "playDefaultTone(", "playChangedTone(", "playBeaconTune3(",
+                  "delayMillis(", "delayMicros(", "__disable_irq()",
+                  "__enable_irq()"):
+        if token in tick:
+            fail("main.c: tenKhzRoutine() (TMR4 ISR) must not contain %s -- "
+                 "the arming chime blocks with IRQs disabled; the ISR only "
+                 "raises input_tune_pending" % token)
+    gate_start = tick.find("if(!armed && inputSet && adjusted_input==0U)")
+    if gate_start < 0:
+        fail("main.c: arming gate missing from tenKhzRoutine()")
+    gate = tick[gate_start:]
+    if "armed=1" not in gate or "input_tune_pending" not in gate:
+        fail("main.c: arming gate must set armed=1 and raise "
+             "input_tune_pending")
+    if gate.find("armed=1") > gate.find("input_tune_pending"):
+        fail("main.c: armed=1 must precede the pending chime request")
+
+    body = function_body(main, "main")
+    window = body.find("playStartupTuneWithPowerStageWindow();")
+    if window < 0:
+        fail("main.c: production boot window marker missing")
+    prod = body[window:]
+    if "input_tune_pending=0" not in prod or "playInputTune()" not in prod:
+        fail("main.c: production main loop must consume input_tune_pending "
+             "and play the chime")
+    if not (prod.find("escSerialPoll()") < prod.find("input_tune_pending=0")
+            < prod.find("playInputTune()")):
+        fail("main.c: main loop must poll serial, then take-and-clear "
+             "pending, then play")
+    # The only playInputTune() in main() is the deferred consumer after the
+    # boot window: the service/UART-only branch stays silent.
+    if body.count("playInputTune()") != 1 or \
+            body.rfind("playInputTune()") < window:
+        fail("main.c: the only playInputTune() in main() must be the "
+             "deferred consumer")
+
+
 def check_cmp_power_runtime_contract(overrides=None):
     """Check edge re-arm on filtered CMP events and fail-closed enable flow."""
     overrides = overrides or {}
@@ -1112,6 +1170,27 @@ def selftest():
         "low-speed return to polling removed", MAIN_C,
         (r"    if\(commutation_interval>\(uint32_t\)polling_mode_changeover\+500UL\) old_routine=1;\n", ""))
 
+    def expect_beep_reject(label, path, replacement):
+        source = read_text(path)
+        mutated, count = re.subn(*replacement, source, count=1)
+        if count != 1:
+            fail("selftest fixture drift for %s" % label)
+        try:
+            check_arming_beep_deferral({path: mutated})
+        except AssertionError:
+            print("    rejected: %s" % label)
+            return
+        fail("selftest: beep-deferral mutation accepted: %s" % label)
+
+    expect_beep_reject(
+        "arming chime executed in the 20kHz ISR", MAIN_C,
+        (r"                    input_tune_pending=cell_count;",
+         "                    input_tune_pending=cell_count;\n                    playInputTune();"))
+    expect_beep_reject(
+        "main loop no longer consumes the pending chime", MAIN_C,
+        (r"        pending_tunes=input_tune_pending;\n        input_tune_pending=0;",
+         "        pending_tunes=input_tune_pending;"))
+
 
 # --------------------------------------------------------------------- source
 
@@ -1179,6 +1258,8 @@ def check_source():
     check_startup_beep_window()
 
     check_commutation_gating()
+
+    check_arming_beep_deferral()
 
     # Factory image profile. A non-zero bench/diagnostic switch silently turns
     # the "production" image into a different firmware; that must be a
