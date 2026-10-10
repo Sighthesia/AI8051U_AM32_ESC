@@ -92,7 +92,9 @@ static void powerBringupAllOff(void)
 bit powerBringupHandleCommand(char *command, char *response)
 {
     uint8_t step_number;
+    uint8_t spin_step;
     uint16_t duty;
+    uint32_t elapsed_us;
 
     if(strcmp(command,"status")==0) {
         sprintf(response,"PB node=%u nf=%u gate=%u pwm=%u cmp=%u",
@@ -141,6 +143,36 @@ bit powerBringupHandleCommand(char *command, char *response)
         phaseAB();
         power_bringup_pwm=1;
         sprintf(response,"OK node=%u pwm=1 duty=5",
+                (unsigned int)ESC_NODE_ADDRESS);
+        return 1;
+    }
+    if(strcmp(command,"spin test 100")==0) {
+        if(!power_bringup_gate || driverFaultPresent()) {
+            powerBringupAllOff();
+            sprintf(response,"ERR node=%u spin=0 nf=%u",
+                    (unsigned int)ESC_NODE_ADDRESS,
+                    (unsigned int)driverFaultPresent());
+            return 1;
+        }
+        duty=(uint16_t)(((uint32_t)PWM_AUTORELOAD*5UL)/100UL);
+        SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
+        SET_DUTY_CYCLE_ALL(duty);
+        power_bringup_pwm=1;
+        for(elapsed_us=0U,spin_step=1U; elapsed_us<100000U;
+            elapsed_us=(uint16_t)(elapsed_us+500U)) {
+            if(driverFaultPresent()) {
+                powerBringupAllOff();
+                sprintf(response,"ERR node=%u spin=fault",
+                        (unsigned int)ESC_NODE_ADDRESS);
+                return 1;
+            }
+            comStep((int)spin_step);
+            delayMicros(500U);
+            spin_step++;
+            if(spin_step>6U) spin_step=1U;
+        }
+        powerBringupAllOff();
+        sprintf(response,"OK node=%u spin=100ms",
                 (unsigned int)ESC_NODE_ADDRESS);
         return 1;
     }

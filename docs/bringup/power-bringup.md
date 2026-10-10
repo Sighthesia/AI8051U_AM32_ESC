@@ -24,6 +24,7 @@ At `115200 8N1`, address the node explicitly:
 @1 gate on
 @1 status
 @1 pwm test 5
+@1 spin test 100
 @1 alloff
 @1 step 1
 @1 step 2
@@ -36,7 +37,9 @@ At `115200 8N1`, address the node explicitly:
 
 `gate on` checks live `nFAULT` first. `pwm test 5` applies a fixed 5% duty
 through the existing `phaseAB()` path. `step 1..6` calls the existing AM32
-six-step `comStep()` mapping. `cmp on/off` controls only comparator edge
+six-step `comStep()` mapping. `spin test 100` performs a finite 100 ms,
+5% duty, 500 us-per-step six-step sequence and always ends with `alloff`.
+`cmp on/off` controls only comparator edge
 interrupts. Every `alloff`, rejected command, or fault path disables PWM and
 the gate.
 
