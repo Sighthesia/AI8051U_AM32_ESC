@@ -80,6 +80,8 @@ BOARD_COMPARE_C = SRC / "board_compare.c"
 BOARD_PROTECTION_C = SRC / "board_protection.c"
 MAIN_C = ROOT / "app" / "Src" / "main.c"
 ISR_C = SRC / "stc8051u_it.c"
+SOUNDS_C = ROOT / "app" / "Src" / "sounds.c"
+SOUNDS_H = ROOT / "app" / "Inc" / "sounds.h"
 
 # The register HAL is split by responsibility (Task 5).  `peripherals.c` no
 # longer exists; `peripherals.h` is still the single compatibility header every
@@ -507,6 +509,112 @@ def block_body(source, marker):
             if depth == 0:
                 return source[opening + 1:index]
     fail("unterminated block after marker: %s" % marker)
+
+
+def check_startup_beep_window(overrides=None):
+    """Production boot beeps through a temporary power-stage window.
+
+    The factory profile keeps ESC_POWER_STAGE_ENABLE=0, so the bridge is
+    closed at boot and a bare playStartupTune() is physically silent. The
+    window enables DRV8320 only while nFAULT reads high, plays the upstream
+    three-tone tune, then allOff()s and disables again -- a short beep, never
+    a motor start. Service images are UART-only and must not compile it.
+    """
+    overrides = overrides or {}
+
+    def text(path):
+        return overrides.get(path, read_text(path))
+
+    sounds = text(SOUNDS_C)
+    guard = sounds.find("#if !ESC_DEBUG_UART_ENABLE")
+    definition = sounds.find("void playStartupTuneWithPowerStageWindow(void)")
+    if guard < 0 or definition < 0 or guard > definition:
+        fail("sounds.c: beep window must sit under #if !ESC_DEBUG_UART_ENABLE")
+    header = text(SOUNDS_H)
+    if header.find("#if !ESC_DEBUG_UART_ENABLE") < 0 or \
+       "playStartupTuneWithPowerStageWindow" not in header:
+        fail("sounds.h: beep window declaration must stay service-gated")
+    body = function_body(sounds, "playStartupTuneWithPowerStageWindow")
+    if "driverFaultPresent()" not in body or \
+       "escSetPowerStageEnable(1)" not in body:
+        fail("sounds.c: window must gate the enable on live nFAULT")
+    if body.index("driverFaultPresent()") > body.index("escSetPowerStageEnable(1)"):
+        fail("sounds.c: nFAULT check must precede the window enable")
+    for token in ("startupTuneKeepEnable()", "allOff()", "escSetPowerStageEnable(0)"):
+        if token not in body:
+            fail("sounds.c: window must contain %s" % token)
+    if "playStartupTune()" in body:
+        fail("sounds.c: window tune must not use tone()/allOff() segments")
+    tail = body[body.index("startupTuneKeepEnable()"):]
+    if tail.count("allOff()") != 1 or \
+       "escSetPowerStageEnable(0)" not in tail or \
+       not (tail.index("allOff()") < tail.index("escSetPowerStageEnable(0)")):
+        fail("sounds.c: window end must be exactly one allOff, then disable")
+    for token in ("startMotor(", "armed=", "running="):
+        if token in body:
+            fail("sounds.c: window must never start the motor (%s)" % token)
+
+    silence = function_body(sounds, "beepSilenceKeepEnable")
+    for token in ("PWMA->CCER1 = 0x00", "PWMA->CCER2 = 0x00", "PWMA->EGR = 0x20"):
+        if token not in silence:
+            fail("sounds.c: inter-segment silence must clear %s" % token)
+    for token in ("escSetPowerStageEnable", "driverDisable", "DRIVER_ENABLE_PIN"):
+        if token in silence:
+            fail("sounds.c: inter-segment silence must not touch ENABLE (%s)"
+                 % token)
+    tune = function_body(sounds, "startupTuneKeepEnable")
+    for token in ("comStep(3)", "comStep(5)", "comStep(6)",
+                  "SET_PRESCALER_PWM(55)", "SET_PRESCALER_PWM(40)",
+                  "SET_PRESCALER_PWM(25)"):
+        if token not in tune:
+            fail("sounds.c: window tune must keep the AM32 segment %s" % token)
+    if tune.count("beepSilenceKeepEnable();") != 3 or \
+       sounds.count("beepSilenceKeepEnable();") != 3:
+        fail("sounds.c: inter-segment silence belongs only to the three "
+             "window segments")
+    if "__disable_irq()" not in tune or "__enable_irq()" not in tune or \
+       not (tune.index("__disable_irq()") < tune.index("comStep(3)")) or \
+       not (tune.rindex("__enable_irq()") > tune.rindex("beepSilenceKeepEnable();")):
+        fail("sounds.c: window tune must bracket the segments with "
+             "irq disable/enable like upstream playStartupTune")
+
+    main = function_body(text(MAIN_C), "main")
+    if "playStartupTuneWithPowerStageWindow()" not in main:
+        fail("main.c: production boot must beep through the power-stage window")
+    if "playStartupTune()" in main:
+        fail("main.c: production boot must not beep with the stage closed")
+    if "startMotor(" in main:
+        fail("main.c: boot path must never start the motor")
+
+
+def check_commutation_gating(overrides=None):
+    """Polling/interrupt-mode gating must match AM32 polarity.
+
+    old_routine=1 is the polling/startup mode (upstream main.c:1420); the
+    20kHz polling block runs on it, and a step wrap writes desync_check, not
+    old_routine (upstream main.c:875-885). Inverting the gate or forcing
+    polling on wrap stalls the chain after the first edge: CMP re-arm (which
+    requires !old_routine) and polling BEMF both stop.
+    """
+    overrides = overrides or {}
+
+    def text(path):
+        return overrides.get(path, read_text(path))
+
+    main = text(MAIN_C)
+    tick = function_body(main, "tenKhzRoutine")
+    if "if(old_routine && running)" not in tick:
+        fail("main.c: 20kHz polling BEMF must run on old_routine && running")
+    if "if(!old_routine && running)" in tick:
+        fail("main.c: inverted polling gate stalls startup and closed loop")
+    commutate = function_body(main, "commutate")
+    if "step=1; old_routine=1" in commutate or \
+       "step=6; old_routine=1" in commutate:
+        fail("main.c: step wrap must not force old_routine=1")
+    if commutate.count("old_routine=1") != 1 or \
+       "polling_mode_changeover" not in commutate:
+        fail("main.c: commutate may only set old_routine=1 on the "
+             "low-speed return to polling")
 
 
 def check_cmp_power_runtime_contract(overrides=None):
@@ -939,6 +1047,71 @@ def selftest():
         "signal lockout no longer clears stored input", SIGNAL_C,
         (r"newinput=0;", "newinput=newinput;"))
 
+    def expect_window_reject(label, path, replacement):
+        source = read_text(path)
+        mutated, count = re.subn(*replacement, source, count=1)
+        if count != 1:
+            fail("selftest fixture drift for %s" % label)
+        try:
+            check_startup_beep_window({path: mutated})
+        except AssertionError:
+            print("    rejected: %s" % label)
+            return
+        fail("selftest: beep-window mutation accepted: %s" % label)
+
+    expect_window_reject(
+        "boot beeps with the stage closed", MAIN_C,
+        (r"playStartupTuneWithPowerStageWindow\(\);", "playStartupTune();"))
+    expect_window_reject(
+        "window leaves the stage enabled", SOUNDS_C,
+        (r"    startupTuneKeepEnable\(\);\n    allOff\(\);\n    escSetPowerStageEnable\(0\);",
+         "    startupTuneKeepEnable();\n    allOff();"))
+    expect_window_reject(
+        "window starts the motor", SOUNDS_C,
+        (r"    startupTuneKeepEnable\(\);",
+         "    startupTuneKeepEnable();\n    startMotor();"))
+    expect_window_reject(
+        "mid-beep allOff kills ENABLE", SOUNDS_C,
+        (r"    startupTuneKeepEnable\(\);",
+         "    startupTuneKeepEnable();\n    allOff();"))
+    expect_window_reject(
+        "silence helper touches ENABLE", SOUNDS_C,
+        (r"    PWMA->EGR = 0x20;\n\}",
+         "    PWMA->EGR = 0x20;\n    escSetPowerStageEnable(0);\n}"))
+    expect_window_reject(
+        "silence helper called outside window tune", SOUNDS_C,
+        (r"static void startupTuneKeepEnable\(void\)",
+         "static void buzzerHook(void){ beepSilenceKeepEnable(); }\nstatic void startupTuneKeepEnable(void)"))
+    expect_window_reject(
+        "window tune not irq-bracketed", SOUNDS_C,
+        (r"\n    __disable_irq\(\);\n    SET_AUTO_RELOAD_PWM\(\(uint16_t\)PWM_AUTORELOAD\);\n    SET_PRESCALER_PWM\(55\)",
+         "\n    SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);\n    SET_PRESCALER_PWM(55)"))
+    expect_window_reject(
+        "window compiled into service", SOUNDS_C,
+        (r"#if !ESC_DEBUG_UART_ENABLE", "#if 1"))
+
+    def expect_commutation_reject(label, path, replacement):
+        source = read_text(path)
+        mutated, count = re.subn(*replacement, source, count=1)
+        if count != 1:
+            fail("selftest fixture drift for %s" % label)
+        try:
+            check_commutation_gating({path: mutated})
+        except AssertionError:
+            print("    rejected: %s" % label)
+            return
+        fail("selftest: commutation-gating mutation accepted: %s" % label)
+
+    expect_commutation_reject(
+        "polling gate inverted", MAIN_C,
+        (r"if\(old_routine && running\)", "if(!old_routine && running)"))
+    expect_commutation_reject(
+        "step wrap forces polling", MAIN_C,
+        (r"if\(step>6U\) \{ step=1; \}", "if(step>6U) { step=1; old_routine=1; }"))
+    expect_commutation_reject(
+        "low-speed return to polling removed", MAIN_C,
+        (r"    if\(commutation_interval>\(uint32_t\)polling_mode_changeover\+500UL\) old_routine=1;\n", ""))
+
 
 # --------------------------------------------------------------------- source
 
@@ -1002,6 +1175,10 @@ def check_source():
         require_define(targets, path, name, value)
 
     check_cmp_power_runtime_contract()
+
+    check_startup_beep_window()
+
+    check_commutation_gating()
 
     # Factory image profile. A non-zero bench/diagnostic switch silently turns
     # the "production" image into a different firmware; that must be a

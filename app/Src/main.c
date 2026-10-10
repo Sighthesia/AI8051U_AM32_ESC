@@ -14,6 +14,9 @@
 
 #define AM32_SINE_SUPPORT 0
 #define AM32_BEMF_THRESHOLD 2U
+/* 上游 PID_LOOP_DIVIDER = LOOP_FREQUENCY_HZ/1000 = 20，配 `>` 使用即 21 拍
+ * 一次（约 952Hz，参考 docs/ref/AM32/Inc/targets.h:5692-5696）。此处取 19
+ * 即整 20 拍/1.000ms：差 50µs、可忽略，不为复刻上游的 off-by-one 而动 PID 时基。 */
 #define AM32_PID_DIVIDER 19U
 
 volatile uint16_t newinput=0;
@@ -119,10 +122,10 @@ void commutate(void)
     esc_irq_state_t irq_state;
     if(forward) {
         step++;
-        if(step>6U) { step=1; old_routine=1; }
+        if(step>6U) { step=1; }
         rising=(uint8_t)(step&1U);
     } else {
-        if(step<=1U) { step=6; old_routine=1; }
+        if(step<=1U) { step=6; }
         else step--;
         rising=(uint8_t)!(step&1U);
     }
@@ -131,6 +134,13 @@ void commutate(void)
     ESC_IRQ_RESTORE(irq_state);
     changeCompInput((step==1U||step==4U)?PHASE_C_COMP:
                     ((step==2U||step==5U)?PHASE_A_COMP:PHASE_B_COMP));
+    /* 上游回绕处写的是 desync_check=1（参考 docs/ref/AM32/Src/main.c:875-877、
+     * 883-885），不是 old_routine=1：回绕即退回 polling 会在第一个电周期内
+     * 关掉 CMP 重武装（PeriodElapsedCallback 只在 !old_routine 时重武装），
+     * 闭环再也进不去。本移植暂无失步检测机理（残留风险，见报告），此处只回绕。
+     * 低速回 polling（参考上游 main.c:897-901，用本移植已有的
+     * commutation_interval 代替 average_interval）。 */
+    if(commutation_interval>(uint32_t)polling_mode_changeover+500UL) old_routine=1;
     bemfcounter=0; zcfound=0;
 }
 
@@ -364,7 +374,10 @@ void tenKhzRoutine(void)
                 armed=1;
                 /* 解锁音是 playInputTune，不是 playStartupTune
                  *（参考 docs/ref/AM32/Src/main.c:1376-1389；
-                 * playStartupTune 只在上电调用一次，见 main() 尾部）。 */
+                 * playStartupTune 只在上电窗口调用，见 main() 尾部）。
+                 * 此处沿用已有功率级状态：production 默认关闭时本音物理静默
+                 * 但语义正确，其段尾 allOff() 只会重申关闭；功率级之后由
+                 * startMotor() 按需使能，不在这里动。 */
                 if(cell_count==0U && eepromBuffer.fields.low_voltage_cut_off==1U) {
                     cell_count=(uint8_t)(battery_voltage/370U);
                     for(cells=0; cells<cell_count; cells++) {
@@ -389,7 +402,23 @@ void tenKhzRoutine(void)
         armed_timeout_count=0;
         zero_input_count=0;
     }
-    if(!old_routine && running) { maskPhaseInterrupts(); getBemfState(); if(!zcfound && bemfcounter>min_bemf_counts_up) { zcfound=1; zcfoundroutine(); } }
+    /* 起动期 BEMF 滤波加严（参考 docs/ref/AM32/Src/main.c:1962-1973；
+     * 用本移植的 AM32_BEMF_THRESHOLD 代 TARGET_MIN_BEMF_COUNTS）。 */
+    if(zero_crosses<5UL) {
+        if(eepromBuffer.fields.bi_direction) {
+            min_bemf_counts_up=AM32_BEMF_THRESHOLD+1U;
+            min_bemf_counts_down=AM32_BEMF_THRESHOLD+1U;
+        } else {
+            min_bemf_counts_up=AM32_BEMF_THRESHOLD*2U;
+            min_bemf_counts_down=AM32_BEMF_THRESHOLD*2U;
+        }
+    } else {
+        min_bemf_counts_up=AM32_BEMF_THRESHOLD;
+        min_bemf_counts_down=AM32_BEMF_THRESHOLD;
+    }
+    /* 上游 main.c:1420 以 old_routine 为真作为 polling/起动模式的判据；
+     * 反写成假会让起动轮询永不执行、闭环也进不去，电机转不起来。 */
+    if(old_routine && running) { maskPhaseInterrupts(); getBemfState(); if(!zcfound && bemfcounter>min_bemf_counts_up) { zcfound=1; zcfoundroutine(); } }
     if(one_khz_loop_counter>AM32_PID_DIVIDER) {
         one_khz_loop_counter=0;
         if(eepromBuffer.fields.limits.current && running) {
@@ -597,13 +626,11 @@ int main(void)
     }
     temp_comp_pwm=eepromBuffer.fields.comp_pwm;
     setVolume(eepromBuffer.fields.beep_volume);
-    /* 上电音保留：这是上游唯一一次 playStartupTune
-     *（参考 docs/ref/AM32/Src/main.c:1893），语义是“复位向量+启动代码正常”，
-     * 不是解锁音。ESC_POWER_STAGE_ENABLE=0 的 production 默认关闭功率级是
-     * 刻意的安全策略（见 board_protection.c），此时相线无驱动，物理上不一定
-     * 能听见；不要为了听见它而无条件放行 DRV8320。 */
-    playStartupTune();
-    if(!driverFaultPresent() && escPowerStageEnabled()) escSetPowerStageEnable(1);
+    /* 安全启动蜂鸣窗口：nFAULT 高时临时使能 DRV8320，播放上游三音启动音，
+     * 随后 allOff + 关闭 ENABLE，回到默认关断状态等待正常解锁。
+     * 只允许短暂蜂鸣，不启动电机（解锁后由 startMotor() 按需使能）。
+     * ESC_POWER_STAGE_ENABLE=0 的语义不变：默认不保持功率级开启。 */
+    playStartupTuneWithPowerStageWindow();
     for(;;) escSerialPoll();
 #endif
 #endif
