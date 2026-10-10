@@ -15,11 +15,12 @@ profile_const() {
         bench) echo BENCH ;;
         full-bringup) echo FULL_BRINGUP ;;
         p17-bringup) echo P17_BRINGUP ;;
+        power-bringup) echo POWER_BRINGUP ;;
         *) return 1 ;;
     esac
 }
 
-ALL_PROFILES="production service bench full-bringup p17-bringup"
+ALL_PROFILES="production service bench full-bringup p17-bringup power-bringup"
 case "${1:-}" in
     --list|-l)
         for p in $ALL_PROFILES; do
@@ -27,6 +28,7 @@ case "${1:-}" in
         done
         echo "  bench/full-bringup are console-only aliases; motor-test commands are unavailable; beacon/timing probes are unavailable."
         echo "  p17-bringup is an isolated P1.7/UART1 idle-level diagnostic; it cannot run the ESC."
+        echo "  power-bringup is a UART-addressed, manually gated power-stage diagnostic; it cannot fly."
         exit 0 ;;
     -h|--help|help)
         echo "Usage: tools/build-profile.sh <profile> | --list"

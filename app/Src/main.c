@@ -11,6 +11,8 @@
 #include "adc.h"
 #include "esc_serial.h"
 #include "version.h"
+#include <stdio.h>
+#include <string.h>
 
 #define AM32_SINE_SUPPORT 0
 #define AM32_BEMF_THRESHOLD 2U
@@ -72,6 +74,120 @@ static uint16_t max_ramp_startup=2, max_ramp_low_rpm=6, max_ramp_high_rpm=16;
 static uint8_t ramp_divider=0;
 static fastPID currentPid={0,400UL,0UL,1000UL,0,0,0,0,20000,100000};
 static fastPID stallPid={0,1UL,0UL,50UL,0,0,0,0,10000,50000};
+
+#if ESC_POWER_BRINGUP_ENABLE
+static uint8_t power_bringup_gate=0;
+static uint8_t power_bringup_pwm=0;
+static uint8_t power_bringup_cmp=0;
+
+static void powerBringupAllOff(void)
+{
+    allOff();
+    maskPhaseInterrupts();
+    power_bringup_gate=0;
+    power_bringup_pwm=0;
+    power_bringup_cmp=0;
+}
+
+bit powerBringupHandleCommand(char *command, char *response)
+{
+    uint8_t step_number;
+    uint16_t duty;
+
+    if(strcmp(command,"status")==0) {
+        sprintf(response,"PB node=%u nf=%u gate=%u pwm=%u cmp=%u",
+                (unsigned int)ESC_NODE_ADDRESS,
+                (unsigned int)driverFaultPresent(),
+                (unsigned int)escPowerStageEnabled(),
+                (unsigned int)power_bringup_pwm,
+                (unsigned int)power_bringup_cmp);
+        return 1;
+    }
+    if(strcmp(command,"alloff")==0 || strcmp(command,"pwm off")==0 ||
+       strcmp(command,"gate off")==0) {
+        powerBringupAllOff();
+        sprintf(response,"OK node=%u alloff",(unsigned int)ESC_NODE_ADDRESS);
+        return 1;
+    }
+    if(strcmp(command,"gate on")==0) {
+        powerBringupAllOff();
+        if(driverFaultPresent() || !escSetPowerStageEnable(1)) {
+            powerBringupAllOff();
+            sprintf(response,"ERR node=%u nf=%u gate=0",
+                    (unsigned int)ESC_NODE_ADDRESS,
+                    (unsigned int)driverFaultPresent());
+        } else {
+            power_bringup_gate=1;
+            sprintf(response,"OK node=%u gate=1 nf=%u",
+                    (unsigned int)ESC_NODE_ADDRESS,
+                    (unsigned int)driverFaultPresent());
+        }
+        return 1;
+    }
+    if(strcmp(command,"pwm test 5")==0) {
+        if(!power_bringup_gate || driverFaultPresent()) {
+            powerBringupAllOff();
+            sprintf(response,"ERR node=%u pwm=0 nf=%u",
+                    (unsigned int)ESC_NODE_ADDRESS,
+                    (unsigned int)driverFaultPresent());
+            return 1;
+        }
+        /* Use an existing AM32 phase (A high-side PWM, other phases off).
+         * This deliberately avoids enabling an unverified complementary
+         * combination in the diagnostic image. */
+        duty=(uint16_t)(((uint32_t)PWM_AUTORELOAD*5UL)/100UL);
+        SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
+        SET_DUTY_CYCLE_ALL(duty);
+        phaseAB();
+        power_bringup_pwm=1;
+        sprintf(response,"OK node=%u pwm=1 duty=5",
+                (unsigned int)ESC_NODE_ADDRESS);
+        return 1;
+    }
+    if(command[0]=='s' && command[1]=='t' && command[2]=='e' &&
+       command[3]=='p' && command[4]==' ') {
+        step_number=(uint8_t)(command[5]-'0');
+        if(step_number<1U || step_number>6U || command[6]!=0) {
+            sprintf(response,"ERR node=%u step",(unsigned int)ESC_NODE_ADDRESS);
+            return 1;
+        }
+        if(!power_bringup_gate || driverFaultPresent()) {
+            powerBringupAllOff();
+            sprintf(response,"ERR node=%u step=0 nf=%u",
+                    (unsigned int)ESC_NODE_ADDRESS,
+                    (unsigned int)driverFaultPresent());
+            return 1;
+        }
+        comStep((int)step_number);
+        power_bringup_pwm=1;
+        sprintf(response,"OK node=%u step=%u",
+                (unsigned int)ESC_NODE_ADDRESS,(unsigned int)step_number);
+        return 1;
+    }
+    if(strcmp(command,"cmp on")==0) {
+        if(!power_bringup_gate || driverFaultPresent()) {
+            powerBringupAllOff();
+            sprintf(response,"ERR node=%u cmp=0 nf=%u",
+                    (unsigned int)ESC_NODE_ADDRESS,
+                    (unsigned int)driverFaultPresent());
+        } else {
+            enableCompInterrupts();
+            power_bringup_cmp=1;
+            sprintf(response,"OK node=%u cmp=1",
+                    (unsigned int)ESC_NODE_ADDRESS);
+        }
+        return 1;
+    }
+    if(strcmp(command,"cmp off")==0) {
+        maskPhaseInterrupts();
+        power_bringup_cmp=0;
+        sprintf(response,"OK node=%u cmp=0",
+                (unsigned int)ESC_NODE_ADDRESS);
+        return 1;
+    }
+    return 0;
+}
+#endif
 
 int32_t doPidCalculations(fastPID *p,int actual,int target)
 {
@@ -566,7 +682,10 @@ int main(void)
         }
     }
 #else
-#if ESC_DEBUG_UART_ENABLE
+#if ESC_POWER_BRINGUP_ENABLE
+    /* Power bring-up owns its UART command loop and leaves the PWM/CMP HAL
+     * available. It has no AM32 20kHz control loop or software heartbeat. */
+#elif ESC_DEBUG_UART_ENABLE
     uint16_t service_led_tick;
     uint8_t service_led_div;
 #else
@@ -575,7 +694,15 @@ int main(void)
     esc_irq_state_t irq_state;
 #endif
     initAfterJump(); initCorePeripherals(); loadEEpromSettings();
-#if ESC_DEBUG_UART_ENABLE
+#if ESC_POWER_BRINGUP_ENABLE
+    EA = 1;
+    ES = 0;
+    for(;;) {
+        RELOAD_WATCHDOG_COUNTER();
+        uartServicePoll();
+        escSerialPoll();
+    }
+#elif ESC_DEBUG_UART_ENABLE
     /* Service/bench/full-bringup are UART-only images. Keep P4.1 as a
      * software heartbeat so comparator output cannot mask a dead CPU. */
     P41 = 0;

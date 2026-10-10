@@ -148,6 +148,13 @@ static void processCommand(void)
         i++;
         command+=i;
     }
+#if ESC_POWER_BRINGUP_ENABLE
+    if(targeted && address==ESC_NODE_ADDRESS &&
+       powerBringupHandleCommand(command,response)) {
+        escSerialReply(response);
+        return;
+    }
+#endif
     if(strcmp(command,"stop")==0) kind=CMD_STOP;
     else if(targeted && strcmp(command,"resume")==0) kind=CMD_RESUME;
     else if(targeted && strcmp(command,"ping")==0) kind=CMD_PING;

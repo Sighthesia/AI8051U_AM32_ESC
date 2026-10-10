@@ -1,0 +1,48 @@
+# Power Bring-up Image
+
+This is a temporary, manually gated hardware diagnostic image. It is not a
+flight image and must be tested with propellers removed, current-limited power,
+and an oscilloscope on `ENABLE`, `nFAULT`, and the selected phase.
+
+## Build and Flash
+
+```bash
+tools/build-profile.sh power-bringup
+APP_HEX=app/Objects/power-bringup/AM32_AI8051U_power-bringup.hex \
+  tools/flash-app.sh
+```
+
+Use the `_b_` archive for node 2/U5. The helper restores the checked-in
+production selector and rebuilds the production images after archiving.
+
+## Commands
+
+At `115200 8N1`, address the node explicitly:
+
+```text
+@1 status
+@1 gate on
+@1 status
+@1 pwm test 5
+@1 alloff
+@1 step 1
+@1 step 2
+@1 step 3
+@1 step 4
+@1 step 5
+@1 step 6
+@1 alloff
+```
+
+`gate on` checks live `nFAULT` first. `pwm test 5` applies a fixed 5% duty
+through the existing `phaseAB()` path. `step 1..6` calls the existing AM32
+six-step `comStep()` mapping. `cmp on/off` controls only comparator edge
+interrupts. Every `alloff`, rejected command, or fault path disables PWM and
+the gate.
+
+The image intentionally disables the 20 kHz AM32 loop and ADC background path;
+there is no automatic commutation, throttle handling, startup tune, or motor
+start. If `gate on` alone pulls `nFAULT` low, investigate DRV8320 supply,
+charge-pump, or gate-driver hardware before enabling PWM. If gate-only passes
+but `pwm test 5` faults, inspect MOSFET gates, phase wiring, dead time, and
+the selected half-bridge.

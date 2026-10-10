@@ -11,4 +11,8 @@
 #include "mcu.h"       /* INTERRUPT、__enable_irq、定时器读写、PWM 寄存器组 */
 #include "targets.h"   /* CPU_FREQUENCY_MHZ 等板载常量 */
 
+#if ESC_POWER_BRINGUP_ENABLE
+extern bit powerBringupHandleCommand(char *command, char *response);
+#endif
+
 #endif /* INC_MAIN_H_ */

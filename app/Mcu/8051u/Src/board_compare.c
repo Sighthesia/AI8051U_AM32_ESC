@@ -25,7 +25,7 @@
  * ================================================================== */
 void CMP_Init(void)
 {
-#if ESC_DEBUG_UART_ENABLE
+#if ESC_DEBUG_UART_ENABLE && !ESC_POWER_BRINGUP_ENABLE
     /* Service images are UART-only; P4.1 is reserved for the heartbeat. */
     return;
 #else

@@ -37,7 +37,7 @@
  * 20kHz 主循环之上（TMR4 硬件固定 0 级，见 TMR4_Init 的注释）。 */
 void TMR0_Init(void)
 {
-#if ESC_DEBUG_UART_ENABLE
+#if ESC_DEBUG_UART_ENABLE && !ESC_POWER_BRINGUP_ENABLE
     /* Service images do not run commutation. */
     TR0 = 0;
     ET0 = 0;
@@ -80,7 +80,7 @@ void TMR1_Init(void)
  * TM4PS = CPU_FREQUENCY_MHZ-1 且 1T → 1µs/tick，装载 50 → 50µs = **20.000kHz**。 */
 void TMR4_Init(void)
 {
-#if ESC_DEBUG_UART_ENABLE
+#if ESC_DEBUG_UART_ENABLE || ESC_POWER_BRINGUP_ENABLE
     /* Do not let the 20kHz AM32 interrupt compete with the service console. */
     T4T3M &= (unsigned char)~0x80;
     T4IF = 0;

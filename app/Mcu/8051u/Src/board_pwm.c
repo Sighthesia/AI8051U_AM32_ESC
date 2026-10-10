@@ -27,7 +27,7 @@
  * ================================================================== */
 void PWMA_Init(void)
 {
-#if ESC_DEBUG_UART_ENABLE
+#if ESC_DEBUG_UART_ENABLE && !ESC_POWER_BRINGUP_ENABLE
     /* Service images do not run the motor-control PWM peripheral. */
     return;
 #else

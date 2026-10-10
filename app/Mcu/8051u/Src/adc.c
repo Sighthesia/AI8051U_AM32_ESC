@@ -30,7 +30,7 @@ static volatile uint8_t adc_channel_index = 1;
 
 void ADC_Init(void)
 {
-#if ESC_DEBUG_UART_ENABLE
+#if ESC_DEBUG_UART_ENABLE || ESC_POWER_BRINGUP_ENABLE
     /* Service images have no PWM trigger and do not need ADC interrupts. */
     ADC_CONTR = 0x00;
     EADC = 0;

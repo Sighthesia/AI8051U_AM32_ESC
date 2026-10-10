@@ -60,6 +60,7 @@ PROFILE_OWNED = (
     "ESC_UART_SOFT_TEST",
     "ESC_ISR_TIMING_PROBE",
     "ESC_P17_BRINGUP",
+    "ESC_POWER_BRINGUP_ENABLE",
 )
 
 # Expected effective flag values, per profile.
@@ -102,6 +103,8 @@ BENCH_OFF = tuple(n for n in PROFILE_OWNED if n not in SERVICE_ON)
 
 P17_ON = ("ESC_P17_BRINGUP",)
 P17_OFF = tuple(n for n in PROFILE_OWNED if n not in P17_ON)
+POWER_ON = ("ESC_DEBUG_UART_ENABLE", "ESC_POWER_BRINGUP_ENABLE")
+POWER_OFF = tuple(n for n in PROFILE_OWNED if n not in POWER_ON)
 
 DEFINE_RE = re.compile(r"^\s*#\s*define\s+([A-Za-z_]\w*)\s+(.*?)\s*$")
 
@@ -514,7 +517,9 @@ def check_service_and_bench(consts):
                             on=SERVICE_ON, off=SERVICE_OFF)
     p17 = require_exact("ESC_IMAGE_PROFILE_P17_BRINGUP", consts,
                         on=P17_ON, off=P17_OFF)
-    return service, bench, bringup, p17
+    power = require_exact("ESC_IMAGE_PROFILE_POWER_BRINGUP", consts,
+                          on=POWER_ON, off=POWER_OFF)
+    return service, bench, bringup, p17, power
 
 
 def check_targets_unguarded(consts):
@@ -619,7 +624,7 @@ def main():
     consts = parse_constants(lines)
 
     production = check_production(consts)
-    service, bench, bringup, p17 = check_service_and_bench(consts)
+    service, bench, bringup, p17, power = check_service_and_bench(consts)
     rows = check_every_profile(consts)
     check_no_dead_isolated_decls(consts)
     check_targets_unguarded(consts)
@@ -633,7 +638,8 @@ def main():
                                   ("service", service, SERVICE_ON),
                                   ("bench alias", bench, SERVICE_ON),
                                   ("full-bringup alias", bringup, SERVICE_ON),
-                                  ("p17-bringup", p17, P17_ON)):
+                                  ("p17-bringup", p17, P17_ON),
+                                  ("power-bringup", power, POWER_ON)):
             on_txt = ",".join(on) if on else "(none)"
             print("    %-10s on: %-96s off: all others"
                   % (label, on_txt))
