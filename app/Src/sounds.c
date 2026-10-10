@@ -29,22 +29,49 @@ static void beepSilenceKeepEnable(void)
 }
 /* 与 playStartupTune() 相同的三段时序（55/40/25 prescale 各 200ms，
  * 相位 3/5/6，参考 docs/ref/AM32/Src/main.c:1893），唯一区别是段间静音用
- * beepSilenceKeepEnable() 而不是 allOff()，功率级在三段音期间保持使能。 */
-static void startupTuneKeepEnable(void)
+ * beepSilenceKeepEnable() 而不是 allOff()，功率级在三段音期间保持使能。
+ * 每段拆成 1ms 小片是为了在 PWM 蜂鸣期间监测 nFAULT，避免把 DRV8320
+ * 故障继续推进到下一段。 */
+static bit startupToneKeepEnable(uint16_t prescale, uint8_t phase)
 {
-    /* 与上游 playStartupTune() 一致：三段音期间关中断，避免 20kHz 主循环/
-     * 比较器中断与蜂鸣抢 PWM/换相寄存器。失败路径在调本函数前就已返回，
-     * 从不碰 EA，进出配平。 */
+    uint16_t elapsed_ms;
+
+    SET_PRESCALER_PWM(prescale);
+    SET_DUTY_CYCLE_ALL(beep_volume);
+    comStep(phase);
+    for(elapsed_ms=0U; elapsed_ms<200U; elapsed_ms++) {
+        delayMillis(1U);
+        if(driverFaultPresent()) {
+            beepSilenceKeepEnable();
+            SET_PRESCALER_PWM(0);
+            return 0;
+        }
+    }
+    beepSilenceKeepEnable(); SET_PRESCALER_PWM(0);
+    return 1;
+}
+
+/* 上游 playStartupTune() 同样在三段音期间关中断；这里额外等待 TI
+ * DRV8320 的唤醒时间。TI DRV832x datasheet (SLVSDJ3D), tWAKE 最大 1ms；
+ * 采用 2ms 裕量，避免 ENABLE 刚拉高就给 PWM 导致 CPUV/GDF 保护。 */
+static bit startupTuneKeepEnable(void)
+{
     __disable_irq();
+    delayMillis(2U);
+    if(driverFaultPresent()) {
+        __enable_irq();
+        return 0;
+    }
     SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
-    SET_PRESCALER_PWM(55); SET_DUTY_CYCLE_ALL(beep_volume); comStep(3); delayMillis(200);
-    beepSilenceKeepEnable(); SET_PRESCALER_PWM(0);
-    SET_PRESCALER_PWM(40); SET_DUTY_CYCLE_ALL(beep_volume); comStep(5); delayMillis(200);
-    beepSilenceKeepEnable(); SET_PRESCALER_PWM(0);
-    SET_PRESCALER_PWM(25); SET_DUTY_CYCLE_ALL(beep_volume); comStep(6); delayMillis(200);
-    beepSilenceKeepEnable(); SET_PRESCALER_PWM(0);
+    if(!startupToneKeepEnable(55U, 3U) ||
+       !startupToneKeepEnable(40U, 5U) ||
+       !startupToneKeepEnable(25U, 6U)) {
+        __enable_irq();
+        return 0;
+    }
     SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
     __enable_irq();
+    return 1;
 }
 /* 上电三音窗口（用户确认的安全启动蜂鸣）。production 默认
  * ESC_POWER_STAGE_ENABLE=0，功率级关着时相线无驱动、启动音物理不可听；
@@ -66,7 +93,7 @@ void playStartupTuneWithPowerStageWindow(void)
         escSetPowerStageEnable(0);
         return;
     }
-    startupTuneKeepEnable();
+    (void)startupTuneKeepEnable();
     allOff();
     escSetPowerStageEnable(0);
 }

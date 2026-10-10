@@ -563,18 +563,26 @@ def check_startup_beep_window(overrides=None):
             fail("sounds.c: inter-segment silence must not touch ENABLE (%s)"
                  % token)
     tune = function_body(sounds, "startupTuneKeepEnable")
-    for token in ("comStep(3)", "comStep(5)", "comStep(6)",
-                  "SET_PRESCALER_PWM(55)", "SET_PRESCALER_PWM(40)",
-                  "SET_PRESCALER_PWM(25)"):
+    tone = function_body(sounds, "startupToneKeepEnable")
+    if "delayMillis(2U)" not in tune or "driverFaultPresent()" not in tune:
+        fail("sounds.c: startup tune must wait for DRV8320 wake and recheck nFAULT")
+    if "driverFaultPresent()" not in tone or "delayMillis(1U)" not in tone:
+        fail("sounds.c: each startup tone must monitor nFAULT in bounded slices")
+    for token in ("startupToneKeepEnable(55U, 3U)",
+                  "startupToneKeepEnable(40U, 5U)",
+                  "startupToneKeepEnable(25U, 6U)"):
         if token not in tune:
             fail("sounds.c: window tune must keep the AM32 segment %s" % token)
-    if tune.count("beepSilenceKeepEnable();") != 3 or \
-       sounds.count("beepSilenceKeepEnable();") != 3:
-        fail("sounds.c: inter-segment silence belongs only to the three "
-             "window segments")
+    if "SET_PRESCALER_PWM(prescale)" not in tone or "comStep(phase)" not in tone:
+        fail("sounds.c: startup tone helper must apply its prescale and phase")
+    if tune.count("startupToneKeepEnable(") != 3:
+        fail("sounds.c: startup tune must invoke exactly three tone segments")
+    if tone.count("beepSilenceKeepEnable();") != 2 or \
+       sounds.count("beepSilenceKeepEnable();") != 2:
+        fail("sounds.c: tone helper must have only fault and normal silence exits")
     if "__disable_irq()" not in tune or "__enable_irq()" not in tune or \
-       not (tune.index("__disable_irq()") < tune.index("comStep(3)")) or \
-       not (tune.rindex("__enable_irq()") > tune.rindex("beepSilenceKeepEnable();")):
+       not (tune.index("__disable_irq()") < tune.index("startupToneKeepEnable")) or \
+       not (tune.rindex("__enable_irq()") > tune.rindex("startupToneKeepEnable")):
         fail("sounds.c: window tune must bracket the segments with "
              "irq disable/enable like upstream playStartupTune")
 
