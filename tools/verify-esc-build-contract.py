@@ -566,8 +566,12 @@ def check_startup_beep_window(overrides=None):
     tone = function_body(sounds, "startupToneKeepEnable")
     if "delayMillis(2U)" not in tune or "driverFaultPresent()" not in tune:
         fail("sounds.c: startup tune must wait for DRV8320 wake and recheck nFAULT")
-    if "driverFaultPresent()" not in tone or "delayMillis(1U)" not in tone:
-        fail("sounds.c: each startup tone must monitor nFAULT in bounded slices")
+    confirm = function_body(sounds, "startupFaultConfirmed")
+    if "driverFaultPresent()" not in confirm or "low_count<3U" not in confirm or \
+       "delayMillis(1U)" not in confirm:
+        fail("sounds.c: startup nFAULT must require three consecutive low samples")
+    if "startupFaultConfirmed()" not in tone:
+        fail("sounds.c: each startup tone must use confirmed nFAULT state")
     for token in ("startupToneKeepEnable(55U, 3U)",
                   "startupToneKeepEnable(40U, 5U)",
                   "startupToneKeepEnable(25U, 6U)"):
@@ -1246,8 +1250,8 @@ def selftest():
 
     expect_motor_start_reject(
         "startMotor commutates before wake delay", MAIN_C,
-        (r"motor_start_pending=1;",
-         "motor_start_pending=1;\n        commutate();"))
+        (r"if\(!running\) \{\n        if \(!escSetPowerStageEnable\(1\) \|\| !escPowerStageEnabled\(\)\) \{",
+         "if(!running) {\n        commutate();\n        if (!escSetPowerStageEnable(1) || !escPowerStageEnabled()) {"))
     expect_motor_start_reject(
         "motorStartTick no longer waits", MAIN_C,
         (r"if\(motor_start_wait_ticks!=0U\)", "if(0)"))

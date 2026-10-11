@@ -32,6 +32,19 @@ static void beepSilenceKeepEnable(void)
  * beepSilenceKeepEnable() 而不是 allOff()，功率级在三段音期间保持使能。
  * 每段拆成 1ms 小片是为了在 PWM 蜂鸣期间监测 nFAULT，避免把 DRV8320
  * 故障继续推进到下一段。 */
+static bit startupFaultConfirmed(void)
+{
+    uint8_t low_count;
+
+    low_count=0U;
+    while(low_count<3U) {
+        if(driverFaultPresent()) low_count++;
+        else return 0;
+        delayMillis(1U);
+    }
+    return 1;
+}
+
 static bit startupToneKeepEnable(uint16_t prescale, uint8_t phase)
 {
     uint16_t elapsed_ms;
@@ -41,7 +54,7 @@ static bit startupToneKeepEnable(uint16_t prescale, uint8_t phase)
     comStep(phase);
     for(elapsed_ms=0U; elapsed_ms<200U; elapsed_ms++) {
         delayMillis(1U);
-        if(driverFaultPresent()) {
+        if(startupFaultConfirmed()) {
             beepSilenceKeepEnable();
             SET_PRESCALER_PWM(0);
             return 0;
