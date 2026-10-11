@@ -43,6 +43,18 @@ six-step `comStep()` mapping. `spin test 100` performs a finite 100 ms,
 interrupts. Every `alloff`, rejected command, or fault path disables PWM and
 the gate.
 
+Automate the addressed gate and six-step smoke test with:
+
+```bash
+python3 tools/test-power-bringup.py /dev/ttyACM0 --node 1
+```
+
+The script requires `pyserial`, checks every response for `nf=0`, waits 250 ms
+after each static step by default, and always sends `alloff` during cleanup.
+Use `--step-seconds` to change the hold time. It is a UART regression check,
+not a substitute for measuring ENABLE, nFAULT, PWM/gate pins, and phase nodes
+with an oscilloscope.
+
 The image intentionally disables the 20 kHz AM32 loop and ADC background path;
 there is no automatic commutation, throttle handling, startup tune, or motor
 start. If `gate on` alone pulls `nFAULT` low, investigate DRV8320 supply,
