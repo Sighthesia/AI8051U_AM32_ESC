@@ -16,7 +16,7 @@
 - 契约：电机控制逻辑逐字移植。凡标“明确行为变化”且理由是
   “硬件没有 / 串口替代 / AI8051U 结构差异”的，不为“看起来一致”而改；
   只修真正违反契约且风险高的行为。本次审计结论：**无新增代码修复**
-  （除 N1 一行无风险的显式配置），残留风险见 §12。
+  （除 N1 一行无风险的显式配置），残留风险见 §13。
 
 ## N. nFAULT 电气配置审计（2026-10-11，任务 A 记录）
 
@@ -58,19 +58,19 @@
 
 | 上游 | 当前 | 分类 | 结论 |
 |---|---|---|---|
-| `commutate (871-911)`：step 回绕置 `desync_check=1`；`__disable_irq + comStep + changeCompInput()`；`average_interval>changeover+500 → old_routine=1` | `main.c:278-303`：回绕**不置** `desync_check`（无失步检测机理，注释已声明残留风险）；其余同；用 `commutation_interval` 代 `average_interval`（本移植无 6 步平均数组） | 片级适配 + 明确行为变化（失步检测缺失） | 失步检测缺失是真缺口（§12 R1），但补一个无验证的检测器风险更高；不修，记录。`changeCompInput(phase)` 显式传参 vs 上游读全局 step：等价，适配。 |
+| `commutate (871-911)`：step 回绕置 `desync_check=1`；`__disable_irq + comStep + changeCompInput()`；`average_interval>changeover+500 → old_routine=1` | `main.c:278-303`：回绕**不置** `desync_check`（无失步检测机理，注释已声明残留风险）；其余同；用 `commutation_interval` 代 `average_interval`（本移植无 6 步平均数组） | 片级适配 + 明确行为变化（失步检测缺失） | 失步检测缺失是真缺口（§13 R1），但补一个无验证的检测器风险更高；不修，记录。`changeCompInput(phase)` 显式传参 vs 上游读全局 step：等价，适配。 |
 | `PeriodElapsedCallback (919-936)` | `main.c:305-317`：数学逐字（`>>1` 平均、advance、`waitTime`、零交叉计数），TMR0 宏替换 | 完全一致（算法）+ 片级适配（寄存器） | — |
 | `interruptRoutine (943-973)`：滤波失配直接 `return`（比较器中断保持使能，由外设重触发） | `main.c:319-338`：滤波失配先 `enableCompInterrupts()` 再 `return` | 片级适配 | 本移植 `CMP_IRQHandler` 先 `maskPhaseInterrupts()` 再调（`stc8051u_it.c:86-88`），早退必须重武装同一预期沿，否则丢边。ISR 结构差异所致，允许。 |
 | `getBemfState (833-869)`：`bad_count>bad_count_threshold`（=CPU/24，上游 G431 即 ~7） | `main.c:265-276`：阈值固定 3（`(48/24=2)` 量级） | 片级适配 | 时钟换算后的同量级固定值，允许。极性取反（`!getCompOutputLevel()`）与上游一致。 |
 | `zcfoundroutine (1635-1683)` | `main.c:511-524`：数学逐字（1/4 滤波、advance、busy-wait、`SET_AND_ENABLE_COM_INT(waitTime)` 对标上游 `ARR=waitTime`） | 完全一致（算法）+ 片级适配（寄存器） | — |
-| 主循环失步/超时 bookkeeping（`2072-2088` desync、`2049-2070` bemf_timeout、`e_com_time` 平均） | production 主循环只有 `escSerialPoll()` + pending 蜂鸣消费；无 desync/bemf_timeout/e_com_time | 明确行为变化（功能缺失） | 见 §12 R1（stuck-rotor 保护默认开启但无实现）。不修，记录。 |
+| 主循环失步/超时 bookkeeping（`2072-2088` desync、`2049-2070` bemf_timeout、`e_com_time` 平均） | production 主循环只有 `escSerialPoll()` + pending 蜂鸣消费；无 desync/bemf_timeout/e_com_time | 明确行为变化（功能缺失） | 见 §13 R1（stuck-rotor 保护默认开启但无实现）。不修，记录。 |
 
 ## 6. PWM / COM 事件
 
 | 上游 | 当前 | 分类 | 结论 |
 |---|---|---|---|
 | `g431/phaseouts.c:296-338`：`comStep` 1 基（1:A-B … 6:A-C），A 高边斩波 + 对侧低边开 + 第三相悬空；`allOff`=三相悬空；`fullBrake`=三相低边短接 | `phaseouts.c:52-127`：step↔相位对映射与上游一致；字码逐字取自 Icey 参考（`0x81/0x01/0x08/0x18/0x10…`）；每次改 CCER 后 `EGR=0x20`（COMG，`CR2.CCPC=1` 下必需）；`allOff()` 另加关 ENABLE（安全统一入口） | 片级适配 | STM32 GPIO 模式机→PWMA CCER 字，语义经参考板验证。`CR2=0x21` 的 b5 是 MMS（TRGO 给 ADC），不是 COMS，无额外 COM 源。`generatePwmTimerEvent()=0x01`(UG) 与换相 `0x20` 不混用。 |
-| `fullBrake` 低边短接制动 | `phaseouts.c:150-156`：`0x88/0x08` 在 `BKR=0x88/OISR=0x00` 下实际=三相悬空（滑行），**不是制动**（文件内已警告） | 明确行为变化（硬件语义存疑） | 默认 `brake_on_stop=0` 路径不经过；`brake_on_zero_throttle=1/2` 的 temp_comp_pwm 切换不受影响。§12 R4，上板必测，不修（改字码无示波器验证风险更高）。 |
+| `fullBrake` 低边短接制动 | `phaseouts.c:150-156`：`0x88/0x08` 在 `BKR=0x88/OISR=0x00` 下实际=三相悬空（滑行），**不是制动**（文件内已警告） | 明确行为变化（硬件语义存疑） | 默认 `brake_on_stop=0` 路径不经过；`brake_on_zero_throttle=1/2` 的 temp_comp_pwm 切换不受影响。§13 R4，上板必测，不修（改字码无示波器验证风险更高）。 |
 | `allpwm/twoChannelForward/twoChannelReverse/proportionalBrake` | 存在但 production 控制链不用（`proportionalBrake` 输出路径、brushed 上游 `runBrushedLoop` 无调用） | 片级适配（保留 HAL 全集） | 未调用是预期的（L16 属正常残留）；`fullBrake` 仅 `brake_on_stop` 分支用。 |
 
 ## 7. duty / ramp / PID / limits / brake
@@ -78,14 +78,14 @@
 | 上游 | 当前 | 分类 | 结论 |
 |---|---|---|---|
 | `doPidCalculations (579-603)` | `main.c:229-241`：逐字，`int32_t` 显式宽度（C251 `int`=16 位） | 完全一致 + 片级适配（宽度） | `fastPID` 本移植已是 32 位字段（`common.h:6`），无需再改。 |
-| 电流环钳位 `[minimum_duty_cycle, 2000]`（`1446-1451`），目标 `limits.current*2*100` | `main.c:618-623`：钳位 `[1, 2000]`，目标 `limits.current*200L`（同值） | 明确行为变化（下钳位） | 限流本可压到 1 而不是 minimum_duty；默认 `limits.current=10` 环路活跃。属保护强度差异，§12 R5 记录；不修（改钳位需台架确认最小占空比行为）。 |
+| 电流环钳位 `[minimum_duty_cycle, 2000]`（`1446-1451`），目标 `limits.current*2*100` | `main.c:618-623`：钳位 `[1, 2000]`，目标 `limits.current*200L`（同值） | 明确行为变化（下钳位） | 限流本可压到 1 而不是 minimum_duty；默认 `limits.current=10` 环路活跃。属保护强度差异，§13 R5 记录；不修（改钳位需台架确认最小占空比行为）。 |
 | `duty=(duty*tim1_arr)/2000)+1`（armed&running，`1517`） | `main.c:666`：无 `+1` | 明确行为变化（±1 LSB） | 1/2000 占空比差，可忽略；允许。 |
-| 启动 `last_duty_cycle=min_startup_duty`（`1212`） | 无（`motorStartTick` 不置） | 明确行为变化（小） | ramp 首拍从旧值起算而非最小启动占空比；§12 R5 记录。 |
+| 启动 `last_duty_cycle=min_startup_duty`（`1212`） | 无（`motorStartTick` 不置） | 明确行为变化（小） | ramp 首拍从旧值起算而非最小启动占空比；§13 R5 记录。 |
 | ramp 选择（`1487-1495`，`average_interval>500` 高低速分界） | `main.c:630-637`：同结构，用 `commutation_interval` 代 `average_interval` | 片级适配 | 无平均数组的直接替换，单调性同；允许。 |
-| `brake_on_zero_throttle>2` 倒计时（`1529-1538`，主循环 1s 滴答递减） | `main.c:640-643`：每 20kHz tick 递减 | 明确行为变化（计时单位） | 默认值 0 路径不经过；若配 3..9，含义从“秒”变成“50µs 拍”。§12 R5 记录；不修（默认关闭，改了也测不了）。 |
-| `getSmoothedCurrent (820-831)`：50 点滑动平均；`battery_voltage` 7/8 IIR（`2168/2173`）；1kHz `PROCESS_ADC_FLAG` 节奏 | `main.c:243-254`：4 点滑动平均直读 `ADC_raw_current`；`battery_voltage` 每 tick 由单样本直算（`548-551`），无 IIR | 明确行为变化（滤波深度） | 电流环噪声/响应不同；低压判据吃单样本噪声（叠加 §8 低压立即关断，§12 R2）。采样率结构不同（上游主循环 1kHz 标志 vs 本移植 20kHz 直读），非简单调参可对齐；不修，记录。 |
+| `brake_on_zero_throttle>2` 倒计时（`1529-1538`，主循环 1s 滴答递减） | `main.c:640-643`：每 20kHz tick 递减 | 明确行为变化（计时单位） | 默认值 0 路径不经过；若配 3..9，含义从“秒”变成“50µs 拍”。§13 R5 记录；不修（默认关闭，改了也测不了）。 |
+| `getSmoothedCurrent (820-831)`：50 点滑动平均；`battery_voltage` 7/8 IIR（`2168/2173`）；1kHz `PROCESS_ADC_FLAG` 节奏 | `main.c:243-254`：4 点滑动平均直读 `ADC_raw_current`；`battery_voltage` 每 tick 由单样本直算（`548-551`），无 IIR | 明确行为变化（滤波深度） | 电流环噪声/响应不同；低压判据吃单样本噪声（叠加 §8 低压立即关断，§13 R2）。采样率结构不同（上游主循环 1kHz 标志 vs 本移植 20kHz 直读），非简单调参可对齐；不修，记录。 |
 | 速度环（`use_speed_control_loop/drive_by_rpm`）、`variable_pwm`、`USE_STARTUP_BOOST` | 无（默认 `variable_pwm=0`，tim1_arr 固定 `PWM_AUTORELOAD`） | 明确行为变化（编译期关闭路径） | 设计书 §5.2 关闭清单内；默认值下上游亦不经过。允许。 |
-| 低压保护：主循环双模式（`==1` 按电芯 / `==2` 绝对值）+ `low_voltage_count>10000` 约 10s 持续才关断（`2180-2207`） | `main.c:644-662`：单样本 `<2500mV` fail-closed + 按电芯立即 `stopMotor()+return`（本 tick 不再写 PWM，由门禁钉住顺序）；无 `==2` 绝对模式，无持续计数 | 明确行为变化（保护时序） | 默认 `low_voltage_cut_off=0`（关闭， blob byte36，与上游默认一致）故出厂行为同为“不保护”；**一旦开启**，本移植比上游激进（单样本立即关断 vs 10s 持续）。§12 R2，上板前必须用可调电源验证误触发率。不修（加 IIR+计数是新保护逻辑，无硬件验证风险更高）。 |
+| 低压保护：主循环双模式（`==1` 按电芯 / `==2` 绝对值）+ `low_voltage_count>10000` 约 10s 持续才关断（`2180-2207`） | `main.c:644-662`：单样本 `<2500mV` fail-closed + 按电芯立即 `stopMotor()+return`（本 tick 不再写 PWM，由门禁钉住顺序）；无 `==2` 绝对模式，无持续计数 | 明确行为变化（保护时序） | 默认 `low_voltage_cut_off=0`（关闭， blob byte36，与上游默认一致）故出厂行为同为“不保护”；**一旦开启**，本移植比上游激进（单样本立即关断 vs 10s 持续）。§13 R2，上板前必须用可调电源验证误触发率。不修（加 IIR+计数是新保护逻辑，无硬件验证风险更高）。 |
 
 ## 8. signal timeout / reset
 
@@ -130,7 +130,16 @@
 - `map/getAbsDif/get_crc8/update_crc8`（`functions.c`）：与上游
   `functions.c:26-39/42-72/109-141` **逐字一致**（含递归 `map` 的中点舍入语义）。
 
-## 12. 未修复的残留风险（按可能性排序，上板前必读）
+## 12. 当前实测状态（2026-10-11）
+
+- service `@1 ping` 已实测返回 `PONG node=1 fw=2.21`。
+- production 上电启动蜂鸣已可听到；连续电机旋转仍未验证成功。
+- power-bringup `gate on` 唤醒后 nFAULT 可恢复高；固定 PWM 和静态 step 1、2、4、5、6 未触发 nFAULT。
+- `step 3`（`phaseCA`：C 相 PWM、A 相低侧、B 相悬空）会在 ENABLE 保持高时触发重复 nFAULT 低脉冲，且 PHASE_A 同步动作。
+- `spin test 100` 只能产生振动，不能作为 AM32 自动起动/闭环正常的证据。
+- 最新四通道捕获：C1=CTRL_RX、C2=nFAULT、C3=ENABLE、C4=PHASE_A；SDS824X HD 停帧读取需避免先查询采集状态或使用会覆盖停帧的配置流程。
+
+## 13. 未修复的残留风险（按可能性排序，上板前必读）
 
 - R1 失步/堵转保护缺失：默认 `stuck_rotor_protection=1` 但 `bemf_timeout/
   desync_check/e_com_time` 机理未移植（§5）。缓解：电流环默认活跃

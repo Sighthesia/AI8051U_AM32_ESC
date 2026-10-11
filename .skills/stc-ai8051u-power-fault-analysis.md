@@ -69,3 +69,19 @@ without immediate nFAULT.
 
 Always use `@1 alloff` after a fault. Keep propellers removed, current-limit
 the supply, and avoid long fixed-PWM or static-step heating tests.
+
+## Current project status (2026-10-11)
+
+- Service UART physical check passed: `@1 ping` returned `PONG node=1 fw=2.21`.
+- Production startup tone is audible; production continuous rotation remains
+  unverified.
+- Power-bringup `gate on` passes after the normal nFAULT wake pulse.
+- Fixed PWM and static steps 1, 2, 4, 5, 6 pass without nFAULT.
+- Static step 3 switches phase A and produces repeated nFAULT lows while
+  ENABLE remains high. Treat this as an A-low/C-high (`phaseCA`) power-path
+  fault candidate until gate-pin and supply measurements prove otherwise.
+- `spin test 100` causes vibration but not continuous rotation; do not use it
+  as evidence that the AM32 startup chain is healthy.
+- Latest four-channel configured capture used C1=`CTRL_RX`, C2=`nFAULT`,
+  C3=`ENABLE`, C4=`PHASE_A`; on SDS824X HD preserve the stopped frame and do
+  not query acquisition status before waveform download.
