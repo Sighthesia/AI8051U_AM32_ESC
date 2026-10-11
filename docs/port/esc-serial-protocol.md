@@ -87,3 +87,17 @@ restores it after the TI tail delay and residual-RX flush.
 The console utility supports `--node 0 --command stop` and
 `--node '*' --command stop` for silent broadcast stop; broadcast mode rejects
 all other commands.
+
+## Production motor test helper
+
+`tools/test-production-throttle.py` sends a bounded valid KISS sequence to a
+production image. It is silent by design and does not claim that the motor
+started; verify `ENABLE`, `nFAULT`, PWM, and phase waveforms on the scope.
+
+```bash
+python3 tools/test-production-throttle.py --port /dev/ttyACM0 --node 1
+```
+
+The default sequence is zero throttle for 3 seconds, `throttle=30` for 1
+second, then zero throttle for 1 second. Use propellers removed and
+current-limited power.
