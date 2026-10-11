@@ -33,6 +33,10 @@ void PWMA_Init(void)
 #else
     PWM_TypeDef *PWMA = PWMA_ADDRESS;
 
+    /* Clear the six gate-drive output latches before switching GPIO mode.
+     * Keep P0.6/P0.7 intact: P0.6 is the current ADC input on this board. */
+    P0 &= 0xC0;
+
     /* 六路栅极输出 P0.0..P0.5：推挽 + 快驱动（高速边沿，减小开关损耗）。 */
     gpio_mode_set(P0, GPIO_ModePin_0 | GPIO_ModePin_2 | GPIO_ModePin_4, GPIO_Mode_Out_PP);
     gpio_mode_set(P0, GPIO_ModePin_1 | GPIO_ModePin_3 | GPIO_ModePin_5, GPIO_Mode_Out_PP);
@@ -61,12 +65,18 @@ void PWMA_Init(void)
     PWMA->CCMR2 = 0x68;
     PWMA->CCMR3 = 0x68;
 
-    /* CCER1 = 0x55 → CH1、CH2 上下管都使能（带死区互补）；
-     * CCER2 = 0x05 → CH3 上下管都使能。
-     * 初始化为「三相全斩波」，CCR 初始为 0 → 占空比 0，
-     * 等不到换相命令时也不会突然驱动电机。 */
-    PWMA->CCER1 = 0x55;
-    PWMA->CCER2 = 0x05;
+    /* Keep every channel disabled until the first explicit commutation.
+     * The previous 0x55/0x05 state armed all six channel enables during
+     * initialization, even though CCR was zero.  With DRV8320 in 6x PWM
+     * mode, an all-disabled state is the unambiguous Hi-Z startup state. */
+    PWMA->CCR1H = 0x00;
+    PWMA->CCR1L = 0x00;
+    PWMA->CCR2H = 0x00;
+    PWMA->CCR2L = 0x00;
+    PWMA->CCR3H = 0x00;
+    PWMA->CCR3L = 0x00;
+    PWMA->CCER1 = 0x00;
+    PWMA->CCER2 = 0x00;
 
     /* 手册 §27.9.34：BKR = 0x88 → MOE=1（主输出使能）+ OSSI=1，
      * BKE=0（不用刹车输入，板上没接）、LOCK=00、OSSR=0。 */

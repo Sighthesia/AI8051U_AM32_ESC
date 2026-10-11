@@ -161,13 +161,14 @@
   DRV8320 预期行为（手册 §7.4.1：上下电期间 nFAULT 保持低，不超过 tSLEEP/tWAKE，
   tWAKE 最大 1ms），非硬件故障；网表 `U2.18/U10.18(MODE)=GND` 与之一致。
   核对结论：(a) P3.3 无下降沿外部中断（`EX1/P3INTE/P3IM0/P3IM1` 只在厂商头定义，
-  `app` 无写入，向量只用 1/4/5/20/21），误判路径不存在；(b) `driverEnable()` 拉高后
-  立即复读 nFAULT，tWAKE 窗口内可能读低而单次拒绝——但保护层永不锁存
-  （`board_protection.c`），下一次 arming 重试即恢复；(c) 真正的唤醒等待已在
-  `startMotor→motorStartTick` 40 tick（2ms）覆盖（§4），PWM 在 ENABLE 稳定后才给；
-  (d) 下电顺序符合手册 tRST 要求：`allOff()` 先清 CCER（`EGR=0x20`）再拉低 ENABLE；
-  (e) `power-bringup.md` 实测 `gate on` 单独操作 nFAULT 短暂跌落后回高（`nf=0`），
-  与预期一致。不修，只记录：拉高 ENABLE 后 1ms 内读到 nFAULT 低是正常的，不得当短路判。
+  `app` 无写入，向量只用 1/4/5/20/21），误判路径不存在；(b) 原实现曾在
+  `driverEnable()` 拉高后立即复读 nFAULT，tWAKE 窗口内可能单次拒绝；现已改为只做拉高前
+  预检和 ENABLE 电平确认，稳定性检查由调用方在等待后完成；(c) `startMotor→motorStartTick`
+  的 40 tick（2ms）现在承担正式启动复核，PWM 在 ENABLE 稳定且 nFAULT 回高后才给；
+  power-bringup 的 `gate on` 也用 TMR1 等待保守的 5ms 窗口后复核；(d) 下电顺序符合手册 tRST 要求：
+  `allOff()` 先清 CCER（`EGR=0x20`）再拉低 ENABLE；(e) `power-bringup.md` 实测
+  `gate on` 单独操作 nFAULT 短暂跌落后回高（`nf=0`），与预期一致。仍需上板确认
+  唤醒窗口后的 nFAULT 复核不会误判真实故障。
 - R8 DRV8320 6x PWM 极性与死区（2026-10-11 记录并核对）：
   网表 `U2.18/U10.18(MODE)=GND` = 6x PWM 模式（手册 §8.3.1.1.1），INHx/INLx 均为高有效，
   真值 `00→Hi-Z / 01→H / 10→L / 11→Hi-Z（互锁）`。核对结论：(a) 本移植极性正确——

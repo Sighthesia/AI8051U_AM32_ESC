@@ -5,7 +5,7 @@
  * 寄存器依据：手册 §8（WDT_CONTR）、§17/§21（IAP_CONTR 复位）
  *
  * 职责：唯一拥有下面这两份状态的地方
- *   · power_stage_enable    —— 运行期功率级开关
+ *   · power_stage_enable    —— ENABLE 已拉到请求电平；稳定性由启动路径复核
  *   · reset_cause_wdt_flag  —— 复位原因采样
  *
  * ⚠ **这是全工程唯一能把三相桥放行的代码。** driverEnable() /
@@ -52,11 +52,13 @@ uint8_t driverEnable(void)
         return 0;               /* nFAULT 当前为低，不放行；回高后自动恢复 */
     }
     DRIVER_ENABLE_PIN = (DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL));
-    if (driverFaultPresent() ||
-        DRIVER_ENABLE_PIN != (DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL))) {
+    if (DRIVER_ENABLE_PIN != (DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL))) {
         driverDisable();
         return 0;
     }
+    /* Do not sample nFAULT again here.  DRV8320 intentionally holds nFAULT
+     * low during tWAKE after ENABLE rises.  Callers must wait for that window
+     * and then perform the live-fault check before allowing PWM. */
     return 1;
 }
 
@@ -82,9 +84,9 @@ uint8_t escSetPowerStageEnable(uint8_t enable)
         return 1;
     }
 
-    /* Runtime arming may request enable, but never overrides the live
-     * active-low nFAULT input. No latch: a transient low only fails
-     * this call, it never poisons later calls. */
+    /* Runtime arming may request enable, but never overrides a fault that was
+     * already present. The post-ENABLE tWAKE check belongs to the caller,
+     * because DRV8320 intentionally holds nFAULT low during that window. */
     if (driverFaultPresent()) {
         power_stage_enable = 0;
         driverDisable();

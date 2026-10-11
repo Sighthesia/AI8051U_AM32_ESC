@@ -44,7 +44,8 @@ static bit startupToneKeepEnable(uint16_t prescale, uint8_t phase)
 
 /* 上游 playStartupTune() 同样在三段音期间关中断；这里额外等待 TI
  * DRV8320 的唤醒时间。TI DRV832x datasheet (SLVSDJ3D), tWAKE 最大 1ms；
- * 采用 2ms 裕量，避免 ENABLE 刚拉高就给 PWM 导致 CPUV/GDF 保护。 */
+ * 采用 2ms 裕量，避免 ENABLE 刚拉高就给 PWM 导致 CPUV/GDF 保护。这里
+ * 使用 TMR1-based delayMillis()，而不是粗粒度 board HAL delay。 */
 static bit startupTuneKeepEnable(void)
 {
     __disable_irq();

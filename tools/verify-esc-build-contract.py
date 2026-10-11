@@ -765,6 +765,28 @@ def check_cmp_power_runtime_contract(overrides=None):
         fail("board_protection.c: driverEnable must report fault rejection")
     if not re.search(r"DRIVER_ENABLE_PIN\s*=.*?return\s+1\s*;", driver, re.S):
         fail("board_protection.c: driverEnable must report success only after ENABLE assertion")
+    enable_pos = driver.index("DRIVER_ENABLE_PIN =")
+    if "driverFaultPresent()" in driver[enable_pos:]:
+        fail("board_protection.c: post-ENABLE nFAULT must be checked after DRV8320 tWAKE")
+
+    start_body = function_body(main, "motorStartTick")
+    wake_wait = start_body.find("if(motor_start_wait_ticks!=0U)")
+    wake_fault_check = start_body.find("if(driverFaultPresent())")
+    if wake_wait < 0 or wake_fault_check < 0 or wake_wait > wake_fault_check:
+        fail("main.c: motorStartTick must recheck nFAULT after the wake delay")
+
+    pwm_init = function_body(text(BOARD_PWM_C), "PWMA_Init")
+    if "P0 &= 0xC0;" not in pwm_init:
+        fail("board_pwm.c: clear P0.0-P0.5 latches while preserving P0.6/P0.7")
+    latch_clear = pwm_init.index("P0 &= 0xC0;")
+    pin_mux = pwm_init.index("PWMA_PS   = 0x55")
+    if latch_clear > pin_mux:
+        fail("board_pwm.c: clear gate output latches before selecting PWMA pins")
+    if not all(token in pwm_init for token in (
+            "PWMA->CCR1H = 0x00", "PWMA->CCR2H = 0x00",
+            "PWMA->CCR3H = 0x00", "PWMA->CCER1 = 0x00",
+            "PWMA->CCER2 = 0x00")):
+        fail("board_pwm.c: PWMA must initialize CCR and CCER to the disabled state")
 
     # nFAULT is observation-only: no latch variable, no halt routine, and
     # driverFaultPresent() must be a pure pin read (no allOff/driverDisable

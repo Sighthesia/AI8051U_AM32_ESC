@@ -122,8 +122,9 @@ extern void   driverDisable(void);
 extern uint8_t driverFaultPresent(void); /* live nFAULT level, no side effects */
 
 /* 运行期开关功率级。initCorePeripherals() 按 ESC_POWER_STAGE_ENABLE（=0）
- * 初始化它；nFAULT 当前为低时 escSetPowerStageEnable(1) 拒绝但不锁存。 */
-extern uint8_t escSetPowerStageEnable(uint8_t enable); /* requested state reached */
+ * 初始化它；nFAULT 当前为低时 escSetPowerStageEnable(1) 拒绝但不锁存。
+ * 拉高 ENABLE 后的 DRV8320 tWAKE 稳定性由调用方延时并复核。 */
+extern uint8_t escSetPowerStageEnable(uint8_t enable); /* ENABLE request accepted */
 
 /* 跨翻译单元只读状态（各自只有一个定义处；都不是 ISR 写的，不用 volatile） */
 extern uint8_t escClockFaultPending(void);   /* 1 = 时钟源没起振 */

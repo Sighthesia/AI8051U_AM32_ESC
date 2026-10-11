@@ -124,6 +124,17 @@ bit powerBringupHandleCommand(char *command, char *response)
                     (unsigned int)ESC_NODE_ADDRESS,
                     (unsigned int)driverFaultPresent());
         } else {
+            /* DRV8320 keeps nFAULT low during tWAKE.  Wait before exposing
+             * gate-on success to the diagnostic PWM commands. */
+            /* TMR1-based AM32 delay; board HAL delay is coarse, not a ms unit. */
+            delayMillis(5UL);
+            if(driverFaultPresent()) {
+                powerBringupAllOff();
+                sprintf(response,"ERR node=%u nf=%u gate=0",
+                        (unsigned int)ESC_NODE_ADDRESS,
+                        (unsigned int)driverFaultPresent());
+                return 1;
+            }
             power_bringup_gate=1;
             sprintf(response,"OK node=%u gate=1 nf=%u",
                     (unsigned int)ESC_NODE_ADDRESS,
