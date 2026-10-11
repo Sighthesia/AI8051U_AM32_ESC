@@ -49,3 +49,28 @@ start. If `gate on` alone pulls `nFAULT` low, investigate DRV8320 supply,
 charge-pump, or gate-driver hardware before enabling PWM. If gate-only passes
 but `pwm test 5` faults, inspect MOSFET gates, phase wiring, dead time, and
 the selected half-bridge.
+
+## Captured result: step 3 fault
+
+On 2026-10-11, the configured four-channel capture used:
+
+| Channel | Signal |
+|---|---|
+| C1 | `CTRL_RX` |
+| C2 | `nFAULT` |
+| C3 | `ENABLE` |
+| C4 | `PHASE_A` |
+
+`gate on` alone recovered `nFAULT` high and returned `gate=1 nf=0 pwm=0`.
+Static `step 1`, `step 2`, and then `step 3` showed the decisive split:
+`step 3` made C4 switch and caused repeated C2 low pulses while C3 remained
+high. The fault is therefore downstream of ENABLE wake-up and is associated
+with the step-3 power combination, not the UART command path.
+
+AM32 mapping is `step 3 = phaseCA`: C-phase PWM, A-phase low-side active,
+B-phase floating. The corresponding source is
+`app/Mcu/8051u/Src/phaseouts.c:90-97`; inspect A-low/C-high gate outputs,
+their MOSFETs, phase wiring, dead time, and DRV8320 GDF/OCP/CPUV causes.
+
+Do not repeat long static PWM tests. Use `@1 alloff` immediately after a fault
+and capture the selected half-bridge gate pins before testing again.
