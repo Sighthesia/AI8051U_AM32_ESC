@@ -74,3 +74,22 @@ their MOSFETs, phase wiring, dead time, and DRV8320 GDF/OCP/CPUV causes.
 
 Do not repeat long static PWM tests. Use `@1 alloff` immediately after a fault
 and capture the selected half-bridge gate pins before testing again.
+
+## Current Status (2026-10-11)
+
+- `service` `@1 ping` was physically verified: `PONG node=1 fw=2.21`.
+- Production startup tone is audible after the temporary DRV8320 enable window.
+- `gate on` alone: nFAULT briefly falls during ENABLE wake/sleep, then returns
+  high; status reports `nf=0 gate=1 pwm=0 cmp=0`.
+- `pwm test 5` produces A-phase PWM without nFAULT.
+- Static `step 1`, `step 2`, `step 4`, `step 5`, and `step 6` do not trigger
+  nFAULT. `step 3` triggers repeated nFAULT lows while ENABLE remains high and
+  A phase switches.
+- `spin test 100` produces vibration but not continuous rotation; it is an
+  open-loop diagnostic, not an AM32 startup substitute.
+- Production KISS testing currently reaches startup/arming paths but has not
+  achieved verified continuous motor rotation. The latest production failure
+  symptom and the corresponding scope capture are tracked in the deviation
+  matrix and power-fault skill.
+- Next hardware measurement: DRV8320 `GLA`, `GHC`, `GLC` gate pins, VM/DVDD or
+  charge-pump supply, and A/C MOSFET and phase wiring during `step 3`.

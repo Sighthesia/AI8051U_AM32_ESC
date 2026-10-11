@@ -148,3 +148,25 @@
   改参数启用相关功能时重审。
 - R6 20kHz 最坏占用、`delayMicros` 系数、BEMF 中点、COM 时序：
   沿用 AGENTS.md“上板前必读”，本次未变。
+- R7 ENABLE 每次开/关触发 nFAULT 短暂下拉（2026-10-11 记录并核对）：
+  DRV8320 预期行为（手册 §7.4.1：上下电期间 nFAULT 保持低，不超过 tSLEEP/tWAKE，
+  tWAKE 最大 1ms），非硬件故障；网表 `U2.18/U10.18(MODE)=GND` 与之一致。
+  核对结论：(a) P3.3 无下降沿外部中断（`EX1/P3INTE/P3IM0/P3IM1` 只在厂商头定义，
+  `app` 无写入，向量只用 1/4/5/20/21），误判路径不存在；(b) `driverEnable()` 拉高后
+  立即复读 nFAULT，tWAKE 窗口内可能读低而单次拒绝——但保护层永不锁存
+  （`board_protection.c`），下一次 arming 重试即恢复；(c) 真正的唤醒等待已在
+  `startMotor→motorStartTick` 40 tick（2ms）覆盖（§4），PWM 在 ENABLE 稳定后才给；
+  (d) 下电顺序符合手册 tRST 要求：`allOff()` 先清 CCER（`EGR=0x20`）再拉低 ENABLE；
+  (e) `power-bringup.md` 实测 `gate on` 单独操作 nFAULT 短暂跌落后回高（`nf=0`），
+  与预期一致。不修，只记录：拉高 ENABLE 后 1ms 内读到 nFAULT 低是正常的，不得当短路判。
+- R8 DRV8320 6x PWM 极性与死区（2026-10-11 记录并核对）：
+  网表 `U2.18/U10.18(MODE)=GND` = 6x PWM 模式（手册 §8.3.1.1.1），INHx/INLx 均为高有效，
+  真值 `00→Hi-Z / 01→H / 10→L / 11→Hi-Z（互锁）`。核对结论：(a) 本移植极性正确——
+  `CCMR=0x68`（PWM1）+ CCER 极性位全 0（高有效）+ `OISR=0x00`（空闲低=关断），
+  与“低端反相/Active Low”隐患不沾边；(b) 互补 `1/1` 由 PWMA 硬件死区保证永不静态 `11`
+ （死区内 `00`→Hi-Z 滑行一拍，安全），`DEAD_TIME=35`（48MHz 下约 729ns）量级合理，
+  但未用示波器对 FET 开关波形标定；(c) `11→Hi-Z` 互锁是兜底而非正常态，
+  换相/斩波重叠交越仍会表现为相线 Hi-Z + 可能的 VDS_OCP——当前 `step 3（phaseCA）`
+  在 ENABLE 高保持下反复触发 nFAULT（见 `power-bringup.md`），归属为该步功率组合
+  下游（A-low/C-high 门极、MOSFET、相线、死区、GDF/OCP/CPUV），非 UART 路径，
+  待量 `GLA/GHC/GLC` 与 VM/电荷泵后定论。不改字码（无示波器验证风险更高）。

@@ -30,13 +30,13 @@ AI8051U 上；保留 AM32 2.21 的换相、启动、闭环、保护等电机控�
 - [x] **AC-04**: 函数矩阵、源符号与排除输入路径静态检查通过；实机控制行为未验证。
 - [x] **AC-05**: 五个向量、共享状态 volatile 契约及静态中断门禁通过；实时延迟/负载未测。
 - [x] **AC-06a**: 9 字节广播帧解析、CRC/计数/槽位拒绝及输入注入通过静态门禁和 host protocol tests；非法帧不改变输入/应答状态。
-- [ ] **AC-06b**: 两颗 MCU 的物理广播接收、电气共享总线和双节点同时运行验证待上板完成；host/static 结果不代替物理验收。
+- [ ] **AC-06b**: 两颗 MCU 的物理广播接收、电气共享总线和双节点同时运行验证待上板完成；host/static 结果不代替物理验收。U1 service `@1 ping` 已实测返回 `PONG node=1 fw=2.21`；production 物理持续 KISS 接收/双节点仍未完成。
 - [x] **AC-07**: 寻址/广播静默及恢复限制由 host protocol gate 覆盖；真实共享总线应答仍待验证。
 - [x] **AC-08**: 输入注入和信号超时语义通过源门禁及协议 host tests；失联电机行为仍待实测。
 - [x] **AC-09**: 两目标节点头、输出名和 image/MAP 配对静态校验通过。
 - [x] **AC-10**: production profile 开关、映像符号与协议发送路径门禁通过；service 为应答式 console，硬件总线行为待验证。
 - [x] **AC-11**: 双目标构建 0 errors、零 C warning；35 条均为 L16/L30 链接器 warning（L16=30、L30=5，当前构建输出）。
-- [x] **AC-12**: 函数矩阵、网表 pin map、协议逐字节说明和上板验证记录已具备；实测记录尚未完成。
+- [x] **AC-12**: 函数矩阵、网表 pin map、协议逐字节说明和上板验证记录已具备；当前实测记录见 `docs/bringup/power-bringup.md`、`.skills/stc-ai8051u-power-fault-analysis.md` 和 `docs/port/am32-deviation-matrix.md`。
 
 ## 4. Edge Cases & Boundary Conditions
 
@@ -71,4 +71,5 @@ AI8051U 上；保留 AM32 2.21 的换相、启动、闭环、保护等电机控�
 - Passed: app project, source-only build contract, both production HEX/MAP image gates, ISR vectors, ISR shared-state baseline and 10-mutation self-test, serial protocol host tests, AM32 function-matrix static gate, image profile gate, build-profile transaction tests, Python syntax compilation, and `git diff --check`.
 - Production image baseline (default IRC48M clock): MAP `code=9148` bytes, HEX data-record payload of 9978 bytes, and a relative-address span of 14060 bytes per target (highest relative address `0x36EB`, span `0x36EC`; 35 linker warnings: L16=30, L30=5). Reset LJMP, vectors 1/4/5/20/21, erased slot tails, no undeclared vector, IROM boundary and target filename pairing were checked.
 - Generated `app/Objects` and `app/Listings` are ignored, not staged.
-- Not physically verified: IRC/startup timing, UART electrical levels and REN recovery, single/two-node shared-bus operation, six PWM outputs/dead time/COM timing, comparator midpoint and zero-cross behavior, ADC scaling, 20kHz CPU budget, nFAULT physical lockout, and motor control behavior.
+- Current physical evidence: service `@1 ping` succeeds; production startup tone is audible; DRV8320 `gate on` recovers nFAULT high; fixed PWM and static steps 1/2/4/5/6 do not trigger nFAULT; step 3 causes repeated nFAULT lows while ENABLE remains high and PHASE_A switches. `spin test 100` causes vibration without continuous rotation. The latest configured four-channel capture and interpretation are recorded in `docs/bringup/power-bringup.md`.
+- Not physically verified: two-node shared-bus operation, all six gate waveforms/dead time at gate pins, comparator midpoint/zero-cross behavior, ADC scaling, 20kHz CPU budget under motor load, DRV8320 fault cause (GDF/OCP/CPUV versus A-low/C-high power path), and successful production closed-loop motor rotation.
