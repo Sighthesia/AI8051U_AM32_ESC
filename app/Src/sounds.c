@@ -30,36 +30,14 @@ static void beepSilenceKeepEnable(void)
 /* 与 playStartupTune() 相同的三段时序（55/40/25 prescale 各 200ms，
  * 相位 3/5/6，参考 docs/ref/AM32/Src/main.c:1893），唯一区别是段间静音用
  * beepSilenceKeepEnable() 而不是 allOff()，功率级在三段音期间保持使能。
- * 每段拆成 1ms 小片是为了在 PWM 蜂鸣期间监测 nFAULT，避免把 DRV8320
- * 故障继续推进到下一段。 */
-static bit startupFaultConfirmed(void)
-{
-    uint8_t low_count;
-
-    low_count=0U;
-    while(low_count<3U) {
-        if(driverFaultPresent()) low_count++;
-        else return 0;
-        delayMillis(1U);
-    }
-    return 1;
-}
-
+ * ENABLE 唤醒后的 nFAULT 瞬态已在调用方确认；音符期间不重复采样，避免把
+ * ENABLE/相位切换瞬态误判成持续故障。运行期 nFAULT 保护仍由 20kHz 主循环负责。 */
 static bit startupToneKeepEnable(uint16_t prescale, uint8_t phase)
 {
-    uint16_t elapsed_ms;
-
     SET_PRESCALER_PWM(prescale);
     SET_DUTY_CYCLE_ALL(beep_volume);
     comStep(phase);
-    for(elapsed_ms=0U; elapsed_ms<200U; elapsed_ms++) {
-        delayMillis(1U);
-        if(startupFaultConfirmed()) {
-            beepSilenceKeepEnable();
-            SET_PRESCALER_PWM(0);
-            return 0;
-        }
-    }
+    delayMillis(200U);
     beepSilenceKeepEnable(); SET_PRESCALER_PWM(0);
     return 1;
 }
