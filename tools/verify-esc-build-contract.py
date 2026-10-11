@@ -577,9 +577,9 @@ def check_startup_beep_window(overrides=None):
         fail("sounds.c: startup tone helper must apply its prescale and phase")
     if tune.count("startupToneKeepEnable(") != 3:
         fail("sounds.c: startup tune must invoke exactly three tone segments")
-    if tone.count("beepSilenceKeepEnable();") != 2 or \
-       sounds.count("beepSilenceKeepEnable();") != 2:
-        fail("sounds.c: tone helper must have only fault and normal silence exits")
+    if tone.count("beepSilenceKeepEnable();") != 1 or \
+       sounds.count("beepSilenceKeepEnable();") != 1:
+        fail("sounds.c: tone helper must have one normal segment silence exit")
     if "__disable_irq()" not in tune or "__enable_irq()" not in tune or \
        not (tune.index("__disable_irq()") < tune.index("startupToneKeepEnable")) or \
        not (tune.rindex("__enable_irq()") > tune.rindex("startupToneKeepEnable")):

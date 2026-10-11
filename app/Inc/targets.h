@@ -147,7 +147,8 @@ extern void escSoftwareReset(void);
  * 栅极驱动硬保护（ENABLE_1 = P3.5；nFAULT_1 = P3.3）。
  * ENABLE 经 R17（10k）下拉到 GND，DRV8320 EN 高有效——复位瞬间硬件
  * 已经把驱动器拉住，不依赖固件。nFAULT 开漏经 R16（10k）上拉到 5V，
- * 低有效，低电平锁死不自动重启。
+ * 低有效，只做运行期瞬时保护（读低即关断+解 armed，回高自恢复，
+ * 不锁存、不停机），不门控启动链。
  * ------------------------------------------------------------------ */
 #define DRIVER_ENABLE_PIN       P35
 #define DRIVER_ENABLE_PORT      P3

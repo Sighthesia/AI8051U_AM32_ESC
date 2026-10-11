@@ -55,11 +55,19 @@ void GPIO_Init(void)
     gpio_mode_set(DRIVER_ENABLE_PORT, DRIVER_ENABLE_MODE_PIN, GPIO_Mode_Out_PP);
     gpio_mode_set(DRIVER_ENABLE_PORT, DRIVER_ENABLE_MODE_PIN, GPIO_Mode_Out_FAST);
 
-    /* nFAULT = P3.3：高阻输入 + 10k 外部上拉。
-     * 必须开施密特与数字输入缓冲（开漏 + 长走线），关掉内部下拉。 */
+    /* nFAULT = P3.3：高阻输入 + 外部 R16(10k)上拉到 5V。
+     * 必须开施密特与数字输入缓冲（开漏 + 长走线），内部上拉与下拉都关掉：
+     * 唯一的上拉是硬件 R16，固件不提供第二个上拉源。
+     * 寄存器：P3M1|=0x08,P3M0&=~0x08（高阻）；P3NCS&=~0x08（施密特开）；
+     * P3IE|=0x08（数字缓冲开）；P3PU&=~0x08（内部上拉关）；
+     * P3PD&=~0x08（内部下拉关）。P3SR/P3DR 只影响输出，本脚是输入，
+     * 整口 Out_REST 留下的值对本脚无意义。P3.3 永不配推挽/开漏输出，
+     * 全工程无任何写 P33 的路径（2026-10-11 审计结论，见
+     * docs/port/am32-deviation-matrix.md N1）。 */
     gpio_mode_set(DRIVER_FAULT_PORT, DRIVER_FAULT_MODE_PIN, GPIO_Mode_IN_FLOATING);
     P3_ST_ENABLE(DRIVER_FAULT_MODE_PIN);
     P3_DIGIT_IN_ENABLE(DRIVER_FAULT_MODE_PIN);
+    P3_PULL_UP_DISABLE(DRIVER_FAULT_MODE_PIN);
     P3_PULL_DOWN_DISABLE(DRIVER_FAULT_MODE_PIN);
 
     /* ADC 输入：P0.6（电流）、P1.0（母线）。手册 §21.1.1 要求高阻输入
