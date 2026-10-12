@@ -13,6 +13,30 @@ AM32 2.21 固件移植到 **AI8051U-34K64-QFN48**，跑在五寸六旋翼**双�
 **改代码前先读设计书。** 里面记着几处「看起来是 bug 其实是刻意」的决策，
 以及几处已经踩过一次的坑。
 
+## Skills Index
+
+按需加载详细流程：
+
+| Skill | 用途 |
+|---|---|
+| [`siglent-sds824xhd-capture`](~/.agents/skills/siglent-sds824xhd-capture/SKILL.md) | SDS824X HD 触发、SINGLE/ARM、停止帧读取、HOC/LOA/nFAULT/ENABLE 分析；必须用于示波器操作 |
+| [`stc-ai8051u-power-fault-analysis`](.skills/stc-ai8051u-power-fault-analysis.md) | DRV8320 唤醒、nFAULT、静态换相和功率级故障判读 |
+| [`8051-uart-send-order`](.agents/skills/8051-uart-send-order/SKILL.md) | 8051 UART 发送顺序和 TI/SBUF 约束 |
+| [`stc-ai8051u-uart-bringup`](.agents/skills/stc-ai8051u-uart-bringup/SKILL.md) | AI8051U UART1 控制台和硬件串口排查 |
+| [`stc-ai8051u-verify-irq-priority-register`](.agents/skills/stc-ai8051u-verify-irq-priority-register/SKILL.md) | AI8051U 中断优先级寄存器归属核对 |
+| [`8051-isr-register-bank-sharing`](.agents/skills/8051-isr-register-bank-sharing/SKILL.md) | 8051 嵌套 ISR 寄存器组共享规则 |
+| [`c251-wine-build`](.agents/skills/c251-wine-build/SKILL.md) | Linux/Wine 下 C251/uVision 构建和日志排查 |
+
+## 当前实测状态（2026-10-12）
+
+- `service @1 ping` 已实测成功；最新稳定控制串口是 `/dev/ttyACM1`，`/dev/ttyACM0` 曾在测试期间断连。
+- 生产镜像能听到启动蜂鸣，但连续电机旋转仍未验证成功；`spin test 100` 只能产生振动。
+- DRV8320 `gate on` 的 nFAULT 唤醒低脉冲约 `382 us`，恢复高后约 `284 us` 才出现 HOC，符合唤醒后再输出门极的顺序。
+- 最新静态 `step 2/3` 捕获：HOC 有效、LOA 保持低、ENABLE 保持高、nFAULT 保持高；历史 `step 3` 重复 nFAULT 低脉冲尚未在最新 ACM1 长窗口测试中复现。
+- 当前已证明固定功率输出和部分门极动作正常，但生产 BEMF 零交叉、自动起动和闭环换相仍未验证；“能蜂鸣但不能起转”的首要排查方向是 BEMF/比较器/自动换相链路。
+- 示波器当前基线：SDS824X HD `192.168.10.2:5025`、`CHDR OFF`；C1=`HOC`、C2=`LOA`、C3=`nFAULT`、C4=`ENABLE`；`2 us/div` 用于门极边沿，`200 ms/div` 用于唤醒和间歇故障。
+- 示波器停止帧读取必须遵循新技能的触发电平和保帧顺序；不得把空 CSV 当成低电平证据。
+
 ## 核心原则
 
 - **电机控制逻辑逐字移植。** 换相、爬升、制动、方向、PID、限压、限流、
