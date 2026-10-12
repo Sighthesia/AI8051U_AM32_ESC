@@ -3,7 +3,7 @@
 
 #include "main.h"
 
-#define ESC_SERIAL_THROTTLE_LEN 9U
+#define ESC_SERIAL_THROTTLE_LEN 11U
 
 void escSerialInit(void);
 void escSerialPoll(void);

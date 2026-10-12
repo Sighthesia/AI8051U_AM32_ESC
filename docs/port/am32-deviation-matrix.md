@@ -32,7 +32,7 @@
 
 | 上游 | 当前 | 分类 | 结论 |
 |---|---|---|---|
-| `signal.c:49-116 computeServoInput`：舵机脉宽→`servorawinput`（47..2047，≤48→0）+ `max_servo_deviation=250`  slew 限幅 + 零位标定；`transfercomplete` 清 `signaltimeout`，`zero_input_count` 在零 `adjusted_input` 时递增（`signal.c:175-177`） | `esc_serial.c:finishThrottleFrame`：9 字节帧校验通过后 `throttle 0..255 → 1000..2000µs` 线性映射（设计书 §5.3 公式），经 `signalSetInput()`（钳位 1000..2000，`signal.c:6-21`）写入 `newinput` 并清 `signaltimeout`；`setInput()` 非双向分支用舵机阈值（`low*2+750/high*2+1750`，对标上游 `main.c:675-676`）把 1000..2000 换算成 47..2047（`main.c:461-470`） | 片级适配（输入源）+ 明确行为变化（无 slew/标定） | `newinput` 保持 1000..2000µs 语义，非法帧不碰 `newinput`/`signaltimeout`。slew 限幅缺失的理由：串口 throttle 是干净数字量，没有舵机脉宽抖动需要平滑；允许保留。标定（`disable_stick_calibration` 默认 0 但无标定实现）缺失：串口无模拟零位可标，允许保留。 |
+| `signal.c:49-116 computeServoInput`：舵机脉宽→`servorawinput`（47..2047，≤48→0）+ `max_servo_deviation=250`  slew 限幅 + 零位标定；`transfercomplete` 清 `signaltimeout`，`zero_input_count` 在零 `adjusted_input` 时递增（`signal.c:175-177`） | `esc_serial.c:finishThrottleFrame`：11 字节六槽帧校验通过后，使用 `slot[ESC_NODE_ADDRESS-1]` 的 0..255 值映射到 1000..2000µs（公共 `throttle` 固定为 0，仅用于 XOR/CRC），经 `signalSetInput()`（钳位 1000..2000，`signal.c:6-21`）写入 `newinput` 并清 `signaltimeout`；`setInput()` 非双向分支用舵机阈值（`low*2+750/high*2+1750`，对标上游 `main.c:675-676`）把 1000..2000 换算成 47..2047（`main.c:461-470`） | 片级适配（输入源）+ 明确行为变化（无 slew/标定） | `newinput` 保持 1000..2000µs 语义，非法帧不碰 `newinput`/`signaltimeout`。slew 限幅缺失的理由：串口 throttle 是干净数字量，没有舵机脉宽抖动需要平滑；允许保留。标定（`disable_stick_calibration` 默认 0 但无标定实现）缺失：串口无模拟零位可标，允许保留。 |
 
 ## 2. arming / zero_input_count
 
@@ -104,9 +104,9 @@
 
 ## 10. 串口 KISS 替代输入（上游 DShot/servo/CRSF/PWM 捕获的替代）
 
-9 字节广播帧（`0x0F`/eRPM×4/`throttle`/`counter`/`thr^cnt`/CRC8-X.25，
-设计书 §6.2“10 字节”为笔误已正名）→ `escSerialPoll()`（主循环，非 ISR 解析）→
-本节点槽位 `erpm[ESC_NODE_ADDRESS-1]` → §1 注入。序号去重/乱序丢弃、
+11 字节广播帧（`0x0F`/slot×6/公共 `throttle=0`/`counter`/`thr^cnt`/CRC8-X.25，
+CRC 覆盖 bytes 0..9）→ `escSerialPoll()`（主循环，非 ISR 解析）→
+本节点槽位 `slot[ESC_NODE_ADDRESS-1]`（地址 1..6）→ §1 注入。序号去重/乱序丢弃、
 坏帧不推进序号（`esc_serial.c:81-109`）；`stop` 广播锁存 + `resume`
 需零输入解锁（`266-297`）；非点名命令完全静默（双节点防叠加）。
 **明确行为变化（输入arrowhead传输层替换），控制语义（§1/§2/§8）不变**。

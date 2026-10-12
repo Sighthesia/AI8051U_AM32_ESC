@@ -16,10 +16,11 @@ def crc8(data):
     return crc
 
 
-def make_throttle_frame(erpm, throttle, counter):
-    if len(erpm) != 4:
-        raise ValueError("exactly four eRPM slots are required")
-    frame = bytearray([0x0F, *erpm, throttle, counter & 0xFF,
+def make_throttle_frame(slots, counter):
+    if len(slots) != 6:
+        raise ValueError("exactly six slots are required")
+    throttle = 0
+    frame = bytearray([0x0F, *slots, throttle, counter & 0xFF,
                        throttle ^ (counter & 0xFF)])
     frame.append(crc8(frame))
     return bytes(frame)
@@ -51,12 +52,12 @@ class Decoder:
         self.reply_intents = []
 
     def frame(self, frame):
-        if len(frame) != 9 or frame[0] != 0x0F:
+        if len(frame) != 11 or frame[0] != 0x0F:
             return Decode(False)
-        if frame[7] != (frame[5] ^ frame[6]) or crc8(frame[:8]) != frame[8]:
+        if frame[9] != (frame[7] ^ frame[8]) or crc8(frame[:10]) != frame[10]:
             return Decode(False)
         if self.counter is not None:
-            delta = (frame[6] - self.counter) & 0xFF
+            delta = (frame[8] - self.counter) & 0xFF
             if not 0 < delta < 128:
                 return Decode(False)
         if self.stop_latched:
@@ -64,8 +65,8 @@ class Decoder:
         if self.commit_overflow:
             self.commit_overflow = False
             return Decode(False)
-        self.counter = frame[6]
-        self.input_us = 1000 + frame[5] * 1000 // 255
+        self.counter = frame[8]
+        self.input_us = 1000 + frame[self.node] * 1000 // 255
         self.published_inputs.append(self.input_us)
         self.signal_timeout = 0
         return Decode(True, self.input_us, self.node - 1)
@@ -75,7 +76,7 @@ class Decoder:
         for byte in data:
             if self.buf:
                 self.buf.append(byte)
-                if len(self.buf) == 9:
+                if len(self.buf) == 11:
                     decoded = self.frame(self.buf)
                     if decoded.accepted:
                         frames.append(decoded)
@@ -166,10 +167,10 @@ def route_command(line, node):
     target = None
     if line.startswith("@"):
         prefix, sep, line = line.partition(" ")
-        if not sep or prefix not in ("@0", "@*", "@1", "@2"):
+        if not sep or prefix not in ("@0", "@*", "@1", "@2", "@3", "@4", "@5", "@6"):
             return Route(False, "silent")
         target = prefix[1:]
-    addressed = target in ("1", "2")
+    addressed = target in tuple(str(node) for node in range(1, 7))
     execute = not addressed or int(target) == node
     if not execute:
         return Route(False, "silent")
@@ -186,10 +187,10 @@ def command_complete(line):
     command = line
     if line.startswith("@"):
         prefix, sep, command = line.partition(" ")
-        if not sep or prefix not in ("@0", "@*", "@1", "@2"):
+        if not sep or prefix not in ("@0", "@*", "@1", "@2", "@3", "@4", "@5", "@6"):
             return False
         target = prefix[1:]
-    addressed = target in ("1", "2")
+    addressed = target in tuple(str(node) for node in range(1, 7))
     if command == "stop":
         return True
     return addressed and command in ("resume", "ping", "status", "report", "?")
@@ -280,29 +281,33 @@ def verify_c_contract():
 
 def run_tests():
     verify_c_contract()
-    frame = make_throttle_frame([11, 22, 33, 44], 128, 7)
-    assert len(frame) == 9
-    assert Decoder(1).frame(frame).input_us == 1501
-    node2 = Decoder(2).frame(frame)
-    assert node2.slot == 1
-    assert frame[1 + node2.slot] == 22
+    frame = make_throttle_frame([11, 22, 33, 44, 55, 66], 7)
+    assert len(frame) == 11
+    assert frame[7] == 0
+    assert Decoder(1).frame(frame).input_us == 1043
+    node6 = Decoder(6).frame(frame)
+    assert node6.input_us == 1258
+    assert node6.slot == 5
+    assert frame[1 + node6.slot] == 66
     decoder = Decoder(1)
-    bad = bytearray(frame); bad[8] ^= 1
+    bad = bytearray(frame); bad[10] ^= 1
     assert decoder.frame(bad).accepted is False
+    bad_crc_scope = bytearray(frame); bad_crc_scope[6] ^= 1
+    assert decoder.frame(bad_crc_scope).accepted is False
     assert decoder.frame(frame).accepted
     assert decoder.frame(frame).accepted is False
-    assert decoder.frame(make_throttle_frame([11, 22, 33, 44], 128, 6)).accepted is False
+    assert decoder.frame(make_throttle_frame([11, 22, 33, 44, 55, 66], 6)).accepted is False
     partial = Decoder(1)
     assert partial.feed(frame[:4])[0] == []
     assert partial.feed(frame[4:])[0][0].accepted
-    badxor = bytearray(make_throttle_frame([1, 2, 3, 4], 4, 9)); badxor[7] ^= 2
+    badxor = bytearray(make_throttle_frame([1, 2, 3, 4, 5, 6], 9)); badxor[9] ^= 2
     assert Decoder(1).frame(badxor).accepted is False
     stream = Decoder(1)
     frames, lines = stream.feed(b"@1 pi\r\n@2 ping" + bytes(badxor))
     assert lines == ["@2 ping"]
     assert frames == []
     embedded = Decoder(1)
-    embedded.feed(bytes([0x0F, ord('A'), ord('@'), ord('1'), 0, 0, 1, 1, 0]))
+    embedded.feed(bytes([0x0F, ord('A'), ord('@'), ord('1'), 0, 0, 1, 1, 0, 0, 0]))
     assert embedded.ascii == bytearray()
     overflow = Decoder(1)
     overflow.feed(b"x" * 70)
@@ -319,28 +324,24 @@ def run_tests():
     assert route_command("status", 1).reply == "silent"
     # Header-valued bytes anywhere after byte zero are payload, not resync.
     special = Decoder(1)
-    special_frame = bytearray(make_throttle_frame([15, 13, 10, 44], 15, 13))
-    special_frame[8] = 15
+    special_frame = bytearray(make_throttle_frame([15, 13, 10, 44, 55, 66], 13))
+    special_frame[10] = 15
     # Search valid sequences with CR, LF and 0x0F in all binary payload positions.
-    for throttle in range(256):
-        for counter in range(256):
-            candidate = make_throttle_frame([15, 13, 10, 44], throttle, counter)
-            if all(value in candidate[1:] for value in (15, 13, 10)):
-                special_frame = candidate
-                break
-        else:
-            continue
-        break
+    for counter in range(256):
+        candidate = make_throttle_frame([15, 13, 10, 44, 55, 66], counter)
+        if all(value in candidate[1:] for value in (15, 13, 10)):
+            special_frame = candidate
+            break
     assert all(value in special_frame[1:] for value in (15, 13, 10))
     assert special.feed(special_frame)[0][0].accepted
     consecutive = Decoder(1)
-    f1 = make_throttle_frame([1, 2, 3, 4], 10, 1)
-    f2 = make_throttle_frame([1, 2, 3, 4], 20, 2)
+    f1 = make_throttle_frame([1, 2, 3, 4, 5, 6], 1)
+    f2 = make_throttle_frame([1, 2, 3, 4, 5, 6], 2)
     published, _ = consecutive.feed(f1 + f2)
-    assert [item.input_us for item in published] == [1039, 1078]
+    assert [item.input_us for item in published] == [1003, 1003]
     consecutive.rx_overflow()
     assert consecutive.feed(f2)[0] == []
-    f3 = make_throttle_frame([1, 2, 3, 4], 30, 3)
+    f3 = make_throttle_frame([1, 2, 3, 4, 5, 6], 3)
     assert consecutive.feed(f3)[0][0].accepted
     latched = Decoder(1)
     assert latched.command("@* stop").reply == "silent"
@@ -366,7 +367,7 @@ def run_tests():
     long_stop.stop_latched = True
     long_stop.input_us = 0
     long_stop.command("@1 resume")
-    assert long_stop.feed(make_throttle_frame([1, 2, 3, 4], 0, 240))[0][0].accepted
+    assert long_stop.feed(make_throttle_frame([1, 2, 3, 4, 5, 6], 240))[0][0].accepted
     # An ISR overflow after partial command/frame bytes aborts the whole drain.
     interrupted = Decoder(1)
     prior_input = interrupted.input_us
@@ -374,7 +375,7 @@ def run_tests():
     assert overflowed and frames == [] and lines == []
     assert interrupted.executed_commands == []
     assert interrupted.input_us == prior_input and not interrupted.stop_latched
-    frame_after_loss = make_throttle_frame([1, 2, 3, 4], 77, 1)
+    frame_after_loss = make_throttle_frame([1, 2, 3, 4, 5, 6], 1)
     frames, lines, overflowed = interrupted.poll_with_overflow(frame_after_loss, 99)
     assert not overflowed and frames and frames[0].accepted and lines == []
     command_recovery = Decoder(1)

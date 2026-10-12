@@ -72,6 +72,8 @@ UVPROJ = ROOT / "app" / "AM32_AI8051U.uvproj"
 PHASEOUTS_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "phaseouts.c"
 UART_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "uart.c"
 ESC_SERIAL_C = ROOT / "app" / "Src" / "esc_serial.c"
+ESC_SERIAL_H = ROOT / "app" / "Inc" / "esc_serial.h"
+ESC_PROTOCOL_PY = ROOT / "tools" / "verify-esc-protocol.py"
 SIGNAL_C = ROOT / "app" / "Src" / "signal.c"
 BOARD_INIT_C = ROOT / "app" / "Mcu" / "8051u" / "Src" / "board_init.c"
 PERIPHERALS_H = ROOT / "app" / "Mcu" / "8051u" / "Inc" / "peripherals.h"
@@ -1039,6 +1041,68 @@ def check_production_reply_is_noop(text=None):
         fail("esc_serial.c: production escSerialReply() path touches UART TX")
 
 
+def check_esc_serial_protocol(overrides=None):
+    """Pin the six-slot, 11-byte FC-to-ESC wire contract.
+
+    The protocol test exercises the behavior, while this source gate prevents
+    a superficially passing test from drifting away from the firmware parser:
+    the length, slot indexing, shared-byte validation, counter byte, XOR byte,
+    and CRC span are all load-bearing offsets.
+    """
+    overrides = overrides or {}
+
+    def text(path):
+        return overrides.get(path, read_text(path))
+
+    header = text(ESC_SERIAL_H)
+    serial = text(ESC_SERIAL_C)
+    host = text(ESC_PROTOCOL_PY)
+
+    if not re.search(r"^\s*#define\s+ESC_SERIAL_THROTTLE_LEN\s+11U\s*$",
+                     strip_c_comments(header), re.M):
+        fail("esc_serial.h: ESC_SERIAL_THROTTLE_LEN must be exactly 11U")
+    if not re.search(r"#if\s+ESC_NODE_ADDRESS\s*<\s*1\s*\|\|\s*"
+                     r"ESC_NODE_ADDRESS\s*>\s*6",
+                     strip_c_comments(text(TARGETS_H))):
+        fail("targets.h: ESC_NODE_ADDRESS must be constrained to 1..6")
+
+    code = strip_c_comments(serial)
+    required = (
+        ("XOR at bytes 7/8 and byte 9",
+         r"throttle_frame\[9\]\s*!=\s*\(uint8_t\)\(throttle_frame\[7\]\^throttle_frame\[8\]\)"),
+        ("CRC over bytes 0..9",
+         r"get_crc8\(throttle_frame,\s*10U\)\s*!=\s*throttle_frame\[10\]"),
+        ("counter at byte 8", r"counterIsForward\(throttle_frame\[8\]\)"),
+        ("slot throttle input",
+         r"throttle_frame\[ESC_NODE_ADDRESS-1U\]\*1000UL"),
+        ("slot eRPM output", r"e_rpm\s*=\s*throttle_frame\[ESC_NODE_ADDRESS-1U\]"),
+        ("counter commit at byte 8", r"last_counter\s*=\s*throttle_frame\[8\]"),
+    )
+    for label, pattern in required:
+        if not re.search(pattern, code):
+            fail("esc_serial.c: missing six-slot protocol assertion %s" % label)
+    if re.search(r"signalSetInput\s*\(\s*\(uint16_t\)\(1000UL\+\s*"
+                 r"\(\(uint32_t\)throttle_frame\[5\]", code):
+        fail("esc_serial.c: signalSetInput() must not use shared byte 5")
+    if "throttle_frame[ESC_NODE_ADDRESS]" in code:
+        fail("esc_serial.c: node throttle must use ESC_NODE_ADDRESS-1U")
+
+    host_code = host
+    if not re.search(r"if len\(slots\) != 6:", host_code):
+        fail("verify-esc-protocol.py: encoder must require six slots")
+    if not re.search(r"throttle\s*=\s*0", host_code):
+        fail("verify-esc-protocol.py: shared throttle field must be fixed at zero")
+    if not re.search(r"len\(frame\) != 11", host_code):
+        fail("verify-esc-protocol.py: decoder must require 11-byte frames")
+    if not re.search(r"frame\[9\].*frame\[7\].*frame\[8\]", host_code, re.S):
+        fail("verify-esc-protocol.py: decoder must validate XOR at offsets 7..9")
+    if not re.search(r"crc8\(frame\[:10\]\).*frame\[10\]", host_code):
+        fail("verify-esc-protocol.py: decoder must validate CRC over bytes 0..9")
+    if not re.search(r"frame\[self\.node\]", host_code):
+        fail("verify-esc-protocol.py: decoder must select slot node-1")
+    return True
+
+
 def sub_once(pattern, replacement, text):
     """A mutation that must actually match, so a stale selftest is loud."""
     mutated, count = re.subn(pattern, replacement, text, count=1,
@@ -1116,6 +1180,43 @@ def selftest():
     check_production_reply_is_noop()
     print("profile selftest ok: %d mutations, all rejected"
           % len(PROFILE_MUTATIONS))
+
+    def expect_protocol_reject(label, path, replacement):
+        source = read_text(path)
+        mutated, count = re.subn(*replacement, source, count=1)
+        if count != 1:
+            fail("selftest fixture drift for %s" % label)
+        try:
+            check_esc_serial_protocol({path: mutated})
+        except AssertionError:
+            print("    rejected: %s" % label)
+            return
+        fail("selftest: protocol mutation accepted: %s" % label)
+
+    expect_protocol_reject(
+        "restored 9-byte firmware frame length", ESC_SERIAL_H,
+        (r"#define ESC_SERIAL_THROTTLE_LEN 11U",
+         "#define ESC_SERIAL_THROTTLE_LEN 9U"))
+    expect_protocol_reject(
+        "restored 1..2 node address guard", TARGETS_H,
+        (r"#if ESC_NODE_ADDRESS < 1 \|\| ESC_NODE_ADDRESS > 6",
+         "#if ESC_NODE_ADDRESS != 1 && ESC_NODE_ADDRESS != 2"))
+    expect_protocol_reject(
+        "restored shared throttle input", ESC_SERIAL_C,
+        (r"\(\(uint32_t\)throttle_frame\[ESC_NODE_ADDRESS-1U\]\*1000UL\)/255UL",
+         "((uint32_t)throttle_frame[5]*1000UL)/255UL"))
+    expect_protocol_reject(
+        "restored old XOR offsets", ESC_SERIAL_C,
+        (r"throttle_frame\[9\]\s*!=\s*\(uint8_t\)\(throttle_frame\[7\]\^throttle_frame\[8\]\)",
+         "throttle_frame[7]!=(uint8_t)(throttle_frame[5]^throttle_frame[6])"))
+    expect_protocol_reject(
+        "restored old CRC offsets", ESC_SERIAL_C,
+        (r"get_crc8\(throttle_frame,10U\)!=throttle_frame\[10\]",
+         "get_crc8(throttle_frame,8U)!=throttle_frame[8]"))
+    expect_protocol_reject(
+        "restored old node slot index", ESC_SERIAL_C,
+        (r"throttle_frame\[ESC_NODE_ADDRESS-1U\]",
+         "throttle_frame[ESC_NODE_ADDRESS]"))
 
     def expect_runtime_contract_reject(label, path, replacement):
         source = read_text(path)
@@ -1340,6 +1441,8 @@ def check_source():
         require_define(targets, path, name, value)
 
     check_cmp_power_runtime_contract()
+
+    check_esc_serial_protocol()
 
     check_startup_beep_window()
 

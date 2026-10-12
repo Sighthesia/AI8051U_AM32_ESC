@@ -6,24 +6,25 @@ addressed command may produce a reply.
 
 ## FC-to-ESC throttle frame
 
-The fixed frame is nine bytes (not the separate AM32 telemetry packet):
+The fixed frame is eleven bytes (not the separate AM32 telemetry packet):
 
 | Offset | Bytes | Field | Meaning |
 |---:|---:|---|---|
 | 0 | 1 | Header | `0x0F` |
-| 1..4 | 4 | `erpm[0..3]` | Four one-byte eRPM slots |
-| 5 | 1 | Throttle | Unsigned 0..255 |
-| 6 | 1 | Counter | Modulo-256 sequence number |
-| 7 | 1 | XOR | `throttle ^ counter` |
-| 8 | 1 | CRC8 | X.25/Maxim-style MSB-first polynomial `0x07`, init `0x00`, no reflection/xorout, over bytes 0..7 |
+| 1..6 | 6 | `slot[0..5]` | Six one-byte node throttle slots |
+| 7 | 1 | Throttle | Shared validation field, fixed at `0` |
+| 8 | 1 | Counter | Modulo-256 sequence number |
+| 9 | 1 | XOR | `throttle ^ counter` |
+| 10 | 1 | CRC8 | X.25/Maxim-style MSB-first polynomial `0x07`, init `0x00`, no reflection/xorout, over bytes 0..9 |
 
-Node 1 selects slot 0 and node 2 selects slot 1. A valid throttle maps to
-`1000 + floor(throttle * 1000 / 255)` microseconds and is atomically submitted
-to AM32, clearing its signal timeout. Counters are accepted only when the modulo
+Node address `1..6` selects `slot[address - 1]`. The shared throttle field is
+validated but never drives the motor. A valid slot value maps to
+`1000 + floor(slot * 1000 / 255)` microseconds and is atomically submitted to
+AM32, clearing its signal timeout. Counters are accepted only when the modulo
 delta from the last accepted value is 1..127; duplicates and backward/ambiguous
 steps are rejected. Any rejected frame leaves input, timeout, and accepted
 counter unchanged. Once byte 0 starts a candidate, the parser consumes exactly
-eight more bytes; `0x0F`, CR, and LF inside those bytes are payload and never
+ten more bytes; `0x0F`, CR, and LF inside those bytes are payload and never
 restart or terminate it. A bad candidate is discarded; only subsequent idle
 bytes are searched for the next `0x0F`. RX overflow discards the partial
 candidate and flushes the receive ring before parsing resumes.
@@ -37,7 +38,7 @@ not the FC-to-ESC throttle parser and its packet layout is different.
 
 ## ASCII commands
 
-Lines end in CR or LF. `@1` and `@2` execute only on that node and may reply;
+Lines end in CR or LF. `@1` through `@6` execute only on that node and may reply;
 `@0`, `@*`, and an unprefixed line are broadcast-compatible and silent. Only
 the safe `stop` command executes without a node address. Commands are `ping`,
 `status`, `report`, `stop`, `resume`, and `?`. Replies identify the responding node.
@@ -98,6 +99,7 @@ started; verify `ENABLE`, `nFAULT`, PWM, and phase waveforms on the scope.
 python3 tools/test-production-throttle.py --port /dev/ttyACM0 --node 1
 ```
 
-The default sequence is zero throttle for 3 seconds, `throttle=30` for 1
+The default sequence is zero throttle for 3 seconds, the selected slot at
+`throttle=30` for 1
 second, then zero throttle for 1 second. Use propellers removed and
 current-limited power.

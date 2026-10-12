@@ -18,17 +18,20 @@ def crc8(data):
     return crc
 
 
-def make_frame(throttle, counter):
-    body = bytes([0x0F, 0, 0, 0, 0, throttle, counter & 0xFF,
-                  throttle ^ (counter & 0xFF)])
+def make_frame(throttle, counter, node):
+    slots = [0] * 6
+    slots[node - 1] = throttle
+    common_throttle = 0
+    body = bytes([0x0F, *slots, common_throttle, counter & 0xFF,
+                  common_throttle ^ (counter & 0xFF)])
     return body + bytes([crc8(body)])
 
 
-def send_phase(port, throttle, seconds, counter, interval):
+def send_phase(port, throttle, seconds, counter, interval, node):
     end = time.monotonic() + seconds
     sent = 0
     while time.monotonic() < end:
-        port.write(make_frame(throttle, counter))
+        port.write(make_frame(throttle, counter, node))
         counter = (counter + 1) & 0xFF
         sent += 1
         time.sleep(interval)
@@ -38,7 +41,7 @@ def send_phase(port, throttle, seconds, counter, interval):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", default="/dev/ttyACM0")
-    parser.add_argument("--node", type=int, choices=(1, 2), default=1,
+    parser.add_argument("--node", type=int, choices=range(1, 7), default=1,
                         help="node slot; frame is broadcast to both nodes")
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--throttle", type=int, default=30)
@@ -65,11 +68,11 @@ def main():
                            write_timeout=2) as port:
             port.reset_input_buffer()
             counter, zero_sent = send_phase(
-                port, 0, args.zero_seconds, counter, interval)
+                port, 0, args.zero_seconds, counter, interval, args.node)
             counter, run_sent = send_phase(
-                port, args.throttle, args.run_seconds, counter, interval)
+                port, args.throttle, args.run_seconds, counter, interval, args.node)
             counter, final_sent = send_phase(
-                port, 0, args.final_zero_seconds, counter, interval)
+                port, 0, args.final_zero_seconds, counter, interval, args.node)
             port.flush()
     except Exception as exc:
         parser.error(str(exc))

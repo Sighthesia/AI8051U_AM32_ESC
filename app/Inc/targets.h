@@ -15,8 +15,8 @@
 #include "esc_image_profile.h"  /* profile 开关必须先于下面的 #ifndef 兜底 */
 #include "esc_node.h"   /* ESC_NODE_ADDRESS：本 target 是节点 1 还是 2 */
 
-#if ESC_NODE_ADDRESS != 1 && ESC_NODE_ADDRESS != 2
-#error "ESC_NODE_ADDRESS must be 1 or 2"
+#if ESC_NODE_ADDRESS < 1 || ESC_NODE_ADDRESS > 6
+#error "ESC_NODE_ADDRESS must be in the range 1..6"
 #endif
 
 /* ------------------------------------------------------------------ *

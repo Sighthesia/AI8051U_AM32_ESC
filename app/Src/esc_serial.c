@@ -46,7 +46,7 @@ static bit commandBufferIsComplete(void)
 
     if(command[0]=='@') {
         i=1U;
-        if(command[i]=='1' || command[i]=='2') {
+        if(command[i]>='1' && command[i]<='6') {
             targeted=1U;
             i++;
         } else if(command[i]=='0' || command[i]=='*') i++;
@@ -82,14 +82,15 @@ static void finishThrottleFrame(void)
 {
     uint8_t irq_state;
     uint16_t input_us;
-    if(throttle_frame[7]!=(uint8_t)(throttle_frame[5]^throttle_frame[6]) ||
-       get_crc8(throttle_frame,8U)!=throttle_frame[8] ||
-       (counter_valid && !counterIsForward(throttle_frame[6]))) {
+    if(throttle_frame[9]!=(uint8_t)(throttle_frame[7]^throttle_frame[8]) ||
+       get_crc8(throttle_frame,10U)!=throttle_frame[10] ||
+       (counter_valid && !counterIsForward(throttle_frame[8]))) {
         esc_serial_frames_bad++;
         return;
     }
-    /* All four eRPM slots are present in the fixed frame; node 1/2 select 0/1. */
-    input_us=(uint16_t)(1000UL+((uint32_t)throttle_frame[5]*1000UL)/255UL);
+    /* The shared throttle byte is validation-only; this node owns slot address-1. */
+    input_us=(uint16_t)(1000UL+
+        ((uint32_t)throttle_frame[ESC_NODE_ADDRESS-1U]*1000UL)/255UL);
     ESC_IRQ_SAVE(irq_state);
     if(uartRxOverflowTake()) {
         throttle_pos=0U; line_len=0U; line_overflow=0U; line_buf[0]=0U; overflow_abort=1U;
@@ -100,9 +101,9 @@ static void finishThrottleFrame(void)
         ESC_IRQ_RESTORE(irq_state);
         return;
     }
-    e_rpm=throttle_frame[ESC_NODE_ADDRESS];
+    e_rpm=throttle_frame[ESC_NODE_ADDRESS-1U];
     signalSetInput(input_us);
-    last_counter=throttle_frame[6];
+    last_counter=throttle_frame[8];
     counter_valid=1U;
     esc_serial_frames_ok++;
     ESC_IRQ_RESTORE(irq_state);
@@ -191,7 +192,7 @@ static void processCommand(void)
     memset(&result,0,sizeof(result));
     if(command[0]=='@') {
         i=1U;
-        if(command[i]=='1' || command[i]=='2') {
+        if(command[i]>='1' && command[i]<='6') {
             address=(uint8_t)(command[i]-'0'); targeted=1U; broadcast=0U; i++;
         } else if(command[i]=='0') { address=0U; i++; }
         else if(command[i]=='*') { address=0xFFU; i++; }
