@@ -55,6 +55,54 @@ Use `--step-seconds` to change the hold time. It is a UART regression check,
 not a substitute for measuring ENABLE, nFAULT, PWM/gate pins, and phase nodes
 with an oscilloscope.
 
+## Gate-edge capture procedure
+
+For a gate-timing capture, configure the scope as follows:
+
+| Channel | Signal |
+|---|---|
+| C1 | `HOC` |
+| C2 | `LOA` |
+| C3 | `nFAULT` |
+| C4 | `ENABLE` |
+
+Use `2 us/div` or `5 us/div`, arm on the C1 positive edge, and use a single
+bounded stimulus. On the SDS824X HD, set the trigger mode first and write the
+trigger level last. The reliable sequence is:
+
+```text
+TDIV 2US
+TRMD SINGLE
+C1:TRSL POS
+C1:TRLV 2.5
+```
+
+Read back the instrument state and confirm `trigger_select` is C1 positive and
+`trigger_level_c1` is `2.50E+00` before sending any firmware command. A later
+`TRMD SINGLE`, `TRMD STOP`, `TRMD NORM`, `TRMD AUTO`, or `ARM` can reset the
+level to `0.00E+00`; never assume the level survived a mode change.
+
+Do not run the full `test-power-bringup.py` sequence for this capture because
+its final `alloff` can leave the downloaded frame showing the cleanup state.
+After the trigger is armed, send only:
+
+```text
+@1 gate on
+@1 step 1
+```
+
+Read the stopped frame before sending `@1 alloff`. Then check:
+
+```text
+HOC rising -> LOA remains low
+HOC activity -> nFAULT remains high
+ENABLE remains high while the static step is held
+```
+
+Use a separate narrow-window capture to measure HOC/LOA dead time. The
+200 ms/div capture is useful for correlating wake, fault, and gate activity,
+but it is not suitable for nanosecond or microsecond dead-time measurement.
+
 The image intentionally disables the 20 kHz AM32 loop and ADC background path;
 there is no automatic commutation, throttle handling, startup tune, or motor
 start. If `gate on` alone pulls `nFAULT` low, investigate DRV8320 supply,

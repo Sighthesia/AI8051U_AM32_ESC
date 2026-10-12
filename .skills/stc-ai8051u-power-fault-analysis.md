@@ -58,6 +58,34 @@ GDF/OCP/CPUV conditions.
 - Use the immediate no-WFSU read only when the stopped frame is known to remain
   intact.
 
+### SDS824X HD trigger-level ordering
+
+The SDS824X HD trigger configuration has an ordering trap verified on the
+AI8051U bench setup. `C1:TRLV 2.5` is accepted and reads back as `2.50E+00`,
+but a later `TRMD SINGLE`, `TRMD STOP`, `TRMD NORM`, `TRMD AUTO`, or `ARM` can
+reset the C1 trigger level to `0.00E+00`. Configure the acquisition mode first,
+then write the trigger source/slope/level last:
+
+```text
+TDIV 2US
+TRMD SINGLE          # or the required arm/run command
+C1:TRSL POS
+C1:TRLV 2.5
+```
+
+Always read back `trigger_select`, `trigger_slope_c1`, and
+`trigger_level_c1` before starting the firmware stimulus. Do not proceed until
+the level is nonzero and appropriate for the measured gate signal. The
+adapter's `configure_acquisition_tcp()` may emit trigger-mode commands after
+the level; verify the instrument state after every configuration call.
+
+For a gate capture use a short timebase and a single, bounded stimulus. For
+example, with C1=`HOC`, C2=`LOA`, C3=`nFAULT`, and C4=`ENABLE`, arm on the C1
+positive edge, run `gate on` followed by one `step`, inspect the stopped frame,
+then send `alloff`. Do not use a full six-step script when the goal is a single
+gate edge; its cleanup can leave the downloaded frame showing the final
+all-off state instead of the triggering edge.
+
 ## Production versus power-bringup
 
 `power-bringup` disables the AM32 20 kHz background control path and exposes
