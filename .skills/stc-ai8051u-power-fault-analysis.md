@@ -98,18 +98,63 @@ without immediate nFAULT.
 Always use `@1 alloff` after a fault. Keep propellers removed, current-limit
 the supply, and avoid long fixed-PWM or static-step heating tests.
 
-## Current project status (2026-10-11)
+## Oscilloscope operating record
+
+The bench scope is a Siglent SDS824X HD at `192.168.10.2:5025`. Use the raw
+TCP connection with `CHDR OFF`. The stable serial console device for the latest
+captures is `/dev/ttyACM1`; `/dev/ttyACM0` has repeatedly disconnected during
+stimulus and must not be assumed to be the active control port.
+
+For gate and wake captures, the current channel map is:
+
+```text
+C1 = HOC
+C2 = LOA
+C3 = nFAULT
+C4 = ENABLE
+```
+
+Use `2 us/div` and `500 MSa/s` for HOC/LOA edge captures. Use `200 ms/div` for
+the full `test-power-bringup.py` sequence or for checking an intermittent
+nFAULT pulse. A `200 ms/div` CSV is an envelope/decimated record and cannot
+measure gate dead time.
+
+The reliable bench sequence is:
+
+1. Set the scope mode/timebase and trigger source/slope.
+2. Write the trigger level last (`C1:TRLV 2.5` for a 5 V gate).
+3. Enter `SINGLE/ARM` and confirm the instrument is waiting for a trigger.
+4. Use `/dev/ttyACM1` to send `@1 gate on`, wait for `gate=1 nf=0`, then send
+   one requested static step.
+5. Read all four stopped waveforms before sending `@1 alloff`.
+6. Send `@1 alloff` and require the acknowledgement before ending the test.
+
+Do not use the full smoke script when the goal is one gate edge: its cleanup
+can leave the final all-off state in the downloaded frame. The full script is
+appropriate for the 200 ms/div wake/fault regression capture and must be run
+on `/dev/ttyACM1` when that device is the stable console port.
+
+## Current project status (2026-10-12)
 
 - Service UART physical check passed: `@1 ping` returned `PONG node=1 fw=2.21`.
 - Production startup tone is audible; production continuous rotation remains
   unverified.
 - Power-bringup `gate on` passes after the normal nFAULT wake pulse.
-- Fixed PWM and static steps 1, 2, 4, 5, 6 pass without nFAULT.
-- Static step 3 switches phase A and produces repeated nFAULT lows while
-  ENABLE remains high. Treat this as an A-low/C-high (`phaseCA`) power-path
-  fault candidate until gate-pin and supply measurements prove otherwise.
+- Short and 200 ms/div captures on `/dev/ttyACM1` now show static step 2 and
+  step 3 producing HOC while LOA remains low, ENABLE remains high, and nFAULT
+  remains high throughout the held step. The latest one-second step-3 repeat
+  did not reproduce the historical repeated nFAULT lows.
+- The latest full-script 200 ms/div capture showed ENABLE rising, a single
+  approximately 382 us nFAULT-low wake pulse, nFAULT recovery, then HOC about
+  284 us later. This is consistent with DRV8320 wake behavior, not a sustained
+  step fault.
+- A historical 2026-10-11 capture did show repeated step-3 nFAULT lows while
+  ENABLE remained high. Keep it as an intermittent/historical observation; it
+  is not reproduced by the latest `/dev/ttyACM1` captures.
 - `spin test 100` causes vibration but not continuous rotation; do not use it
   as evidence that the AM32 startup chain is healthy.
-- Latest four-channel configured capture used C1=`CTRL_RX`, C2=`nFAULT`,
-  C3=`ENABLE`, C4=`PHASE_A`; on SDS824X HD preserve the stopped frame and do
-  not query acquisition status before waveform download.
+- The remaining failure is “audible startup tone but no verified continuous
+  rotation”. The next discriminator is the production BEMF/automatic-start
+  chain: ENABLE, first commutation, comparator output/zero-cross events, and
+  continued commutation must be observed together. Power-bringup static steps
+  do not validate that closed-loop path.

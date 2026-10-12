@@ -130,14 +130,16 @@
 - `map/getAbsDif/get_crc8/update_crc8`（`functions.c`）：与上游
   `functions.c:26-39/42-72/109-141` **逐字一致**（含递归 `map` 的中点舍入语义）。
 
-## 12. 当前实测状态（2026-10-11）
+## 12. 当前实测状态（2026-10-12）
 
 - service `@1 ping` 已实测返回 `PONG node=1 fw=2.21`。
 - production 上电启动蜂鸣已可听到；连续电机旋转仍未验证成功。
-- power-bringup `gate on` 唤醒后 nFAULT 可恢复高；固定 PWM 和静态 step 1、2、4、5、6 未触发 nFAULT。
-- `step 3`（`phaseCA`：C 相 PWM、A 相低侧、B 相悬空）会在 ENABLE 保持高时触发重复 nFAULT 低脉冲，且 PHASE_A 同步动作。
+- power-bringup `gate on` 唤醒后 nFAULT 可恢复高；最新 `/dev/ttyACM1` 捕获中静态 step 2、step 3 均能产生 HOC，LOA 保持低，ENABLE 保持高，nFAULT 保持高。
+- 最新 200 ms/div 长窗口重复 step 3 约 1 秒，未复现历史上的重复 nFAULT 低脉冲；2026-10-11 的重复低脉冲保留为间歇性历史证据，不作为当前已复现结论。
+- 完整 `tools/test-power-bringup.py /dev/ttyACM1 --node 1` 的 200 ms/div 捕获显示：ENABLE 上升约 10 us 后 nFAULT 低约 382 us，nFAULT 恢复约 284 us 后 HOC 动作；该时序符合 DRV8320 唤醒过程。
 - `spin test 100` 只能产生振动，不能作为 AM32 自动起动/闭环正常的证据。
-- 最新四通道捕获：C1=CTRL_RX、C2=nFAULT、C3=ENABLE、C4=PHASE_A；SDS824X HD 停帧读取需避免先查询采集状态或使用会覆盖停帧的配置流程。
+- 示波器稳定操作记录：SDS824X HD 使用 `192.168.10.2:5025`、`CHDR OFF`；门极捕获通道为 C1=HOC、C2=LOA、C3=nFAULT、C4=ENABLE；`2 us/div` 用于边沿，`200 ms/div` 用于唤醒/间歇故障；读取停止帧前不再查询状态或发送会覆盖停帧的配置；最新稳定控制口为 `/dev/ttyACM1`。
+- 当前核心问题仍是“能蜂鸣但没有验证连续起转”：固定换相/门极输出已部分验证，生产 BEMF 零交叉、自动起动和闭环换相仍未验证成功。
 
 ## 13. 未修复的残留风险（按可能性排序，上板前必读）
 
@@ -169,14 +171,13 @@
   `allOff()` 先清 CCER（`EGR=0x20`）再拉低 ENABLE；(e) `power-bringup.md` 实测
   `gate on` 单独操作 nFAULT 短暂跌落后回高（`nf=0`），与预期一致。仍需上板确认
   唤醒窗口后的 nFAULT 复核不会误判真实故障。
-- R8 DRV8320 6x PWM 极性与死区（2026-10-11 记录并核对）：
+- R8 DRV8320 6x PWM 极性与死区（2026-10-11 记录并核对，最新门极捕获未改变结论）：
   网表 `U2.18/U10.18(MODE)=GND` = 6x PWM 模式（手册 §8.3.1.1.1），INHx/INLx 均为高有效，
   真值 `00→Hi-Z / 01→H / 10→L / 11→Hi-Z（互锁）`。核对结论：(a) 本移植极性正确——
   `CCMR=0x68`（PWM1）+ CCER 极性位全 0（高有效）+ `OISR=0x00`（空闲低=关断），
   与“低端反相/Active Low”隐患不沾边；(b) 互补 `1/1` 由 PWMA 硬件死区保证永不静态 `11`
  （死区内 `00`→Hi-Z 滑行一拍，安全），`DEAD_TIME=35`（48MHz 下约 729ns）量级合理，
   但未用示波器对 FET 开关波形标定；(c) `11→Hi-Z` 互锁是兜底而非正常态，
-  换相/斩波重叠交越仍会表现为相线 Hi-Z + 可能的 VDS_OCP——当前 `step 3（phaseCA）`
-  在 ENABLE 高保持下反复触发 nFAULT（见 `power-bringup.md`），归属为该步功率组合
-  下游（A-low/C-high 门极、MOSFET、相线、死区、GDF/OCP/CPUV），非 UART 路径，
-  待量 `GLA/GHC/GLC` 与 VM/电荷泵后定论。不改字码（无示波器验证风险更高）。
+  换相/斩波重叠交越仍会表现为相线 Hi-Z + 可能的 VDS_OCP。历史 `step 3` 重复
+  nFAULT 现象尚未在最新 `/dev/ttyACM1` 长窗口捕获中复现；不据此修改字码，仍待
+  生产 BEMF/闭环证据及必要的 `GLA/GHC/GLC`、VM/电荷泵测量后定论。
