@@ -151,3 +151,27 @@ void setPWMCompare3(uint16_t comparethree)
     PWMA->CCR3H = (uint8_t)(comparethree >> 8);
     PWMA->CCR3L = (uint8_t)(comparethree & 0xFF);
 }
+
+#if ESC_POWER_BRINGUP_ENABLE
+/* 诊断自检：当前 CCER 里到底使能了几个「低边返回相」。
+ *
+ * 6x PWM 模式下 6x 换相的每一步都必须让**恰好一个**低边返回相导通
+ * （上游 comStep 的 phaseBLOW/phaseALOW/phaseCLOW 组合），否则相线没有
+ * 回路、电机不产生任何转矩。
+ *
+ * 低边使能位是 CCnNE：CCER1.b2(CC1NE) / CCER1.b6(CC2NE) / CCER2.b2(CC3NE)。
+ * 极性位 CCnNP（CCER1.b3 / CCER1.b7 / CCER2.b3）**不使能输出**，写错它该相
+ * 仍然悬空 —— 历史字码 0x81/0x80/0x08 恰好置的是 NP 而不是 NE，见
+ * docs/bringup/power-bringup.md 的「低边使能自检」。
+ *
+ * 仅 power-bringup 编译，production 映像逐字节不变。 */
+uint8_t escPhaseLowEnableCount(void)
+{
+    PWM_TypeDef *PWMA = PWMA_ADDRESS;
+    uint8_t count = 0U;
+    if(PWMA->CCER1 & 0x04U) count++;   /* CC1NE：A 相低边 */
+    if(PWMA->CCER1 & 0x40U) count++;   /* CC2NE：B 相低边 */
+    if(PWMA->CCER2 & 0x04U) count++;   /* CC3NE：C 相低边 */
+    return count;
+}
+#endif

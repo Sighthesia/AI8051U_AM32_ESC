@@ -98,6 +98,78 @@ without immediate nFAULT.
 Always use `@1 alloff` after a fault. Keep propellers removed, current-limit
 the supply, and avoid long fixed-PWM or static-step heating tests.
 
+## Open-loop drag as the power-stage discriminator
+
+`spin test 100` is 500 us/step at 5% duty (about 33 electrical revolutions in
+100 ms). It is invisible on a scope and has far too little torque for a 5"
+outrunner, so "vibration, no rotation" from it is not evidence about the power
+stage at all. Use `drag` instead:
+
+```text
+@1 gate on
+@1 drag 5 20 60        # duty 5 %, 20 ms/step, 60 steps (<= 3 s), fixed width
+@1 alloff
+```
+
+`drag <d> <ss> <nn>` is 12 characters exactly (`d` = 1..9 % duty, `ss` = 01..50
+ms/step, `nn` = 01..60 steps) because the console is self-delimiting with no
+CR/LF terminator, so a variable-length tail cannot be told from a longer one.
+It holds each of the six commutation steps for `ss` ms and counts comparator
+transitions (`z=`). It never consults BEMF to advance a step, so it is a forced
+drag, not the AM32 start path.
+
+Read the result as:
+
+- `lo=0`: the step enabled only a high side. With no low-side return phase there
+  is no current path and no torque, so the rotor cannot move whatever BEMF does.
+  This was the actual "beeps but will not spin" root cause (2026-10-13), **not**
+  a BEMF fault -- see "Low-side return phase" below.
+- `lo>=1`, `z>0` and the rotor turns: the six power combinations, phase order
+  and gate path are good. The remaining fault is upstream of the power stage
+  (BEMF chain, zero-cross timing, or startup state machine).
+- `lo>=1`, `z=0` while the rotor turns: the float-phase BEMF chain
+  (divider -> `CMP+` -> virtual neutral -> `CMPRES`) never crosses. Confirm with
+  `bemf <sss> <p>` (10 characters; 001..500 ms, phase 0..2) on each phase while
+  turning the rotor by hand or while it coasts after a drag.
+- nFAULT falling during the drag: a power-combination fault. Fall back to the
+  static `step` table above.
+
+`tools/test-open-loop-drag.py` runs the whole sequence, checks `nf=0` on every
+reply, and always ends with `alloff`. It is a UART/diagnostic driver, not a
+substitute for probes on ENABLE, nFAULT and the phase nodes.
+
+## Low-side return phase (`lo=`)
+
+A six-step drive conducts through **two** phases at a time: one high side
+chopping and the opposite low side held on (upstream
+`docs/ref/AM32/Mcu/g431/Src/phaseouts.c` `comStep`:
+`case 1: phaseAPWM(); phaseBLOW(); phaseCFLOAT();`). On this MCU the low-side
+output enable is `CCnNE` (`CCER1.b2` = CC1NE, `CCER1.b6` = CC2NE,
+`CCER2.b2` = CC3NE; manual §27.9.17, same positions the vendor `zf_pwm.c`
+derives). `CCnNP` is only polarity and enables nothing, so a phase whose low
+side is not enabled floats.
+
+`pwm test 5`, `step N` and `drag` report `lo=` = how many low-side return phases
+the step's `CCER` actually enabled (register read-back):
+
+| `lo=` | meaning |
+| --- | --- |
+| 0 | no return phase -- one phase driven only, zero torque |
+| 1 | correct: one high side chopping + one low side static |
+| 2 | correct complementary mode (the chopping phase's low side also conducts) |
+
+Until 2026-10-13 the six ported phase functions wrote `CCnNP` where `CCnNE` was
+needed (`phaseAB` = `CCER1 0x81` = CC1E + CC2NP), so every step answered `lo=0`:
+the rotor only vibrated, and the startup tune stayed audible because one chopped
+phase still pushes edge current through the two floating phases (the motor is a
+loudspeaker). **An audible startup tune is a signature of single-phase drive,
+not evidence that the power stage is healthy.** Confirm a gate claim with `lo=`
+or with a probe on the return-phase low-side gate (`LO_B`, P0.3 -> U2.28 must be
+static high through `step 1`) before spending scope time on BEMF.
+
+`lo=` is static and says nothing about phase order or direction; `drag` remains
+the phase-order test.
+
 ## Oscilloscope operating record
 
 The bench scope is a Siglent SDS824X HD at `192.168.10.2:5025`. Use the raw
@@ -152,9 +224,23 @@ on `/dev/ttyACM1` when that device is the stable console port.
   ENABLE remained high. Keep it as an intermittent/historical observation; it
   is not reproduced by the latest `/dev/ttyACM1` captures.
 - `spin test 100` causes vibration but not continuous rotation; do not use it
-  as evidence that the AM32 startup chain is healthy.
-- The remaining failure is “audible startup tone but no verified continuous
-  rotation”. The next discriminator is the production BEMF/automatic-start
-  chain: ENABLE, first commutation, comparator output/zero-cross events, and
-  continued commutation must be observed together. Power-bringup static steps
-  do not validate that closed-loop path.
+  as evidence that the AM32 startup chain is healthy. It is superseded by
+  `drag`.
+- 2026-10-13: power-bringup gained `drag <d> <ss> <nn>` and `bemf <sss> <p>`
+  plus `tools/test-open-loop-drag.py`. Both are built and pass the static
+  gates; neither has been run on hardware yet. The first run should be
+  `@1 drag 5 20 60` with probes on ENABLE/nFAULT/HOC.
+- 2026-10-13 (later): the audit found `spin test 100` / "audible tone, no
+  rotation" was caused by the six commutation steps never enabling a low-side
+  return phase (`lo=0`); `phaseouts.c` was corrected to set `CCnNE`, and
+  `pwm test 5` / `step N` / `drag` now report `lo=`. Not yet verified on
+  hardware. Check `@1 pwm test 5` -> `lo=1` and `LO_B` static high through
+  `@1 step 1` first, then `@1 drag 5 20 60`.
+- The remaining failure is "audible startup tone but no verified continuous
+  rotation". The 2026-10-13 low-side fix removes the most likely cause (no
+  torque at all). If torque is confirmed and rotation still fails, the next
+  discriminator is the production BEMF/automatic-start chain: ENABLE, first
+  commutation, comparator output/zero-cross events, and continued commutation
+  observed together. Power-bringup static steps do not validate that closed-loop
+  path; `drag`/`bemf` first clear whether the BEMF chain can reach the
+  comparator at all.

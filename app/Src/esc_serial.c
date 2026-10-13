@@ -68,6 +68,28 @@ static bit commandBufferIsComplete(void)
     if(command[0]=='s' && command[1]=='t' && command[2]=='e' &&
        command[3]=='p' && command[4]==' ' && command[5]>='1' &&
        command[5]<='6' && command[6]==0) return 1;
+    /* Parameterised bench commands are **fixed width**, not free form.
+     * The console has no CR/LF terminator (see the note above this function),
+     * so a variable-length decimal tail cannot be told apart from a longer
+     * one -- "drag 5 20 6" is a prefix of "drag 5 20 60".  Pinning the exact
+     * line length makes the command self-delimiting again, and because a real
+     * byte is never 0 the `==0` length probe can never be satisfied by stale
+     * bytes left over from a previous, longer line.
+     *     drag <d> <ss> <nn>   12 chars: duty 1..9 %, 01..50 ms/step, 01..60 steps
+     *     bemf <sss> <p>       10 chars: 001..500 ms window, phase 0..2 (A/B/C) */
+    if(command[12]==0 && command[4]==' ' && command[6]==' ' &&
+       command[9]==' ' && command[5]>='1' && command[5]<='9' &&
+       command[7]>='0' && command[7]<='9' && command[8]>='0' &&
+       command[8]<='9' && command[10]>='0' && command[10]<='9' &&
+       command[11]>='0' && command[11]<='9' &&
+       command[0]=='d' && command[1]=='r' && command[2]=='a' &&
+       command[3]=='g') return 1;
+    if(command[10]==0 && command[4]==' ' && command[8]==' ' &&
+       command[5]>='0' && command[5]<='9' && command[6]>='0' &&
+       command[6]<='9' && command[7]>='0' && command[7]<='9' &&
+       command[9]>='0' && command[9]<='2' &&
+       command[0]=='b' && command[1]=='e' && command[2]=='m' &&
+       command[3]=='f') return 1;
 #endif
     return 0;
 }

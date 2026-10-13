@@ -72,6 +72,10 @@ extern void setPWMCompare3(uint16_t comparethree);
 /* 产生一次更新事件（UG）：重装 ARR/CCR 影子并把计数器清 0。
  * ⚠ 换相路径用的是 COMG = 0x20，不是这个 —— 见 phaseouts.c。 */
 extern void generatePwmTimerEvent(void);
+/* 诊断自检（仅 power-bringup 定义）：回读 CCER 里已使能的低边返回相个数。
+ * 合法的六步换相每一步必须 ≥1（非互补 1 个；互补模式斩波相自己的下管
+ * 也导通，为 2 个）；0 表示只有高边被使能、相线没有回路。 */
+extern uint8_t escPhaseLowEnableCount(void);
 
 /* 上电编排入口（实现在 board_init.c；顺序是上电安全契约，
  * 由 tools/verify-board-init-order.py 钉住）。 */

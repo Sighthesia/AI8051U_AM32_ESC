@@ -100,6 +100,21 @@ bit powerBringupHandleCommand(char *command, char *response)
     uint8_t spin_step;
     uint16_t duty;
     uint32_t elapsed_us;
+    /* Fixed-width bench-command fields (see commandBufferIsComplete()). */
+    uint16_t duty_pct;
+    uint16_t step_ms;
+    uint16_t step_count;
+    uint16_t window_ms;
+    uint8_t phase_index;
+    uint8_t cmp_prev;
+    uint8_t cmp_now;
+    uint16_t cmp_edges;
+    /* Diagnostic self-check: how many low-side return phases the current CCER
+     * actually enables (see escPhaseLowEnableCount()).  A valid six-step step
+     * must show >= 1 (1 non-complementary, 2 complementary); 0 means no
+     * two-phase current path exists. */
+    uint8_t lo_enable;
+    uint8_t lo_max;
 
     if(strcmp(command,"status")==0) {
         sprintf(response,"PB node=%u nf=%u gate=%u pwm=%u cmp=%u",
@@ -150,16 +165,20 @@ bit powerBringupHandleCommand(char *command, char *response)
                     (unsigned int)driverFaultPresent());
             return 1;
         }
-        /* Use an existing AM32 phase (A high-side PWM, other phases off).
-         * This deliberately avoids enabling an unverified complementary
-         * combination in the diagnostic image. */
+        /* Use an existing AM32 phase: step 1 of the six-step sequence is
+         * "A high side chopping + B low side static + C float"
+         * (docs/ref/AM32/Mcu/g431/Src/phaseouts.c comStep case 1), so phaseAB()
+         * must enable both CC1E and CC2NE.  The 2026-10-13 fix sets that;
+         * lo= reports the register read-back so a missing low-side return path
+         * shows up without a scope. */
         duty=(uint16_t)(((uint32_t)PWM_AUTORELOAD*5UL)/100UL);
         SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
         SET_DUTY_CYCLE_ALL(duty);
         phaseAB();
         power_bringup_pwm=1;
-        sprintf(response,"OK node=%u pwm=1 duty=5",
-                (unsigned int)ESC_NODE_ADDRESS);
+        lo_enable=escPhaseLowEnableCount();
+        sprintf(response,"OK node=%u pwm=1 duty=5 lo=%u",
+                (unsigned int)ESC_NODE_ADDRESS,(unsigned int)lo_enable);
         return 1;
     }
     if(strcmp(command,"spin test 100")==0) {
@@ -192,6 +211,140 @@ bit powerBringupHandleCommand(char *command, char *response)
                 (unsigned int)ESC_NODE_ADDRESS);
         return 1;
     }
+    if(command[0]=='d' && command[1]=='r' && command[2]=='a' &&
+       command[3]=='g' && command[4]==' ') {
+        /* `drag <d> <ss> <nn>` -- bounded open-loop six-step drag.
+         *
+         * `spin test 100` is 500us/step at 5% duty: ~33 electrical
+         * revolutions in 100ms.  That is invisible on a scope and far too
+         * little torque for a 5" outrunner, so "vibration, no rotation" from
+         * it says nothing about the power stage or the phase order.
+         *
+         * This command instead holds each of the six power combinations for
+         * `ss` milliseconds at `d`% duty while counting comparator output
+         * transitions.  One transition per commutation interval means the
+         * floating-phase BEMF path (divider -> CMP+ -> virtual neutral ->
+         * CMPRES) is alive; zero transitions while the rotor turns means the
+         * BEMF chain, not the power stage, is the problem.  It is a *forced*
+         * drag: it never consults BEMF to advance the step, so it cannot be
+         * mistaken for the AM32 startup/closed-loop path.
+         *
+         * Amplitude, not just speed, is what makes this valid: a 5" motor
+         * spins up on a few percent duty, and the DRV8320 die temperature and
+         * phase current stay bounded by the 3s ceiling below.  Keep the
+         * propeller off and the supply current-limited.
+         *
+         * Bounded by construction: duty 1..9%, 1..50ms/step, 1..60 steps
+         * => at most 3s, and every exit path (success, nFAULT, error) leaves
+         * through powerBringupAllOff(). */
+        duty_pct =(uint16_t)(command[5]-'0');
+        step_ms  =(uint16_t)(((command[7]-'0')*10U)+(command[8]-'0'));
+        step_count=(uint16_t)(((command[10]-'0')*10U)+(command[11]-'0'));
+        if(duty_pct<1U || duty_pct>9U || step_ms<1U || step_ms>50U ||
+           step_count<1U || step_count>60U) {
+            sprintf(response,"ERR node=%u drag range",
+                    (unsigned int)ESC_NODE_ADDRESS);
+            return 1;
+        }
+        if(!power_bringup_gate || driverFaultPresent()) {
+            powerBringupAllOff();
+            sprintf(response,"ERR node=%u drag=0 nf=%u",
+                    (unsigned int)ESC_NODE_ADDRESS,
+                    (unsigned int)driverFaultPresent());
+            return 1;
+        }
+        /* The comparator owns P4.1; leave its interrupts closed so the drag
+         * delay loop, not a CMP ISR, samples CMPRES. */
+        maskPhaseInterrupts();
+        duty=(uint16_t)(((uint32_t)PWM_AUTORELOAD*duty_pct)/100UL);
+        SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
+        SET_DUTY_CYCLE_ALL(duty);
+        power_bringup_pwm=1;
+        cmp_edges=0U;
+        cmp_prev=(uint8_t)getCompOutputLevel();
+        /* lo= tracks the largest number of low-side return phases any step in
+         * this drag actually enabled.  A correct six-step sequence shows
+         * lo >= 1 on every step: one high side chopping plus the opposite low
+         * side static (lo=2 when the complementary synchronous-rectification
+         * switch is on).  lo=0 means every step enabled only its high side:
+         * no two-phase current path, no torque, rotor cannot move -- which is
+         * exactly a "beeps but will not spin" report. */
+        lo_max=0U;
+        spin_step=1U;
+        for(step_number=0U; step_number<step_count; step_number++) {
+            comStep((int)spin_step);
+            lo_enable=escPhaseLowEnableCount();
+            if(lo_enable>lo_max) lo_max=lo_enable;
+            for(elapsed_us=0U; elapsed_us<(uint32_t)step_ms*1000UL;
+                elapsed_us+=100UL) {
+                if(driverFaultPresent()) {
+                    powerBringupAllOff();
+                    sprintf(response,"ERR node=%u drag=fault st=%u",
+                            (unsigned int)ESC_NODE_ADDRESS,
+                            (unsigned int)spin_step);
+                    return 1;
+                }
+                cmp_now=(uint8_t)getCompOutputLevel();
+                if(cmp_now!=cmp_prev) { cmp_prev=cmp_now; cmp_edges++; }
+                delayMicros(100UL);      /* feeds the watchdog internally */
+            }
+            spin_step++;
+            if(spin_step>6U) spin_step=1U;
+        }
+        powerBringupAllOff();
+        sprintf(response,"OK node=%u drag duty=%u ms=%u st=%u z=%u lo=%u nf=%u",
+                (unsigned int)ESC_NODE_ADDRESS,(unsigned int)duty_pct,
+                (unsigned int)step_ms,(unsigned int)step_count,
+                (unsigned int)cmp_edges,(unsigned int)lo_max,
+                (unsigned int)driverFaultPresent());
+        return 1;
+    }
+    if(command[0]=='b' && command[1]=='e' && command[2]=='m' &&
+       command[3]=='f' && command[4]==' ') {
+        /* `bemf <sss> <p>` -- sample one floating-phase comparator input.
+         *
+         * The rotor is turned by hand, or the motor is coasting after a drag.
+         * A live chain shows comparator transitions on each electrical
+         * half-revolution; a dead divider, a stuck CMP- path, or a
+         * mis-selected CMP+ input shows none on that phase.  This is the
+         * one test that separates "no BEMF reaching the comparator" from
+         * "BEMF fine, startup logic wrong" without any closed loop.
+         *
+         * It does *not* touch the gate: with the driver disabled all six FETs
+         * are off and the phase node already floats to the motor BEMF, and
+         * with the gate on but PWM off the phases are equally Hi-Z.  It only
+         * refuses while PWM is actually driving a phase, where the "floating"
+         * phase would carry a chopped level instead of BEMF. */
+        window_ms=(uint16_t)(((command[5]-'0')*100U)+
+                             ((command[6]-'0')*10U)+(command[7]-'0'));
+        phase_index=(uint8_t)(command[9]-'0');
+        if(window_ms<1U || window_ms>500U) {
+            sprintf(response,"ERR node=%u bemf range",
+                    (unsigned int)ESC_NODE_ADDRESS);
+            return 1;
+        }
+        if(power_bringup_pwm) {
+            sprintf(response,"ERR node=%u bemf pwm=1",
+                    (unsigned int)ESC_NODE_ADDRESS);
+            return 1;
+        }
+        maskPhaseInterrupts();
+        changeCompInput((phase_index==0U)?PHASE_A_COMP:
+                        ((phase_index==1U)?PHASE_B_COMP:PHASE_C_COMP));
+        cmp_edges=0U;
+        cmp_prev=(uint8_t)getCompOutputLevel();
+        for(elapsed_us=0U; elapsed_us<(uint32_t)window_ms*1000UL;
+            elapsed_us+=100UL) {
+            cmp_now=(uint8_t)getCompOutputLevel();
+            if(cmp_now!=cmp_prev) { cmp_prev=cmp_now; cmp_edges++; }
+            delayMicros(100UL);
+        }
+        sprintf(response,"OK node=%u bemf ph=%u ms=%u z=%u lvl=%u nf=%u",
+                (unsigned int)ESC_NODE_ADDRESS,(unsigned int)phase_index,
+                (unsigned int)window_ms,(unsigned int)cmp_edges,
+                (unsigned int)cmp_prev,(unsigned int)driverFaultPresent());
+        return 1;
+    }
     if(command[0]=='s' && command[1]=='t' && command[2]=='e' &&
        command[3]=='p' && command[4]==' ') {
         step_number=(uint8_t)(command[5]-'0');
@@ -208,8 +361,16 @@ bit powerBringupHandleCommand(char *command, char *response)
         }
         comStep((int)step_number);
         power_bringup_pwm=1;
-        sprintf(response,"OK node=%u step=%u",
-                (unsigned int)ESC_NODE_ADDRESS,(unsigned int)step_number);
+        /* lo= is the number of low-side return phases this step actually
+         * enabled.  A correct six-step step must show lo >= 1: one high side
+         * chopping and the opposite low side static (lo=2 in complementary
+         * mode, where the chopping phase's own low side also conducts).
+         * lo=0 means only the high side was enabled, so the phase has no
+         * return path and the motor cannot produce torque. */
+        lo_enable=escPhaseLowEnableCount();
+        sprintf(response,"OK node=%u step=%u lo=%u",
+                (unsigned int)ESC_NODE_ADDRESS,(unsigned int)step_number,
+                (unsigned int)lo_enable);
         return 1;
     }
     if(strcmp(command,"cmp on")==0) {

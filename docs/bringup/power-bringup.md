@@ -33,6 +33,12 @@ At `115200 8N1`, address the node explicitly:
 @1 step 5
 @1 step 6
 @1 alloff
+@1 bemf 200 0
+@1 bemf 200 1
+@1 bemf 200 2
+@1 gate on
+@1 drag 5 20 60
+@1 alloff
 ```
 
 `gate on` checks live `nFAULT` first. `pwm test 5` applies a fixed 5% duty
@@ -42,6 +48,132 @@ six-step `comStep()` mapping. `spin test 100` performs a finite 100 ms,
 `cmp on/off` controls only comparator edge
 interrupts. Every `alloff`, rejected command, or fault path disables PWM and
 the gate.
+
+### Parameterised commands are fixed width
+
+The console is self-delimiting and has no CR/LF terminator, so a free-form
+decimal tail cannot be told apart from a longer one (`drag 5 20 6` is a prefix
+of `drag 5 20 60`). The two parameterised commands therefore pin an exact
+line length; a trailing CR/LF is accepted and ignored.
+
+```text
+drag <d> <ss> <nn>    12 characters   duty 1..9 %, 01..50 ms/step, 01..60 steps
+bemf <sss> <p>        10 characters   001..500 ms window, phase 0..2 (A/B/C)
+```
+
+Examples: `@1 drag 5 20 60`, `@1 drag 3 05 06`, `@1 bemf 200 0`.
+
+## Open-loop drag and BEMF observation
+
+`spin test 100` is 500 us/step at 5% duty: about 33 electrical revolutions in
+100 ms. That is invisible on a scope and far too little torque for a 5"
+outrunner, so "vibration, no rotation" from it says nothing about the power
+stage or the phase order. Two commands replace it as the discriminator.
+
+`drag` holds each of the six commutation steps for `ss` ms at `d`% duty and
+counts comparator output transitions while it runs. It is a **forced** drag:
+it never consults BEMF to advance the step, so a pass proves the six power
+combinations, the phase order, and the gate path can move the rotor, and a
+zero transition count during a visibly turning rotor points at the BEMF chain
+instead. It is bounded to at most 3 s and always ends with `alloff`.
+
+`bemf` selects one floating-phase comparator input, masks comparator edge
+interrupts, and counts transitions over the window. It deliberately does not
+touch the gate: with the driver disabled all six FETs are off and the phase node
+already floats to the motor BEMF, and with the gate on but PWM off the phases are
+equally Hi-Z. It refuses only while PWM is actively driving a phase (`ERR
+node=1 bemf pwm=1`), where the "floating" phase would carry a chopped level.
+
+Turn the rotor by hand, or read it immediately after a `drag` while the rotor
+coasts: one transition per electrical half-revolution means the divider, the
+virtual neutral and that `CMP+` input are alive; none on every phase means the
+BEMF chain never reaches the comparator. It is the one test that separates "no
+BEMF to the comparator" from "BEMF fine, startup logic wrong" without any closed
+loop.
+
+Both commands report `z=` (transitions). Addressed reply fields are:
+
+```text
+OK node=1 drag duty=5 ms=20 st=60 z=0 lo=1 nf=0
+OK node=1 bemf ph=0 ms=200 z=0 lvl=0 nf=0
+OK node=1 step=1 lo=1
+OK node=1 pwm=1 duty=5 lo=1
+```
+
+`z=0` on a turn is the failure signature, not a harness error. `lo=` is the
+low-side enabling self-check described next.
+
+### Low-side enabling self-check (`lo=`) -- the "beeps but will not spin" root cause
+
+A six-step BLDC drive always has **two** phases conducting: one high side
+chopping and the opposite low side held on. The upstream switch is explicit
+(`docs/ref/AM32/Mcu/g431/Src/phaseouts.c`):
+
+```c
+case 1: phaseAPWM(); phaseBLOW(); phaseCFLOAT();   /* A-B */
+case 3: phaseALOW(); phaseBFLOAT(); phaseCPWM();   /* C-A */
+```
+
+On this MCU the complementary output enable is `CCnNE` (`CCER1.b2` = `CC1NE`,
+`CCER1.b6` = `CC2NE`, `CCER2.b2` = `CC3NE`; manual §27.9.17, and the same
+positions the vendor SDK derives in `zf_pwm.c`). `CCnNP` is **only polarity**
+and does not enable the output -- a channel with `CCnE=CCnNE=0` is disabled and
+its phase floats, exactly as `phaseouts.c`'s own CCER table states.
+
+Until the 2026-10-13 fix the six ported phase functions set the polarity bit
+where the enable bit belongs, so **no step ever enabled a low-side return
+phase**. Every step drove only its high side: the phase node had no return
+path, no sustained current flowed, and the rotor only vibrated. The startup
+tune remained audible because one chopped phase still pushes edge current
+through the two floating phases (the motor acts as a speaker) -- which is why
+"beeps but will not rotate" looked like a startup or BEMF fault instead of a
+gate fault. `allOff()` and the BEMF path were never involved.
+
+`lo=` reports how many low-side return phases the step's CCER actually enabled,
+read back from the register (`escPhaseLowEnableCount()`, power-bringup only):
+
+| `lo=` | meaning |
+| --- | --- |
+| 0 | no low-side return phase -- one phase driven only, no torque |
+| 1 | correct: one high side chopping + one low side static |
+| 2 | correct complementary mode: the chopping phase's own low side also conducts |
+
+`@1 pwm test 5` calls `phaseAB()` (step 1) and is the fastest check: it must
+answer `lo=1`. On the scope, the B low-side gate (`LO_B`, P0.3 -> U2.28) must be
+static high for the whole of `@1 step 1`, not low. This check is static and
+register-level; it does **not** prove the phase order -- use `drag` for that.
+
+Corrected codes (non-complementary / complementary, BC6H):
+
+| step | combination | `CCER1` | `CCER2` |
+| --- | --- | --- | --- |
+| 1 | A PWM + B low + C float | `0x41` / `0x45` | `0x00` |
+| 2 | C PWM + B low + A float | `0x40` | `0x01` / `0x05` |
+| 3 | C PWM + A low + B float | `0x04` | `0x01` / `0x05` |
+| 4 | B PWM + A low + C float | `0x14` / `0x54` | `0x00` |
+| 5 | B PWM + C low + A float | `0x10` / `0x50` | `0x04` |
+| 6 | A PWM + C low + B float | `0x01` / `0x05` | `0x04` |
+
+Same spurious `CCnNP` remains in features that are off the normal six-step path
+and were deliberately left alone: `fullBrake()` writes only `CCnNP`, so it
+coasts instead of braking (see its in-file comment), and `twoChannelForward` /
+`twoChannelReverse` (brushed) carry the same bit. `proportionalBrake()` already
+sets `CCnNE` + `CCnNP`, so it does brake, with the low-side polarity inverted.
+
+Automate the sequence with:
+
+```bash
+python3 tools/test-open-loop-drag.py /dev/ttyACM1 --node 1
+python3 tools/test-open-loop-drag.py /dev/ttyACM1 --dry-run     # no hardware
+python3 tools/test-open-loop-drag.py --selftest                 # encoder only
+```
+
+The script requires `pyserial`, runs `status` -> three baseline `bemf` windows
+(rotor still: a toggling comparator here is noise) -> `gate on` -> `drag` ->
+three coast `bemf` windows, checks every reply for `nf=0`, and always sends
+`alloff` during cleanup. `--require-edges` turns "zero comparator transitions
+during the drag" into a failure; without it the zero count is reported as the
+diagnostic result. Use `--duty`, `--step-ms`, `--steps` and `--bemf-ms` to sweep.
 
 Automate the addressed gate and six-step smoke test with:
 
@@ -135,6 +267,38 @@ their MOSFETs, phase wiring, dead time, and DRV8320 GDF/OCP/CPUV causes.
 Do not repeat long static PWM tests. Use `@1 alloff` immediately after a fault
 and capture the selected half-bridge gate pins before testing again.
 
+## Open-loop drag status (2026-10-13)
+
+- `drag` and `bemf` are added but **not yet run on hardware**; the pinned
+  firmware (`code` grows by ~2.9 KB over the pre-drag power-bringup image) and
+  the `tools/test-open-loop-drag.py` driver are in place.
+- `spin test 100` remains for backward compatibility but is superseded by
+  `drag`, which is slow enough (20 ms/step instead of 500 us/step) to produce
+  real torque and to see on a scope.
+- The intended first run is `@1 drag 5 20 60` with the propeller removed,
+  current-limited supply, and probes on ENABLE/nFAULT/HOC. `z>0` plus a turning
+  rotor clears the power stage and phase order; `z=0` while the rotor turns
+  moves the investigation to the BEMF chain.
+
+## Low-side enable correction (2026-10-13)
+
+A 2026-10-13 audit of the six `phaseX()` functions found that the low-side
+return phase was never enabled (see the self-check section above). That makes
+torque production impossible and fully explains "audible startup tone, no
+rotation, vibration only". `phaseouts.c` now sets `CCnNE` for the return phase
+(and the complementary `CCnNE` for the chopping phase); the conducting phase
+per step, the phase order, the rotation direction and the BEMF monitoring phase
+are unchanged from upstream. `@1 step N`, `@1 pwm test 5` and `@1 drag` now
+report `lo=` so the register state is visible without a scope.
+
+This is a hardware-layer register correction, not a control-law change: the
+upstream combination already required the low-side phase, and `phaseouts.c`'s
+own CCER truth table already stated that `CCnNE=1` is what turns a low side on.
+**It is not yet verified on hardware.** The first confirmation is
+`@1 pwm test 5` answering `lo=1` (it answered `lo=0` before the fix) and
+`LO_B` staying static high through `@1 step 1`; the second is
+`@1 drag 5 20 60` producing torque and a nonzero comparator count.
+
 ## Current Status (2026-10-12)
 
 - `service` `@1 ping` was physically verified: `PONG node=1 fw=2.21`.
@@ -161,3 +325,8 @@ and capture the selected half-bridge gate pins before testing again.
 - The current leading investigation is the production automatic-start path:
   BEMF comparator output, zero-cross detection, first commutation, and closed-
   loop handoff. Static power-bringup steps have not validated that path.
+- As of 2026-10-13 the more likely blocker is *upstream* of the startup path:
+  the six commutation steps never enabled a low-side return phase, so no step
+  could produce torque at all (see the low-side enable self-check section).
+  Confirm with `@1 pwm test 5` -> `lo=1` and `@1 drag 5 20 60` before spending
+  more scope time on BEMF. The closed-loop start path is still unverified.
