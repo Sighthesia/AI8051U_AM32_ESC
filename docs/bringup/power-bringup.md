@@ -385,6 +385,44 @@ driver input is the suspect rather than the read-back timing.
 - First run was `@1 drag 5 20 60` with the propeller removed, current-limited
   supply, and probes on ENABLE/nFAULT/HOC: rotor steps forward, no nFAULT.
 
+## Production startup attempt (2026-10-13)
+
+First run of the production AM32 startup path on the fixed firmware, driven from
+the host with `tools/test-production-throttle.py` (KISS frames on CN3,
+4 s zero -> 4 s throttle 30 = 11.8% -> 1 s zero). Scope: `200 ms/div`, SINGLE,
+trigger `C4 = ENABLE` rising, all channels 5 V/div.
+
+| t (s, rel. ENABLE rise) | ENABLE | nFAULT | HOC | LOA |
+| --- | --- | --- | --- | --- |
+| < 0 | 0 V | 4.53 V | 0 V | 0 V |
+| 0.00 - 0.10 | 4.54 V | 4.5 V | driving (peaks 19.8 V) | low |
+| **0.10 - 0.25** | 4.54 V | **low (-0.1 V)** | mean 13.5 V (68% of 19.84) | low |
+| 0.25 - 0.35 | 4.54 V | high again | low | mean 9.93 V (98% of 10.16) |
+| 0.40 | **0 V (off)** | high | 0 V | 0 V |
+
+The failure reproduces on every attempt and the ordering is unambiguous:
+
+1. The firmware enables the gate and the gate drive really works (HOC/LOA
+   switching, the expected brief nFAULT dip at ENABLE rise, then nFAULT high).
+2. Only after about 100 ms does the DRV8320 pull nFAULT low, while ENABLE is
+   still high - **the driver reports the fault first**, the firmware shut-down
+   follows.
+3. Duty reaches 60-100% just before the fault, i.e. full duty into a stalled
+   motor, which is the current signature of an ineffective current limit (see
+   deviation-matrix R10).
+
+The bench supply was **current-limited at <= 2 A**, so this capture cannot
+distinguish a supply collapse (`VM` below UVLO) from a driver-level fault
+(`CPUV`, `GDF`, `VDS_OCP`). The `VDS` pin (U2.19) is a 33 k pull-up to the
+DRV8320R buck's 5 V VCC, expected to be the least sensitive of the seven
+levels, so `VDS_OCP` is the least likely; a `VM` UVLO is the leading candidate
+and needs the next instrumented capture.
+
+Settled so far: the power stage, phase order, gate path, ENABLE control and the
+BEMF chain are all functional, and the production startup path runs far enough
+to drive the bridge at high duty. What remains is electrical - which rail
+collapses first, `VM` or the driver's own supply.
+
 ## Low-side enable correction (2026-10-13)
 
 A 2026-10-13 audit of the six `phaseX()` functions found that the low-side
