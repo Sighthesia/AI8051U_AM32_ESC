@@ -103,6 +103,32 @@ OK node=1 pwm=1 duty=5 lo=1
 `z=0` on a turn is the failure signature, not a harness error. `lo=` is the
 low-side enabling self-check described next.
 
+### BEMF chain verified by hand (2026-10-13)
+
+40 s of back-to-back `@1 bemf 500 <phase>` windows with the power stage off,
+rotor turned by hand from about t=23 s
+(`docs/bringup/artifacts/2026-10-13-bemf-hand-turn.md`):
+
+| Rotor | A (`ph=0`) | B (`ph=1`) | C (`ph=2`) |
+| --- | --- | --- | --- |
+| still, 21 windows | `z=0` | `z=0` | `z=0` |
+| turning | `z` 4..27 | `z` 21..**174** | `z` 20..80 |
+
+The still baseline is exactly zero, so the comparator has no noise floor to
+mistake for signal. While the rotor turns all three phases count, and `lvl`
+flips 1/0, so the divider network, the virtual neutral (P4.4/P4.5), all three
+`CMP+` selections and the `CMPRES` read path are working.
+
+Count sanity: 2-5 rev/s x 7 pole pairs = 14-35 electrical half-revolutions per
+500 ms window, which brackets the observed counts.
+
+Consequence: "BEMF never reaches the comparator" is ruled out as an
+explanation for the missing production rotation, and the earlier
+"production image does not rotate" observation was taken with a build that
+predates the low-side enable fix, i.e. one that could not produce torque at
+all. The remaining unverified item is the production startup/closed-loop path
+itself, which has never run on the fixed firmware.
+
 ### Low-side enabling self-check (`lo=`) -- the "beeps but will not spin" root cause
 
 A six-step BLDC drive always has **two** phases conducting: one high side
