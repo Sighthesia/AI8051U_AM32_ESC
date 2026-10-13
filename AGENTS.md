@@ -27,13 +27,15 @@ AM32 2.21 固件移植到 **AI8051U-34K64-QFN48**，跑在五寸六旋翼**双�
 | [`8051-isr-register-bank-sharing`](.agents/skills/8051-isr-register-bank-sharing/SKILL.md) | 8051 嵌套 ISR 寄存器组共享规则 |
 | [`c251-wine-build`](.agents/skills/c251-wine-build/SKILL.md) | Linux/Wine 下 C251/uVision 构建和日志排查 |
 
-## 当前实测状态（2026-10-12）
+## 当前实测状态（2026-10-13）
 
 - `service @1 ping` 已实测成功；最新稳定控制串口是 `/dev/ttyACM1`，`/dev/ttyACM0` 曾在测试期间断连。
-- 生产镜像能听到启动蜂鸣，但连续电机旋转仍未验证成功；`spin test 100` 只能产生振动。
+- 生产镜像能听到启动蜂鸣，但连续电机旋转仍未验证成功；`spin test 100` 只能产生振动（500 us/步、5% 占空比，100 ms 内约 33 个电周期），已由 `drag` 取代。
+- power-bringup 新增 `drag <d> <ss> <nn>`（12 字符定宽：占空比 1..9%、01..50 ms/步、01..60 步，上限 3 s）与 `bemf <sss> <p>`（10 字符定宽：001..500 ms、相 0..2），配套 `tools/test-open-loop-drag.py`。两者都是强制换相，不查 BEMF；`drag` 统计比较器跳变 `z=`，`bemf` 在功率级关断后单相观察浮空相。**尚未上板实测。**
+- ⚠⚠ **2026-10-13 查出「能蜂鸣但不能起转」的根因：六步换相从未使能低边返回相。** 六个 `phaseX()` 只置高边使能 `CCnE`，把对相写成了 `CCnNP`（**极性**位，不使能输出），从未置 `CCnNE`（`phaseAB` = `CCER1 0x81` = CC1E + CC2NP）；上游 `comStep` 每步是「一相高边斩波 + 对相低边常通 + 第三相悬空」。于是每步只有一相被驱动、相线没有回路，电机不产生转矩，只振动；蜂鸣可闻是因为单相斩波仍把边沿电流打进两个悬空相（电机像喇叭），**所以「能蜂鸣」是单相驱动的特征，不是功率级正常的证据**。`phaseouts.c` 已按上游组合修正为 `CCnNE`（步 1/2/3/4/5/6 非互补 `0x41/0x40/0x04/0x14/0x10/0x01`，互补 `0x45/…/0x54/0x50/0x05`），相序、方向、监视相不变；`pwm test 5`/`step N`/`drag` 新增 `lo=`（回读 CCER 里已使能的低边返回相个数，合法 ≥1，修正前 `0`）。**未上板验证**，详见 `docs/bringup/power-bringup.md` 的 low-side enabling self-check 与偏差矩阵 R9。
 - DRV8320 `gate on` 的 nFAULT 唤醒低脉冲约 `382 us`，恢复高后约 `284 us` 才出现 HOC，符合唤醒后再输出门极的顺序。
-- 最新静态 `step 2/3` 捕获：HOC 有效、LOA 保持低、ENABLE 保持高、nFAULT 保持高；历史 `step 3` 重复 nFAULT 低脉冲尚未在最新 ACM1 长窗口测试中复现。
-- 当前已证明固定功率输出和部分门极动作正常，但生产 BEMF 零交叉、自动起动和闭环换相仍未验证；“能蜂鸣但不能起转”的首要排查方向是 BEMF/比较器/自动换相链路。
+- 最新静态 `step 2/3` 捕获：HOC 有效、LOA 保持低、ENABLE 保持高、nFAULT 保持高；历史 `step 3` 重复 nFAULT 低脉冲尚未在最新 ACM1 长窗口测试中复现。⚠ 注意 `step 3`（C-A）按上游本应让 A 低边常通，捕获里 LOA 保持低正是上面那条缺陷的现场证据。
+- 当前已证明固定功率输出和部分门极动作正常；低边缺陷修正后，**首先确认 `@1 pwm test 5` 回 `lo=1`、`LO_B` 在 `@1 step 1` 期间恒高、`@1 drag 5 20 60` 有转矩**，再回到生产 BEMF 零交叉、自动起动和闭环换相（仍未验证）。
 - 示波器当前基线：SDS824X HD `192.168.10.2:5025`、`CHDR OFF`；C1=`HOC`、C2=`LOA`、C3=`nFAULT`、C4=`ENABLE`；`2 us/div` 用于门极边沿，`200 ms/div` 用于唤醒和间歇故障。
 - 示波器停止帧读取必须遵循新技能的触发电平和保帧顺序；不得把空 CSV 当成低电平证据。
 
@@ -43,6 +45,10 @@ AM32 2.21 固件移植到 **AI8051U-34K64-QFN48**，跑在五寸六旋翼**双�
   无感闭环、启动保护、失效保护 —— 改 PID 增益、改换相时序、改状态机判据、
   改符号方向都算违规。允许动的只有：寄存器名、类型宽度、延时实现、HAL 调用名。
   每一处偏离都要有一行注释说明**为什么能不同**。
+  ⚠ 边界：2026-10-13 修 `phaseX()` 的 CCER 字码**不算**改换相逻辑 —— 每步导通的相、
+  相序、方向、监视相仍与上游逐字一致，改的只是「让上游要求的那一相真的导通」的
+  寄存器编码（把误写的极性位 `CCnNP` 换成低边使能位 `CCnNE`）。判据：要先说得出
+  上游那一步的相组合，再说得出该置哪一位；说不出就不许动。
 - **参数是编译期常量。** 不做 bootloader，不做参数 EEPROM 多次烧录。
   `app/Mcu/8051u/Src/eeprom.c` 里的 `default_settings[192]` 就是全部参数。
 - **C251 的 `int` 是 16 位。** 上游 AM32 写给 ARM GCC，`int` 天然 32 位。
@@ -64,6 +70,9 @@ tools/
   build-profile.sh 按 profile 构建（production / service / bench alias / full-bringup alias / uart-bringup）
   verify-image-profile.py 静态核对 profile 映射与入库状态
   verify-isr-shared-state.py 静态核对跨 ISR 共享状态的 volatile 契约
+  test-power-bringup.py      power-bringup 门极/静态 step 冒烟（需 pyserial）
+  test-open-loop-drag.py     power-bringup `drag`/`bemf` 开环判别驱动
+                             （无硬件可 `--selftest` / `--dry-run`）
   flash-app.sh    经 stcgal 串口 ISP 烧录
   setup-stcgal.sh 首次装带 AI8051U 型号补丁的 stcgal
 docs/ref/         参考工程副本（AM32 上游 / Icey7122 旧移植 / Seekfree SDK），

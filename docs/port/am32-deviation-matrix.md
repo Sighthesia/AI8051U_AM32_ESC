@@ -138,7 +138,7 @@ CRC 覆盖 bytes 0..9）→ `escSerialPoll()`（主循环，非 ISR 解析）→
 - power-bringup `gate on` 唤醒后 nFAULT 可恢复高；最新 `/dev/ttyACM1` 捕获中静态 step 2、step 3 均能产生 HOC，LOA 保持低，ENABLE 保持高，nFAULT 保持高。
 - 最新 200 ms/div 长窗口重复 step 3 约 1 秒，未复现历史上的重复 nFAULT 低脉冲；2026-10-11 的重复低脉冲保留为间歇性历史证据，不作为当前已复现结论。
 - 完整 `tools/test-power-bringup.py /dev/ttyACM1 --node 1` 的 200 ms/div 捕获显示：ENABLE 上升约 10 us 后 nFAULT 低约 382 us，nFAULT 恢复约 284 us 后 HOC 动作；该时序符合 DRV8320 唤醒过程。
-- `spin test 100` 只能产生振动，不能作为 AM32 自动起动/闭环正常的证据。
+- `spin test 100` 只能产生振动（500 us/步、5% 占空比，100 ms 内约 33 个电周期），不能作为 AM32 自动起动/闭环正常的证据。2026-10-13 起由 `drag <d> <ss> <nn>`（12 字符定宽；占空比 1..9%、01..50 ms/步、01..60 步，上限 3 s）取代：它把六个功率组合各保持 `ss` ms，同时统计比较器跳变数 `z=`，并始终以 `alloff` 收尾。`bemf <sss> <p>`（10 字符定宽）在功率级关断后单相观察浮空相 BEMF。两者都是**强制**换相，不查 BEMF，因此不能冒充 AM32 起动路径。判据：转子转动且 `z>0` → 功率级/相序/门极路径正常；转子转动但 `z=0` → BEMF 链路（分压→CMP+→虚拟中点→CMPRES）未到达比较器；`drag` 期间 nFAULT 拉低 → 该功率组合故障，回到静态 `step` 表。配套 `tools/test-open-loop-drag.py`（不改硬件时可 `--selftest`/`--dry-run`）。**尚未上板实测。**
 - 示波器稳定操作记录：SDS824X HD 使用 `192.168.10.2:5025`、`CHDR OFF`；门极捕获通道为 C1=HOC、C2=LOA、C3=nFAULT、C4=ENABLE；`2 us/div` 用于边沿，`200 ms/div` 用于唤醒/间歇故障；读取停止帧前不再查询状态或发送会覆盖停帧的配置；最新稳定控制口为 `/dev/ttyACM1`。
 - 当前核心问题仍是“能蜂鸣但没有验证连续起转”：固定换相/门极输出已部分验证，生产 BEMF 零交叉、自动起动和闭环换相仍未验证成功。
 
@@ -175,10 +175,38 @@ CRC 覆盖 bytes 0..9）→ `escSerialPoll()`（主循环，非 ISR 解析）→
 - R8 DRV8320 6x PWM 极性与死区（2026-10-11 记录并核对，最新门极捕获未改变结论）：
   网表 `U2.18/U10.18(MODE)=GND` = 6x PWM 模式（手册 §8.3.1.1.1），INHx/INLx 均为高有效，
   真值 `00→Hi-Z / 01→H / 10→L / 11→Hi-Z（互锁）`。核对结论：(a) 本移植极性正确——
-  `CCMR=0x68`（PWM1）+ CCER 极性位全 0（高有效）+ `OISR=0x00`（空闲低=关断），
-  与“低端反相/Active Low”隐患不沾边；(b) 互补 `1/1` 由 PWMA 硬件死区保证永不静态 `11`
+  `CCMR=0x68`（PWM1）+ `OISR=0x00`（空闲低=关断），与“低端反相/Active Low”隐患不沾边。
+  ⚠ 2026-10-13 更正：R8 原文还写着「CCER 极性位全 0」，但六个换相步其实**置了**
+  `CCnNP`（极性位），并且**从未置** `CCnNE`（低边使能位）—— 见 R9。(b) 互补 `1/1` 由 PWMA 硬件死区保证永不静态 `11`
  （死区内 `00`→Hi-Z 滑行一拍，安全），`DEAD_TIME=35`（48MHz 下约 729ns）量级合理，
   但未用示波器对 FET 开关波形标定；(c) `11→Hi-Z` 互锁是兜底而非正常态，
   换相/斩波重叠交越仍会表现为相线 Hi-Z + 可能的 VDS_OCP。历史 `step 3` 重复
   nFAULT 现象尚未在最新 `/dev/ttyACM1` 长窗口捕获中复现；不据此修改字码，仍待
   生产 BEMF/闭环证据及必要的 `GLA/GHC/GLC`、VM/电荷泵测量后定论。
+- R9 六步换相低边返回相从未使能（2026-10-13 发现并修正，**待上板验证**）：
+  **现象**：生产镜像启动蜂鸣可闻，但转子不转、只振动；最新静态 `step 2/3` 捕获
+  里 HOC 有效而 LOA 保持低、ENABLE/nFAULT 正常。
+  **根因**：上游 `comStep` 每一步都是「一相高边斩波 + 对相低边常通 + 第三相悬空」
+  （`docs/ref/AM32/Mcu/g431/Src/phaseouts.c`：`case 1: phaseAPWM(); phaseBLOW();
+  phaseCFLOAT();`），但移植的六个 `phaseX()` 只置了高边使能位 `CCnE`，把对相写成
+  `CCnNP`（**极性**位，不使能输出），从未置低边使能位 `CCnNE`：
+  `phaseAB` = `CCER1 0x81`（CC1E + CC2NP）、`phaseCA` = `0x08`（CC1NP）、
+  `phaseCB` = `0x80`（CC2NP）、`phaseBC`/`phaseAC` = `0x08`（CC3NP）。
+  于是每一步只有一相高边在斩波、另两相两个管子都关，相线没有回流路径，电机不产生
+  任何持续转矩 —— 这与 `phaseouts.c` 自己的 CCER 真值表（`0 0 → 该相悬空`、
+  `1 0 → 低边常关`）、手册 §27.9.17、厂商 `zf_pwm.c`（低边使能位就是 b2/b6）都矛盾。
+  **为什么蜂鸣仍然可闻**：单相斩波仍把边沿电流打进两个悬空相（电机像喇叭），
+  所以“能蜂鸣”是**单相驱动**的特征，不是功率级正常的证据。
+  **旁证**：`fullBrake()` 写 `0x88/0x08`（只有极性位）被作者注释为「实际效果是三相
+  全悬空（滑行），不是下管短接制动」—— 这正是“CCnNP 不使能输出”的直接实测。
+  **修正**（BC6H，非互补/互补）：step1 `0x41`/`0x45`+`0x00`、step2 `0x40`+`0x01`/`0x05`、
+  step3 `0x04`+`0x01`/`0x05`、step4 `0x14`/`0x54`+`0x00`、step5 `0x10`/`0x50`+`0x04`、
+  step6 `0x01`/`0x05`+`0x04`。每步导通的相、相序、方向、监视相与上游逐字一致，
+  **不是控制律改动**，只是让该组合真的出现在引脚上。
+  **自检**：power-bringup 的 `pwm test 5` / `step N` / `drag` 新增 `lo=`（回读 CCER 里
+  已使能的低边返回相个数），合法 ≥1、`lo=0` = 只有高边；修正前 `0`、修正后 `1`。
+  这是静态寄存器判据，**不证明相序** —— 相序仍要 `drag`。未上板验证，步骤见
+  `docs/bringup/power-bringup.md` 的 low-side enabling self-check。
+  **刻意未动**：`fullBrake()`（真制动还牵扯主循环每周期覆写 CCR，见其文件内注释）、
+  `twoChannelForward/Reverse`（brushed 路径）、`proportionalBrake()`（已同时置
+  `CCnNE`+`CCnNP`，本来就制动）—— 都不在正常六步路径上。
