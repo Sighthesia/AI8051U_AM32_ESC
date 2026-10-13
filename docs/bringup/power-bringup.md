@@ -316,21 +316,48 @@ follows, so a genuinely pulled-down or shorted ENABLE pin is still caught.
 visible without a scope: `gate=1 rd=1` = settled read, `gate=0 rd=0` = the pin
 never followed.
 
-**Not yet re-verified on hardware** — the next flash of power-bringup must show
-`OK node=1 gate=1 nf=0 rd=1`.
+**Re-verified on hardware 2026-10-13** after flashing the fixed image:
 
-## Open-loop drag status (2026-10-13)
+```text
+@1 gate on      -> OK node=1 gate=1 nf=0 rd=1
+@1 status       -> PB node=1 nf=0 gate=1 pwm=0 cmp=0
+@1 pwm test 5   -> OK node=1 pwm=1 duty=5 lo=1
+@1 alloff       -> OK node=1 alloff
+```
 
-- `drag` and `bemf` are added but **not yet run on hardware**; the pinned
-  firmware (`code` grows by ~2.9 KB over the pre-drag power-bringup image) and
-  the `tools/test-open-loop-drag.py` driver are in place.
+`gate=1 rd=1` is the settled read-back, and every `step`/`drag` now passes the
+gate check instead of returning `ERR ... gate=0`. If a future image reports
+`gate=0 rd=0`, the pin itself never followed the write and the wiring or the
+driver input is the suspect rather than the read-back timing.
+
+## Current Status (2026-10-13, after the read-back and low-side fixes)
+
+- Both blockers are cleared on hardware: the power stage can be enabled
+  (`gate=1 rd=1`) and every six-step state enables a low-side return phase
+  (`lo=1` in `pwm test 5`, `step 1/2/3`, and all `drag` runs).
+- The rotor advances step by step under `@1 drag` (operator-observed), which
+  confirms the power stage, the phase order and the direction. Open-loop
+  "continuous rotation" is not expected from `drag` at its 9% duty cap.
+- Next milestone: the production AM32 startup path (BEMF zero crossing, first
+  commutation, closed-loop hand-off) with a KISS throttle ramp - still
+  unverified.
+- `z` values from `drag` are not a rotor-speed measurement (see the low-side
+  section); do not use them as BEMF evidence.
+- The historical 2026-10-11 repeated `step 3` nFAULT lows are still not
+  reproduced; the 2026-10-13 captures show nFAULT high (4.56-4.69 V) through
+  `step` and `drag` with only the expected DRV8320 wake/sleep transients.
+
+## Historical Status (2026-10-12)
+
+- `drag`/`bemf` (**2026-10-13 morning plan, executed later that day**): the
+  pinned firmware and `tools/test-open-loop-drag.py` are in place. Outcome and
+  replies are recorded under "Low-side enable correction" above; `bemf` is
+  still unrun.
 - `spin test 100` remains for backward compatibility but is superseded by
   `drag`, which is slow enough (20 ms/step instead of 500 us/step) to produce
   real torque and to see on a scope.
-- The intended first run is `@1 drag 5 20 60` with the propeller removed,
-  current-limited supply, and probes on ENABLE/nFAULT/HOC. `z>0` plus a turning
-  rotor clears the power stage and phase order; `z=0` while the rotor turns
-  moves the investigation to the BEMF chain.
+- First run was `@1 drag 5 20 60` with the propeller removed, current-limited
+  supply, and probes on ENABLE/nFAULT/HOC: rotor steps forward, no nFAULT.
 
 ## Low-side enable correction (2026-10-13)
 
@@ -346,10 +373,40 @@ report `lo=` so the register state is visible without a scope.
 This is a hardware-layer register correction, not a control-law change: the
 upstream combination already required the low-side phase, and `phaseouts.c`'s
 own CCER truth table already stated that `CCnNE=1` is what turns a low side on.
-**It is not yet verified on hardware.** The first confirmation is
-`@1 pwm test 5` answering `lo=1` (it answered `lo=0` before the fix) and
-`LO_B` staying static high through `@1 step 1`; the second is
-`@1 drag 5 20 60` producing torque and a nonzero comparator count.
+
+**Verified on hardware 2026-10-13** (power-bringup image, `/dev/ttyACM0`):
+
+| Command | Reply |
+| --- | --- |
+| `@1 pwm test 5` | `OK node=1 pwm=1 duty=5 lo=1` (answered `lo=0` before the fix) |
+| `@1 step 1/2/3` | `OK node=1 step=N lo=1` |
+| `@1 drag 5 20 60` | `OK node=1 drag duty=5 ms=20 st=60 z=998 lo=1 nf=0` |
+| `@1 drag 9 50 60` | `OK node=1 drag duty=9 ms=50 st=60 z=2894 lo=1 nf=0` |
+| `@1 drag 9 20 60` | `... z=1226 lo=1 nf=0` |
+| `@1 drag 7 50 60` | `... z=2734 lo=1 nf=0` |
+
+Functional confirmation: **the rotor advances one commutation step at a time,
+stepper-fashion, and mostly does complete each step.** That requires a real
+current path through the motor, so the low-side return phase is now conducting
+and the six-step phase order and direction are correct. Before the fix the same
+commands only made the motor vibrate.
+
+⚠ `z` is a weak signal: changing the step rate from 50 ms to 20 ms (2.5x the
+electrical speed) barely changes it (~1000 toggles/s in every run), so `z` here
+is dominated by ringing/noise while a phase is driven, not by rotor BEMF. `z>0`
+proves the floating phase reaches the comparator, nothing more; rotor motion is
+the operator observation above, not the `z` value.
+
+⚠ The operator reported the stepper motion as hard to see. `drag` is capped at
+9% duty, which is marginal torque; a smoother spin needs the production startup
+ramp, not a larger `drag`.
+
+⚠ Probe labels need re-verification: with `step 3` the C1/HOC probe sits at
++7.9 V with narrow low-going notches and C2/LOA also swings 0 to +7.9 V, and
+`step 2` produces the same two shapes. Both 7.9 V levels are above a 5 V
+MCU-logic pin, so C1/C2 are not on the two different phase-A/B low-side gates
+the current map claims. Re-check the map before drawing dead-time conclusions
+from these two channels.
 
 ## Current Status (2026-10-12)
 
