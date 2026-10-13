@@ -130,7 +130,15 @@ IMAGES = {
     "AM32": (ROOT / "app" / "Listings" / "AM32_AI8051U.map",
              ROOT / "app" / "Objects" / "AM32_AI8051U.hex"),
     "AM32_B": (ROOT / "app" / "Listings" / "AM32_AI8051U_b.map",
-               ROOT / "app" / "Objects" / "AM32_AI8051U_b.hex"),
+              ROOT / "app" / "Objects" / "AM32_AI8051U_b.hex"),
+    "AM32_C": (ROOT / "app" / "Listings" / "AM32_AI8051U_c.map",
+              ROOT / "app" / "Objects" / "AM32_AI8051U_c.hex"),
+    "AM32_D": (ROOT / "app" / "Listings" / "AM32_AI8051U_d.map",
+              ROOT / "app" / "Objects" / "AM32_AI8051U_d.hex"),
+    "AM32_E": (ROOT / "app" / "Listings" / "AM32_AI8051U_e.map",
+              ROOT / "app" / "Objects" / "AM32_AI8051U_e.hex"),
+    "AM32_F": (ROOT / "app" / "Listings" / "AM32_AI8051U_f.map",
+              ROOT / "app" / "Objects" / "AM32_AI8051U_f.hex"),
 }
 
 # Accepted --build-log label prefixes. Anything else before an `=` is treated as
@@ -1563,12 +1571,21 @@ def check_project():
         # -D on the command line. If this drifts, both nodes report node 1.
         include = field("C251/VariousControls/IncludePath") or ""
         head = include.split(";")[0]
-        expected_head = ".\\target\\A" if name == "AM32" else ".\\target\\B"
+        suffix = "" if name == "AM32" else name.rsplit("_", 1)[1]
+        expected_head = ".\\target\\" + ("A" if not suffix else suffix)
         if head != expected_head:
             fail("%s: IncludePath head must be %r, got %r"
                  % (where, expected_head, head))
         out = field("TargetCommonOption/OutputName")
-        if out not in ("AM32_AI8051U", "AM32_AI8051U_b"):
+        expected_output = {
+            "AM32": "AM32_AI8051U",
+            "AM32_B": "AM32_AI8051U_b",
+            "AM32_C": "AM32_AI8051U_c",
+            "AM32_D": "AM32_AI8051U_d",
+            "AM32_E": "AM32_AI8051U_e",
+            "AM32_F": "AM32_AI8051U_f",
+        }[name]
+        if out != expected_output:
             fail("%s: unexpected OutputName %r (flashing the wrong image puts "
                  "two motors on one throttle)" % (where, out))
 
@@ -1601,7 +1618,7 @@ def check_project():
                      "-- the gate would not check anything it contains"
                      % (where, name))
 
-    # A/B must never collapse into the same output file.
+    # Targets must never collapse into the same output file.
     outputs = [b.findtext(".//OutputName") for b in blocks]
     if len(set(outputs)) != len(outputs):
         fail("uvproj: both targets write the same OutputName %r" % outputs)
@@ -1805,7 +1822,14 @@ def check_build_log(path, target=None):
         fail("%s: cannot parse the target summary line" % path)
     built = match.group(1)
     if target is not None:
-        expected = "AM32_AI8051U_b" if target == "AM32_B" else "AM32_AI8051U"
+        expected = {
+            "AM32": "AM32_AI8051U",
+            "AM32_B": "AM32_AI8051U_b",
+            "AM32_C": "AM32_AI8051U_c",
+            "AM32_D": "AM32_AI8051U_d",
+            "AM32_E": "AM32_AI8051U_e",
+            "AM32_F": "AM32_AI8051U_f",
+        }[target]
         if built != expected:
             fail("%s: labelled as target %s but the log builds %s - gating the "
                  "wrong image" % (path, target, built))
@@ -1844,7 +1868,7 @@ def resolve_logs(args):
                 stale_env = env
     resolved = []
     for spec in specs:
-        # Accept `TARGET=PATH` so one --build-log flag can name both targets.
+        # Accept `TARGET=PATH` so one --build-log flag can name multiple targets.
         # Only split on the first `=` when the left side is a known target name:
         # a plain log path may legitimately contain `=` itself, and splitting
         # blindly would silently gate the wrong file (or report a bogus label).

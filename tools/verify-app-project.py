@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """verify-app-project.py —— 静态核对 app/AM32_AI8051U.uvproj
 
-Task 1 门禁。拒绝：
-  - 缺 target（必须恰好 AM32 和 AM32_B 两个顶层 target）
+静态工程门禁。拒绝：
+  - 缺 target（必须恰好 AM32、AM32_B、AM32_C、AM32_D、AM32_E、AM32_F）
   - 内存模型不对（MemoryModel != 3）
   - CLOCK 不是 48000000
   - Optim != 7
   - C251 MiscControls 不是 INTVECTOR(0x0000)
   - Lx51 ReserveString 不是 0xFF0003-0xFF1003
-  - 两个 target 的 include path 首项不是 .\\target\\A / .\\target\\B
-  - 两个 target 的 OutputName 相同或非预期名
+  - target 的 include path 首项不是对应的 .\\target\\A..F
+  - target 的 OutputName 相同或非预期名
   - 有源文件只登记在一个 target 的 Groups 里（必须两两一致）
   - Groups 里登记的 .c / .LIB 文件在磁盘上不存在
 """
@@ -36,8 +36,9 @@ except Exception as e:
 root = tree.getroot()
 targets = root.findall('./Targets/Target')
 names = [t.findtext('TargetName') for t in targets]
-if sorted(names) != ['AM32', 'AM32_B']:
-    fail(f'顶层 target 应恰为 [AM32, AM32_B]，实际 {names}')
+expected_targets = ['AM32', 'AM32_B', 'AM32_C', 'AM32_D', 'AM32_E', 'AM32_F']
+if names != expected_targets:
+    fail(f'顶层 target 应恰为 {expected_targets}，实际 {names}')
 
 per_target_sources = {}
 for t in targets:
@@ -68,7 +69,14 @@ for t in targets:
 
     inc = t.findtext('./TargetOption/Target251/C251/VariousControls/IncludePath') or ''
     first = inc.split(';')[0].strip().lower().replace('/', '\\')
-    expected_head = {'AM32': '.\\target\\a', 'AM32_B': '.\\target\\b'}.get(name)
+    expected_head = {
+        'AM32': '.\\target\\a',
+        'AM32_B': '.\\target\\b',
+        'AM32_C': '.\\target\\c',
+        'AM32_D': '.\\target\\d',
+        'AM32_E': '.\\target\\e',
+        'AM32_F': '.\\target\\f',
+    }.get(name)
     if expected_head is not None and first != expected_head:
         fail(f'{name}: C251 IncludePath 首项应为 {expected_head}，实际 {first!r}')
 
@@ -93,23 +101,34 @@ for t in targets:
     per_target_sources[name] = sorted(sources)
 
 outs = per_target_sources.get('OutputName', {})
-if outs.get('AM32') is not None and outs.get('AM32_B') is not None:
-    if outs['AM32'] == outs['AM32_B']:
-        fail(f'两个 target 的 OutputName 重复: {outs["AM32"]!r}')
-    if outs.get('AM32') != 'AM32_AI8051U' or outs.get('AM32_B') != 'AM32_AI8051U_b':
-        fail(f'OutputName 应为 AM32_AI8051U / AM32_AI8051U_b，实际 {outs}')
+expected_outputs = {
+    'AM32': 'AM32_AI8051U',
+    'AM32_B': 'AM32_AI8051U_b',
+    'AM32_C': 'AM32_AI8051U_c',
+    'AM32_D': 'AM32_AI8051U_d',
+    'AM32_E': 'AM32_AI8051U_e',
+    'AM32_F': 'AM32_AI8051U_f',
+}
+if set(outs) != set(expected_outputs):
+    fail(f'OutputName target 集合不完整，实际 {outs}')
+for target, expected in expected_outputs.items():
+    if outs.get(target) != expected:
+        fail(f'{target}: OutputName 应为 {expected}，实际 {outs.get(target)!r}')
+if len(set(outs.values())) != len(outs):
+    fail(f'target 的 OutputName 重复: {outs}')
 
-if 'AM32' in per_target_sources and 'AM32_B' in per_target_sources:
-    a = per_target_sources['AM32']
-    b = per_target_sources['AM32_B']
-    if a != b:
-        fail(f'两 target 登记的 C 源不一致:\n  仅 AM32: {sorted(set(a) - set(b))}\n  仅 AM32_B: {sorted(set(b) - set(a))}')
-    if not a:
-        fail('两个 target 都没有登记任何 C 源')
+if set(per_target_sources) >= set(expected_targets):
+    source_sets = {name: per_target_sources[name] for name in expected_targets}
+    baseline = source_sets['AM32']
+    for name, sources in source_sets.items():
+        if sources != baseline:
+            fail(f'target 源登记不一致: AM32 vs {name}')
+    if not baseline:
+        fail('六个 target 都没有登记任何 C 源')
 
 if errors:
     for e in errors:
         print(f'FAIL: {e}')
     sys.exit(1)
-print('OK: verify-app-project 通过（2 targets / MemoryModel=3 / Optim=7 / '
+print('OK: verify-app-project 通过（6 targets / MemoryModel=3 / Optim=7 / '
       'INTVECTOR(0x0000) / CLOCK(48000000) / include heads / OutputNames / 源一致）')

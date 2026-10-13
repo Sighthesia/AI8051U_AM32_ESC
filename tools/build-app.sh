@@ -3,9 +3,13 @@
 # build-app.sh —— 构建 AM32 AI8051U 固件
 #
 # 用法:
-#     tools/build-app.sh              # 两个 target 全量重建
+#     tools/build-app.sh              # 六个 target 全量重建
 #     tools/build-app.sh AM32          # 只建 A 路（节点 1）
 #     tools/build-app.sh AM32_B        # 只建 B 路（节点 2）
+#     tools/build-app.sh AM32_C        # 只建 C 路（节点 3）
+#     tools/build-app.sh AM32_D        # 只建 D 路（节点 4）
+#     tools/build-app.sh AM32_E        # 只建 E 路（节点 5）
+#     tools/build-app.sh AM32_F        # 只建 F 路（节点 6）
 #
 # 工程: app/AM32_AI8051U.uvproj
 #
@@ -17,7 +21,11 @@
 #   target   节点   OutputName            烧到
 #   -------  -----  --------------------  --------------------------
 #   AM32     1      AM32_AI8051U.hex      U1（A 路电机）
-#   AM32_B   2      AM32_AI8051U_b.hex    U5（B 路电机）
+#   AM32_B   2      AM32_AI8051U_b.hex    节点 2
+#   AM32_C   3      AM32_AI8051U_c.hex    节点 3
+#   AM32_D   4      AM32_AI8051U_d.hex    节点 4
+#   AM32_E   5      AM32_AI8051U_e.hex    节点 5
+#   AM32_F   6      AM32_AI8051U_f.hex    节点 6
 #
 # ⚠ 烧错片子的后果是**两台电机抢同一个油门**，不是编译错误。
 #   烧之前确认 hex 文件名。
@@ -30,13 +38,13 @@ set -euo pipefail
 # ---------------------------------------------------------------- 参数 --
 TARGETS=()
 case "${1:-all}" in
-    all)   TARGETS=(AM32 AM32_B) ;;
-    AM32|AM32_B) TARGETS=("$1") ;;
+    all)   TARGETS=(AM32 AM32_B AM32_C AM32_D AM32_E AM32_F) ;;
+    AM32|AM32_B|AM32_C|AM32_D|AM32_E|AM32_F) TARGETS=("$1") ;;
     -h|--help|help)
         sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
         exit 0 ;;
     *)
-        echo "未知参数 '$1'（只接受 all | AM32 | AM32_B）" >&2
+        echo "未知参数 '$1'（只接受 all | AM32 | AM32_B | AM32_C | AM32_D | AM32_E | AM32_F）" >&2
         exit 2 ;;
 esac
 
@@ -91,7 +99,11 @@ echo
 for T in "${TARGETS[@]}"; do
     case "$T" in
         AM32)   HEX="$REPO/app/Objects/AM32_AI8051U.hex";   NODE="1 (A 路)" ;;
-        AM32_B) HEX="$REPO/app/Objects/AM32_AI8051U_b.hex"; NODE="2 (B 路)" ;;
+        AM32_B) HEX="$REPO/app/Objects/AM32_AI8051U_b.hex"; NODE="2" ;;
+        AM32_C) HEX="$REPO/app/Objects/AM32_AI8051U_c.hex"; NODE="3" ;;
+        AM32_D) HEX="$REPO/app/Objects/AM32_AI8051U_d.hex"; NODE="4" ;;
+        AM32_E) HEX="$REPO/app/Objects/AM32_AI8051U_e.hex"; NODE="5" ;;
+        AM32_F) HEX="$REPO/app/Objects/AM32_AI8051U_f.hex"; NODE="6" ;;
     esac
     if [ ! -f "$HEX" ]; then
         echo "构建失败：没有生成 $HEX" >&2
