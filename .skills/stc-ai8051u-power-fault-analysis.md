@@ -164,8 +164,20 @@ the rotor only vibrated, and the startup tune stayed audible because one chopped
 phase still pushes edge current through the two floating phases (the motor is a
 loudspeaker). **An audible startup tune is a signature of single-phase drive,
 not evidence that the power stage is healthy.** Confirm a gate claim with `lo=`
-or with a probe on the return-phase low-side gate (`LO_B`, P0.3 -> U2.28 must be
-static high through `step 1`) before spending scope time on BEMF.
+before spending scope time on BEMF. The zero-probe-move scope check is
+`@1 step 3` (C high + A low + B float): the existing `C2 = LOA` channel must go
+**static high** where it used to stay low; `HOC` must chop at the same time.
+
+Keep the two node types apart -- a phase output exists twice:
+
+```text
+P0.0 AIN_H_1 U1.40 -> U2.25   MCU side (5 V logic)   HO_A_1 Q1.4  U2.5   gate side
+P0.1 AIN_L_1 U1.39 -> U2.26                          LO_A_1 Q4.4  U2.7
+P0.2 BIN_H_1 U1.38 -> U2.27                          HO_B_1 Q2.4  U2.12
+P0.3 BIN_L_1 U1.37 -> U2.28                          LO_B_1 Q5.4  U2.10
+P0.4 CIN_H_1 U1.36 -> U2.29                          HO_C_1 Q3.4  U2.13
+P0.5 CIN_L_1 U1.35 -> U2.30                          LO_C_1 Q6.4  U2.15
+```
 
 `lo=` is static and says nothing about phase order or direction; `drag` remains
 the phase-order test.
@@ -185,6 +197,47 @@ C2 = LOA
 C3 = nFAULT
 C4 = ENABLE
 ```
+
+### Probe points (node 1: U1 = AI8051U, U2 = DRV8320HRTVR)
+
+The netlist (`docs/Netlist_五寸六旋翼_双路BLDC电调_2026-09-14.tel`) gives both
+ends of every signal. Each phase output exists **twice** -- the MCU-side logic
+input to the driver and the driver's gate output -- and they are not the same
+node:
+
+```text
+signal             MCU side (5 V logic)                 gate side (DRV -> FET)
+A high  (HOA)      P0.0 = U1.40 = AIN_H_1 = U2.25       HO_A_1 = Q1.4 = U2.5
+A low   (LOA)      P0.1 = U1.39 = AIN_L_1 = U2.26       LO_A_1 = Q4.4 = U2.7
+B high  (HOB)      P0.2 = U1.38 = BIN_H_1 = U2.27       HO_B_1 = Q2.4 = U2.12
+B low   (LOB)      P0.3 = U1.37 = BIN_L_1 = U2.28       LO_B_1 = Q5.4 = U2.10
+C high  (HOC)      P0.4 = U1.36 = CIN_H_1 = U2.29       HO_C_1 = Q3.4 = U2.13
+C low   (LOC)      P0.5 = U1.35 = CIN_L_1 = U2.30       LO_C_1 = Q6.4 = U2.15
+
+nFAULT             U1.10 (R16 10k to 5 V) = U2.17 (active low)
+ENABLE             U1.12 (R17 10k to GND) = U2.22
+comparator out     P4.1 = U1.31 = CMP_O_1 = LED1.1  (high = LED lit)
+BEMF dividers      A_BMEF_1 = U1.32, B_BMEF_1 = U1.25, C_BMEF_1 = U1.24
+virtual neutral    V_NEUTRAL_1 = U1.30
+```
+
+Rules:
+
+- **Clip every probe ground to board `GND`** (low-side shunt / FET source pad).
+  Never clip the ground lead to a phase node (`SHA_1` = U2.6/Q1.4, `SHB_1`,
+  `SHC_1`) or a high-side gate: the scope ground is common to all four channels
+  and that shorts the phase through the probe.
+- The gate side swings to the gate-drive rail and the high-side gates are
+  referenced to `SHx` (up to VM + VCP). Keep 10x probes and size the vertical
+  scale for that; only the low-side gates, the MCU-side pins, `nFAULT` and
+  `ENABLE` are 0..5 V.
+- If the board is not isolated from mains earth, feed the ESC from a
+  current-limited bench supply and connect the scope ground *first*, before the
+  supply ground, so the probe shield never becomes the return path.
+- Which side the historical `HOC`/`LOA` captures probed is not recorded beyond
+  the labels; keep whichever side was used so the before/after comparison lines
+  up. For the low-side-enable fix either side works, because the gate output
+  follows its logic input -- `LOA` going static high on `step 3` is the point.
 
 Use `2 us/div` and `500 MSa/s` for HOC/LOA edge captures. Use `200 ms/div` for
 the full `test-power-bringup.py` sequence or for checking an intermittent
@@ -234,8 +287,8 @@ on `/dev/ttyACM1` when that device is the stable console port.
   rotation" was caused by the six commutation steps never enabling a low-side
   return phase (`lo=0`); `phaseouts.c` was corrected to set `CCnNE`, and
   `pwm test 5` / `step N` / `drag` now report `lo=`. Not yet verified on
-  hardware. Check `@1 pwm test 5` -> `lo=1` and `LO_B` static high through
-  `@1 step 1` first, then `@1 drag 5 20 60`.
+  hardware. Check `@1 pwm test 5` -> `lo=1` and `LOA` static high through
+  `@1 step 3` (no probe move: `C2 = LOA` is already connected) first, then `@1 drag 5 20 60`.
 - The remaining failure is "audible startup tone but no verified continuous
   rotation". The 2026-10-13 low-side fix removes the most likely cause (no
   torque at all). If torque is confirmed and rotation still fails, the next

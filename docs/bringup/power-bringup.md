@@ -139,9 +139,25 @@ read back from the register (`escPhaseLowEnableCount()`, power-bringup only):
 | 2 | correct complementary mode: the chopping phase's own low side also conducts |
 
 `@1 pwm test 5` calls `phaseAB()` (step 1) and is the fastest check: it must
-answer `lo=1`. On the scope, the B low-side gate (`LO_B`, P0.3 -> U2.28) must be
-static high for the whole of `@1 step 1`, not low. This check is static and
-register-level; it does **not** prove the phase order -- use `drag` for that.
+answer `lo=1`.
+
+On the scope the cheapest version needs no probe move at all, because `LOA` is
+already on a channel: **`@1 step 3`** (C high + **A low** + B float) must show
+`HOC` chopping and `LOA` **static high**, where the pre-fix capture showed `LOA`
+staying low. With `step 1` instead, the low side that must be on is B, so watch
+`LO_B` -- and note the two distinct nodes per phase:
+
+| phase output | MCU side (5 V logic, = DRV input) | gate side (DRV output -> FET) |
+| --- | --- | --- |
+| A high | `P0.0` = U1.40 = `AIN_H_1` = U2.25 | `HO_A_1` = Q1.4 = U2.5 |
+| A low | `P0.1` = U1.39 = `AIN_L_1` = U2.26 | `LO_A_1` = Q4.4 = U2.7 |
+| B high | `P0.2` = U1.38 = `BIN_H_1` = U2.27 | `HO_B_1` = Q2.4 = U2.12 |
+| B low | `P0.3` = U1.37 = `BIN_L_1` = U2.28 | `LO_B_1` = Q5.4 = U2.10 |
+| C high | `P0.4` = U1.36 = `CIN_H_1` = U2.29 | `HO_C_1` = Q3.4 = U2.13 |
+| C low | `P0.5` = U1.35 = `CIN_L_1` = U2.30 | `LO_C_1` = Q6.4 = U2.15 |
+
+This check is static and register-level; it does **not** prove the phase order
+-- use `drag` for that.
 
 Corrected codes (non-complementary / complementary, BC6H):
 
