@@ -105,6 +105,7 @@
 ## 10. 串口 KISS 替代输入（上游 DShot/servo/CRSF/PWM 捕获的替代）
 
 11 字节广播帧（`0x0F`/slot×6/公共 `throttle=0`/`counter`/`thr^cnt`/CRC8-X.25，
+公共字段非零即拒绝，
 CRC 覆盖 bytes 0..9）→ `escSerialPoll()`（主循环，非 ISR 解析）→
 本节点槽位 `slot[ESC_NODE_ADDRESS-1]`（地址 1..6）→ §1 注入。序号去重/乱序丢弃、
 坏帧不推进序号（`esc_serial.c:81-109`）；`stop` 广播锁存 + `resume`

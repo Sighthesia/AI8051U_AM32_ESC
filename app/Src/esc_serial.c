@@ -82,7 +82,8 @@ static void finishThrottleFrame(void)
 {
     uint8_t irq_state;
     uint16_t input_us;
-    if(throttle_frame[9]!=(uint8_t)(throttle_frame[7]^throttle_frame[8]) ||
+    if(throttle_frame[7]!=0U ||
+       throttle_frame[9]!=(uint8_t)(throttle_frame[7]^throttle_frame[8]) ||
        get_crc8(throttle_frame,10U)!=throttle_frame[10] ||
        (counter_valid && !counterIsForward(throttle_frame[8]))) {
         esc_serial_frames_bad++;

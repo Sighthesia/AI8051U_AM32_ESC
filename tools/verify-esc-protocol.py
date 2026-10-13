@@ -54,7 +54,7 @@ class Decoder:
     def frame(self, frame):
         if len(frame) != 11 or frame[0] != 0x0F:
             return Decode(False)
-        if frame[9] != (frame[7] ^ frame[8]) or crc8(frame[:10]) != frame[10]:
+        if frame[7] != 0 or frame[9] != (frame[7] ^ frame[8]) or crc8(frame[:10]) != frame[10]:
             return Decode(False)
         if self.counter is not None:
             delta = (frame[8] - self.counter) & 0xFF
@@ -294,6 +294,11 @@ def run_tests():
     assert decoder.frame(bad).accepted is False
     bad_crc_scope = bytearray(frame); bad_crc_scope[6] ^= 1
     assert decoder.frame(bad_crc_scope).accepted is False
+    nonzero_shared = bytearray(frame)
+    nonzero_shared[7] = 1
+    nonzero_shared[9] = nonzero_shared[7] ^ nonzero_shared[8]
+    nonzero_shared[10] = crc8(nonzero_shared[:10])
+    assert Decoder(1).frame(nonzero_shared).accepted is False
     assert decoder.frame(frame).accepted
     assert decoder.frame(frame).accepted is False
     assert decoder.frame(make_throttle_frame([11, 22, 33, 44, 55, 66], 6)).accepted is False

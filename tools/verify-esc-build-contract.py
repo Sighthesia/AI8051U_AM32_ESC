@@ -1068,6 +1068,8 @@ def check_esc_serial_protocol(overrides=None):
 
     code = strip_c_comments(serial)
     required = (
+        ("shared throttle fixed at zero",
+         r"throttle_frame\[7\]\s*!=\s*0U"),
         ("XOR at bytes 7/8 and byte 9",
          r"throttle_frame\[9\]\s*!=\s*\(uint8_t\)\(throttle_frame\[7\]\^throttle_frame\[8\]\)"),
         ("CRC over bytes 0..9",
@@ -1092,6 +1094,8 @@ def check_esc_serial_protocol(overrides=None):
         fail("verify-esc-protocol.py: encoder must require six slots")
     if not re.search(r"throttle\s*=\s*0", host_code):
         fail("verify-esc-protocol.py: shared throttle field must be fixed at zero")
+    if not re.search(r"frame\[7\]\s*!=\s*0", host_code):
+        fail("verify-esc-protocol.py: decoder must reject non-zero shared throttle")
     if not re.search(r"len\(frame\) != 11", host_code):
         fail("verify-esc-protocol.py: decoder must require 11-byte frames")
     if not re.search(r"frame\[9\].*frame\[7\].*frame\[8\]", host_code, re.S):
@@ -1205,6 +1209,9 @@ def selftest():
         "restored shared throttle input", ESC_SERIAL_C,
         (r"\(\(uint32_t\)throttle_frame\[ESC_NODE_ADDRESS-1U\]\*1000UL\)/255UL",
          "((uint32_t)throttle_frame[5]*1000UL)/255UL"))
+    expect_protocol_reject(
+        "accepted non-zero shared throttle", ESC_SERIAL_C,
+        (r"throttle_frame\[7\]!=0U", "throttle_frame[7]==0U"))
     expect_protocol_reject(
         "restored old XOR offsets", ESC_SERIAL_C,
         (r"throttle_frame\[9\]\s*!=\s*\(uint8_t\)\(throttle_frame\[7\]\^throttle_frame\[8\]\)",

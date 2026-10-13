@@ -12,13 +12,13 @@ The fixed frame is eleven bytes (not the separate AM32 telemetry packet):
 |---:|---:|---|---|
 | 0 | 1 | Header | `0x0F` |
 | 1..6 | 6 | `slot[0..5]` | Six one-byte node throttle slots |
-| 7 | 1 | Throttle | Shared validation field, fixed at `0` |
+| 7 | 1 | Throttle | Shared validation field, fixed at `0`; non-zero frames are rejected |
 | 8 | 1 | Counter | Modulo-256 sequence number |
 | 9 | 1 | XOR | `throttle ^ counter` |
 | 10 | 1 | CRC8 | X.25/Maxim-style MSB-first polynomial `0x07`, init `0x00`, no reflection/xorout, over bytes 0..9 |
 
 Node address `1..6` selects `slot[address - 1]`. The shared throttle field is
-validated but never drives the motor. A valid slot value maps to
+must be zero and is rejected otherwise; it never drives the motor. A valid slot value maps to
 `1000 + floor(slot * 1000 / 255)` microseconds and is atomically submitted to
 AM32, clearing its signal timeout. Counters are accepted only when the modulo
 delta from the last accepted value is 1..127; duplicates and backward/ambiguous
