@@ -124,6 +124,8 @@ extern void UART1_Init(void);   /* Task 3 拥有定义 */
 extern uint8_t driverEnable(void); /* 1 only if ENABLE was safely asserted */
 extern void   driverDisable(void);
 extern uint8_t driverFaultPresent(void); /* live nFAULT level, no side effects */
+/* 最近一次 driverEnable() 回读到的 ENABLE 引脚电平（纯诊断，控制台用）。 */
+extern uint8_t driverEnableReadback(void);
 
 /* 运行期开关功率级。initCorePeripherals() 按 ESC_POWER_STAGE_ENABLE（=0）
  * 初始化它；nFAULT 当前为低时 escSetPowerStageEnable(1) 拒绝但不锁存。

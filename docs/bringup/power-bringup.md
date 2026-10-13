@@ -283,6 +283,42 @@ their MOSFETs, phase wiring, dead time, and DRV8320 GDF/OCP/CPUV causes.
 Do not repeat long static PWM tests. Use `@1 alloff` immediately after a fault
 and capture the selected half-bridge gate pins before testing again.
 
+## ENABLE read-back regression (2026-10-13)
+
+`@1 gate on` returned `ERR node=1 nf=0 gate=0` with nFAULT measured high for the
+whole capture. Single-shot scope evidence
+(`docs/bringup/artifacts/README.md`, trigger `C4` rising, `1 ms/div`,
+1,000,000 points at 10 ns):
+
+- `C4 = ENABLE`: one pulse of **4.56–4.94 V lasting ~300 ns** (0 V for the rest
+  of the 10 ms record).
+- `C3 = nFAULT`: **4.56–4.69 V for the entire record, never low.**
+- `C1/C2 = HOC/LOA`: flat at 0 V.
+
+Since ENABLE stayed high for only 300 ns, the `gate on` handler never reached
+its 5 ms tWAKE wait: the failure is inside `escSetPowerStageEnable(1)`. With
+nFAULT high, the only reachable failure there is `driverEnable()`'s read-back,
+compiled as `SETB P3.5` / `MOV C,P3.5` one instruction apart — the pin is
+electrically at 4.9 V while the read still returns the old level, so
+`driverDisable()` drops ENABLE again.
+
+The pre-2026-10-13 spelling `if (driverFaultPresent() || DRIVER_ENABLE_PIN != …)`
+passed only because the `driverFaultPresent()` call happened to sit between the
+write and the read. Commit `2793479` removed that call when it moved the tWAKE
+stability check to the caller, which exposed the marginal read-back and stopped
+the power stage from ever being enabled — in power-bringup **and** in production
+(`main.c:522`, and the startup-tune window in `sounds.c:83`).
+
+Fix: the read-back is now a bounded poll (`DRIVER_ENABLE_SETTLE_TRIES = 32`,
+≈3.3 µs) that accepts the first matching read and still fails if the pin never
+follows, so a genuinely pulled-down or shorted ENABLE pin is still caught.
+`@1 gate on` now also reports `rd=` (the read-back value) so the distinction is
+visible without a scope: `gate=1 rd=1` = settled read, `gate=0 rd=0` = the pin
+never followed.
+
+**Not yet re-verified on hardware** — the next flash of power-bringup must show
+`OK node=1 gate=1 nf=0 rd=1`.
+
 ## Open-loop drag status (2026-10-13)
 
 - `drag` and `bemf` are added but **not yet run on hardware**; the pinned

@@ -135,9 +135,10 @@ bit powerBringupHandleCommand(char *command, char *response)
         powerBringupAllOff();
         if(driverFaultPresent() || !escSetPowerStageEnable(1)) {
             powerBringupAllOff();
-            sprintf(response,"ERR node=%u nf=%u gate=0",
+            sprintf(response,"ERR node=%u nf=%u gate=0 rd=%u",
                     (unsigned int)ESC_NODE_ADDRESS,
-                    (unsigned int)driverFaultPresent());
+                    (unsigned int)driverFaultPresent(),
+                    (unsigned int)driverEnableReadback());
         } else {
             /* DRV8320 keeps nFAULT low during tWAKE.  Wait before exposing
              * gate-on success to the diagnostic PWM commands. */
@@ -145,15 +146,17 @@ bit powerBringupHandleCommand(char *command, char *response)
             delayMillis(5UL);
             if(driverFaultPresent()) {
                 powerBringupAllOff();
-                sprintf(response,"ERR node=%u nf=%u gate=0",
+                sprintf(response,"ERR node=%u nf=%u gate=0 rd=%u",
                         (unsigned int)ESC_NODE_ADDRESS,
-                        (unsigned int)driverFaultPresent());
+                        (unsigned int)driverFaultPresent(),
+                        (unsigned int)driverEnableReadback());
                 return 1;
             }
             power_bringup_gate=1;
-            sprintf(response,"OK node=%u gate=1 nf=%u",
+            sprintf(response,"OK node=%u gate=1 nf=%u rd=%u",
                     (unsigned int)ESC_NODE_ADDRESS,
-                    (unsigned int)driverFaultPresent());
+                    (unsigned int)driverFaultPresent(),
+                    (unsigned int)driverEnableReadback());
         }
         return 1;
     }

@@ -166,7 +166,15 @@ CRC 覆盖 bytes 0..9）→ `escSerialPoll()`（主循环，非 ISR 解析）→
   核对结论：(a) P3.3 无下降沿外部中断（`EX1/P3INTE/P3IM0/P3IM1` 只在厂商头定义，
   `app` 无写入，向量只用 1/4/5/20/21），误判路径不存在；(b) 原实现曾在
   `driverEnable()` 拉高后立即复读 nFAULT，tWAKE 窗口内可能单次拒绝；现已改为只做拉高前
-  预检和 ENABLE 电平确认，稳定性检查由调用方在等待后完成；(c) `startMotor→motorStartTick`
+  预检和 ENABLE 电平确认，稳定性检查由调用方在等待后完成。
+   ⚠ 2026-10-13 追加：这个「ENABLE 电平确认」本身一度是坏的 —— 紧接 `SETB P3.5` 的
+   `MOV C,P3.5`（两条指令相邻）**读到旧电平 0**，于是 `driverDisable()` 在 300ns 后把
+   ENABLE 拉回，`gate on` 恒回 `ERR … gate=0`，功率级永远放行不了（生产路径
+   `main.c:522` 同样受害）。示波器单次实测：引脚 10ns 内到 4.94V、保持约 300ns，
+   nFAULT 全程为高 —— 见 `docs/bringup/artifacts/README.md`。修复：回读改成
+   **限时轮询**（`DRIVER_ENABLE_SETTLE_TRIES=32`，约 3.3µs），读到期望电平即通过，
+   只有引脚始终不跟随才判失败（安全性不降）；`gate on` 回包新增 `rd=` 显示回读值。
+   (c) `startMotor→motorStartTick`
   的 40 tick（2ms）现在承担正式启动复核，PWM 在 ENABLE 稳定且 nFAULT 回高后才给；
   power-bringup 的 `gate on` 也用 TMR1 等待保守的 5ms 窗口后复核；(d) 下电顺序符合手册 tRST 要求：
   `allOff()` 先清 CCER（`EGR=0x20`）再拉低 ENABLE；(e) `power-bringup.md` 实测

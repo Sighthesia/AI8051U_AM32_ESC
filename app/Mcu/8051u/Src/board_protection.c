@@ -32,6 +32,15 @@
  * 见 board_init.c 末尾的注释：写成 `if (宏 && …)` 会被判成死代码。 */
 static uint8_t power_stage_enable = ESC_POWER_STAGE_ENABLE;
 
+/* ENABLE 引脚写完之后的回读次数上限。每次迭代 = 读位 + 比较 + 分支 + 1 个
+ * 空指令，约 5 个时钟 ≈ 100ns @48MHz，32 次 ≈ 3.3µs，远小于调用方的
+ * 5ms tWAKE 窗口，也不影响 20kHz 循环（本函数不在中断里）。 */
+#define DRIVER_ENABLE_SETTLE_TRIES  32U
+
+/* 最近一次 driverEnable() 读到的 ENABLE 引脚电平。**纯诊断**：
+ * 只有调试控制台的 `@1 gate on` 回包用到它，控制逻辑一律不看。 */
+static uint8_t driver_enable_readback;
+
 /* ================================================================== *
  * 栅极驱动硬保护
  * ================================================================== */
@@ -46,13 +55,39 @@ void driverDisable(void)
     DRIVER_ENABLE_PIN = 0;
 }
 
+uint8_t driverEnableReadback(void)
+{
+    return driver_enable_readback;
+}
+
 uint8_t driverEnable(void)
 {
+    uint16_t settle;
+
     if (driverFaultPresent()) {
         return 0;               /* nFAULT 当前为低，不放行；回高后自动恢复 */
     }
     DRIVER_ENABLE_PIN = (DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL));
-    if (DRIVER_ENABLE_PIN != (DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL))) {
+
+    /* ⚠ 写完立刻回读**会读到旧电平**。2026-10-13 示波器单次实测
+     * （证据：docs/bringup/artifacts/2026-10-13-gate-on-enable-pulse.csv）：
+     * P3.5 在 10ns 内被推挽驱动到 4.94V、稳定保持约 300ns，但紧接
+     * `SETB P3.5` 的 `MOV C,P3.5`（两条指令相邻）读到 0，于是
+     * driverDisable() 把它拉回，`@1 gate on` 回 `ERR … gate=0`，
+     * 整个功率级无法放行 —— 生产路径 main.c:522 也会因此永远不起转。
+     * 旧写法 `driverFaultPresent() || 回读` 之所以能通过，是因为那次函数
+     * 调用正好在写和读之间垫了几百纳秒。
+     * 改成**限时轮询**：读到期望电平即通过；只有引脚始终不跟随（真被外部
+     * 拉住/短路）才判失败，安全性不降。回读值另存 driver_enable_readback
+     * 供控制台显示。 */
+    for (settle = 0; settle < DRIVER_ENABLE_SETTLE_TRIES; settle++) {
+        driver_enable_readback = (uint8_t)DRIVER_ENABLE_PIN;
+        if (driver_enable_readback == (uint8_t)(DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL))) {
+            break;
+        }
+        _nop_();
+    }
+    if (driver_enable_readback != (uint8_t)(DRIVER_ENABLE_ACTIVE ? DRIVER_ENABLE_LEVEL : (1 - DRIVER_ENABLE_LEVEL))) {
         driverDisable();
         return 0;
     }
