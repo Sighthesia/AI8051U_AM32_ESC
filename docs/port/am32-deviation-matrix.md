@@ -226,3 +226,24 @@ CRC 覆盖 bytes 0..9）→ `escSerialPoll()`（主循环，非 ISR 解析）→
   **刻意未动**：`fullBrake()`（真制动还牵扯主循环每周期覆写 CCR，见其文件内注释）、
   `twoChannelForward/Reverse`（brushed 路径）、`proportionalBrake()`（已同时置
   `CCnNE`+`CCnNP`，本来就制动）—— 都不在正常六步路径上。
+- R10 `actual_current` 单位比上游小 100 倍，导致**电流限制完全失效**（2026-10-13 发现并修正）：
+  **单位依据**：上游 `Src/kiss_telemetry.c:19` 明文注释 `// current in centiamps`，
+  且 `makeTelemPackage(..., actual_current, ...)` —— 所以上游 `actual_current` 是
+  **厘安（A×100）**。所有下游消费者都按这个单位标定：电流环目标
+  `eepromBuffer.fields.limits.current*2*100`（本工程 `main.c:794` 原样搬来）、
+  `consumed_current += (actual_current<<16)/360`（mAh 计）。
+  **本移植的错误**：`raw*ADC_MILLIVOLT_REF/(4095*MILLIVOLT_PER_AMP)` 满量程只有
+  100（即 A），比上游小 100 倍。于是 `error = actual - target` 恒为大幅负值
+  （例：实际 20A 读成 20，目标 102*200=20400）→ `pid_output` 被负向饱和在
+  `-output_limit`（本工程 `currentPid.output_limit=100000`）→
+  `use_current_limit_adjust -= pid_result/10000` 每毫秒**加 10**，一直顶到上限
+  2000（=100% 占空比）→ **电流限制形同不存在**，起动时占空比可以一路爬到 100%。
+  **修正**：补 ×100，满量程 10000 厘安 = 100A（12 位 ADC、5000mV 参考、
+  INA180A2 50mV/A）。
+  **为什么能不同**：上游 16 位 ADC + 3300mV 参考 + 独立 `CURRENT_OFFSET` 零点，
+  本板 12 位 + 5000mV 参考 + INA180A2；公式形式可以不同，但**单位必须与上游一致**，
+  否则与上游搬来的阈值/目标值不匹配。
+  **旁证**：生产镜像开环起动时占空比爬到 60–100% 后 DRV8320 报 nFAULT（见
+  `docs/bringup/power-bringup.md` 的生产起动捕获）；修好单位后限制才可能真正压住电流。
+  ⚠ 未上板验证；且**默认 `limits.current=102`（=204A）本身就远高于该硬件能承受的电流**，
+  单位修好也不等于限制生效，需要一并把参数调到该硬件的合理值。

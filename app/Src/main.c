@@ -724,7 +724,23 @@ void tenKhzRoutine(void)
         battery_voltage=(uint16_t)(((uint32_t)snapshot_volts*ADC_MILLIVOLT_REF*(uint32_t)VOLTAGE_DIVIDER)/(4095UL*10UL));
     else
         battery_voltage=0U;
-    actual_current=(int16_t)(((uint32_t)getSmoothedCurrent()*ADC_MILLIVOLT_REF)/(4095UL*(uint32_t)MILLIVOLT_PER_AMP));
+    /* ⚠⚠ actual_current 的单位必须是**厘安**（A×100），与上游一致。
+     * 依据：上游 Src/kiss_telemetry.c:19 明文注释 `// current in centiamps`，
+     * 而所有下游消费者都按厘安标定 —— 电流环目标
+     * `eepromBuffer.fields.limits.current*2*100`（本工程 main.c:794 原样搬来）、
+     * 以及 `consumed_current += (actual_current<<16)/360`（mAh 计）。
+     * 2026-10-13 查出的移植缺陷：原式
+     *   raw*ADC_MILLIVOLT_REF/(4095*MILLIVOLT_PER_AMP)
+     * 满量程只有 100（A = 100 安），比上游小 100 倍（48 位域的 12 位 ADC、
+     * 5000mV 参考、INA180A2 50mV/A → 满量程 100A）。于是电流环永远认为
+     * 「远未到限流」（error = actual - target 恒为大幅负值 → pid_output 被
+     * 负向饱和 → use_current_limit_adjust 被推到 2000），
+     * **电流限制完全失效**，起动时占空比可以一路爬到 100%。
+     * 补上 ×100 后满量程 = 10000 厘安 = 100A，与上游同一单位。
+     * 为什么能不同：上游是 16 位 ADC、3300mV 参考、另有 CURRENT_OFFSET 零点；
+     * 本板是 12 位、5000mV 参考、INA180A2 50mV/A。公式形式可以不同，
+     * 但**单位必须与上游一致**，否则与上游搬来的阈值/目标值不匹配。 */
+    actual_current=(int16_t)(((uint32_t)getSmoothedCurrent()*ADC_MILLIVOLT_REF*100UL)/(4095UL*(uint32_t)MILLIVOLT_PER_AMP));
     setInput();
     signalTimeoutTick();
     motorStartTick();
