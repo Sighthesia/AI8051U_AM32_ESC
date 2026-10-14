@@ -19,11 +19,21 @@ def crc8(data):
 
 
 def make_frame(throttle, counter, node):
-    slots = [0] * 6
-    slots[node - 1] = throttle
-    common_throttle = 0
-    body = bytes([0x0F, *slots, common_throttle, counter & 0xFF,
-                  common_throttle ^ (counter & 0xFF)])
+    """9-byte broadcast frame, design doc 6.2 / AGENTS.md "串口油门":
+
+        [0]   0x0F header
+        [1..4] erpm[0..3]  per-node slots (the ESC only reads its own)
+        [5]    throttle    0..255 -> 1000..2000 us, shared by all nodes
+        [6]    counter
+        [7]    throttle ^ counter
+        [8]    crc8 over [0..7]
+
+    `node` no longer selects a throttle slot - the throttle is shared - it is
+    kept so callers keep naming the ESC they intend to drive.
+    """
+    erpm = [0, 0, 0, 0]
+    body = bytes([0x0F, *erpm, throttle & 0xFF, counter & 0xFF,
+                  (throttle ^ counter) & 0xFF])
     return body + bytes([crc8(body)])
 
 

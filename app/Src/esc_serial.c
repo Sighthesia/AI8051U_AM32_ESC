@@ -104,16 +104,27 @@ static void finishThrottleFrame(void)
 {
     uint8_t irq_state;
     uint16_t input_us;
-    if(throttle_frame[7]!=0U ||
-       throttle_frame[9]!=(uint8_t)(throttle_frame[7]^throttle_frame[8]) ||
-       get_crc8(throttle_frame,10U)!=throttle_frame[10] ||
-       (counter_valid && !counterIsForward(throttle_frame[8]))) {
+    /* ⚠ 9 字节广播帧，逐字节定义见设计书 §6.2（与 AGENTS.md「串口油门」一致）：
+     *   [0]    = 0x0F 固定帧头
+     *   [1..4] = erpm[0..3]，四个电机槽位，各节点取自己那一格
+     *   [5]    = throttle，0..255 → 1000..2000 µs（**共享**，不是每节点一份）
+     *   [6]    = counter
+     *   [7]    = throttle ^ counter（字段校验）
+     *   [8]    = CRC8，覆盖 [0..7]
+     * 2026-10-14 修正：原实现按 11 字节、6 个"每节点油门槽"解析，并把油门读成
+     * `throttle_frame[ESC_NODE_ADDRESS-1]` —— 对 node 1 即 frame[0] = 帧头 0x0F
+     * = 15，于是输入恒为 1058、`adjusted_input` 恒为约 151 ≠ 0，解锁门永远打不开，
+     * 电机永远不起转（真实飞控发的 9 字节帧更是完全解析不了）。 */
+    if(throttle_frame[8]!=
+       get_crc8(throttle_frame,8U) ||
+       throttle_frame[7]!=(uint8_t)(throttle_frame[5]^throttle_frame[6]) ||
+       (counter_valid && !counterIsForward(throttle_frame[6]))) {
         esc_serial_frames_bad++;
         return;
     }
-    /* The shared throttle byte is validation-only; this node owns slot address-1. */
+    /* eRPM 按节点取槽位；throttle 是共享字节。 */
     input_us=(uint16_t)(1000UL+
-        ((uint32_t)throttle_frame[ESC_NODE_ADDRESS-1U]*1000UL)/255UL);
+        ((uint32_t)throttle_frame[5]*1000UL)/255UL);
     ESC_IRQ_SAVE(irq_state);
     if(uartRxOverflowTake()) {
         throttle_pos=0U; line_len=0U; line_overflow=0U; line_buf[0]=0U; overflow_abort=1U;
@@ -124,9 +135,9 @@ static void finishThrottleFrame(void)
         ESC_IRQ_RESTORE(irq_state);
         return;
     }
-    e_rpm=throttle_frame[ESC_NODE_ADDRESS-1U];
+    e_rpm=throttle_frame[ESC_NODE_ADDRESS];
     signalSetInput(input_us);
-    last_counter=throttle_frame[8];
+    last_counter=throttle_frame[6];
     counter_valid=1U;
     esc_serial_frames_ok++;
     ESC_IRQ_RESTORE(irq_state);

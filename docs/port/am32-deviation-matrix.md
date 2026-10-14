@@ -245,5 +245,26 @@ CRC 覆盖 bytes 0..9）→ `escSerialPoll()`（主循环，非 ISR 解析）→
   否则与上游搬来的阈值/目标值不匹配。
   **旁证**：生产镜像开环起动时占空比爬到 60–100% 后 DRV8320 报 nFAULT（见
   `docs/bringup/power-bringup.md` 的生产起动捕获）；修好单位后限制才可能真正压住电流。
-  ⚠ 未上板验证；且**默认 `limits.current=102`（=204A）本身就远高于该硬件能承受的电流**，
-  单位修好也不等于限制生效，需要一并把参数调到该硬件的合理值。
+  ⚠ 上板验证：`@1 gate on` 在修复后的镜像上回 `gate=1 nf=0 rd=1` ✓（该修复本身已确证）；
+  但**默认 `limits.current=102`（=204A）本身就远高于该硬件能承受的电流**，
+  单位修好也不等于限制生效，需要一并把参数调到该硬件的合理值（已改为 30 = 60 A）。
+- R11 油门广播帧按 11 字节/6 槽解析，与设计书 §6.2 的 9 字节帧不符且下标差 1（2026-10-14 发现并修正）：
+  **现象**：生产镜像永远不起转（`@1 ping`/`@1 status` 正常、BEMF 链路正常、功率级正常）；
+  控制台 `@1 status` 的 `i=`（= `signalGetInput()`）在发油门 0 与 100 时**恒为 1058**。
+  **定位**：1058 = 1000 + 15×1000/255 → 固件把 **`0x0F`（帧头）当成了油门值 15**。
+  代码用 `throttle_frame[ESC_NODE_ADDRESS-1U]` 取油门 —— 对 node 1 即 `frame[0]` = 帧头。
+  **设计书 §6.2 与 AGENTS.md「串口油门」一致地规定 9 字节帧**：
+  `[0]=0x0F`、`[1..4]=erpm[0..3]`（各节点取自己槽位）、**`[5]=throttle`（全体共享）**、
+  `[6]=counter`、`[7]=throttle^counter`、`[8]=CRC8 覆盖 [0..7]`。
+  而实现是 11 字节 + 六个"每节点油门槽"，并校验 `frame[7]==0`、`frame[9]==frame[7]^frame[8]`、
+  CRC 覆盖 10 字节 —— 于是**真实飞控的 9 字节帧完全解析不了**，而配套的
+  `tools/test-production-throttle.py` 又按错误的 11 字节格式发帧（两者自洽、一起错）。
+  **后果**：`throttle` 恒为 15 → `input_us=1058` → `adjusted_input≈151≠0` →
+  **AM32 解锁门（要求 `adjusted_input==0` 持续约 1 秒）永远打不开** → 永不起转。
+  **修正**：`ESC_SERIAL_THROTTLE_LEN` 11→9；`finishThrottleFrame()` 按 §6.2 逐字节改写
+  （油门取 `frame[5]`、eRPM 取 `frame[ESC_NODE_ADDRESS]`、counter 取 `frame[6]`、
+  校验 `frame[7]==frame[5]^frame[6]`、CRC8 覆盖 `[0..7]` 存于 `frame[8]`）；
+  主机侧 `tools/test-production-throttle.py` 与 `tools/verify-esc-protocol.py` 同步改为 9 字节。
+  ⚠ 这是**协议实现**修正（设计书即契约），不是控制律改动。
+  **旁证**：p17-bringup 镜像（独立构建）能正常收发 → 时钟/UART/接线全部正常，
+  从而把故障范围锁死在协议解析层。
