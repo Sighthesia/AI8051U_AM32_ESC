@@ -663,7 +663,17 @@ void setInput(void)
         else if(!prop_brake_active) stopMotor();
         return;
     }
-    if(armed && !running) { allOff(); startMotor(); }
+    /* ⚠⚠ 上游 setInput() 是"每收到一个输入帧"调用一次（200–500Hz），
+     * 本移植把它放在 20kHz 循环里，因此这里必须**只在一次起动的入口触发
+     * 一次**：否则每个 50µs tick 都会重放 allOff()+startMotor()，
+     * startMotor() 会把 motor_start_wait_ticks 重置为 MOTOR_START_WAKE_TICKS，
+     * 等待永远数不完 → ENABLE 以 20kHz 被反复拉高/关断（2026-10-14 实测：
+     * ENABLE 高仅 60µs、DRV8320 每次都要走唤醒瞬态并拉低 nFAULT 约 1.1ms）
+     * → 20kHz 环路的 nFAULT 瞬时保护清掉 armed，电机永远起不来。
+     * `motor_start_pending` 正好是"本次起动已在进行中"的标记
+     *（startMotor() 置位、motorStartTick() 在完成/失败时清零），
+     * 用它门控即可保留上游语义又不再重复触发。 */
+    if(armed && !running && !motor_start_pending) { allOff(); startMotor(); }
     if(armed) {
         duty_cycle_setpoint=(uint16_t)map(input,47L,2047L,(long)minimum_duty_cycle,2000L);
         if(zero_crosses<30UL && duty_cycle_setpoint<min_startup_duty) duty_cycle_setpoint=min_startup_duty;
@@ -948,7 +958,7 @@ int main(void)
 #if ESC_POWER_BRINGUP_ENABLE
     /* Power bring-up owns its UART command loop and leaves the PWM/CMP HAL
      * available. It has no AM32 20kHz control loop or software heartbeat. */
-#elif ESC_DEBUG_UART_ENABLE
+#elif ESC_DEBUG_UART_ENABLE && !ESC_TMP_PROD_CONSOLE
     uint16_t service_led_tick;
     uint8_t service_led_div;
 #else
@@ -965,7 +975,7 @@ int main(void)
         uartServicePoll();
         escSerialPoll();
     }
-#elif ESC_DEBUG_UART_ENABLE
+#elif ESC_DEBUG_UART_ENABLE && !ESC_TMP_PROD_CONSOLE
     /* Service/bench/full-bringup are UART-only images. Keep P4.1 as a
      * software heartbeat so comparator output cannot mask a dead CPU. */
     P41 = 0;

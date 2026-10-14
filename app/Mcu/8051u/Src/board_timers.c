@@ -80,7 +80,7 @@ void TMR1_Init(void)
  * TM4PS = CPU_FREQUENCY_MHZ-1 且 1T → 1µs/tick，装载 50 → 50µs = **20.000kHz**。 */
 void TMR4_Init(void)
 {
-#if ESC_DEBUG_UART_ENABLE || ESC_POWER_BRINGUP_ENABLE
+#if (ESC_DEBUG_UART_ENABLE || ESC_POWER_BRINGUP_ENABLE) && !ESC_TMP_PROD_CONSOLE
     /* Do not let the 20kHz AM32 interrupt compete with the service console. */
     T4T3M &= (unsigned char)~0x80;
     T4IF = 0;

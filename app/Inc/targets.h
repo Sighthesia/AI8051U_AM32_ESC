@@ -44,6 +44,14 @@
  * ⚠ Task 2 默认 0（关闭）：喂狗点在 Task 4 的 AM32 主循环与延时里，
  *   本阶段 skeleton 主循环没有任何喂狗，装上就复位循环。
  *   Task 4 在喂狗路径落地后把默认值翻成 1。 */
+/* ⚠⚠ TEMPORARY DIAGNOSTIC ONLY (2026-10-14): keep the full AM32 control loop
+ * (20 kHz TMR4) while also compiling the addressed console, so `@1 status` can
+ * report armed/running/input on the production path. Must be 0 in any committed
+ * image; revert with the rest of the diagnostic edits. */
+#ifndef ESC_TMP_PROD_CONSOLE
+#define ESC_TMP_PROD_CONSOLE 0
+#endif
+
 #ifndef ESC_WATCHDOG_ENABLE
 #define ESC_WATCHDOG_ENABLE  1
 #endif

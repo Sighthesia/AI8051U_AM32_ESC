@@ -248,6 +248,32 @@ CRC 覆盖 bytes 0..9）→ `escSerialPoll()`（主循环，非 ISR 解析）→
   ⚠ 上板验证：`@1 gate on` 在修复后的镜像上回 `gate=1 nf=0 rd=1` ✓（该修复本身已确证）；
   但**默认 `limits.current=102`（=204A）本身就远高于该硬件能承受的电流**，
   单位修好也不等于限制生效，需要一并把参数调到该硬件的合理值（已改为 30 = 60 A）。
+- R12 `setInput()` 里的起动触发在 20kHz 循环里被反复重放（2026-10-14 发现并修正）：
+  **背景**：上游 `setInput()` 是"每收到一个输入帧"调用一次（200–500Hz），本移植把它放在
+  20kHz 循环里。而 `setInput()` 里有 `if(armed && !running) { allOff(); startMotor(); }`，
+  于是**每个 50µs tick 都重放一次**：`startMotor()` 把 `motor_start_wait_ticks` 重新写成
+  `MOTOR_START_WAKE_TICKS(40)`，等待永远数不完，ENABLE 以 20kHz 被反复拉高/关断。
+  **实测**（临时诊断镜像，示波器）：ENABLE 高电平仅 **60µs**（应为 2ms 以上）、
+  DRV8320 每次都要走唤醒瞬态并拉低 nFAULT 约 **1.1ms** → 20kHz 环路的 nFAULT 瞬时保护
+  把 `armed` 清 0，电机永远起不来；`@1 status` 呈 `a=1 →（推油门）→ a=0`。
+  **修正**：`if(armed && !running && !motor_start_pending) { allOff(); startMotor(); }` ——
+  `motor_start_pending` 正是"本次起动进行中"的标记（`startMotor()` 置位、
+  `motorStartTick()` 在完成或失败时清零），用它门控即保留上游语义又不再重复触发。
+  **修正后实测**：ENABLE 单次脉冲、100ms 窗口内保持高；nFAULT 仅一个 **381µs** 低脉冲
+  （正是手册 tWAKE 的量级），且失败后能**自动重新解锁**（不再锁死）。
+- R13 20kHz 循环实际节拍约 110µs（设计 50µs），ISR 占用过高（2026-10-14 实测）：
+  **测法**：解锁门要求 `adjusted_input==0` 持续 `LOOP_FREQUENCY_HZ(20000)` 个 tick；
+  实测从"非零油门回到零"到重新 `a=1` 用了 **2.20 s** → 单 tick ≈ **110µs ≈ 9kHz**，
+  即周期是设计值的 2.2 倍。对应 AGENTS.md「上板前必读 #1」预估的最坏情况
+  （三路 PID 同开时 55%–111%）。**未修复**，列为已知风险；若后续出现零交叉/换相
+  时序偏差，优先按该条排查（降低 `LOOP_FREQUENCY_HZ`、或按参数关掉不用的 PID 环）。
+- R14 ADC 数据链未交付样本，`@1 status` 的 `v=0`（2026-10-14 发现，**未修复**）：
+  `battery_voltage` 由 `ADC_raw_volts` 计算（`main.c:732-736`），实测恒 0；
+  说明 ADC 转换结果没有进入 `ADC_raw_volts`/`ADC_raw_current`。
+  **后果**：`actual_current` 恒 0 → **软件电流限制永不生效** → 占空比无上限压住 →
+  一带载即过流、DRV8320 报 nFAULT、`armed` 被清（这正是当前起转的最后阻塞点）。
+  低压保护恰好被 `low_voltage_cut_off=0` 关闭，所以 v=0 本身不阻塞，但**电流限制失效**
+  是真阻塞。下一步：核对 PWM 触发 ADC 的事件配置与 ADC 中断（向量 5）是否真的在跑。
 - R11 油门广播帧按 11 字节/6 槽解析，与设计书 §6.2 的 9 字节帧不符且下标差 1（2026-10-14 发现并修正）：
   **现象**：生产镜像永远不起转（`@1 ping`/`@1 status` 正常、BEMF 链路正常、功率级正常）；
   控制台 `@1 status` 的 `i=`（= `signalGetInput()`）在发油门 0 与 100 时**恒为 1058**。

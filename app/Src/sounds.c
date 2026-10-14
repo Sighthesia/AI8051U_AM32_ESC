@@ -12,7 +12,7 @@ void playInputTune2(void) { __disable_irq(); tone(60,75,1); tone(80,75,1); tone(
 void playDefaultTone(void) { tone(50,150,2); tone(30,150,2); }
 void playChangedTone(void) { tone(40,150,2); tone(80,150,2); }
 void playBeaconTune3(void) { uint8_t i; __disable_irq(); for(i=0;i<60;i+=2) { tone((uint16_t)(10U+i),10,(uint8_t)(i/20U+1U)); } __enable_irq(); }
-#if !ESC_DEBUG_UART_ENABLE
+#if !ESC_DEBUG_UART_ENABLE || ESC_TMP_PROD_CONSOLE
 /* 与 allOff() 相同的 PWM/换相清零，但不碰 ENABLE：专供上电蜂鸣窗口在
  * 三段音之间静音（tone() 段尾调 allOff()，而本工程 allOff() 会关 ENABLE，
  * 直接复用会让第一段音后就失声）。绝不替代 allOff() 的安全语义；
