@@ -19,6 +19,7 @@ import time
 NF_RE = re.compile(r"\bnf=(\d+)\b")
 GATE_RE = re.compile(r"\bgate=(\d+)\b")
 LO_RE = re.compile(r"\blo=(\d+)\b")
+UART_RESPONSE_SETTLE_SECONDS = 0.12
 
 
 def encode_openloop(duty, step_ms, steps):
@@ -61,17 +62,15 @@ def read_response(port, command, node, timeout):
         line = raw.decode("ascii", "replace").strip()
         if line:
             lines.append(line)
-            if command == "status" and line.startswith("PB "):
-                return lines
-            if command == "gate on" and "gate=" in line:
-                return lines
-            if command.startswith("step ") and ("step=" in line or
-                                                "ERR" in line):
-                return lines
-            if command.startswith("openloop ") and ("openloop" in line or
-                                                    "ERR" in line):
-                return lines
-            if command == "alloff" and "alloff" in line:
+            done = ((command == "status" and line.startswith("PB ")) or
+                    (command == "gate on" and "gate=" in line) or
+                    (command.startswith("step ") and
+                     ("step=" in line or "ERR" in line)) or
+                    (command.startswith("openloop ") and
+                     ("openloop" in line or "ERR" in line)) or
+                    (command == "alloff" and "alloff" in line))
+            if done:
+                time.sleep(UART_RESPONSE_SETTLE_SECONDS)
                 return lines
     raise RuntimeError("timeout waiting for @%s %s: %r" %
                        (node, command, lines))
@@ -115,13 +114,13 @@ def run(args):
                 print_result(node_prefix + "status", lines)
                 assert_no_fault(lines, "status")
 
-                lines = read_response(port, "gate on", args.node, args.timeout)
-                print_result(node_prefix + "gate on", lines)
-                assert_no_fault(lines, "gate on")
-                if values(lines, GATE_RE)[-1:] != [1]:
-                    raise RuntimeError("gate on did not report gate=1")
-
                 if not args.skip_steps:
+                    lines = read_response(port, "gate on", args.node,
+                                          args.timeout)
+                    print_result(node_prefix + "gate on", lines)
+                    assert_no_fault(lines, "gate on")
+                    if values(lines, GATE_RE)[-1:] != [1]:
+                        raise RuntimeError("gate on did not report gate=1")
                     for step in range(1, 7):
                         command = "step %d" % step
                         lines = read_response(port, command, args.node,
