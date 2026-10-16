@@ -23,6 +23,8 @@
 #define ENGINE_ACCEL_STEP_US         40U
 #define ENGINE_OPEN_LOOP_STEPS       60U
 #define ENGINE_BLANKING_US           150U
+#define ENGINE_BLANKING_TICKS        3U
+#define ENGINE_HANDOFF_MIN_EDGE_US   500U
 #define ENGINE_LOCK_EDGES            6U
 #define ENGINE_START_TIMEOUT_TICKS   60000UL
 #define ENGINE_MIN_EDGE_US           80U
@@ -43,6 +45,8 @@ static volatile uint8_t engine_lock_edges = 0U;
 static volatile uint8_t engine_rising = 1U;
 static volatile uint8_t engine_cmp_waiting = 0U;
 static volatile uint8_t engine_cmp_armed = 0U;
+static volatile uint8_t engine_cmp_blank_ticks = 0U;
+static volatile uint8_t engine_bad_edges = 0U;
 static volatile uint16_t engine_open_interval = ENGINE_START_INTERVAL_US;
 static volatile uint16_t engine_closed_interval = ENGINE_START_INTERVAL_US;
 static volatile uint32_t engine_start_ticks = 0UL;
@@ -60,6 +64,7 @@ static void engineArmExpectedEdge(void)
     minimal_rising = engine_rising;
     engine_cmp_waiting = 0U;
     engine_cmp_armed = 1U;
+    engine_cmp_blank_ticks = 0U;
     enableCompInterrupts();
 }
 
@@ -84,6 +89,7 @@ static void engineApplyStep(void)
     SET_INTERVAL_TIMER_COUNT(0U);
     engine_cmp_waiting = 1U;
     engine_cmp_armed = 0U;
+    engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
 }
 
 void changeCompInput(uint8_t phase)
@@ -105,6 +111,8 @@ void minimalEngineStart(void)
     engine_lock_edges = 0U;
     engine_cmp_waiting = 0U;
     engine_cmp_armed = 0U;
+    engine_cmp_blank_ticks = 0U;
+    engine_bad_edges = 0U;
     engine_open_interval = ENGINE_START_INTERVAL_US;
     engine_closed_interval = ENGINE_START_INTERVAL_US;
     engine_start_ticks = 0UL;
@@ -143,9 +151,11 @@ void minimalEngineTick(void)
         engine_start_ticks++;
     }
     if (engine_cmp_waiting && INTERVAL_TIMER_COUNT() >= ENGINE_BLANKING_US) {
-        if (engine_state == ENGINE_CLOSED_LOOP ||
-            (engine_state == ENGINE_OPEN_LOOP &&
-             engine_open_steps >= ENGINE_OPEN_LOOP_STEPS)) {
+        if (engine_cmp_blank_ticks != 0U) {
+            engine_cmp_blank_ticks--;
+        } else if (engine_state == ENGINE_CLOSED_LOOP ||
+                   (engine_state == ENGINE_OPEN_LOOP &&
+                    engine_open_steps >= ENGINE_OPEN_LOOP_STEPS)) {
             engineArmExpectedEdge();
         }
     }
@@ -172,25 +182,50 @@ void minimalEngineComparatorEdge(void)
     if (!engine_cmp_armed) return;
     level = (uint8_t)getCompOutputLevel();
     if ((engine_rising && level != 0U) || (!engine_rising && level == 0U)) {
-        engineArmExpectedEdge();
+        /* A latched edge with the wrong level is usually PWM ringing. Do not
+         * immediately re-arm it: enforce the same blanking window as after a
+         * real commutation. */
+        engine_cmp_armed = 0U;
+        engine_cmp_waiting = 1U;
+        engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
+        if (engine_state == ENGINE_OPEN_LOOP) engine_lock_edges = 0U;
+        else if (engine_bad_edges < 0xFFU) engine_bad_edges++;
         return;
     }
 
     edge_us = INTERVAL_TIMER_COUNT();
-    if (edge_us < ENGINE_MIN_EDGE_US || edge_us > ENGINE_MAX_EDGE_US) {
-        engineArmExpectedEdge();
+    if (edge_us < ENGINE_MIN_EDGE_US || edge_us > ENGINE_MAX_EDGE_US ||
+        (engine_state == ENGINE_OPEN_LOOP &&
+         edge_us < ENGINE_HANDOFF_MIN_EDGE_US)) {
+        engine_cmp_armed = 0U;
+        engine_cmp_waiting = 1U;
+        engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
+        if (engine_state == ENGINE_OPEN_LOOP) engine_lock_edges = 0U;
+        else if (engine_bad_edges < 0xFFU) engine_bad_edges++;
         return;
     }
     if (engine_previous_edge_us != 0U &&
-        (edge_us < (uint16_t)(engine_previous_edge_us >> 1) ||
-         (uint32_t)edge_us > ((uint32_t)engine_previous_edge_us * 2UL))) {
+        ((uint32_t)edge_us * 4UL <
+             (uint32_t)engine_previous_edge_us * 3UL ||
+         (uint32_t)edge_us * 4UL >
+             (uint32_t)engine_previous_edge_us * 5UL)) {
         engine_lock_edges = 0U;
         engine_previous_edge_us = 0U;
-        engineArmExpectedEdge();
+        engine_cmp_armed = 0U;
+        engine_cmp_waiting = 1U;
+        engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
+        if (engine_state == ENGINE_CLOSED_LOOP && engine_bad_edges < 0xFFU) {
+            engine_bad_edges++;
+        }
         return;
     }
     engine_previous_edge_us = edge_us;
+    if (engine_state == ENGINE_CLOSED_LOOP && engine_bad_edges >= 3U) {
+        engineStopOnFault();
+        return;
+    }
     engine_cmp_armed = 0U;
+    engine_bad_edges = 0U;
     maskPhaseInterrupts();
     if (engine_state == ENGINE_OPEN_LOOP) {
         if (engine_lock_edges < ENGINE_LOCK_EDGES) engine_lock_edges++;
