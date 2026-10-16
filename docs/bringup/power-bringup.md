@@ -512,4 +512,50 @@ from these two channels.
   the six commutation steps never enabled a low-side return phase, so no step
   could produce torque at all (see the low-side enable self-check section).
   Confirm with `@1 pwm test 5` -> `lo=1` and `@1 drag 5 20 60` before spending
-  more scope time on BEMF. The closed-loop start path is still unverified.
+   more scope time on BEMF. The closed-loop start path is still unverified.
+
+## Minimal production engine core update (2026-10-16)
+
+The production-only `minimal_engine.c` now uses the essential AM32 sensorless
+timing skeleton while retaining the already validated `comStep()` and AI8051U
+HAL. The change is algorithmic; it does not alter the six-step phase map in
+`phaseouts.c`.
+
+Current compile-time startup values are:
+
+```text
+start duty       9%
+startup duty    9% -> 14%
+start interval  6000 us/step
+end interval    1200 us/step
+open-loop steps 80
+blanking        150 us
+handoff edges   6 consecutive valid edges
+```
+
+The comparator path now:
+
+- records a free-running TMR1 timestamp at every physical commutation;
+- ignores edges during the 150 us blanking interval;
+- requires three immediate comparator samples at the AM32 expected post-edge
+  level;
+- accepts only edges in a dynamic 25%..75% interval window;
+- rejects edge-to-edge periods outside 0.5x..1.5x of the expected electrical
+  60-degree interval;
+- smooths the interval as `3/4 old + 1/4 measured`; and
+- schedules the next commutation at `filtered_interval / 2`, with advance=0 in
+  this minimal profile.
+
+The previous `delay_us = edge_us` behavior has been removed. A closed-loop
+timeout is measured from the last physical commutation, so PWM-coupled CMP
+noise cannot keep a stalled rotor alive indefinitely. Three consecutive invalid
+closed-loop edges cause a bounded restart into the open-loop ramp; after five
+failed restarts the bridge is shut down with `allOff()`.
+
+This build has passed the six-target C251 build and static image gates. It has
+**not** yet proven closed-loop rotation on the bench. The required next capture
+must use a fresh production image, no propeller, current-limited supply, and
+the immutable stopped-frame procedure in
+`.agents/skills/siglent-sds824xhd-capture/SKILL.md`. Confirm whether the
+motor remains synchronized after the 80-step handoff, whether CMP edge density
+drops below the 20 kHz PWM rate, and whether any fallback cycle is visible.

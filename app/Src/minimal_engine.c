@@ -17,18 +17,19 @@
 #include "commutate.h"
 
 #define ENGINE_START_DUTY_PERCENT    9U
-#define ENGINE_MAX_STARTUP_DUTY      12U
-#define ENGINE_START_INTERVAL_US     10000U
-#define ENGINE_MIN_INTERVAL_US       350U
-#define ENGINE_ACCEL_STEP_US         40U
-#define ENGINE_OPEN_LOOP_STEPS       60U
+#define ENGINE_MAX_STARTUP_DUTY      14U
+#define ENGINE_START_INTERVAL_US     6000U
+#define ENGINE_MIN_INTERVAL_US       1200U
+#define ENGINE_ACCEL_STEP_US         60U
+#define ENGINE_OPEN_LOOP_STEPS       80U
 #define ENGINE_BLANKING_US           150U
 #define ENGINE_BLANKING_TICKS        3U
-#define ENGINE_HANDOFF_MIN_EDGE_US   500U
 #define ENGINE_LOCK_EDGES            6U
 #define ENGINE_START_TIMEOUT_TICKS   60000UL
 #define ENGINE_MIN_EDGE_US           80U
-#define ENGINE_MAX_EDGE_US           12000U
+#define ENGINE_MAX_EDGE_US           30000U
+#define ENGINE_EDGE_SAMPLES          3U
+#define ENGINE_RESTART_LIMIT         5U
 
 typedef enum {
     ENGINE_STOPPED = 0,
@@ -47,10 +48,13 @@ static volatile uint8_t engine_cmp_waiting = 0U;
 static volatile uint8_t engine_cmp_armed = 0U;
 static volatile uint8_t engine_cmp_blank_ticks = 0U;
 static volatile uint8_t engine_bad_edges = 0U;
+static volatile uint8_t engine_restart_count = 0U;
+static volatile uint8_t engine_have_last_edge = 0U;
 static volatile uint16_t engine_open_interval = ENGINE_START_INTERVAL_US;
 static volatile uint16_t engine_closed_interval = ENGINE_START_INTERVAL_US;
 static volatile uint32_t engine_start_ticks = 0UL;
-static volatile uint16_t engine_previous_edge_us = 0U;
+static volatile uint16_t engine_commutation_stamp = 0U;
+static volatile uint16_t engine_last_edge_stamp = 0U;
 
 /* phaseouts.c uses the AM32 runtime switch for complementary PWM.  The
  * minimal engine always uses the validated non-complementary path. */
@@ -77,6 +81,63 @@ static void engineStopOnFault(void)
     engine_state = ENGINE_FAULT;
 }
 
+static void engineFallbackToOpenLoop(void)
+{
+    uint16_t duty;
+
+    if (engine_restart_count >= ENGINE_RESTART_LIMIT) {
+        engineStopOnFault();
+        return;
+    }
+    engine_restart_count++;
+    maskPhaseInterrupts();
+    DISABLE_COM_TIMER_INT();
+    engine_state = ENGINE_OPEN_LOOP;
+    engine_open_steps = 0U;
+    engine_lock_edges = 0U;
+    engine_bad_edges = 0U;
+    engine_have_last_edge = 0U;
+    engine_open_interval = ENGINE_START_INTERVAL_US;
+    engine_closed_interval = ENGINE_START_INTERVAL_US;
+    engine_commutation_stamp = INTERVAL_TIMER_COUNT();
+    engine_last_edge_stamp = 0U;
+    duty = (uint16_t)(((uint32_t)PWM_AUTORELOAD *
+                       ENGINE_START_DUTY_PERCENT) / 100UL);
+    SET_DUTY_CYCLE_ALL(duty);
+    engine_cmp_waiting = 1U;
+    engine_cmp_armed = 0U;
+    engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
+    SET_AND_ENABLE_COM_INT(engine_open_interval);
+}
+
+static uint16_t engineFilteredInterval(uint16_t old_interval,
+                                       uint16_t measured_interval)
+{
+    /* AM32 2.21 commutation_interval smoothing, adapted from
+     * docs/ref/AM32/Src/main.c:919-929 and zcfoundroutine():1635-1641.
+     * The production profile fixes advance=0 because it has no EEPROM input. */
+    return (uint16_t)((3UL * (uint32_t)old_interval +
+                       (uint32_t)measured_interval) >> 2);
+}
+
+static void engineUpdateStartupDuty(void)
+{
+    uint16_t duty_percent;
+    uint16_t duty;
+
+    if (engine_open_steps >= ENGINE_OPEN_LOOP_STEPS) {
+        duty_percent = ENGINE_MAX_STARTUP_DUTY;
+    } else {
+        duty_percent = (uint16_t)(ENGINE_START_DUTY_PERCENT +
+            (((uint32_t)(ENGINE_MAX_STARTUP_DUTY - ENGINE_START_DUTY_PERCENT) *
+              (uint32_t)engine_open_steps) /
+             (uint32_t)ENGINE_OPEN_LOOP_STEPS));
+    }
+    duty = (uint16_t)(((uint32_t)PWM_AUTORELOAD *
+                       (uint32_t)duty_percent) / 100UL);
+    SET_DUTY_CYCLE_ALL(duty);
+}
+
 static void engineApplyStep(void)
 {
     maskPhaseInterrupts();
@@ -84,9 +145,9 @@ static void engineApplyStep(void)
     comStep((int)engine_step);
     engine_rising = (uint8_t)(engine_step & 1U);
     minimal_rising = engine_rising;
-    /* TMR1 measures commutation -> zero-crossing: exactly the 30-degree
-     * interval needed for the following TMR0 commutation. */
-    SET_INTERVAL_TIMER_COUNT(0U);
+    /* TMR1 is free-running. Keep an absolute commutation stamp so the
+     * comparator path can measure both commutation-to-ZC and ZC-to-ZC time. */
+    engine_commutation_stamp = INTERVAL_TIMER_COUNT();
     engine_cmp_waiting = 1U;
     engine_cmp_armed = 0U;
     engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
@@ -113,11 +174,13 @@ void minimalEngineStart(void)
     engine_cmp_armed = 0U;
     engine_cmp_blank_ticks = 0U;
     engine_bad_edges = 0U;
+    engine_restart_count = 0U;
+    engine_have_last_edge = 0U;
     engine_open_interval = ENGINE_START_INTERVAL_US;
     engine_closed_interval = ENGINE_START_INTERVAL_US;
     engine_start_ticks = 0UL;
-    engine_previous_edge_us = 0U;
-    SET_INTERVAL_TIMER_COUNT(0U);
+    engine_commutation_stamp = INTERVAL_TIMER_COUNT();
+    engine_last_edge_stamp = 0U;
 
     if (!escSetPowerStageEnable(1U)) {
         engine_state = ENGINE_FAULT;
@@ -131,9 +194,7 @@ void minimalEngineStart(void)
 
     SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
     SET_DUTY_CYCLE_ALL((uint16_t)(((uint32_t)PWM_AUTORELOAD *
-                                   ((ENGINE_START_DUTY_PERCENT > ENGINE_MAX_STARTUP_DUTY) ?
-                                    ENGINE_MAX_STARTUP_DUTY : ENGINE_START_DUTY_PERCENT)) /
-                                  100UL));
+                                   ENGINE_START_DUTY_PERCENT) / 100UL));
     engineApplyStep();
     engine_state = ENGINE_OPEN_LOOP;
     SET_AND_ENABLE_COM_INT(engine_open_interval);
@@ -150,7 +211,7 @@ void minimalEngineTick(void)
     if (engine_start_ticks < ENGINE_START_TIMEOUT_TICKS) {
         engine_start_ticks++;
     }
-    if (engine_cmp_waiting && INTERVAL_TIMER_COUNT() >= ENGINE_BLANKING_US) {
+    if (engine_cmp_waiting) {
         if (engine_cmp_blank_ticks != 0U) {
             engine_cmp_blank_ticks--;
         } else if (engine_state == ENGINE_CLOSED_LOOP ||
@@ -165,89 +226,106 @@ void minimalEngineTick(void)
             return;
         }
     } else if (engine_state == ENGINE_CLOSED_LOOP) {
-        /* Three missing edges is a stalled motor, not a reason to reset the
-         * MCU.  The bridge is simply made safe and remains stopped. */
-        if (INTERVAL_TIMER_COUNT() > (uint16_t)(engine_closed_interval * 3U)) {
-            engineStopOnFault();
+        /* A stalled rotor can still make PWM-coupled comparator edges. The
+         * timeout is measured from the last physical commutation, not from
+         * comparator activity, so noise cannot keep the bridge alive. */
+        if ((uint16_t)(INTERVAL_TIMER_COUNT() - engine_commutation_stamp) >
+            (uint16_t)((uint32_t)engine_closed_interval * 3UL)) {
+            engineFallbackToOpenLoop();
         }
     }
 }
 
 void minimalEngineComparatorEdge(void)
 {
+    uint8_t sample;
     uint8_t level;
     uint16_t edge_us;
-    uint16_t delay_us;
+    uint16_t period_us;
+    uint16_t reference_us;
+    uint16_t window_min_us;
+    uint16_t window_max_us;
 
     if (!engine_cmp_armed) return;
-    level = (uint8_t)getCompOutputLevel();
-    if ((engine_rising && level != 0U) || (!engine_rising && level == 0U)) {
-        /* A latched edge with the wrong level is usually PWM ringing. Do not
-         * immediately re-arm it: enforce the same blanking window as after a
-         * real commutation. */
+    /* AM32's filter_level loop samples the comparator after the interrupt
+     * latch (reference docs/ref/AM32/Src/main.c:943-973). The expected
+     * post-edge level is the inverse of `rising`; seeing the pre-edge level in
+     * any sample rejects this interrupt. */
+    level = engine_rising ? 0U : 1U;
+    for (sample = 0U; sample < ENGINE_EDGE_SAMPLES; sample++) {
+        if ((uint8_t)getCompOutputLevel() != level) {
+            engine_cmp_armed = 0U;
+            engine_cmp_waiting = 1U;
+            engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
+            if (engine_state == ENGINE_OPEN_LOOP) engine_lock_edges = 0U;
+            else if (engine_bad_edges < 0xFFU) engine_bad_edges++;
+            if (engine_state == ENGINE_CLOSED_LOOP &&
+                engine_bad_edges >= 3U) engineFallbackToOpenLoop();
+            return;
+        }
+    }
+    reference_us = (engine_state == ENGINE_OPEN_LOOP) ?
+                   engine_open_interval : engine_closed_interval;
+    window_min_us = (uint16_t)(reference_us >> 2);
+    if (window_min_us < ENGINE_BLANKING_US) window_min_us = ENGINE_BLANKING_US;
+    if (window_min_us < ENGINE_MIN_EDGE_US) window_min_us = ENGINE_MIN_EDGE_US;
+    window_max_us = (uint16_t)(((uint32_t)reference_us * 3UL) >> 2);
+    if (window_max_us > ENGINE_MAX_EDGE_US) window_max_us = ENGINE_MAX_EDGE_US;
+    edge_us = (uint16_t)(INTERVAL_TIMER_COUNT() - engine_commutation_stamp);
+    if (edge_us < window_min_us || edge_us > window_max_us) {
         engine_cmp_armed = 0U;
         engine_cmp_waiting = 1U;
         engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
         if (engine_state == ENGINE_OPEN_LOOP) engine_lock_edges = 0U;
         else if (engine_bad_edges < 0xFFU) engine_bad_edges++;
+        if (engine_state == ENGINE_CLOSED_LOOP &&
+            engine_bad_edges >= 3U) engineFallbackToOpenLoop();
         return;
     }
 
-    edge_us = INTERVAL_TIMER_COUNT();
-    if (edge_us < ENGINE_MIN_EDGE_US || edge_us > ENGINE_MAX_EDGE_US ||
-        (engine_state == ENGINE_OPEN_LOOP &&
-         edge_us < ENGINE_HANDOFF_MIN_EDGE_US)) {
-        engine_cmp_armed = 0U;
-        engine_cmp_waiting = 1U;
-        engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
-        if (engine_state == ENGINE_OPEN_LOOP) engine_lock_edges = 0U;
-        else if (engine_bad_edges < 0xFFU) engine_bad_edges++;
-        return;
-    }
-    if (engine_previous_edge_us != 0U &&
-        ((uint32_t)edge_us * 4UL <
-             (uint32_t)engine_previous_edge_us * 3UL ||
-         (uint32_t)edge_us * 4UL >
-             (uint32_t)engine_previous_edge_us * 5UL)) {
-        engine_lock_edges = 0U;
-        engine_previous_edge_us = 0U;
-        engine_cmp_armed = 0U;
-        engine_cmp_waiting = 1U;
-        engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
-        if (engine_state == ENGINE_CLOSED_LOOP && engine_bad_edges < 0xFFU) {
-            engine_bad_edges++;
+    if (engine_have_last_edge) {
+        period_us = (uint16_t)(INTERVAL_TIMER_COUNT() - engine_last_edge_stamp);
+        if (period_us < (uint16_t)(reference_us >> 1) ||
+            (uint32_t)period_us > ((uint32_t)reference_us +
+                                   ((uint32_t)reference_us >> 1))) {
+            if (engine_state == ENGINE_OPEN_LOOP) engine_lock_edges = 0U;
+            else if (engine_bad_edges < 0xFFU) engine_bad_edges++;
+            engine_cmp_armed = 0U;
+            engine_cmp_waiting = 1U;
+            engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
+            if (engine_state == ENGINE_CLOSED_LOOP &&
+                engine_bad_edges >= 3U) engineFallbackToOpenLoop();
+            return;
         }
-        return;
+    } else {
+        /* The first edge only seeds the edge-to-edge measurement. */
+        period_us = reference_us;
     }
-    engine_previous_edge_us = edge_us;
-    if (engine_state == ENGINE_CLOSED_LOOP && engine_bad_edges >= 3U) {
-        engineStopOnFault();
-        return;
-    }
+    engine_last_edge_stamp = INTERVAL_TIMER_COUNT();
+    engine_have_last_edge = 1U;
     engine_cmp_armed = 0U;
-    engine_bad_edges = 0U;
+    engine_cmp_waiting = 1U;
+    engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
     maskPhaseInterrupts();
     if (engine_state == ENGINE_OPEN_LOOP) {
         if (engine_lock_edges < ENGINE_LOCK_EDGES) engine_lock_edges++;
         if (engine_lock_edges >= ENGINE_LOCK_EDGES) {
-            /* The edge is 30 electrical degrees after commutation.  The same
-             * measured interval reaches the next commutation point. */
-            delay_us = edge_us;
-            engine_closed_interval = edge_us;
-            if (delay_us < ENGINE_MIN_EDGE_US) delay_us = ENGINE_MIN_EDGE_US;
-            SET_AND_ENABLE_COM_INT(delay_us);
+            /* AM32 uses the filtered 60-degree interval and waits half of it
+             * from the zero crossing to the next commutation. */
+            engine_closed_interval = engineFilteredInterval(
+                engine_open_interval, period_us);
+            SET_AND_ENABLE_COM_INT((uint16_t)(engine_closed_interval >> 1));
             engine_state = ENGINE_HANDOFF;
-        } else {
-            /* One accepted edge per open-loop step. The next TMR0 step
-             * clears the comparator and starts a fresh blanking interval. */
         }
         return;
     }
 
     if (engine_state == ENGINE_CLOSED_LOOP) {
-        /* BEMF zero crossing is 30 degrees before the next commutation. */
-        delay_us = edge_us;
-        SET_AND_ENABLE_COM_INT(delay_us);
+        engine_closed_interval = engineFilteredInterval(
+            engine_closed_interval, period_us);
+        /* Minimal production profile has no auto-advance parameter. */
+        SET_AND_ENABLE_COM_INT((uint16_t)(engine_closed_interval >> 1));
+        engine_bad_edges = 0U;
     }
 }
 
@@ -271,8 +349,9 @@ void minimalEngineCommutationTimer(void)
         }
         if (engine_step >= 6U) engine_step = 1U;
         else engine_step++;
-        engineApplyStep();
         if (engine_open_steps < 0xFFFFU) engine_open_steps++;
+        engineUpdateStartupDuty();
+        engineApplyStep();
         if (engine_open_interval > ENGINE_MIN_INTERVAL_US + ENGINE_ACCEL_STEP_US) {
             engine_open_interval = (uint16_t)(engine_open_interval - ENGINE_ACCEL_STEP_US);
         } else {
