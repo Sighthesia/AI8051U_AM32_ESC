@@ -38,6 +38,7 @@ At `115200 8N1`, address the node explicitly:
 @1 bemf 200 2
 @1 gate on
 @1 drag 5 20 60
+@1 openloop 5 20 60
 @1 alloff
 ```
 
@@ -57,11 +58,17 @@ of `drag 5 20 60`). The two parameterised commands therefore pin an exact
 line length; a trailing CR/LF is accepted and ignored.
 
 ```text
-drag <d> <ss> <nn>    12 characters   duty 1..9 %, 01..50 ms/step, 01..60 steps
-bemf <sss> <p>        10 characters   001..500 ms window, phase 0..2 (A/B/C)
+drag <d> <ss> <nn>       12 characters   duty 1..9 %, 01..50 ms/step, 01..60 steps
+bemf <sss> <p>           10 characters   001..500 ms window, phase 0..2 (A/B/C)
+openloop <d> <ss> <nn>   16 characters   duty 1..9 %, 01..50 ms/step, 01..60 steps
 ```
 
 Examples: `@1 drag 5 20 60`, `@1 drag 3 05 06`, `@1 bemf 200 0`.
+
+`openloop` is the explicit scope-triggered version of the forced six-step test:
+`@1 openloop 5 20 60` runs 60 steps at 5% duty and 20 ms per step. It does not
+read BEMF, does not enter closed loop, and always ends with `alloff`. It exists
+only in the power-bringup image; production has no command interface.
 
 ## Open-loop drag and BEMF observation
 

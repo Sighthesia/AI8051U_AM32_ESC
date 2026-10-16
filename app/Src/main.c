@@ -304,6 +304,56 @@ bit powerBringupHandleCommand(char *command, char *response)
                 (unsigned int)driverFaultPresent());
         return 1;
     }
+    if(command[0]=='o' && command[1]=='p' && command[2]=='e' &&
+       command[3]=='n' && command[4]=='l' && command[5]=='o' &&
+       command[6]=='o' && command[7]=='p' && command[8]==' ') {
+        /* Bounded forced commutation for scope-triggered power-stage tests.
+         * This never reads BEMF and exists only in power-bringup. */
+        duty_pct=(uint16_t)(command[9]-'0');
+        step_ms=(uint16_t)(((command[11]-'0')*10U)+(command[12]-'0'));
+        step_count=(uint16_t)(((command[14]-'0')*10U)+(command[15]-'0'));
+        if(duty_pct<1U || duty_pct>9U || step_ms<1U || step_ms>50U ||
+           step_count<1U || step_count>60U) {
+            sprintf(response,"ERR node=%u openloop range",
+                    (unsigned int)ESC_NODE_ADDRESS);
+            return 1;
+        }
+        if(!power_bringup_gate || driverFaultPresent()) {
+            powerBringupAllOff();
+            sprintf(response,"ERR node=%u openloop=0 nf=%u",
+                    (unsigned int)ESC_NODE_ADDRESS,
+                    (unsigned int)driverFaultPresent());
+            return 1;
+        }
+        maskPhaseInterrupts();
+        duty=(uint16_t)(((uint32_t)PWM_AUTORELOAD*duty_pct)/100UL);
+        SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
+        SET_DUTY_CYCLE_ALL(duty);
+        power_bringup_pwm=1;
+        spin_step=1U;
+        for(step_number=0U; step_number<step_count; step_number++) {
+            comStep((int)spin_step);
+            for(elapsed_us=0U; elapsed_us<(uint32_t)step_ms*1000UL;
+                elapsed_us+=100UL) {
+                if(driverFaultPresent()) {
+                    powerBringupAllOff();
+                    sprintf(response,"ERR node=%u openloop=fault st=%u",
+                            (unsigned int)ESC_NODE_ADDRESS,
+                            (unsigned int)spin_step);
+                    return 1;
+                }
+                delayMicros(100UL);
+            }
+            spin_step++;
+            if(spin_step>6U) spin_step=1U;
+        }
+        powerBringupAllOff();
+        sprintf(response,"OK node=%u openloop duty=%u ms=%u st=%u nf=%u",
+                (unsigned int)ESC_NODE_ADDRESS,(unsigned int)duty_pct,
+                (unsigned int)step_ms,(unsigned int)step_count,
+                (unsigned int)driverFaultPresent());
+        return 1;
+    }
     if(command[0]=='b' && command[1]=='e' && command[2]=='m' &&
        command[3]=='f' && command[4]==' ') {
         /* `bemf <sss> <p>` -- sample one floating-phase comparator input.

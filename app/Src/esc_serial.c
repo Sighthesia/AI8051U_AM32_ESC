@@ -84,8 +84,16 @@ static bit commandBufferIsComplete(void)
        command[7]>='0' && command[7]<='9' && command[8]>='0' &&
        command[8]<='9' && command[10]>='0' && command[10]<='9' &&
        command[11]>='0' && command[11]<='9' &&
-       command[0]=='d' && command[1]=='r' && command[2]=='a' &&
-       command[3]=='g') return 1;
+        command[0]=='d' && command[1]=='r' && command[2]=='a' &&
+        command[3]=='g') return 1;
+    if(command[16]==0 && command[10]==' ' && command[13]==' ' &&
+       command[9]>='1' && command[9]<='9' &&
+       command[11]>='0' && command[11]<='9' && command[12]>='0' &&
+       command[12]<='9' && command[14]>='0' && command[14]<='9' &&
+       command[15]>='0' && command[15]<='9' &&
+       command[0]=='o' && command[1]=='p' && command[2]=='e' &&
+       command[3]=='n' && command[4]=='l' && command[5]=='o' &&
+       command[6]=='o' && command[7]=='p') return 1;
     if(command[10]==0 && command[4]==' ' && command[8]==' ' &&
        command[5]>='0' && command[5]<='9' && command[6]>='0' &&
        command[6]<='9' && command[7]>='0' && command[7]<='9' &&
