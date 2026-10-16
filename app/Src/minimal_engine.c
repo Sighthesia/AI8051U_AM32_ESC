@@ -16,10 +16,13 @@
 #include "phaseouts.h"
 #include "commutate.h"
 
-#define ENGINE_DUTY_PERCENT          8U
+#define ENGINE_START_DUTY_PERCENT    8U
+#define ENGINE_MAX_STARTUP_DUTY      12U
 #define ENGINE_START_INTERVAL_US     4000U
 #define ENGINE_MIN_INTERVAL_US       350U
 #define ENGINE_ACCEL_STEP_US         8U
+#define ENGINE_OPEN_LOOP_STEPS       60U
+#define ENGINE_BLANKING_US           150U
 #define ENGINE_LOCK_EDGES            6U
 #define ENGINE_START_TIMEOUT_TICKS   60000UL
 #define ENGINE_MIN_EDGE_US           80U
@@ -35,11 +38,15 @@ typedef enum {
 
 static volatile engine_state_t engine_state = ENGINE_STOPPED;
 static volatile uint8_t engine_step = 1U;
+static volatile uint16_t engine_open_steps = 0U;
 static volatile uint8_t engine_lock_edges = 0U;
 static volatile uint8_t engine_rising = 1U;
+static volatile uint8_t engine_cmp_waiting = 0U;
+static volatile uint8_t engine_cmp_armed = 0U;
 static volatile uint16_t engine_open_interval = ENGINE_START_INTERVAL_US;
 static volatile uint16_t engine_closed_interval = ENGINE_START_INTERVAL_US;
 static volatile uint32_t engine_start_ticks = 0UL;
+static volatile uint16_t engine_previous_edge_us = 0U;
 
 /* phaseouts.c uses the AM32 runtime switch for complementary PWM.  The
  * minimal engine always uses the validated non-complementary path. */
@@ -51,12 +58,15 @@ volatile uint8_t minimal_rising = 1U;
 static void engineArmExpectedEdge(void)
 {
     minimal_rising = engine_rising;
+    engine_cmp_waiting = 0U;
+    engine_cmp_armed = 1U;
     enableCompInterrupts();
 }
 
 static void engineStopOnFault(void)
 {
     maskPhaseInterrupts();
+    engine_cmp_armed = 0U;
     DISABLE_COM_TIMER_INT();
     allOff();
     engine_state = ENGINE_FAULT;
@@ -72,7 +82,8 @@ static void engineApplyStep(void)
     /* TMR1 measures commutation -> zero-crossing: exactly the 30-degree
      * interval needed for the following TMR0 commutation. */
     SET_INTERVAL_TIMER_COUNT(0U);
-    engineArmExpectedEdge();
+    engine_cmp_waiting = 1U;
+    engine_cmp_armed = 0U;
 }
 
 void changeCompInput(uint8_t phase)
@@ -90,10 +101,14 @@ void minimalEngineStart(void)
     allOff();
     engine_state = ENGINE_STOPPED;
     engine_step = 1U;
+    engine_open_steps = 0U;
     engine_lock_edges = 0U;
+    engine_cmp_waiting = 0U;
+    engine_cmp_armed = 0U;
     engine_open_interval = ENGINE_START_INTERVAL_US;
     engine_closed_interval = ENGINE_START_INTERVAL_US;
     engine_start_ticks = 0UL;
+    engine_previous_edge_us = 0U;
     SET_INTERVAL_TIMER_COUNT(0U);
 
     if (!escSetPowerStageEnable(1U)) {
@@ -107,11 +122,13 @@ void minimalEngineStart(void)
     }
 
     SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
-    SET_DUTY_CYCLE_ALL((uint16_t)(((uint32_t)PWM_AUTORELOAD * ENGINE_DUTY_PERCENT) / 100UL));
+    SET_DUTY_CYCLE_ALL((uint16_t)(((uint32_t)PWM_AUTORELOAD *
+                                   ((ENGINE_START_DUTY_PERCENT > ENGINE_MAX_STARTUP_DUTY) ?
+                                    ENGINE_MAX_STARTUP_DUTY : ENGINE_START_DUTY_PERCENT)) /
+                                  100UL));
     engineApplyStep();
     engine_state = ENGINE_OPEN_LOOP;
     SET_AND_ENABLE_COM_INT(engine_open_interval);
-    engineArmExpectedEdge();
 }
 
 void minimalEngineTick(void)
@@ -124,6 +141,13 @@ void minimalEngineTick(void)
 
     if (engine_start_ticks < ENGINE_START_TIMEOUT_TICKS) {
         engine_start_ticks++;
+    }
+    if (engine_cmp_waiting && INTERVAL_TIMER_COUNT() >= ENGINE_BLANKING_US) {
+        if (engine_state == ENGINE_CLOSED_LOOP ||
+            (engine_state == ENGINE_OPEN_LOOP &&
+             engine_open_steps >= ENGINE_OPEN_LOOP_STEPS)) {
+            engineArmExpectedEdge();
+        }
     }
     if (engine_state == ENGINE_OPEN_LOOP) {
         if (engine_start_ticks >= ENGINE_START_TIMEOUT_TICKS) {
@@ -145,6 +169,7 @@ void minimalEngineComparatorEdge(void)
     uint16_t edge_us;
     uint16_t delay_us;
 
+    if (!engine_cmp_armed) return;
     level = (uint8_t)getCompOutputLevel();
     if ((engine_rising && level != 0U) || (!engine_rising && level == 0U)) {
         engineArmExpectedEdge();
@@ -156,6 +181,17 @@ void minimalEngineComparatorEdge(void)
         engineArmExpectedEdge();
         return;
     }
+    if (engine_previous_edge_us != 0U &&
+        (edge_us < (uint16_t)(engine_previous_edge_us >> 1) ||
+         (uint32_t)edge_us > ((uint32_t)engine_previous_edge_us * 2UL))) {
+        engine_lock_edges = 0U;
+        engine_previous_edge_us = 0U;
+        engineArmExpectedEdge();
+        return;
+    }
+    engine_previous_edge_us = edge_us;
+    engine_cmp_armed = 0U;
+    maskPhaseInterrupts();
     if (engine_state == ENGINE_OPEN_LOOP) {
         if (engine_lock_edges < ENGINE_LOCK_EDGES) engine_lock_edges++;
         if (engine_lock_edges >= ENGINE_LOCK_EDGES) {
@@ -167,7 +203,8 @@ void minimalEngineComparatorEdge(void)
             SET_AND_ENABLE_COM_INT(delay_us);
             engine_state = ENGINE_HANDOFF;
         } else {
-            engineArmExpectedEdge();
+            /* One accepted edge per open-loop step. The next TMR0 step
+             * clears the comparator and starts a fresh blanking interval. */
         }
         return;
     }
@@ -200,6 +237,7 @@ void minimalEngineCommutationTimer(void)
         if (engine_step >= 6U) engine_step = 1U;
         else engine_step++;
         engineApplyStep();
+        if (engine_open_steps < 0xFFFFU) engine_open_steps++;
         if (engine_open_interval > ENGINE_MIN_INTERVAL_US + ENGINE_ACCEL_STEP_US) {
             engine_open_interval = (uint16_t)(engine_open_interval - ENGINE_ACCEL_STEP_US);
         } else {
@@ -218,7 +256,7 @@ void minimalEngineCommutationTimer(void)
     else engine_step++;
     engineApplyStep();
     engine_state = ENGINE_CLOSED_LOOP;
-    engineArmExpectedEdge();
+    /* CMP is re-armed by minimalEngineTick() after ENGINE_BLANKING_US. */
 }
 
 #endif /* ESC_MINIMAL_ENGINE */
