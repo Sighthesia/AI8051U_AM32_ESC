@@ -215,6 +215,9 @@ Automate the sequence with:
 python3 tools/test-open-loop-drag.py /dev/ttyACM1 --node 1
 python3 tools/test-open-loop-drag.py /dev/ttyACM1 --dry-run     # no hardware
 python3 tools/test-open-loop-drag.py --selftest                 # encoder only
+python3 tools/test-open-loop-sequence.py /dev/ttyACM1 --node 1
+python3 tools/test-open-loop-sequence.py /dev/ttyACM1 --node 1 --sweep
+python3 tools/test-open-loop-sequence.py --selftest
 ```
 
 The script requires `pyserial`, runs `status` -> three baseline `bemf` windows
