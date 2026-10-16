@@ -16,11 +16,11 @@
 #include "phaseouts.h"
 #include "commutate.h"
 
-#define ENGINE_START_DUTY_PERCENT    8U
+#define ENGINE_START_DUTY_PERCENT    9U
 #define ENGINE_MAX_STARTUP_DUTY      12U
-#define ENGINE_START_INTERVAL_US     4000U
+#define ENGINE_START_INTERVAL_US     10000U
 #define ENGINE_MIN_INTERVAL_US       350U
-#define ENGINE_ACCEL_STEP_US         8U
+#define ENGINE_ACCEL_STEP_US         40U
 #define ENGINE_OPEN_LOOP_STEPS       60U
 #define ENGINE_BLANKING_US           150U
 #define ENGINE_LOCK_EDGES            6U
