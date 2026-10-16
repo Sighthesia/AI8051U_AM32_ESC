@@ -140,6 +140,15 @@ def run(args):
                     print_result(node_prefix + "alloff", lines)
 
                 for duty, step_ms, steps in tests:
+                    # openloop requires the diagnostic gate to be enabled;
+                    # the static-step cleanup above and every completed
+                    # openloop command leave it disabled.
+                    lines = read_response(port, "gate on", args.node,
+                                          args.timeout)
+                    print_result(node_prefix + "gate on", lines)
+                    assert_no_fault(lines, "gate on")
+                    if values(lines, GATE_RE)[-1:] != [1]:
+                        raise RuntimeError("gate on did not report gate=1")
                     lines = read_response(
                         port, encode_openloop(duty, step_ms, steps), args.node,
                         step_ms * steps / 1000.0 + args.timeout)
