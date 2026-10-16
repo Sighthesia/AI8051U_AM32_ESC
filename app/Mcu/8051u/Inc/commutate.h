@@ -23,10 +23,18 @@
  * GPIO interrupt and remains disabled. AM32 rising=1 means the comparator
  * output is expected to fall next, so arm NIE; otherwise arm PIE. */
 #define maskPhaseInterrupts() do { PIE = 0; NIE = 0; } while (0)
+#if ESC_MINIMAL_ENGINE
+extern volatile uint8_t minimal_rising;
+#define enableCompInterrupts() do { \
+    PIE = (minimal_rising ? 0 : 1); \
+    NIE = (minimal_rising ? 1 : 0); \
+} while (0)
+#else
 #define enableCompInterrupts() do { \
     PIE = (rising ? 0 : 1); \
     NIE = (rising ? 1 : 0); \
 } while (0)
+#endif
 
 extern void changeCompInput(uint8_t phase); /* 屏蔽/清旧事件后切浮空相 */
 extern void getBemfState(void);

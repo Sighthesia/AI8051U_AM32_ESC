@@ -44,12 +44,12 @@
  * ⚠ Task 2 默认 0（关闭）：喂狗点在 Task 4 的 AM32 主循环与延时里，
  *   本阶段 skeleton 主循环没有任何喂狗，装上就复位循环。
  *   Task 4 在喂狗路径落地后把默认值翻成 1。 */
-/* ⚠⚠ TEMPORARY DIAGNOSTIC ONLY (2026-10-14): keep the full AM32 control loop
- * (20 kHz TMR4) while also compiling the addressed console, so `@1 status` can
- * report armed/running/input on the production path. Must be 0 in any committed
- * image; revert with the rest of the diagnostic edits. */
 #ifndef ESC_TMP_PROD_CONSOLE
 #define ESC_TMP_PROD_CONSOLE 0
+#endif
+
+#ifndef ESC_MINIMAL_ENGINE
+#define ESC_MINIMAL_ENGINE 0
 #endif
 
 #ifndef ESC_WATCHDOG_ENABLE
@@ -65,11 +65,13 @@
 #define ESC_POWER_STAGE_ENABLE  0
 #endif
 
+#if !ESC_MINIMAL_ENGINE
 /* 软件复位就是 targets.h 里 NVIC_SystemReset() 的语义：
  * STC 没有 NVIC，`while (1)` 是 ARM 残留的死路。Task 4 的信号超时/
  * 失步路径调它，语义是「复位重新握手」。真实实现见 board_protection.c。 */
 extern void escSoftwareReset(void);
 #define NVIC_SystemReset()    escSoftwareReset()
+#endif
 
 #define ADC_MILLIVOLT_REF  5000UL
 #define VOLTAGE_DIVIDER    80U

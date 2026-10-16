@@ -71,7 +71,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BASE = 0xFF0000
 IROM_BYTES = 34 * 1024
 
-# The five interrupt vectors this firmware installs.  Keil's INTVECTOR(0x0000)
+# The interrupt vectors installed by the full AM32 image.  Keil's INTVECTOR(0x0000)
 # places vector n at base + 8*n + 3; app/Inc/esc_image_profile.h and AGENTS.md
 # both record that layout, and the vendor header's annotations
 # (INT0_VECTOR 0 //0003H, DMA_ADC_VECTOR 48 //0183H) are consistent with it.
@@ -81,6 +81,12 @@ IROM_BYTES = 34 * 1024
 #   21 CMP    BEMF zero crossing
 EXPECTED_VECTORS = {1: 0xFF000B, 4: 0xFF0023, 5: 0xFF002B,
                     20: 0xFF00A3, 21: 0xFF00AB}
+MINIMAL_ENGINE_VECTORS = {1: 0xFF000B, 20: 0xFF00A3, 21: 0xFF00AB}
+
+
+def expected_vectors_for_profile(profile):
+    return (MINIMAL_ENGINE_VECTORS if profile == "production"
+            else EXPECTED_VECTORS)
 
 # C251 accepts `interrupt 0..31`; anything above needs a hand-written .asm
 # trampoline, which would break the "no vector outside 0..31" contract.
@@ -107,9 +113,9 @@ SLOT_PADDING = (0, 1, 2, 6, 7)
 # line, so the gate can never be pointed at an image whose contract nobody has
 # written down.
 PROFILE_EXPECTATIONS = {
-    # The factory image: KISS receive and the AM32 control loop, nothing else.
+    # The factory image: standalone sensorless motor engine, nothing else.
     "production": {
-        "on": (),
+        "on": ("ESC_MINIMAL_ENGINE",),
         "off": (
             "ESC_POWER_STAGE_ENABLE",
             "ESC_MOTOR_TEST_ENABLE",
@@ -315,27 +321,26 @@ def parse_map_vectors(path):
     return vectors
 
 
-def check_vector_table(mem, vectors, map_name):
+def check_vector_table(mem, vectors, map_name, expected_vectors):
     """Every expected vector, its slot, and no stray vector, all in the HEX."""
     for index in sorted(vectors):
-        if index not in EXPECTED_VECTORS:
+        if index not in expected_vectors:
             fail("%s declares vector %d, which is not one of the %d this "
                  "firmware installs (%s)"
-                 % (map_name, index, len(EXPECTED_VECTORS),
-                    ", ".join(str(n) for n in sorted(EXPECTED_VECTORS))))
+                  % (map_name, index, len(expected_vectors),
+                     ", ".join(str(n) for n in sorted(expected_vectors))))
         if index > MAX_VECTOR:
             fail("%s declares vector %d above %d; C251 rejects it (error C168) "
                  "and this project uses no .asm trampoline"
                  % (map_name, index, MAX_VECTOR))
 
-    missing = sorted(set(EXPECTED_VECTORS) - set(vectors))
+    missing = sorted(set(expected_vectors) - set(vectors))
     if missing:
         fail("%s does not declare vector(s) %s; expected all of %s"
              % (map_name, ", ".join(map(str, missing)),
-                ", ".join(str(n) for n in sorted(EXPECTED_VECTORS))))
-
-    for index in sorted(EXPECTED_VECTORS):
-        expected_address = EXPECTED_VECTORS[index]
+                 ", ".join(str(n) for n in sorted(expected_vectors))))
+    for index in sorted(expected_vectors):
+        expected_address = expected_vectors[index]
         expected_slot = BASE + SLOT_STRIDE * index
 
         if expected_address != expected_slot + LJMP_OFFSET_IN_SLOT:
@@ -379,7 +384,7 @@ def check_vector_table(mem, vectors, map_name):
 
     # "No vector outside 0..31" as a statement about the bytes, not a promise:
     # any other slot that opens with an LJMP is a vector the MAP does not own.
-    declared = {EXPECTED_VECTORS[n] - BASE for n in EXPECTED_VECTORS}
+    declared = {expected_vectors[n] - BASE for n in expected_vectors}
     for index in range(MAX_VECTOR + 1):
         offset = SLOT_STRIDE * index + LJMP_OFFSET_IN_SLOT
         if offset in declared:
@@ -644,7 +649,8 @@ def main():
     mem = read_hex(args.hex)
     lowest, highest = check_placement(mem, args.hex.name)
     vectors = parse_map_vectors(args.map)
-    check_vector_table(mem, vectors, args.map.name)
+    expected_vectors = expected_vectors_for_profile(args.expect_profile)
+    check_vector_table(mem, vectors, args.map.name, expected_vectors)
     check_hex_map_pairing(mem, args.hex, args.map)
     check_profile_symbols(args.expect_profile, args.map)
     check_source_profile(args.expect_profile, load_profile_evaluator())
@@ -656,8 +662,8 @@ def main():
              (highest + 1) * 100 // IROM_BYTES))
     print("  reset        LJMP at offset 0 -> 0x%06X"
           % (BASE + ((mem[1] << 8) | mem[2])))
-    for index in sorted(EXPECTED_VECTORS):
-        address = EXPECTED_VECTORS[index]
+    for index in sorted(expected_vectors):
+        address = expected_vectors[index]
         print("  vector %-2d    0x%06X (slot 0x%04X), %d bytes"
               % (index, address, address - BASE - LJMP_OFFSET_IN_SLOT,
                  vectors[index][2]))

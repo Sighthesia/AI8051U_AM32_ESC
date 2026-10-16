@@ -1,4 +1,6 @@
 /* AM32 2.21 control core. Source baseline: docs/ref/AM32/Src/main.c. */
+#include "targets.h"
+#if !ESC_MINIMAL_ENGINE
 #include "main.h"
 #include "common.h"
 #include "functions.h"
@@ -729,6 +731,9 @@ void tenKhzRoutine(void)
         SET_DUTY_CYCLE_ALL(0);
         signalLockout();
     }
+    /* 软件启动下一次 ADC 转换（两通道交替）。原 PWM 触发（ADC_EPWMT）方案
+     * 实测一次转换都不发生 → 电流限制失效，见 adc.c 头部说明。 */
+    ADC_StartNextConversion();
     ESC_IRQ_SAVE(irq_state); snapshot_current=ADC_raw_current; snapshot_volts=ADC_raw_volts; ESC_IRQ_RESTORE(irq_state);
     if(snapshot_volts<=4095U)
         battery_voltage=(uint16_t)(((uint32_t)snapshot_volts*ADC_MILLIVOLT_REF*(uint32_t)VOLTAGE_DIVIDER)/(4095UL*10UL));
@@ -1060,3 +1065,4 @@ int main(void)
 #endif
 #endif
 }
+#endif /* !ESC_MINIMAL_ENGINE */

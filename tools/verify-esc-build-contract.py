@@ -198,6 +198,8 @@ PRODUCTION_SWITCHES_OFF = (
     "ESC_ISR_TIMING_PROBE",
 )
 
+PRODUCTION_ENGINE_SWITCH = "ESC_MINIMAL_ENGINE"
+
 # label -> (source file, code fragment). Comment-stripped, whitespace-tolerant.
 REQUIRED_FRAGMENTS = (
     # PWMA is the only timer with all six gate-drive outputs on P0.0-P0.5.
@@ -993,6 +995,20 @@ def load_profile_evaluator():
     return module
 
 
+def minimal_engine_enabled():
+    """Return the effective production engine selector value."""
+    module = load_profile_evaluator()
+    source = module.read(module.PROFILE_H)
+    lines = module.join_continuations(
+        module.strip_c_comments(source).splitlines())
+    defines, errors = module.resolve(
+        "ESC_IMAGE_PROFILE_PRODUCTION", module.parse_constants(lines))
+    if errors:
+        fail("production profile trips its own guard at line %d: %s"
+             % (errors[0][0], errors[0][1]))
+    return defines.get(PRODUCTION_ENGINE_SWITCH) == "1"
+
+
 def check_production_profile(module=None, text=None):
     """The factory profile must compile every diagnostic/write switch off.
 
@@ -1017,6 +1033,10 @@ def check_production_profile(module=None, text=None):
     if errors:
         fail("%s: the production profile trips its own #error guard at line %d: "
              "%s" % (PROFILE_H.name, errors[0][0], errors[0][1]))
+    if defines.get(PRODUCTION_ENGINE_SWITCH) != "1":
+        fail("%s: production must compile %s=1, got %r"
+             % (PROFILE_H.name, PRODUCTION_ENGINE_SWITCH,
+                defines.get(PRODUCTION_ENGINE_SWITCH)))
     for name in PRODUCTION_SWITCHES_OFF:
         value = defines.get(name)
         if value is None:
@@ -1206,33 +1226,34 @@ def selftest():
             return
         fail("selftest: protocol mutation accepted: %s" % label)
 
-    expect_protocol_reject(
-        "restored 9-byte firmware frame length", ESC_SERIAL_H,
-        (r"#define ESC_SERIAL_THROTTLE_LEN 11U",
-         "#define ESC_SERIAL_THROTTLE_LEN 9U"))
-    expect_protocol_reject(
-        "restored 1..2 node address guard", TARGETS_H,
-        (r"#if ESC_NODE_ADDRESS < 1 \|\| ESC_NODE_ADDRESS > 6",
-         "#if ESC_NODE_ADDRESS != 1 && ESC_NODE_ADDRESS != 2"))
-    expect_protocol_reject(
-        "restored shared throttle input", ESC_SERIAL_C,
-        (r"\(\(uint32_t\)throttle_frame\[ESC_NODE_ADDRESS-1U\]\*1000UL\)/255UL",
-         "((uint32_t)throttle_frame[5]*1000UL)/255UL"))
-    expect_protocol_reject(
-        "accepted non-zero shared throttle", ESC_SERIAL_C,
-        (r"throttle_frame\[7\]!=0U", "throttle_frame[7]==0U"))
-    expect_protocol_reject(
-        "restored old XOR offsets", ESC_SERIAL_C,
-        (r"throttle_frame\[9\]\s*!=\s*\(uint8_t\)\(throttle_frame\[7\]\^throttle_frame\[8\]\)",
-         "throttle_frame[7]!=(uint8_t)(throttle_frame[5]^throttle_frame[6])"))
-    expect_protocol_reject(
-        "restored old CRC offsets", ESC_SERIAL_C,
-        (r"get_crc8\(throttle_frame,10U\)!=throttle_frame\[10\]",
-         "get_crc8(throttle_frame,8U)!=throttle_frame[8]"))
-    expect_protocol_reject(
-        "restored old node slot index", ESC_SERIAL_C,
-        (r"throttle_frame\[ESC_NODE_ADDRESS-1U\]",
-         "throttle_frame[ESC_NODE_ADDRESS]"))
+    if not minimal_engine_enabled():
+        expect_protocol_reject(
+            "restored 9-byte firmware frame length", ESC_SERIAL_H,
+            (r"#define ESC_SERIAL_THROTTLE_LEN 11U",
+             "#define ESC_SERIAL_THROTTLE_LEN 9U"))
+        expect_protocol_reject(
+            "restored 1..2 node address guard", TARGETS_H,
+            (r"#if ESC_NODE_ADDRESS < 1 \|\| ESC_NODE_ADDRESS > 6",
+             "#if ESC_NODE_ADDRESS != 1 && ESC_NODE_ADDRESS != 2"))
+        expect_protocol_reject(
+            "restored shared throttle input", ESC_SERIAL_C,
+            (r"\(\(uint32_t\)throttle_frame\[ESC_NODE_ADDRESS-1U\]\*1000UL\)/255UL",
+             "((uint32_t)throttle_frame[5]*1000UL)/255UL"))
+        expect_protocol_reject(
+            "accepted non-zero shared throttle", ESC_SERIAL_C,
+            (r"throttle_frame\[7\]!=0U", "throttle_frame[7]==0U"))
+        expect_protocol_reject(
+            "restored old XOR offsets", ESC_SERIAL_C,
+            (r"throttle_frame\[9\]\s*!=\s*\(uint8_t\)\(throttle_frame\[7\]\^throttle_frame\[8\]\)",
+             "throttle_frame[7]!=(uint8_t)(throttle_frame[5]^throttle_frame[6])"))
+        expect_protocol_reject(
+            "restored old CRC offsets", ESC_SERIAL_C,
+            (r"get_crc8\(throttle_frame,10U\)!=throttle_frame\[10\]",
+             "get_crc8(throttle_frame,8U)!=throttle_frame[8]"))
+        expect_protocol_reject(
+            "restored old node slot index", ESC_SERIAL_C,
+            (r"throttle_frame\[ESC_NODE_ADDRESS-1U\]",
+             "throttle_frame[ESC_NODE_ADDRESS]"))
 
     def expect_runtime_contract_reject(label, path, replacement):
         source = read_text(path)
@@ -1456,17 +1477,21 @@ def check_source():
     for path, name, value in REQUIRED_DEFINES:
         require_define(targets, path, name, value)
 
-    check_cmp_power_runtime_contract()
+    profile_module = load_profile_evaluator()
+    production = profile_module.resolve(
+        "ESC_IMAGE_PROFILE_PRODUCTION",
+        profile_module.parse_constants(profile_module.join_continuations(
+            profile_module.strip_c_comments(
+                profile_module.read(profile_module.PROFILE_H)).splitlines())))
+    minimal_engine = production[0].get(PRODUCTION_ENGINE_SWITCH) == "1"
 
-    check_esc_serial_protocol()
-
-    check_startup_beep_window()
-
-    check_commutation_gating()
-
-    check_arming_beep_deferral()
-
-    check_motor_start_wake_deferral()
+    if not minimal_engine:
+        check_cmp_power_runtime_contract()
+        check_esc_serial_protocol()
+        check_startup_beep_window()
+        check_commutation_gating()
+        check_arming_beep_deferral()
+        check_motor_start_wake_deferral()
 
     # Factory image profile. A non-zero bench/diagnostic switch silently turns
     # the "production" image into a different firmware; that must be a

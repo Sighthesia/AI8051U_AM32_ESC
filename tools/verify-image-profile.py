@@ -44,6 +44,7 @@ BUILD_PROFILE_SH = ROOT / "tools" / "build-profile.sh"
 # Every switch the profile header owns.  targets.h must not hard-define
 # any of these outside an `#ifndef` guard.
 PROFILE_OWNED = (
+    "ESC_MINIMAL_ENGINE",
     "ESC_DEBUG_UART_ENABLE",
     "ESC_RUNTIME_CONFIG_ENABLE",
     "ESC_MOTOR_TEST_ENABLE",
@@ -78,18 +79,19 @@ PROFILE_OWNED = (
 # and plain 0/1, power stage off, own `#error` guards satisfied).
 #
 # Semantics of each column, from the brief:
-#   production  KISS receive + AM32 control loop, and nothing else
+#   production  standalone sensorless motor engine, and nothing else
 #   service     UART-only addressed P1.6/P1.7 console with motor-control load off
 #   bench       service alias; motor test is not implemented
 #   full-bringup service alias; beacon/timing probe are not implemented
 
-# Switches that must be 0 in production.  This is the whole point of the
-# profile split: the factory image carries KISS receive and the AM32 control
-# loop and nothing else.
-PRODUCTION_ALL_OFF = PROFILE_OWNED
+# Switches that must be 0 in production.  The factory image carries only the
+# standalone motor engine; the engine selector itself is the one intentional
+# production capability.
+PRODUCTION_ALL_OFF = tuple(n for n in PROFILE_OWNED
+                           if n != "ESC_MINIMAL_ENGINE")
 
-# Switches that may be non-zero in production.  Empty on purpose: nothing
-# in the profile list belongs in the factory image.
+# No other production capability may be enabled; ESC_MINIMAL_ENGINE is checked
+# explicitly by check_production().
 PRODUCTION_ALLOWED_NONZERO = ()
 
 # Service adds the addressed reply console; the source-level ESC_DEBUG_UART_ENABLE
@@ -394,6 +396,9 @@ def check_production(consts):
              % (selector_line, selector))
 
     defines, _errors = resolve("ESC_IMAGE_PROFILE_PRODUCTION", consts)
+    if defines.get("ESC_MINIMAL_ENGINE") != "1":
+        fail("esc_image_profile.h: production must compile ESC_MINIMAL_ENGINE "
+             "to 1, got %r" % defines.get("ESC_MINIMAL_ENGINE"))
     for name in PRODUCTION_ALL_OFF:
         require_off(defines.get(name), name, "production", "esc_image_profile.h")
     for name in PRODUCTION_ALLOWED_NONZERO:

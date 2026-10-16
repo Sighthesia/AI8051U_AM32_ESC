@@ -38,8 +38,10 @@
 
 /* ISR 名（与参考工程一致，便于对照） */
 extern void COM_TIMER_IRQHandler(void);
+#if !ESC_MINIMAL_ENGINE
 extern void CONTROL_UART_IRQHandler(void);
 extern void ADC_IRQHandler(void);
+#endif
 extern void TWENTY_KHZ_IRQHandler(void);
 extern void CMP_IRQHandler(void);
 

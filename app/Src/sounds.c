@@ -1,3 +1,5 @@
+#include "targets.h"
+#if !ESC_MINIMAL_ENGINE
 #include "sounds.h"
 #include "functions.h"
 #include "peripherals.h"
@@ -90,3 +92,4 @@ void playStartupTuneWithPowerStageWindow(void)
     escSetPowerStageEnable(0);
 }
 #endif
+#endif /* !ESC_MINIMAL_ENGINE */

@@ -63,7 +63,12 @@
  * brake_on_zero_throttle 在 0（单边斩波）与 1（互补斩波）之间切；
  * The runtime value is owned by AM32 main.c and updated by the
  * zero-throttle brake state machine. */
+#if ESC_MINIMAL_ENGINE
+extern volatile uint8_t minimal_temp_comp_pwm;
+#define phase_comp_pwm minimal_temp_comp_pwm
+#else
 #define phase_comp_pwm temp_comp_pwm
+#endif
 
 /* 上游 main.c 的 step 是 1 基。映射见
  * docs/ref/AM32/Mcu/g431/Src/phaseouts.c 的 comStep()：

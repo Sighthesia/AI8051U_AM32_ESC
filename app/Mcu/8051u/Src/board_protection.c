@@ -148,6 +148,7 @@ uint8_t escSetPowerStageEnable(uint8_t enable)
  *   就在本文件的下方），晚一步读到的就是假值。initAfterJump() 之前没有
  *   任何代码写 WDT_CONTR。
  * ------------------------------------------------------------------ */
+#if !ESC_MINIMAL_ENGINE
 static uint8_t reset_cause_wdt_flag;
 
 uint8_t escResetCauseWdtFlag(void)
@@ -203,3 +204,4 @@ void IWDG_Init(void)
     EN_WDT  = 1;
     CLR_WDT = 1;
 }
+#endif /* !ESC_MINIMAL_ENGINE */

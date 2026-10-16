@@ -2,10 +2,25 @@
  * adc.c —— 电流（P0.6 / ADC14）与母线电压（P1.0 / ADC0）采样
  *
  * 蓝本：docs/ref/Icey7122_AM32_AI8051U/.../Mcu/8051u/Src/adc.c
- * 参考：旧工程 git 历史 e302449 的已验证本实现（本版本做了同样的
- *      时序/对齐坑注释保留，只替换了通道常量名与调试快照）
- * 寄存器依据：手册 §21（ADC）与 §27.9.6（PWMA_TRGO 触发 ADC）
+ * 参考：Seekfree AI8051U SDK `zf_driver_adc.c`（软件启动 + 等待完成标志）、
+ *       docs/ref/AI8051U_BLDC_Project 的电池采样例程
+ * 寄存器依据：手册 §21（ADC）、§13.5.17（ADC 中断范例）
+ *
+ * ⚠⚠ 采样方式：**软件启动**，不是 PWM 触发。
+ *
+ * 原实现用 `ADC_CONTR.ADC_EPWMT = 1`（PWM 实时触发，以 CR2.MMS=010 的 TRGO
+ * 作触发源）并靠中断轮换通道 —— 实测**一次转换都没有发生**：
+ * `ADC_raw_volts` 永远是初值 0xFFFF、`@1 status` 的 `v=0`、`actual_current`
+ * 恒 0 → **电流限制完全失效** → 一带载就过流（2026-10-14 定位）。
+ * ⚠ 而 `ADC_EPWMT` 在仓库内所有参考工程（Seekfree SDK、AI8051U BLDC 例程、
+ * Icey7122）里**只出现在头文件的位定义中，从无代码使用** —— 该路径没有先例。
+ *
+ * 现改为 SDK/例程验证过的做法：**软件启动 + 完成中断取结果**，节拍由 20kHz
+ * 循环给（`ADC_StartNextConversion()` 每 tick 调一次，两通道交替 → 每通道
+ * ≈10kHz，对 1kHz 电流环绰绰有余）。
  */
+#include "targets.h"
+#if !ESC_MINIMAL_ENGINE
 #include "adc.h"
 #include "main.h"
 #include "targets.h"
@@ -18,15 +33,30 @@
 volatile uint16_t ADC_raw_volts   = 0xFFFFU;
 volatile uint16_t ADC_raw_current = 0;
 
-/* ⚠⚠ 初值必须是 **1**，不是 0。
- *
- * adc_channel_index 的语义是「本次中断要写进哪个变量」：0→ADC_raw_volts，
- * 1→ADC_raw_current。而 ADC_Init() 装进 ADC_CONTR 的**首个**通道是
- * CURRENT_ADC_CHANNEL（电流）。初值若为 0，则第 1 拍（电流）会被当成电压
- * 写进 ADC_raw_volts；头两拍 battery_voltage 拿到的就是电流通道的值。
- * 初值 1：第 1 拍（电流）→ ADC_raw_current，第 2 拍（电压）→
- * ADC_raw_volts，从第一拍起就对齐。 */
-static volatile uint8_t adc_channel_index = 1;
+static volatile uint8_t adc_next_channel = CURRENT_ADC_CHANNEL;  /* 下一次要转的 */
+static volatile uint8_t adc_pending_channel = 0xFFU;             /* 正在转的；0xFF=空闲 */
+static volatile uint8_t adc_wait_ticks = 0;                      /* 卡住兜底 */
+
+/* 由 20kHz 循环每 tick 调一次。上一次转换未完成就先等；等太久（约 5ms）就
+ * 重起一次，避免一次丢中断把 ADC 永久卡死。 */
+void ADC_StartNextConversion(void)
+{
+    uint8_t channel;
+
+    if (adc_pending_channel != 0xFFU) {
+        if (adc_wait_ticks < 100U) {
+            adc_wait_ticks++;
+            return;
+        }
+    }
+    channel = adc_next_channel;
+    adc_next_channel = (channel == CURRENT_ADC_CHANNEL) ?
+                       VOLTAGE_ADC_CHANNEL : CURRENT_ADC_CHANNEL;
+    adc_pending_channel = channel;
+    adc_wait_ticks = 0;
+    /* b7 ADC_POWER + b6 ADC_START（软件启动）+ 通道号；清掉完成标志。 */
+    ADC_CONTR = (unsigned char)(0x80 | 0x40 | channel);
+}
 
 void ADC_Init(void)
 {
@@ -39,15 +69,10 @@ void ADC_Init(void)
     /* 引脚已在 GPIO_Init() 里配成模拟输入（P0.6 / P1.0 高阻 + 关数字输入）。
      * 手册 §21.1.1 特别要求这两点，务必保持。 */
 
-    /* 手册 §21.1.1 ADC_CONTR：
-     *   b7 ADC_POWER = 1  上电 ADC 电源
-     *   b6 ADC_START       软件启动（硬件触发时不用）
-     *   b5 ADC_FLAG        转换完成标志，必须软件清
-     *   b4 ADC_EPWMT = 1   PWM 实时触发
-     *   b3:b0 ADC_CHS      通道选择
-     * 手册同处要求：开 ADC 电源后要等约 1ms 内部电源稳定才能工作。 */
-    ADC_CONTR = (unsigned char)(0x80 | 0x10 | CURRENT_ADC_CHANNEL);
-    halDelayMs(2);
+    /* 手册 §21.1.1 ADC_CONTR：只上电，b6 ADC_START 与 b4 ADC_EPWMT 都不置。
+     * 转换由 ADC_StartNextConversion() 逐次软件启动。 */
+    ADC_CONTR = 0x80;
+    halDelayMs(2);                   /* 开 ADC 电源后约 1ms 内部电源才稳定 */
 
     /* 手册 §21.1.2 ADCCFG：b5 RESFMT = 1 → 结果右对齐
      *   ADC_RES[3:0] = D11..D8，ADC_RESL[7:0] = D7..D0
@@ -57,9 +82,7 @@ void ADC_Init(void)
     ADCCFG = 0x20 | 0x10 | 0x0F;
 
     /* 手册 §21.1.4 ADCTIM：CSSETUP=0，CSHOLD=01(2)，SMPDUTY=01111(16)
-     * → 0x2F。一次 12 位转换约 21µs（48MHz 下的估算，待示波器核对），
-     * 一个 PWM 周期 50µs（20kHz），
-     * 所以两个通道轮换，每通道 12kHz，对 1kHz 电流环绰绰有余。 */
+     * → 0x2F。一次 12 位转换约 21µs（48MHz 下的估算，待示波器核对）。 */
     ADCTIM = 0x2F;
 
     EADC  = 1;      /* IE[5]，使能 ADC 中断（向量 5） */
@@ -70,35 +93,33 @@ void ADC_Init(void)
     PADCH = 0;
 
     ADC_FLAG = 0;
+    adc_pending_channel = 0xFFU;
+    adc_next_channel = CURRENT_ADC_CHANNEL;
+    adc_wait_ticks = 0;
 #endif
 }
 
 /* 由 stc8051u_it.c 的 ADC_IRQHandler（向量 5）调用。
  *
  * 手册 §13.5.17 的范例：进中断先 ADC_FLAG = 0 清标志，再读
- * ADC_RES/ADC_RESL。两个通道轮换：转完一个就把 ADC_CHS 指向另一个，
- * EPWMT 保持 1，于是下一个 PWM 更新事件继续触发。 */
+ * ADC_RES/ADC_RESL。启动与通道选择由 ADC_StartNextConversion() 负责。 */
 void ADC_IRQHandler_body(void)
 {
     /* ⚠⚠ sample 必须是 uint16_t。12 位结果需要 12 位，写成 uint8_t 会把
      *   D11..D8 整段截掉（D11..D8 全丢，读数约实际值 1/16）。 */
     uint16_t sample;
-    uint8_t next;
 
     ADC_FLAG = 0;
 
     sample = (uint16_t)((((uint8_t)ADC_RES) & 0x0F) << 8);
     sample = (uint16_t)(sample | (uint16_t)ADC_RESL);
 
-    if (adc_channel_index) {           /* 刚转完电流 */
+    if (adc_pending_channel == VOLTAGE_ADC_CHANNEL) {
+        ADC_raw_volts = sample;
+    } else if (adc_pending_channel == CURRENT_ADC_CHANNEL) {
         ADC_raw_current = sample;
-        adc_channel_index = 0;
-        next = VOLTAGE_ADC_CHANNEL;
-    } else {                            /* 刚转完电压 */
-        ADC_raw_volts   = sample;
-        adc_channel_index = 1;
-        next = CURRENT_ADC_CHANNEL;
     }
-
-    ADC_CONTR = (unsigned char)(0x80 | 0x10 | next);
+    adc_pending_channel = 0xFFU;      /* 空闲，等下一个 tick 再起 */
+    adc_wait_ticks = 0;
 }
+#endif /* !ESC_MINIMAL_ENGINE */

@@ -329,6 +329,7 @@
               <FileType>1</FileType>
               <FilePath>.\Src\main.c</FilePath>
             </File>
+            <File><FileName>minimal_engine.c</FileName><FileType>1</FileType><FilePath>.\Src\minimal_engine.c</FilePath></File>
             <File>
               <FileName>esc_serial.c</FileName>
               <FileType>1</FileType>
@@ -757,6 +758,7 @@
               <FileType>1</FileType>
               <FilePath>.\Src\main.c</FilePath>
             </File>
+            <File><FileName>minimal_engine.c</FileName><FileType>1</FileType><FilePath>.\Src\minimal_engine.c</FilePath></File>
             <File>
               <FileName>esc_serial.c</FileName>
               <FileType>1</FileType>
@@ -1185,6 +1187,7 @@
               <FileType>1</FileType>
               <FilePath>.\Src\main.c</FilePath>
             </File>
+            <File><FileName>minimal_engine.c</FileName><FileType>1</FileType><FilePath>.\Src\minimal_engine.c</FilePath></File>
             <File>
               <FileName>esc_serial.c</FileName>
               <FileType>1</FileType>
@@ -1613,6 +1616,7 @@
               <FileType>1</FileType>
               <FilePath>.\Src\main.c</FilePath>
             </File>
+            <File><FileName>minimal_engine.c</FileName><FileType>1</FileType><FilePath>.\Src\minimal_engine.c</FilePath></File>
             <File>
               <FileName>esc_serial.c</FileName>
               <FileType>1</FileType>
@@ -2041,6 +2045,7 @@
               <FileType>1</FileType>
               <FilePath>.\Src\main.c</FilePath>
             </File>
+            <File><FileName>minimal_engine.c</FileName><FileType>1</FileType><FilePath>.\Src\minimal_engine.c</FilePath></File>
             <File>
               <FileName>esc_serial.c</FileName>
               <FileType>1</FileType>
@@ -2469,6 +2474,7 @@
               <FileType>1</FileType>
               <FilePath>.\Src\main.c</FilePath>
             </File>
+            <File><FileName>minimal_engine.c</FileName><FileType>1</FileType><FilePath>.\Src\minimal_engine.c</FilePath></File>
             <File>
               <FileName>esc_serial.c</FileName>
               <FileType>1</FileType>

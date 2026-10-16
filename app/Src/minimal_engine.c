@@ -1,0 +1,224 @@
+/*
+ * minimal_engine.c - production-only AM32 motor-control core.
+ *
+ * The six-step output map is deliberately owned by phaseouts.c and remains
+ * the AM32 map from docs/ref/AM32/Mcu/g431/Src/phaseouts.c.  This file owns
+ * only the smallest state machine needed to get from open-loop acceleration
+ * to comparator-timed 30-degree commutation.
+ */
+#include "targets.h"
+#if ESC_MINIMAL_ENGINE
+
+#include "minimal_engine.h"
+#include "main.h"
+#include "targets.h"
+#include "peripherals.h"
+#include "phaseouts.h"
+#include "commutate.h"
+
+#define ENGINE_DUTY_PERCENT          8U
+#define ENGINE_START_INTERVAL_US     4000U
+#define ENGINE_MIN_INTERVAL_US       350U
+#define ENGINE_ACCEL_STEP_US         8U
+#define ENGINE_LOCK_EDGES            6U
+#define ENGINE_START_TIMEOUT_TICKS   60000UL
+#define ENGINE_MIN_EDGE_US           80U
+#define ENGINE_MAX_EDGE_US           12000U
+
+typedef enum {
+    ENGINE_STOPPED = 0,
+    ENGINE_OPEN_LOOP,
+    ENGINE_HANDOFF,
+    ENGINE_CLOSED_LOOP,
+    ENGINE_FAULT
+} engine_state_t;
+
+static volatile engine_state_t engine_state = ENGINE_STOPPED;
+static volatile uint8_t engine_step = 1U;
+static volatile uint8_t engine_lock_edges = 0U;
+static volatile uint8_t engine_rising = 1U;
+static volatile uint16_t engine_open_interval = ENGINE_START_INTERVAL_US;
+static volatile uint16_t engine_closed_interval = ENGINE_START_INTERVAL_US;
+static volatile uint32_t engine_start_ticks = 0UL;
+
+/* phaseouts.c uses the AM32 runtime switch for complementary PWM.  The
+ * minimal engine always uses the validated non-complementary path. */
+volatile uint8_t minimal_temp_comp_pwm = 0U;
+
+/* commutate.h's edge-selection macros intentionally use the AM32 name. */
+volatile uint8_t minimal_rising = 1U;
+
+static void engineArmExpectedEdge(void)
+{
+    minimal_rising = engine_rising;
+    enableCompInterrupts();
+}
+
+static void engineStopOnFault(void)
+{
+    maskPhaseInterrupts();
+    DISABLE_COM_TIMER_INT();
+    allOff();
+    engine_state = ENGINE_FAULT;
+}
+
+static void engineApplyStep(void)
+{
+    maskPhaseInterrupts();
+    CMPIF = 0;
+    comStep((int)engine_step);
+    engine_rising = (uint8_t)(engine_step & 1U);
+    minimal_rising = engine_rising;
+    /* TMR1 measures commutation -> zero-crossing: exactly the 30-degree
+     * interval needed for the following TMR0 commutation. */
+    SET_INTERVAL_TIMER_COUNT(0U);
+    engineArmExpectedEdge();
+}
+
+void changeCompInput(uint8_t phase)
+{
+    maskPhaseInterrupts();
+    CMPIF = 0;
+    CMPEXCFG = phase;
+}
+
+void minimalEngineStart(void)
+{
+    EA = 0;
+    maskPhaseInterrupts();
+    DISABLE_COM_TIMER_INT();
+    allOff();
+    engine_state = ENGINE_STOPPED;
+    engine_step = 1U;
+    engine_lock_edges = 0U;
+    engine_open_interval = ENGINE_START_INTERVAL_US;
+    engine_closed_interval = ENGINE_START_INTERVAL_US;
+    engine_start_ticks = 0UL;
+    SET_INTERVAL_TIMER_COUNT(0U);
+
+    if (!escSetPowerStageEnable(1U)) {
+        engine_state = ENGINE_FAULT;
+        return;
+    }
+    halDelayMs(5U);
+    if (driverFaultPresent()) {
+        engineStopOnFault();
+        return;
+    }
+
+    SET_AUTO_RELOAD_PWM((uint16_t)PWM_AUTORELOAD);
+    SET_DUTY_CYCLE_ALL((uint16_t)(((uint32_t)PWM_AUTORELOAD * ENGINE_DUTY_PERCENT) / 100UL));
+    engineApplyStep();
+    engine_state = ENGINE_OPEN_LOOP;
+    SET_AND_ENABLE_COM_INT(engine_open_interval);
+    engineArmExpectedEdge();
+}
+
+void minimalEngineTick(void)
+{
+    if (engine_state == ENGINE_STOPPED || engine_state == ENGINE_FAULT) return;
+    if (driverFaultPresent()) {
+        engineStopOnFault();
+        return;
+    }
+
+    if (engine_start_ticks < ENGINE_START_TIMEOUT_TICKS) {
+        engine_start_ticks++;
+    }
+    if (engine_state == ENGINE_OPEN_LOOP) {
+        if (engine_start_ticks >= ENGINE_START_TIMEOUT_TICKS) {
+            engineStopOnFault();
+            return;
+        }
+    } else if (engine_state == ENGINE_CLOSED_LOOP) {
+        /* Three missing edges is a stalled motor, not a reason to reset the
+         * MCU.  The bridge is simply made safe and remains stopped. */
+        if (INTERVAL_TIMER_COUNT() > (uint16_t)(engine_closed_interval * 3U)) {
+            engineStopOnFault();
+        }
+    }
+}
+
+void minimalEngineComparatorEdge(void)
+{
+    uint8_t level;
+    uint16_t edge_us;
+    uint16_t delay_us;
+
+    level = (uint8_t)getCompOutputLevel();
+    if ((engine_rising && level != 0U) || (!engine_rising && level == 0U)) {
+        engineArmExpectedEdge();
+        return;
+    }
+
+    edge_us = INTERVAL_TIMER_COUNT();
+    if (edge_us < ENGINE_MIN_EDGE_US || edge_us > ENGINE_MAX_EDGE_US) {
+        engineArmExpectedEdge();
+        return;
+    }
+    if (engine_state == ENGINE_OPEN_LOOP) {
+        if (engine_lock_edges < ENGINE_LOCK_EDGES) engine_lock_edges++;
+        if (engine_lock_edges >= ENGINE_LOCK_EDGES) {
+            /* The edge is 30 electrical degrees after commutation.  The same
+             * measured interval reaches the next commutation point. */
+            delay_us = edge_us;
+            engine_closed_interval = edge_us;
+            if (delay_us < ENGINE_MIN_EDGE_US) delay_us = ENGINE_MIN_EDGE_US;
+            SET_AND_ENABLE_COM_INT(delay_us);
+            engine_state = ENGINE_HANDOFF;
+        } else {
+            engineArmExpectedEdge();
+        }
+        return;
+    }
+
+    if (engine_state == ENGINE_CLOSED_LOOP) {
+        /* BEMF zero crossing is 30 degrees before the next commutation. */
+        delay_us = edge_us;
+        SET_AND_ENABLE_COM_INT(delay_us);
+    }
+}
+
+int main(void)
+{
+    initCorePeripherals();
+    minimalEngineStart();
+    enableCorePeripherals();
+    for (;;) {
+        /* The motor engine is entirely interrupt driven. */
+        ;
+    }
+}
+
+void minimalEngineCommutationTimer(void)
+{
+    if (engine_state == ENGINE_OPEN_LOOP) {
+        if (driverFaultPresent()) {
+            engineStopOnFault();
+            return;
+        }
+        if (engine_step >= 6U) engine_step = 1U;
+        else engine_step++;
+        engineApplyStep();
+        if (engine_open_interval > ENGINE_MIN_INTERVAL_US + ENGINE_ACCEL_STEP_US) {
+            engine_open_interval = (uint16_t)(engine_open_interval - ENGINE_ACCEL_STEP_US);
+        } else {
+            engine_open_interval = ENGINE_MIN_INTERVAL_US;
+        }
+        SET_AND_ENABLE_COM_INT(engine_open_interval);
+        return;
+    }
+    if (engine_state != ENGINE_HANDOFF && engine_state != ENGINE_CLOSED_LOOP) return;
+    DISABLE_COM_TIMER_INT();
+    if (driverFaultPresent()) {
+        engineStopOnFault();
+        return;
+    }
+    if (engine_step >= 6U) engine_step = 1U;
+    else engine_step++;
+    engineApplyStep();
+    engine_state = ENGINE_CLOSED_LOOP;
+    engineArmExpectedEdge();
+}
+
+#endif /* ESC_MINIMAL_ENGINE */

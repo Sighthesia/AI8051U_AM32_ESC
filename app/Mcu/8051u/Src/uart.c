@@ -7,6 +7,8 @@
  *      uartRxFlush 接口名）
  * 寄存器依据：手册 §13.5.1（UART1 中断）、§17.3（波特率）、§17.3.1（SCON）
  */
+#include "targets.h"
+#if !ESC_MINIMAL_ENGINE
 #include "uart.h"
 #include "main.h"
 #include "targets.h"
@@ -260,3 +262,4 @@ static void uartTxKickBody(void)
     tx_tail = (uint8_t)((tx_tail + 1U) & TX_MASK);
     tx_busy = 1;
 }
+#endif /* !ESC_MINIMAL_ENGINE */

@@ -1,3 +1,5 @@
+#include "targets.h"
+#if !ESC_MINIMAL_ENGINE
 #include "eeprom.h"
 #include "common.h"
 #include "version.h"
@@ -31,3 +33,4 @@ void read_flash_bin(void) { }
 void save_flash_nolib(void) { }
 void loadEEpromSettings(void) { memcpy(eepromBuffer.buffer,default_settings,sizeof(default_settings)); }
 void saveEEpromSettings(void) { }
+#endif /* !ESC_MINIMAL_ENGINE */

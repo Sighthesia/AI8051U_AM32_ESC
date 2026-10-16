@@ -1,3 +1,5 @@
+#include "targets.h"
+#if !ESC_MINIMAL_ENGINE
 #include "main.h"
 #include "signal.h"
 #include "peripherals.h"
@@ -53,3 +55,4 @@ uint16_t signalGetInput(void)
     ESC_IRQ_RESTORE(irq_state);
     return value;
 }
+#endif /* !ESC_MINIMAL_ENGINE */

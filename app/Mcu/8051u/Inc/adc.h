@@ -2,7 +2,7 @@
  * adc.h —— ADC 采样接口契约（Task 3 落地）
  *
  * 电流 P0.6/ADC14、母线 P1.0/ADC0，通道与引脚见 targets.h。
- * ADC_Init（PWMA 更新事件触发 + 向量 5 中断轮换通道）在 adc.c；
+ * ADC_Init（软件启动 + 向量 5 中断取结果）在 adc.c；
  * `volatile uint16_t ADC_raw_volts` / `volatile uint16_t ADC_raw_current`
  * 是 ADC ISR 与 AM32 20kHz 路径之间的共享状态。
  *
@@ -21,6 +21,9 @@ extern volatile uint16_t ADC_raw_volts;
 extern volatile uint16_t ADC_raw_current;
 
 extern void ADC_Init(void);
+/* 由 20kHz 循环每 tick 调用：软件启动一次转换（两通道交替）。
+ * 原 PWM 触发（ADC_EPWMT）方案实测不产生任何转换，见 adc.c 头部。 */
+extern void ADC_StartNextConversion(void);
 
 /* ADC 中断服务体（真正的 `interrupt 5` 包装在 stc8051u_it.c）。
  * 拆成两半是因为 C251 的 interrupt 函数必须直接写在 ISR 名字上。 */

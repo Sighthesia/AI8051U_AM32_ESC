@@ -1,3 +1,5 @@
+#include "targets.h"
+#if !ESC_MINIMAL_ENGINE
 #include "esc_serial.h"
 #include "common.h"
 #include "functions.h"
@@ -369,3 +371,4 @@ void escSerialPoll(void)
         resetParserAfterRxOverflow();
     }
 }
+#endif /* !ESC_MINIMAL_ENGINE */

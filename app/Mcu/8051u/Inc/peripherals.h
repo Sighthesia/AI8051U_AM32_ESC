@@ -111,6 +111,7 @@ extern void UN_PWMB_Init(void);
 /* Task 3 拥有定义；先声明以固定 board_init.c 的插入点与 include 契约。
  * （定义现在已在 adc.c / uart.c，本声明保持 board_init.c 的插入点。） */
 extern void ADC_Init(void);
+extern void ADC_StartNextConversion(void);
 extern void UART1_Init(void);   /* Task 3 拥有定义 */
 
 /* ------------------------------------------------------------------ *

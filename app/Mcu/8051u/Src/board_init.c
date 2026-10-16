@@ -60,7 +60,9 @@ void initCorePeripherals(void)
     TMR4_Init();
     UN_TIM2_Init();
     UN_PWMB_Init();
-    /* Task 3 插入点：ADC/UART1 在串口协议边界之前，既有相对顺序不动。 */
+    /* The minimal production engine has no ADC, UART, KISS, or watchdog
+     * background path.  Diagnostic profiles retain the original services. */
+#if !ESC_MINIMAL_ENGINE
     ADC_Init();
     UART1_Init();
     escSerialInit();
@@ -68,8 +70,11 @@ void initCorePeripherals(void)
 #if ESC_WATCHDOG_ENABLE
     IWDG_Init();
 #endif
+#endif
 
+#if !ESC_MINIMAL_ENGINE
     __enable_irq();
+#endif
 
     /* ⚠ 时钟故障闸门。escClockFaultBlink() 的闪烁要用 halDelayMs()，
      *   定时器必须先配好，所以闸门放在中断使能之后。
@@ -92,13 +97,25 @@ void initCorePeripherals(void)
      *   宏是 0 时编译器会把整段判成死代码并报 warning C177: unreachable code，
      *   而那块代码恰恰是上电时唯一允许动功率级的地方，不该被优化掉。
      *   做成变量后，调试器或串口命令还能在运行期改主意，不必重烧。 */
+#if !ESC_MINIMAL_ENGINE
     if (escPowerStageEnabled() && !driverFaultPresent()) {
         escSetPowerStageEnable(1);
     }
+#endif
 }
 
 void enableCorePeripherals(void)
 {
+#if ESC_TMP_PROD_CONSOLE
+    /* TEMPORARY diagnostic: P3.1 = 20kHz ISR occupancy envelope (set at ISR
+     * entry, cleared at exit, so a preempting ISR extends the high time and the
+     * duty cycle is the TOTAL control-chain CPU load). P3.0 is free for a
+     * second probe if needed. */
+    P31 = 0;
+    P3_MODE_OUT_PP(GPIO_ModePin_1);
+    P3_SPEED_HIGH(GPIO_ModePin_1);
+    P3_DRIVE_HIGH(GPIO_ModePin_1);
+#endif
     /* C251 没有 NVIC。总中断由 initCorePeripherals() 末尾开；
      * 这里保留一个入口以匹配上游 main() 的调用序列。 */
     EA = 1;

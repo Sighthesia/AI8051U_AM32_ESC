@@ -72,8 +72,10 @@ void GPIO_Init(void)
 
     /* ADC 输入：P0.6（电流）、P1.0（母线）。手册 §21.1.1 要求高阻输入
      * 且关掉数字输入缓冲（否则引脚自身的数字门限会在模拟量上吃电流）。 */
+#if !ESC_MINIMAL_ENGINE
     gpio_mode_set(CURRENT_ADC_PORT, CURRENT_ADC_MODE_PIN, GPIO_Mode_AIN);
     gpio_mode_set(VOLTAGE_ADC_PORT, VOLTAGE_ADC_MODE_PIN, GPIO_Mode_AIN);
+#endif
 
     /* ⚠⚠⚠ P1.7（UART1 TX）必须推挽 + **快速 + 强驱动**；
      * P1.6（RX）必须高阻输入且上下拉全关。三项缺一不可：
@@ -90,12 +92,14 @@ void GPIO_Init(void)
      *
      * 推挽在共用总线上是安全的：两片 MCU 的 TX 各经一颗 BAT54 二极管或
      * 到总线，二极管互相隔离；空闲 UART TX 停在高电平，推挽只是强高。 */
+#if !ESC_MINIMAL_ENGINE
     P1_MODE_IN_HIZ(GPIO_ModePin_6);
     P1_PULL_UP_DISABLE(GPIO_ModePin_6);
     P1_PULL_DOWN_DISABLE(GPIO_ModePin_6);
     P1_MODE_OUT_PP(GPIO_ModePin_7);
     P1_SPEED_HIGH(GPIO_ModePin_7);
     P1_DRIVE_HIGH(GPIO_ModePin_7);
+#endif
 
     /* 再确认一次 ENABLE 为低（上面整口 Out_REST 之后引脚是准双向态）。 */
     DRIVER_ENABLE_PIN = 0;
