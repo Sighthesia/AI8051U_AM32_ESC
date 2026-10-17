@@ -552,6 +552,13 @@ noise cannot keep a stalled rotor alive indefinitely. Three consecutive invalid
 closed-loop edges cause a bounded restart into the open-loop ramp; after five
 failed restarts the bridge is shut down with `allOff()`.
 
+CMP re-arming is tied strictly to the physical commutation: after either an
+accepted or rejected comparator interrupt, CMP stays masked until TMR0 executes
+the next `comStep()`. Only then does `engineApplyStep()` start the 150 us
+blanking sequence. A rejected closed-loop edge schedules a bounded fallback
+commutation from the expected 60-degree period; it cannot directly trigger an
+early commutation or re-enable CMP on the old phase.
+
 This build has passed the six-target C251 build and static image gates. It has
 **not** yet proven closed-loop rotation on the bench. The required next capture
 must use a fresh production image, no propeller, current-limited supply, and

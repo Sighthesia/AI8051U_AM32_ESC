@@ -120,6 +120,45 @@ static uint16_t engineFilteredInterval(uint16_t old_interval,
                        (uint32_t)measured_interval) >> 2);
 }
 
+static void engineScheduleFallbackCommutation(void)
+{
+    uint16_t elapsed_us;
+    uint16_t delay_us;
+
+    if (engine_state != ENGINE_CLOSED_LOOP) return;
+    elapsed_us = (uint16_t)(INTERVAL_TIMER_COUNT() -
+                            engine_commutation_stamp);
+    if (elapsed_us < engine_closed_interval) {
+        delay_us = (uint16_t)(engine_closed_interval - elapsed_us);
+    } else {
+        delay_us = ENGINE_MIN_EDGE_US;
+    }
+    if (delay_us < ENGINE_MIN_EDGE_US) delay_us = ENGINE_MIN_EDGE_US;
+    SET_AND_ENABLE_COM_INT(delay_us);
+}
+
+static void engineRejectComparatorEdge(void)
+{
+    engine_cmp_armed = 0U;
+    /* CMP remains masked until TMR0 performs the next physical commutation. */
+    engine_cmp_waiting = 0U;
+    engine_cmp_blank_ticks = 0U;
+    maskPhaseInterrupts();
+    if (engine_state == ENGINE_OPEN_LOOP) {
+        engine_lock_edges = 0U;
+        return;
+    }
+    if (engine_bad_edges < 0xFFU) engine_bad_edges++;
+    if (engine_bad_edges >= 3U) {
+        engineFallbackToOpenLoop();
+        return;
+    }
+    /* Keep the bridge moving, but do not let this rejected edge schedule a
+     * high-frequency replacement commutation. The next TMR0 event runs the
+     * normal engineApplyStep() blanking/re-arm sequence. */
+    engineScheduleFallbackCommutation();
+}
+
 static void engineUpdateStartupDuty(void)
 {
     uint16_t duty_percent;
@@ -254,13 +293,7 @@ void minimalEngineComparatorEdge(void)
     level = engine_rising ? 0U : 1U;
     for (sample = 0U; sample < ENGINE_EDGE_SAMPLES; sample++) {
         if ((uint8_t)getCompOutputLevel() != level) {
-            engine_cmp_armed = 0U;
-            engine_cmp_waiting = 1U;
-            engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
-            if (engine_state == ENGINE_OPEN_LOOP) engine_lock_edges = 0U;
-            else if (engine_bad_edges < 0xFFU) engine_bad_edges++;
-            if (engine_state == ENGINE_CLOSED_LOOP &&
-                engine_bad_edges >= 3U) engineFallbackToOpenLoop();
+            engineRejectComparatorEdge();
             return;
         }
     }
@@ -273,13 +306,7 @@ void minimalEngineComparatorEdge(void)
     if (window_max_us > ENGINE_MAX_EDGE_US) window_max_us = ENGINE_MAX_EDGE_US;
     edge_us = (uint16_t)(INTERVAL_TIMER_COUNT() - engine_commutation_stamp);
     if (edge_us < window_min_us || edge_us > window_max_us) {
-        engine_cmp_armed = 0U;
-        engine_cmp_waiting = 1U;
-        engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
-        if (engine_state == ENGINE_OPEN_LOOP) engine_lock_edges = 0U;
-        else if (engine_bad_edges < 0xFFU) engine_bad_edges++;
-        if (engine_state == ENGINE_CLOSED_LOOP &&
-            engine_bad_edges >= 3U) engineFallbackToOpenLoop();
+        engineRejectComparatorEdge();
         return;
     }
 
@@ -288,13 +315,7 @@ void minimalEngineComparatorEdge(void)
         if (period_us < (uint16_t)(reference_us >> 1) ||
             (uint32_t)period_us > ((uint32_t)reference_us +
                                    ((uint32_t)reference_us >> 1))) {
-            if (engine_state == ENGINE_OPEN_LOOP) engine_lock_edges = 0U;
-            else if (engine_bad_edges < 0xFFU) engine_bad_edges++;
-            engine_cmp_armed = 0U;
-            engine_cmp_waiting = 1U;
-            engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
-            if (engine_state == ENGINE_CLOSED_LOOP &&
-                engine_bad_edges >= 3U) engineFallbackToOpenLoop();
+            engineRejectComparatorEdge();
             return;
         }
     } else {
@@ -304,8 +325,6 @@ void minimalEngineComparatorEdge(void)
     engine_last_edge_stamp = INTERVAL_TIMER_COUNT();
     engine_have_last_edge = 1U;
     engine_cmp_armed = 0U;
-    engine_cmp_waiting = 1U;
-    engine_cmp_blank_ticks = ENGINE_BLANKING_TICKS;
     maskPhaseInterrupts();
     if (engine_state == ENGINE_OPEN_LOOP) {
         if (engine_lock_edges < ENGINE_LOCK_EDGES) engine_lock_edges++;
@@ -370,7 +389,8 @@ void minimalEngineCommutationTimer(void)
     else engine_step++;
     engineApplyStep();
     engine_state = ENGINE_CLOSED_LOOP;
-    /* CMP is re-armed by minimalEngineTick() after ENGINE_BLANKING_US. */
+    /* engineApplyStep() starts blanking; only after this physical commutation
+     * may minimalEngineTick() re-arm CMP. */
 }
 
 #endif /* ESC_MINIMAL_ENGINE */
