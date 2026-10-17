@@ -97,6 +97,7 @@ static void engineFallbackToOpenLoop(void)
     engine_lock_edges = 0U;
     engine_bad_edges = 0U;
     engine_have_last_edge = 0U;
+    engine_start_ticks = 0UL;
     engine_open_interval = ENGINE_START_INTERVAL_US;
     engine_closed_interval = ENGINE_START_INTERVAL_US;
     engine_commutation_stamp = INTERVAL_TIMER_COUNT();
@@ -125,7 +126,9 @@ static void engineScheduleFallbackCommutation(void)
     uint16_t elapsed_us;
     uint16_t delay_us;
 
-    if (engine_state != ENGINE_CLOSED_LOOP) return;
+    if (engine_state != ENGINE_HANDOFF && engine_state != ENGINE_CLOSED_LOOP) {
+        return;
+    }
     elapsed_us = (uint16_t)(INTERVAL_TIMER_COUNT() -
                             engine_commutation_stamp);
     if (elapsed_us < engine_closed_interval) {
@@ -389,6 +392,10 @@ void minimalEngineCommutationTimer(void)
     else engine_step++;
     engineApplyStep();
     engine_state = ENGINE_CLOSED_LOOP;
+    /* The startup timeout only bounds the open-loop acquisition phase. A
+     * successful handoff starts a new closed-loop lifetime; it must not inherit
+     * the elapsed open-loop tick count. */
+    engine_start_ticks = 0UL;
     /* engineApplyStep() starts blanking; only after this physical commutation
      * may minimalEngineTick() re-arm CMP. */
 }

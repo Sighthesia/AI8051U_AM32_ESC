@@ -559,6 +559,14 @@ blanking sequence. A rejected closed-loop edge schedules a bounded fallback
 commutation from the expected 60-degree period; it cannot directly trigger an
 early commutation or re-enable CMP on the old phase.
 
+The startup timeout is scoped to open-loop acquisition only. The previous build
+left the 20 kHz `ENGINE_START_TIMEOUT_TICKS` counter running through handoff,
+so `60000` ticks caused `allOff()` at exactly 3 s even after the motor had been
+running. The current build resets that counter on successful handoff and on
+every bounded restart into the open-loop ramp. The full 25 Mpts capture on
+2026-10-17 showed ENABLE/HOC/CMP ending at approximately 3.00 s, matching this
+counter exactly; that capture was the evidence for this correction.
+
 This build has passed the six-target C251 build and static image gates. It has
 **not** yet proven closed-loop rotation on the bench. The required next capture
 must use a fresh production image, no propeller, current-limited supply, and
