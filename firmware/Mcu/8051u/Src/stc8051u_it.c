@@ -16,11 +16,17 @@
 
 uint8_t ic_interrupt_counter = 0;
 
+#ifndef AI8051U_DIRECT_APP
+/* AI8051U vectors 32+ (P4INT=41, DMA_UR1T=50, DMA_UR1R=51) cannot be encoded
+ * by C251 INTERRUPT(n), which only accepts 0..31. The Direct App therefore
+ * omits these handlers and keeps their sources masked (no comparator interrupt,
+ * no UART1 DMA). See firmware/DirectApp/README.md section 4.1.1. */
 void CMP_IRQHandler(void)
 {
 	interruptRoutine();
 	P4INTF = 0x00;
 }
+#endif
 
 void TWENTY_KHZ_IRQHandler(void)
 {
@@ -32,6 +38,7 @@ void COM_TIMER_IRQHandler(void)
 	PeriodElapsedCallback();
 }
 
+#ifndef AI8051U_DIRECT_APP
 void IC_IRQHandler(void)
 {
 	register PWM_TypeDef *PWMB = PWMB_ADDRESS;
@@ -67,3 +74,4 @@ void UART1_DMA_IRQHandler(void)
 {
 	DMA_UR1T_STA = 0x00;
 }
+#endif
