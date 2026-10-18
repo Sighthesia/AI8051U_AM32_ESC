@@ -133,12 +133,14 @@ AI8051U 固件目标：**上电即运行（reset vector = 0），不经过 AM32 
 
 ## 4. 构建与烧录
 
-### 4.1 构建（Keil C251，Windows）
+### 4.1 构建（Keil C251）
 
 ```
 Keil uVision5 → 打开 firmware/DirectApp/AI8051U_DirectApp.uvproj
 Target: DirectApp   （器件 STC8051U-32Bit Series，MCS-251）
 ```
+
+Windows 上可直接用 GUI；Linux 下用 Wine 前缀（见 §4.1.1）。
 
 工程关键设置（相对参考工程 `ref/.../AM32_AI8051U.uvproj` 的改动）：
 
@@ -150,6 +152,7 @@ Target: DirectApp   （器件 STC8051U-32Bit Series，MCS-251）
 | IncludePath | `.\Inc;.\Mcu\8051u\Inc` | `..\Inc;..\Mcu\8051u\Inc` |
 | 新增源文件 | — | `..\Src\direct_app.c` |
 | CPU 内存 | `IROM(0xFF0000-0xFFFFFF)` | 不变（reset 向量位于 `0xFF0000`） |
+| Output → HEX format | HEX-80 | **HEX-386**（`<HexSelection>1</HexSelection>`） |
 
 构建后必须检查 `.map`（见 §6.3 与 §8）：
 
@@ -164,6 +167,51 @@ Target: DirectApp   （器件 STC8051U-32Bit Series，MCS-251）
    在此之前 Direct App 默认关闭 ADC RX、UART RX/TX DMA；
    map 未确认前不得恢复这些路径。
 
+### 4.1.1 实际构建记录（Keil C251，已执行）
+
+构建环境：Wine 前缀 `~/.local/share/c251-wine` 内的 Keil `UV4.exe` + `C251 V5.60`。
+
+```
+WINEPREFIX=~/.local/share/c251-wine wine <Keil>/UV4/UV4.exe \
+    -r AI8051U_DirectApp.uvproj -t DirectApp -j0 -o uv4_build.log
+```
+
+结果：`0 Error(s), 114 Warning(s)`（74 个 C 编译告警 + 40 个链接告警，绝大多数为
+`register` 关键字被 C251 忽略与未调用段的 `L16/L57` 提示），产物：
+
+| 产物 | 位置 |
+|---|---|
+| 目标文件 | `firmware/DirectApp/Objects/AI8051U_DirectApp` |
+| HEX（HEX-386） | `firmware/DirectApp/Objects/AI8051U_DirectApp.hex` |
+| MAP | `firmware/DirectApp/Listings/AI8051U_DirectApp.map` |
+
+map 实测（`Program Size: data=18.7 edata+hdata=856 xdata=412 const=2517 code=14013`）：
+
+| 检查 | 实测值 | 结论 |
+|---|---|---|
+| 复位向量 | `FF0000: 02 27 5F` → `LJMP 0xFF275F` | 命中 `?C_C51STARTUP`，从 0 地址直接启动 |
+| 中断向量 | 仅 `?PR?IV?1`(TMR0) 与 `?PR?IV?20`(TMR4) | 未使用的高号向量未进表 |
+| CODE 段 | `FF0000-FF36BC` | 与参考工程不同，**不再**从 `0xFF1003` 起 |
+| HCONST 段 | `FF36BD-FF4091` | 镜像末尾 `0xFF4091` |
+| EEPROM 保留 | `RESERVE (0xFFF800-0xFFFFFF)` | 代码/常量未侵入 |
+| `adc_dma_buffer` | `0x010000` | **高于 16 位可寻址**，见下 |
+| `dma_buffer` | `0x010108` | 同上 |
+| `aTxBuffer` | `0x010188` | 同上 |
+
+结论：**DMA 地址阻塞已被 map 证实而非排除**。`adc_dma_buffer` 位于 `0x010000`，
+截断到 16 位得到 `0x0000`，`DMA_ADC_RXAH/RXAL` 会把 ADC 结果写到低地址区。
+因此 Direct App 继续保持 ADC/UART DMA 关闭，本项仍是未关闭阻塞。
+
+中断表只含 C251 能编码的向量（0–31）。`P4INT`(41)、`DMA_UR1T`(50)、`DMA_UR1R`(51)
+的向量超出 C251 `INTERRUPT(n)` 范围，`stc8051u_it.c` 用 `#ifndef AI8051U_DIRECT_APP`
+把这些 handler 排除在 Direct App 之外。**在补充向量桥之前，这些中断源必须保持屏蔽**：
+比较器中断（`P4INTE`）与 UART1 DMA 在本目标中都不使能，因此不会跳进空向量。
+
+HEX 格式也在此次构建中被修正：C251 的 `OH251` 需要 `HexSelection=1` 才输出
+HEX-386。此前输出以 `:10000000...` 开头（无扩展基址记录），烧录会被写到 `0x0000`。
+正确文件以 `:0200000400FFFB` 开头，与 `AI8051U_ESC_V2.0.5.hex` 一致。
+`tools/verify_direct_app.py` 的 `AC-10` 检查已覆盖这两点（复位向量与 HEX-386 基址）。
+
 ### 4.2 STC-ISP 下载设置（必须与固件一致）
 
 | 选项 | 要求 | 原因 |
@@ -173,8 +221,9 @@ Target: DirectApp   （器件 STC8051U-32Bit Series，MCS-251）
 | 上电启动看门狗 | 任意 | `directAppSafeIdleLoop()` 每轮喂狗 |
 | 外部晶振 | 不使用 | 固件从不使能 XOSC（详见 B2） |
 
-> 注意：`AI8051U_32_MDU32.LIB` / `AI8051U_32_TFPU.LIB` 与 `STC8051U.H` 由 Keil
-> 器件包/STC 提供的路径解析（与参考工程一致），仓库内不包含。
+> 注意：`AI8051U_32_MDU32.LIB` / `AI8051U_32_TFPU.LIB` 来自 Keil C251 安装目录；
+> `STC8051U.H` 已随仓库提供（`../Mcu/8051u/Inc/STC8051U.H`），来源为
+> SeekFree/STCAI8051U_Library 的 `stc8051u_32bit.h`（GPL-3.0，保留原许可声明）。
 
 ---
 
@@ -320,24 +369,30 @@ STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引
 
 | ID | 要求（spec 语义） | 状态 | 证据 |
 |---|---|---|---|
-| AC-01 | 隔离 Keil C251 工程与文档 | ⚠️ 静态 | 工程 XML 有效、仅 DirectApp target、输出留在 target 目录；尚无 Keil 编译产物 |
-| AC-02 | reset/vector 地址 0，无 `INTVECTOR(0x1000)`/`0xFF1000` | ⚠️ 未完成 | 静态：`initAfterReset()`、`IROM(0xFF0000-0xFFFFFF)`、`CLOCK(40000000)`；仍需 Keil map 证明 reset vector 与向量表 |
+| AC-01 | 隔离 Keil C251 工程与文档 | ✅ 静态+构建 | 工程 XML 有效、仅 DirectApp target、输出留在 target 目录；Keil C251 构建 0 error |
+| AC-02 | reset/vector 地址 0，无 `INTVECTOR(0x1000)`/`0xFF1000` | ✅ 构建验证 | `IROM(0xFF0000-0xFFFFFF)`、`CLOCK(40000000)`；map：`?CO?start251?4 @FF0000` = `02 27 5F` → `?C_C51STARTUP @FF275F`；向量仅 1(TMR0)/20(TMR4)；HEX 带 `:0200000400FFFB` 基址 |
 | AC-03 | 删除 bootloader device-info probing 与跳转初始化 | ✅ 静态 | `checkDeviceInfo()` 已删；`initAfterReset()` 无 RSTFLAG 握手 |
-| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ 未完成 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 98 pass/0 fail/1 warn）；仍需 Keil map 与上机确认 |
+| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 107 项，0 fail）；map 确认镜像止于 `0xFF4091`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
 | AC-05 | 板级映射：PWM/BEMF/neutral/ENABLE/nFAULT/ADC/CN3/UART1 | ✅ 静态 | 网表引脚与 `targets.h` 映射一致；硬件上电仍需验证 |
-| AC-06 | ADC 通道/索引/换算 | ⚠️ 静态 | CH0=P1.0、CH14=P0.6、CHSW0/1、slot 0/1、`adc_layout_ok`；缩放未标定，电流采样异步，不声明保护；Direct App 在 DMA map 未确认前禁用 DMA 路径 |
+| AC-06 | ADC 通道/索引/换算 | ⚠️ 静态 | CH0=P1.0、CH14=P0.6、CHSW0/1、slot 0/1、`adc_layout_ok`；缩放未标定，电流采样异步，不声明保护；map 证实 DMA buffer 在 `0x10000+`，DMA 路径继续禁用 |
 | AC-07 | 安全栅极/PWM/驱动初始化 | ⚠️ 仅静态 Fail-safe | `directAppInit()`/`directAppSafeOutputs()` 与 nFAULT 检查已实现；PWM/CMP/EXIT3/P3.7 安全初始化已修正；初始化安全改动已加，但未测硬件 |
 | AC-08 | throttle/config/telemetry 接口分离 | ✅ 静态 | `THROTTLE_PWM_INPUT_WIRED=0`；P1.6/P1.7 高阻；UART1 P3.0/P3.1 单独使用 |
 | AC-09 | 未支持功能与分级验证清单 | ✅ | README §6 B1-B5 与 §7 已记录 |
-| AC-10 | 独立审查与阻塞记录 | ⚠️ 未完成 | 本报告记录 blocker；B1-B5、时钟、DMA 地址模型、GPIO/CMP 初始化窗口未解决，需 build/map/硬件补证 |
-| AC-11 | 静态/构建检查 | ⚠️ | 静态 script/XML 通过；`tools/verify_direct_app.py` 已运行（98 项，0 fail + 1 DMA warning）；Keil 未编译 |
+| AC-10 | 独立审查与阻塞记录 | ⚠️ 未完成 | 本报告记录 blocker；B1-B5、时钟、GPIO/CMP 初始化窗口未解决，需硬件补证。DMA 地址模型已由 map **证实为不兼容**（见 §4.1.1） |
+| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：107 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界）；Keil C251 构建 0 error / 114 warning |
 
 ---
 
-## 9. 仍需在 Windows/硬件上完成（本次未能执行）
+## 9. 仍需在硬件上完成（构建已在 Wine Keil C251 完成）
 
-1. **编译**：Keil C251 构建本工程，处理任何编译/链接告警；核对 §4.1 的三条 map 检查，尤其确认 XDATA 指针与 16 位 DMA 地址寄存器的映射。确认前 Direct App 保持 DMA 路径禁用；确认后再由工程师恢复并重跑自检。
-2. **DMA 路径恢复验证**：确认 xdata DMA 目标地址后，重新启用 `adc.c`/`peripherals.c` 中 Direct App 的 DMA 初始化并检查 ADC/遥测行为。
+1. **构建**：已执行（§4.1.1），0 error；剩余告警均为上游代码继承项（`register` 被 C251 忽略、
+   未调用段、16 位 `int` 截断）。其中两处值得后续清理但当前不可达：
+   `functions.c` 的空 `get_timer_us16()`（无返回值、未被引用）与 `main.c` 的
+   `#if DRONECAN_SUPPORT`（未定义宏，C251 报 C322 但按 0 求值）。
+2. **DMA 路径恢复验证**：map 已证实 `adc_dma_buffer=0x010000`、`dma_buffer=0x010108`、
+   `aTxBuffer=0x010188` 都超出 16 位 DMA 地址寄存器范围。恢复 DMA 前必须先把这些
+   buffer 用 `_at_` 固定到 DMA 可寻址区（参考 SeekFree 例程用 `_at_ 0x800`），
+   并在硬件上验证写入位置正确；在此之前 `adc.c`/`peripherals.c` 的 DMA 初始化保持编译关闭。
 3. **时钟实测**（B2）：确认 `CPU_FREQUENCY_MHZ=40` 与实际主频一致。
 4. **上电首检（禁止接电机，或至少不接电机电源）**：
    - 万用表：P3.5 应为 0 V；P0.0–P0.5 应为 0 V（推挽低）；

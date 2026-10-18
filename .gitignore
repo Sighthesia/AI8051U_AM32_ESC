@@ -6,4 +6,11 @@ firmware/DirectApp/*.map
 firmware/DirectApp/*.m51
 firmware/DirectApp/*.axf
 firmware/DirectApp/tools/__pycache__/
+firmware/DirectApp/uv4_build.log
 firmware/DirectApp/*.bin
+
+# Read-only upstream references (926 MB, never modified)
+ref/
+
+# Codegraph index cache
+.codegraph/

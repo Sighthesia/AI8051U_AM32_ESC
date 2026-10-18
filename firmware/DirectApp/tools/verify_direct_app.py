@@ -39,6 +39,12 @@ USHOT_C = os.path.join(FW, "Src", "ushot.c")
 KISS_C = os.path.join(FW, "Src", "kiss_telemetry.c")
 SERVO_C = os.path.join(FW, "Src", "servo.c")
 REF_MANIFEST = os.path.join(HERE, "ref_manifest.sha256")
+HEX_FILE = os.path.join(PROJ_DIR, "Objects", "AI8051U_DirectApp.hex")
+MAP_FILE = os.path.join(PROJ_DIR, "Listings", "AI8051U_DirectApp.map")
+
+# The linker reserve string in the project (.uvproj ReserveString).
+EEPROM_RESERVED_START = 0xFFF800
+EEPROM_RESERVED_END = 0xFFFFFF
 
 # DMA_ADC_CFG2.CVTIMESEL[3:0] -> conversions per channel (manual 33.4.7)
 CVTIMESEL = {0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1,
@@ -327,6 +333,95 @@ def check_adc() -> None:
 
 
 # --------------------------------------------------------------------------
+# AC-10 : the real build artifacts (only when a Keil C251 build was run)
+# --------------------------------------------------------------------------
+def parse_hex(path: str) -> dict[int, int]:
+    """Return {absolute address: byte} for an Intel HEX file."""
+    data: dict[int, int] = {}
+    base = 0
+    for line in read(path).splitlines():
+        line = line.strip()
+        if not line.startswith(":"):
+            continue
+        raw = bytes.fromhex(line[1:])
+        count, offset, rectype = raw[0], (raw[1] << 8) | raw[2], raw[3]
+        body = raw[4:4 + count]
+        if rectype == 0x00:
+            for index, value in enumerate(body):
+                data[base + offset + index] = value
+        elif rectype == 0x02:
+            base = int.from_bytes(body, "big") << 4
+        elif rectype == 0x04:
+            base = int.from_bytes(body, "big") << 16
+        elif rectype == 0x01:
+            break
+    return data
+
+
+def check_build_artifacts() -> None:
+    if not os.path.isfile(HEX_FILE):
+        check("AC-10", "Keil HEX artifact present", None,
+              "no Objects/AI8051U_DirectApp.hex: run the Keil C251 build first")
+        return
+    if not os.path.isfile(MAP_FILE):
+        check("AC-10", "Keil map artifact present", None, "no Listings/*.map")
+        return
+
+    data = parse_hex(HEX_FILE)
+    if not data:
+        check("AC-10", "HEX contains data records", False, os.path.relpath(HEX_FILE, REPO))
+        return
+
+    # The reset vector must be the first code byte at 0xFF0000 and must jump.
+    reset = [data.get(0xFF0000 + i) for i in range(3)]
+    check("AC-10", "reset vector present at 0xFF0000", None not in reset,
+          " ".join("%02X" % b for b in reset if b is not None))
+    check("AC-10", "reset vector is LJMP (0x02)",
+          reset[0] == 0x02 if None not in reset else False,
+          "opcode=%s" % ("0x%02X" % reset[0] if reset[0] is not None else "missing"))
+    if None not in reset and reset[0] == 0x02:
+        target = 0xFF0000 + ((reset[1] << 8) | reset[2])
+        check("AC-10", "reset target is inside the image",
+              min(data) <= target <= max(data), "LJMP 0x%06X" % target)
+
+    # HEX-386 base record: without it the loader writes the image at 0x0000
+    # instead of 0xFF0000, which silently programmes the wrong flash area.
+    raw_text = read(HEX_FILE)
+    check("AC-10", "HEX is HEX-386 (0xFF0000 base record)",
+          ":0200000400FFFB" in raw_text.upper(),
+          "first line: %s" % (raw_text.splitlines()[0] if raw_text else "empty"))
+
+    # No byte may land in the EEPROM sector that IAP erases and rewrites.
+    stolen = sorted(a for a in data if EEPROM_RESERVED_START <= a <= EEPROM_RESERVED_END)
+    check("AC-10", "image does not overlap the EEPROM reserve",
+          not stolen,
+          "first overlapping address: 0x%06X" % stolen[0] if stolen else
+          "image ends at 0x%06X" % max(data))
+
+    map_text = read(MAP_FILE)
+
+    # C251 can only encode INTERRUPT(0..31). Any ?PR?IV?n with n > 31 means an
+    # extended-vector handler slipped into the Direct App build.
+    vectors = [int(n) for n in re.findall(r"\?PR\?IV\?(\d+)\b", map_text)]
+    too_high = sorted({n for n in vectors if n > 31})
+    check("AC-10", "no interrupt vector above C251's 0..31 range",
+          not too_high,
+          "vectors found: %s" % (", ".join(str(n) for n in sorted(set(vectors))) or "none"))
+
+    # XDATA/DMA: a 16 bit DMA address register cannot reach 0x10000 and above.
+    for symbol in ("adc_dma_buffer", "dma_buffer", "aTxBuffer"):
+        match = re.search(r"^\s*([0-9A-F]{8})H\b.*\b%s\b" % re.escape(symbol), map_text, re.M)
+        if not match:
+            check("AC-10", "%s address in map" % symbol, False, "symbol not found in .map")
+            continue
+        addr = int(match.group(1), 16)
+        check("AC-10", "%s fits the 16 bit DMA address" % symbol,
+              None if addr >= 0x10000 else True,
+              "0x%06X is %s 0x10000: DMA address registers only hold 16 bit"
+              % (addr, "above" if addr >= 0x10000 else "below"))
+
+
+# --------------------------------------------------------------------------
 # AC-07 / AC-09 / C-04 : the safety gate
 # --------------------------------------------------------------------------
 def check_gate() -> None:
@@ -499,6 +594,7 @@ def main() -> int:
     check_eeprom()
     check_peripherals()
     check_dma()
+    check_build_artifacts()
 
     width = max(len(cid) for cid, _, _, _ in results)
     failures = 0
@@ -511,8 +607,8 @@ def main() -> int:
         print(line)
     print("\n%d checks, %d failure(s), %d warning(s)"
           % (len(results), failures, sum(1 for r in results if r[2] == "WARN")))
-    print("Static analysis only: a Keil C251 build and a bench test are still required "
-          "(see firmware/DirectApp/README.md section 9).")
+    print("Static checks plus (when present) the Keil C251 build artifacts; "
+          "a bench test is still required (see firmware/DirectApp/README.md section 9).")
     return 1 if failures else 0
 
 
