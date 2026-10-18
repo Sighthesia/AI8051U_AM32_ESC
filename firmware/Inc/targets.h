@@ -198,6 +198,20 @@
 #ifdef MCU_8051U
 
 #define CPU_FREQUENCY_MHZ			40
+/* configSystemClock() calibrates the internal HIRC to this exact frequency
+ * from the factory CHIPID values, so the number here and the clock setup are a
+ * pair.  Change both together (see Mcu/8051u/Src/peripherals.c). */
+#if CPU_FREQUENCY_MHZ != 40
+#error "AI8051U Direct App: configSystemClock() loads the 40 MHz CHIPID18 trim"
+#endif
+/* Blocker B2 test hook: 0 = no MCLK output, 1..127 = SYSclk/N on P4.7 (the
+ * pin is unconnected on this board).  Set to 40 for a 1 MHz scope signal. */
+#ifndef DIRECT_APP_MCLK_OUTPUT_DIV
+#define DIRECT_APP_MCLK_OUTPUT_DIV	0
+#endif
+#if DIRECT_APP_MCLK_OUTPUT_DIV < 0 || DIRECT_APP_MCLK_OUTPUT_DIV > 127
+#error "DIRECT_APP_MCLK_OUTPUT_DIV must be 0 (off) or 1..127 (MCLKOCR divider)"
+#endif
 /* There is no bootloader: reset vector 0, no INTVECTOR(0x1000), no 0xFF1000
  * relocation.  The old APPLICATION_ADDRESS define is gone on purpose. */
 #define EEPROM_START_ADD			(uint32_t)0xFFF800

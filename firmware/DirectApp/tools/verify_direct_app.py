@@ -274,6 +274,67 @@ def check_targets() -> None:
 
 
 # --------------------------------------------------------------------------
+# AC-02 / B2 : deterministic internal-RC clock
+# --------------------------------------------------------------------------
+def check_clock() -> None:
+    targets_text = read(TARGETS)
+    periph_text = read(PERIPH_C)
+    body = re.search(r"void\s+configSystemClock\s*\(\s*void\s*\)\s*\{", periph_text)
+    clock = ""
+    if body:
+        tail = periph_text[body.end():]
+        end = tail.find("\n}")
+        clock = code_of(tail[:end] if end >= 0 else tail)
+
+    cpu_mhz = macro_int(targets_text, "CPU_FREQUENCY_MHZ")
+    check("AC-02", "CPU_FREQUENCY_MHZ is the 40 MHz CHIPID entry",
+          cpu_mhz == 40, "CPU_FREQUENCY_MHZ=%s" % cpu_mhz)
+    check("AC-02", "targets.h refuses a clock without the matching CHIPID trim",
+          re.search(r"#if\s+CPU_FREQUENCY_MHZ\s*!=\s*40", code_of(targets_text)) is not None)
+
+    mclk_div = macro_int(targets_text, "DIRECT_APP_MCLK_OUTPUT_DIV")
+    check("AC-02", "MCLK test output is off by default",
+          mclk_div == 0, "DIRECT_APP_MCLK_OUTPUT_DIV=%s" % mclk_div)
+    check("AC-02", "MCLK divider range is compile-time checked",
+          re.search(r"#if\s+DIRECT_APP_MCLK_OUTPUT_DIV\s*<\s*0\s*\|\|", code_of(targets_text)) is not None)
+
+    check("AC-02", "configSystemClock() found", bool(clock))
+    if not clock:
+        return
+
+    check("B2", "clock source is drained to HIRC (CLKSEL=0x00)",
+          re.search(r"CLKSEL\s*=\s*0x00\s*;", clock) is not None)
+    check("B2", "PLL is disabled (USBCLK=0x00)",
+          re.search(r"USBCLK\s*=\s*0x00\s*;", clock) is not None
+          and not re.search(r"USBCLK\s*\|=", clock))
+    check("B2", "USB 48 MHz IRC is disabled (IRC48MCR=0x00)",
+          re.search(r"IRC48MCR\s*=\s*0x00\s*;", clock) is not None)
+    check("B2", "HIRC is enabled and its stable flag is polled",
+          re.search(r"HIRCCR\s*=\s*0x80\s*;", clock) is not None
+          and re.search(r"while\s*\(\s*!\s*\(\s*HIRCCR\s*&\s*0x01\s*\)\s*\)", clock) is not None)
+    check("B2", "IRTRIM loads the factory 40 MHz value (CHIPID18)",
+          re.search(r"IRTRIM\s*=\s*CHIPID18\s*;", clock) is not None)
+    check("B2", "VRTRIM loads the 44 MHz band value (CHIPID24)",
+          re.search(r"VRTRIM\s*=\s*CHIPID24\s*;", clock) is not None)
+    check("B2", "IRCBAND selects the 44 MHz band (SEL=11)",
+          re.search(r"IRCBAND\s*=\s*\(\s*IRCBAND\s*&\s*0x3C\s*\)\s*\|\s*0x03\s*;", clock) is not None,
+          "IRCBAND must keep the reserved bits and set SEL=11")
+    check("B2", "system divider is restored to /1 after the band change",
+          len(re.findall(r"CLKDIV\s*=\s*0x00\s*;", clock)) >= 1
+          and re.search(r"CLKDIV\s*=\s*0x04\s*;", clock) is not None)
+    check("B2", "high-speed peripheral clock is SYSCLK/1",
+          re.search(r"HSCLKDIV\s*=\s*0x00\s*;", clock) is not None)
+    check("B2", "TFPU clock is SYSCLK (DMAIR=0x3E, not PLL/HSCLK)",
+          re.search(r"DMAIR\s*=\s*0x3E\s*;", clock) is not None
+          and re.search(r"DMAIR\s*=\s*0x3F\s*;", clock) is None)
+    check("B2", "TFPU divider is /1",
+          re.search(r"TFPU_CLKDIV\s*=\s*0x00\s*;", clock) is not None)
+    check("B2", "MCLK output is driven by the test macro, not always on",
+          re.search(r"MCLKOCR\s*=\s*DIRECT_APP_MCLK_OUTPUT_DIV\s*&\s*0x7F\s*;", clock) is not None
+          and re.search(r"MCLKOCR\s*=\s*0x01\s*;", clock) is None)
+
+
+# --------------------------------------------------------------------------
 # AC-06 : ADC configuration and buffer indexing
 # --------------------------------------------------------------------------
 def check_adc() -> None:
@@ -588,6 +649,7 @@ def main() -> int:
     check_ref_tree()
     check_project()
     check_targets()
+    check_clock()
     check_adc()
     check_gate()
     check_main()

@@ -34,8 +34,11 @@
 #ifndef DIRECT_APP_B1_COMPARATOR_CLOSED
 #define DIRECT_APP_B1_COMPARATOR_CLOSED 0
 #endif
-/* B2  System clock source/frequency is not reconciled with CPU_FREQUENCY_MHZ,
- *     so PWM, UART baud rate, IAP timing and every delay are unverified. */
+/* B2  configSystemClock() now programs the HIRC to 40 MHz from the factory
+ *     CHIPID18/CHIPID24 trims, independently of the STC-ISP clock setting, but
+ *     the resulting frequency has not been measured on hardware yet.  Keep this
+ *     open until the MCLK test output (DIRECT_APP_MCLK_OUTPUT_DIV) or the PWM
+ *     period has been verified with a scope. */
 #ifndef DIRECT_APP_B2_CLOCK_CLOSED
 #define DIRECT_APP_B2_CLOCK_CLOSED 0
 #endif

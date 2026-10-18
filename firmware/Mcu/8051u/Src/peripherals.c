@@ -66,26 +66,57 @@ void initAfterReset(void) {
 	IAP_TPS = CPU_FREQUENCY_MHZ;
 }
 
+/*
+ * System clock: internal high precision IRC (HIRC) at exactly 40 MHz.
+ *
+ * The previous implementation started the PLL and selected it as the
+ * high-speed peripheral clock, but never programmed IRTRIM/IRCBAND/CLKDIV, so
+ * the CPU frequency was whatever STC-ISP had downloaded.  CPU_FREQUENCY_MHZ is
+ * used for PWM, UART1, TMR3 and IAP_TPS, therefore the clock has to be
+ * deterministic (README blocker B2).
+ *
+ * Every AI8051U carries factory trim values for its IRC:
+ *   CHIPID18 = IRTRIM for 40 MHz, CHIPID24 = VRTRIM for the 44 MHz band.
+ * 40 MHz lies in the 44 MHz band, so IRCBAND.SEL is set to 11.  The register
+ * sequence is the one from the STC8051U manual section 9.4.1: temporarily
+ * divide SYSCLK by 4, load IRTRIM/VRTRIM, switch the band, then restore /1.
+ *
+ * The PLL and the USB 48 MHz IRC are switched off.  HSCLK therefore comes from
+ * MCLK (CLKSEL.HSIOCK=0), and DMAIR=0x3E makes the TFPU use SYSCLK.  DMAIR=0x3F
+ * would select HSCLK, which used to be the PLL.
+ */
 void configSystemClock(void){
 	__disable_irq();
 
-	USBCLK &= ~(3 << 5);
-	USBCLK |= (2 << 5);
-	USBCLK |= (1 << 7);
-	_nop_();
-    _nop_();
-    _nop_();
-    _nop_();
-    _nop_();
-	CLKSEL |= (1 << 7);
-	CLKSEL |= (1 << 6);
-	MCLKOCR = 0x01;
-	IRC48MCR = 0x80;
-	while (!(IRC48MCR & 1));
-	IRCBAND &= ~(3 << 6);
-	IRCBAND |= (2 << 6);
-	DMAIR = 0x3F;		//TPU时钟 120M
-	HSCLKDIV = 0x00;
+	P_SW2 |= 0x80;		/* EAXFR: allow access to CLKSEL/CLKDIV/... */
+
+	/* Run from HIRC before its band is changed and keep HSCLK on MCLK:
+	 * MCKSEL=00 (HIRC), MCK2SEL=00, HSIOCK=0, CKMS=0. */
+	CLKSEL = 0x00;
+
+	/* HIRC-only clock tree: no PLL, no USB 48 MHz IRC. */
+	USBCLK = 0x00;		/* ENCKM=0: PLL disabled */
+	IRC48MCR = 0x00;	/* ENIRC48M=0: 48 MHz IRC disabled */
+
+	HIRCCR = 0x80;		/* ENHIRC=1 */
+	while (!(HIRCCR & 0x01));	/* wait for HIRCST */
+
+	/* Factory calibration for 40 MHz.  CLKDIV=/4 keeps the core safe while
+	 * the band changes. */
+	CLKDIV = 0x04;
+	IRTRIM = CHIPID18;			/* 40 MHz IRC trim, 44 MHz band */
+	VRTRIM = CHIPID24;			/* VRTRIM of the 44 MHz band */
+	IRCBAND = (IRCBAND & 0x3C) | 0x03;	/* USBCKS=00, SEL=11: 44 MHz band */
+	CLKDIV = 0x00;				/* SYSCLK = MCLK/1 */
+
+	HSCLKDIV = 0x00;	/* high-speed peripherals run at SYSCLK */
+	TFPU_CLKDIV = 0x00;	/* TFPU runs at SYSCLK (see DMAIR) */
+	DMAIR = 0x3E;		/* TFPU clock source = system clock */
+
+	/* Optional B2 test output on P4.7 (unconnected on this board).  MCLKOCR=0
+	 * disables the output; production builds must keep it off. */
+	MCLKOCR = DIRECT_APP_MCLK_OUTPUT_DIV & 0x7F;
+
 	__enable_irq();
 }
 

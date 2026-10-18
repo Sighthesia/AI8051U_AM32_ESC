@@ -154,6 +154,9 @@ Windows 上可直接用 GUI；Linux 下用 Wine 前缀（见 §4.1.1）。
 | CPU 内存 | `IROM(0xFF0000-0xFFFFFF)` | 不变（reset 向量位于 `0xFF0000`） |
 | Output → HEX format | HEX-80 | **HEX-386**（`<HexSelection>1</HexSelection>`） |
 
+> `CLOCK(...)` 只告诉 Keil 库/链接器按 40 MHz 生成延时和除法；真正的系统时钟由
+> `configSystemClock()` 从内部 IRC 建立（`CHIPID18/24` 校准），见 B2。
+
 构建后必须检查 `.map`（见 §6.3 与 §8）：
 
 1. `RESET`/`?C_STARTUP` 位于 `0xFF0000`，向量表在 `0xFF0000` 起（**无** `0x1000` 偏移）；
@@ -185,14 +188,14 @@ WINEPREFIX=~/.local/share/c251-wine wine <Keil>/UV4/UV4.exe \
 | HEX（HEX-386） | `firmware/DirectApp/Objects/AI8051U_DirectApp.hex` |
 | MAP | `firmware/DirectApp/Listings/AI8051U_DirectApp.map` |
 
-map 实测（`Program Size: data=18.7 edata+hdata=856 xdata=412 const=2517 code=14013`）：
+map 实测（`Program Size: data=18.7 edata+hdata=856 xdata=412 const=2517 code=14041`）：
 
 | 检查 | 实测值 | 结论 |
 |---|---|---|
 | 复位向量 | `FF0000: 02 27 5F` → `LJMP 0xFF275F` | 命中 `?C_C51STARTUP`，从 0 地址直接启动 |
 | 中断向量 | 仅 `?PR?IV?1`(TMR0) 与 `?PR?IV?20`(TMR4) | 未使用的高号向量未进表 |
-| CODE 段 | `FF0000-FF36BC` | 与参考工程不同，**不再**从 `0xFF1003` 起 |
-| HCONST 段 | `FF36BD-FF4091` | 镜像末尾 `0xFF4091` |
+| CODE 段 | `FF0000-FF36D8` | 与参考工程不同，**不再**从 `0xFF1003` 起 |
+| HCONST 段 | `FF36D9-FF40AD` | 镜像末尾 `0xFF40AD` |
 | EEPROM 保留 | `RESERVE (0xFFF800-0xFFFFFF)` | 代码/常量未侵入 |
 | `adc_dma_buffer` | `0x010000` | **高于 16 位可寻址**，见下 |
 | `dma_buffer` | `0x010108` | 同上 |
@@ -216,7 +219,7 @@ HEX-386。此前输出以 `:10000000...` 开头（无扩展基址记录），烧
 
 | 选项 | 要求 | 原因 |
 |---|---|---|
-| IRC 频率 | **40 MHz** | `CPU_FREQUENCY_MHZ=40` 决定 PWM 24 kHz、UART1 500 kbaud、TMR3 延时、`IAP_TPS`。参考工程自身 `CLOCK` 写的是 35 MHz，说明该值从未被核实（B2） |
+| IRC 频率 | 任意（建议仍选 40 MHz） | `configSystemClock()` 在复位后用 `CHIPID18/CHIPID24` 自行把 HIRC 校准到 40 MHz，不再依赖 ISP 写入的 `IRTRIM`。ISP 值只影响复位到 `configSystemClock()` 执行前的极短窗口（B2） |
 | 数据闪存/EEPROM 区 | 必须让 `0xFFF800–0xFFF9FF` 落在 EEPROM 区内（本 64K 器件参考实现用 2K，即 `0xFFF800–0xFFFFFF`） | `eeprom_address = 0xFFF800`；若 EEPROM 基址不是 `0xFFF800`，IAP 擦除会被硬件拒绝（见 §5.4） |
 | 上电启动看门狗 | 任意 | `directAppSafeIdleLoop()` 每轮喂狗 |
 | 外部晶振 | 不使用 | 固件从不使能 XOSC（详见 B2） |
@@ -309,18 +312,37 @@ STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引
 **解除条件（任一）**：改板把中性点接到可作 CMP- 的引脚；或改用 ADC 直接采样
 三相相电压做软件过零（需重新设计控制环与中断时序，并上机验证）；或换用有 P4.4 的封装。
 
-### B2 — 系统时钟未与 `CPU_FREQUENCY_MHZ` 对齐
+### B2 — 系统时钟已在固件内固定为 40 MHz，但尚未实测
 
-- `configSystemClock()` 启动了 PLL/IRC48M 并选择 PLL 作高速 I/O 时钟，但 **未写
-  `IRTRIM/IRCBAND/CLKDIV` 选择主频**，`MCKSEL/MCK2SEL` 保持复位值 ⇒ 主时钟来自内部
-  高精度 IRC 的上电默认值，而不是板上 40 MHz 晶振（`XOSCCR/ENXOSC` 从未设置）。
-- 参考工程 `CLOCK(35000000)` 与 `CPU_FREQUENCY_MHZ 40` 互相矛盾，进一步说明该定值
-  从未核实。
-- 影响面：PWM 频率（24 kHz 假设）、UART1 500 kbaud、`delayMicros/delayMillis`
-  （TMR3 预分频按 40 MHz 算）、`IAP_TPS`、所有 PID/换相时序常数。
+旧实现启动了 PLL/IRC48M 并让 PLL 作高速外设时钟，却**从未写 `IRTRIM/IRCBAND/CLKDIV`
+选择主频**，`MCKSEL/MCK2SEL` 保持复位值 ⇒ CPU 频率等于 STC-ISP 下载时写入的 IRC
+频率，而不是一个由固件保证的值；参考工程 `CLOCK(35000000)` 与
+`CPU_FREQUENCY_MHZ 40` 也互相矛盾。
 
-**解除条件**：用 ISP 设定 IRC=40 MHz 并在示波器/逻辑分析仪上实测（例如输出
-`MCLKO` 或测 PWM 周期），或改写时钟配置使用外部 40 MHz 晶振
+现在的 `configSystemClock()`（`../Mcu/8051u/Src/peripherals.c`）改为纯内部 IRC：
+
+| 步骤 | 写入 | 作用 |
+|---|---|---|
+| 选源 | `CLKSEL = 0x00` | `MCKSEL=00`（HIRC）、`MCK2SEL=00`、`HSIOCK=0`（HSCLK=MCLK）、`CKMS=0` |
+| 关 PLL/USB | `USBCLK = 0x00`、`IRC48MCR = 0x00` | `ENCKM=0`、`ENIRC48M=0` |
+| 等 HIRC | `HIRCCR = 0x80`，轮询 `HIRCST` | 频段切换前确认振荡器稳定 |
+| 装校准值 | `CLKDIV=0x04` → `IRTRIM=CHIPID18` → `VRTRIM=CHIPID24` → `IRCBAND=(IRCBAND&0x3C)\|0x03` → `CLKDIV=0x00` | 40 MHz 在 44 MHz 频段；顺序按手册 §9.4.1，切换期间先 /4 防止超频 |
+| 外设时钟 | `HSCLKDIV=0`、`TFPU_CLKDIV=0`、`DMAIR=0x3E` | HSCLK=SYSCLK；TFPU 用系统时钟而非 PLL（`0x3F` 是 HSCLK） |
+| 测试输出 | `MCLKOCR = DIRECT_APP_MCLK_OUTPUT_DIV & 0x7F` | 默认 0=关闭；设为 40 时 P4.7 输出 1 MHz |
+
+`CHIPID18` 是出厂 40 MHz 的 `IRTRIM` 校准值，`CHIPID24` 是 44 MHz 频段的 `VRTRIM`；
+因此固件不再依赖 ISP 的“IRC 频率”选项。`targets.h` 还加了
+`#if CPU_FREQUENCY_MHZ != 40 #error`，防止只改主频宏却忘了换校准值。
+
+**仍然未关闭的原因**：以上只证明“配置是确定的”，没有证明“芯片实际跑在 40 MHz”。
+出厂校准典型误差 ±0.3%，全温范围约 −1.35%～+1.30%，而且频段/校准值是否与手上这批
+芯片匹配只能在板子上确认。影响面：PWM 24 kHz、UART1 500 kbaud、`delayMicros/
+delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常数。
+
+**解除条件**：在 Keil 的 Define 中加入 `DIRECT_APP_MCLK_OUTPUT_DIV=40` 重新构建，
+用示波器测 **P4.7 = 1 MHz**（或直接测任一 PWM 相端：24 kHz，周期 41.67 µs），
+误差应在 ±1% 内；同时确认 UART1 500 kbaud 收发正常。测完必须把该宏改回 0
+（生产固件不在 P4.7 上输出时钟）。若实测偏差超限，可改用板上 40 MHz 晶振
 （`XOSCCR`：`ENXOSC=1`、`XITYPE=1`、`GAIN=1`、`XCFILTER=00`，待 `XOSCST` 后
 `MCKSEL=01`；`P5.6/P5.7` 需设为高阻输入）后重测。
 
@@ -370,16 +392,16 @@ STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引
 | ID | 要求（spec 语义） | 状态 | 证据 |
 |---|---|---|---|
 | AC-01 | 隔离 Keil C251 工程与文档 | ✅ 静态+构建 | 工程 XML 有效、仅 DirectApp target、输出留在 target 目录；Keil C251 构建 0 error |
-| AC-02 | reset/vector 地址 0，无 `INTVECTOR(0x1000)`/`0xFF1000` | ✅ 构建验证 | `IROM(0xFF0000-0xFFFFFF)`、`CLOCK(40000000)`；map：`?CO?start251?4 @FF0000` = `02 27 5F` → `?C_C51STARTUP @FF275F`；向量仅 1(TMR0)/20(TMR4)；HEX 带 `:0200000400FFFB` 基址 |
+| AC-02 | reset/vector 地址 0，无 `INTVECTOR(0x1000)`/`0xFF1000` | ✅ 构建验证 | `IROM(0xFF0000-0xFFFFFF)`、`CLOCK(40000000)`；`configSystemClock()` 用 `CHIPID18/24` 把 HIRC 固定到 40 MHz；map：`?CO?start251?4 @FF0000` = `02 27 5F` → `?C_C51STARTUP @FF275F`；向量仅 1(TMR0)/20(TMR4)；HEX 带 `:0200000400FFFB` 基址 |
 | AC-03 | 删除 bootloader device-info probing 与跳转初始化 | ✅ 静态 | `checkDeviceInfo()` 已删；`initAfterReset()` 无 RSTFLAG 握手 |
-| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 107 项，0 fail）；map 确认镜像止于 `0xFF4091`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
+| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 124 项，0 fail）；map 确认镜像止于 `0xFF40AD`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
 | AC-05 | 板级映射：PWM/BEMF/neutral/ENABLE/nFAULT/ADC/CN3/UART1 | ✅ 静态 | 网表引脚与 `targets.h` 映射一致；硬件上电仍需验证 |
 | AC-06 | ADC 通道/索引/换算 | ⚠️ 静态 | CH0=P1.0、CH14=P0.6、CHSW0/1、slot 0/1、`adc_layout_ok`；缩放未标定，电流采样异步，不声明保护；map 证实 DMA buffer 在 `0x10000+`，DMA 路径继续禁用 |
 | AC-07 | 安全栅极/PWM/驱动初始化 | ⚠️ 仅静态 Fail-safe | `directAppInit()`/`directAppSafeOutputs()` 与 nFAULT 检查已实现；PWM/CMP/EXIT3/P3.7 安全初始化已修正；初始化安全改动已加，但未测硬件 |
 | AC-08 | throttle/config/telemetry 接口分离 | ✅ 静态 | `THROTTLE_PWM_INPUT_WIRED=0`；P1.6/P1.7 高阻；UART1 P3.0/P3.1 单独使用 |
 | AC-09 | 未支持功能与分级验证清单 | ✅ | README §6 B1-B5 与 §7 已记录 |
 | AC-10 | 独立审查与阻塞记录 | ⚠️ 未完成 | 本报告记录 blocker；B1-B5、时钟、GPIO/CMP 初始化窗口未解决，需硬件补证。DMA 地址模型已由 map **证实为不兼容**（见 §4.1.1） |
-| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：107 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界）；Keil C251 构建 0 error / 114 warning |
+| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：124 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 114 warning |
 
 ---
 
@@ -393,7 +415,8 @@ STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引
    `aTxBuffer=0x010188` 都超出 16 位 DMA 地址寄存器范围。恢复 DMA 前必须先把这些
    buffer 用 `_at_` 固定到 DMA 可寻址区（参考 SeekFree 例程用 `_at_ 0x800`），
    并在硬件上验证写入位置正确；在此之前 `adc.c`/`peripherals.c` 的 DMA 初始化保持编译关闭。
-3. **时钟实测**（B2）：确认 `CPU_FREQUENCY_MHZ=40` 与实际主频一致。
+3. **时钟实测**（B2）：重新构建时在 Define 中加 `DIRECT_APP_MCLK_OUTPUT_DIV=40`，
+   测 P4.7 应为 1 MHz（或测 PWM 相端 24 kHz）；确认后把宏改回 0。
 4. **上电首检（禁止接电机，或至少不接电机电源）**：
    - 万用表：P3.5 应为 0 V；P0.0–P0.5 应为 0 V（推挽低）；
    - LED1（P4.1）慢闪 ⇒ 固件在运行；
@@ -415,4 +438,4 @@ python3 firmware/DirectApp/tools/verify_direct_app.py
 检查内容：工程文件的 `INTVECTOR`/保留段/时钟、`targets.h` 的引脚与通道定义、
 `adc.c` 的通道与槽位一致性、`main.c` 无 bootloader 依赖、栅极默认低电平路径、
 EEPROM 保留区与 IAP 范围校验是否存在。**它不能替代编译与上机验证。**
-最近一次运行结果：`98 checks, 0 failure(s), 1 warning(s)`（唯一警告为 DMA XDATA/16-bit 地址映射，待 Keil map 和 C251 指针模型复核）。
+最近一次运行结果：`124 checks, 0 failure(s), 4 warning(s)`（警告均为已证实的 DMA XDATA/16-bit 地址映射及风险提示，待 Keil map 和 C251 指针模型复核）。
