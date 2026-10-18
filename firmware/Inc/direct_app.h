@@ -1,0 +1,106 @@
+/*
+ * direct_app.h
+ *
+ * Safety gate for the AI8051U "Direct App" build (no bootloader).
+ *
+ * This board cannot run the AM32 sensorless control loop yet, see
+ * firmware/DirectApp/README.md for the full list of unresolved blockers (B1..
+ * B5).  Until every one of them is closed and verified on real hardware the
+ * DRV8320H must stay disabled and the six gate inputs must stay low.
+ *
+ * The gate is enforced in three independent places:
+ *   1. directAppSafeIdleLoop() never returns and holds everything off.
+ *   2. armed can never become 1 because the 20 kHz loop interrupt is off.
+ *   3. directAppEnableDriver() is the only code that can raise the DRIVER
+ *      ENABLE pin and it refuses to do so while this gate is closed.
+ */
+
+#ifndef INC_DIRECT_APP_H_
+#define INC_DIRECT_APP_H_
+
+#include "mcu.h"
+#include "targets.h"
+
+/* --------------------------------------------------------------------------
+ * Compile time blocker acknowledgements
+ *
+ * A blocker may only be closed after it was resolved and checked on hardware.
+ * Clearing one of these is a claim of done work, so it must not be done
+ * "to make it build".
+ * ------------------------------------------------------------------------ */
+/* B1  The virtual neutral net is on P4.5, which is not a comparator negative
+ *     input on the QFN48 package (P4.4 is the USB UCAP pin).  Sensorless BEMF
+ *     zero cross detection is therefore not implementable as designed. */
+#ifndef DIRECT_APP_B1_COMPARATOR_CLOSED
+#define DIRECT_APP_B1_COMPARATOR_CLOSED 0
+#endif
+/* B2  System clock source/frequency is not reconciled with CPU_FREQUENCY_MHZ,
+ *     so PWM, UART baud rate, IAP timing and every delay are unverified. */
+#ifndef DIRECT_APP_B2_CLOCK_CLOSED
+#define DIRECT_APP_B2_CLOCK_CLOSED 0
+#endif
+/* B3  No throttle input is wired on this board (P1.1 unused, P1.6/P1.7 are the
+ *     shared CN3 bus, P3.0/P3.1 are UART1).  Nothing can command a motor. */
+#ifndef DIRECT_APP_B3_INPUT_CLOSED
+#define DIRECT_APP_B3_INPUT_CLOSED 0
+#endif
+/* B4  The current sense amplifier is sampled asynchronously to the PWM and its
+ *     gain/offset are not calibrated, so it is not a protection. */
+#ifndef DIRECT_APP_B4_CURRENT_CLOSED
+#define DIRECT_APP_B4_CURRENT_CLOSED 0
+#endif
+/* B5  CN3 CTRL_RX/CTRL_TX are shared by both MCUs on the board; the control
+ *     protocol between them / with an adapter is unimplemented and unverified. */
+#ifndef DIRECT_APP_B5_CN3_CLOSED
+#define DIRECT_APP_B5_CN3_CLOSED 0
+#endif
+
+/* Master acknowledgement for motor operation.  Must stay 0 as long as any
+ * blocker above is open.  It can be provided from the Keil project's Define
+ * field instead of editing this file. */
+#ifndef DIRECT_APP_MOTOR_ENABLE_ACK
+#define DIRECT_APP_MOTOR_ENABLE_ACK 0
+#endif
+
+/* Runtime blocker report, also used for diagnostics. */
+#define DIRECT_APP_BLOCKER_B1 0x01
+#define DIRECT_APP_BLOCKER_B2 0x02
+#define DIRECT_APP_BLOCKER_B3 0x04
+#define DIRECT_APP_BLOCKER_B4 0x08
+#define DIRECT_APP_BLOCKER_B5 0x10
+
+#define DIRECT_APP_BLOCKERS_OPEN ( \
+	(DIRECT_APP_B1_COMPARATOR_CLOSED ? 0 : DIRECT_APP_BLOCKER_B1) | \
+	(DIRECT_APP_B2_CLOCK_CLOSED ? 0 : DIRECT_APP_BLOCKER_B2) | \
+	(DIRECT_APP_B3_INPUT_CLOSED ? 0 : DIRECT_APP_BLOCKER_B3) | \
+	(DIRECT_APP_B4_CURRENT_CLOSED ? 0 : DIRECT_APP_BLOCKER_B4) | \
+	(DIRECT_APP_B5_CN3_CLOSED ? 0 : DIRECT_APP_BLOCKER_B5))
+
+/* Safe idle only services the watchdog and status LED while DMA is disabled. */
+#define DIRECT_APP_LED_TOGGLE_COUNTS 3000
+#define DIRECT_APP_TELEMETRY_COUNTS 4000
+
+extern uint8_t direct_app_blockers;        /* DIRECT_APP_BLOCKERS_OPEN */
+extern uint8_t direct_app_nfault_asserted; /* 1 while DRV8320H nFAULT is low */
+
+/* Early, minimal "nothing is driving the bridge" state.  Safe to call before
+ * initCorePeripherals() because it only touches GPIOs. */
+extern void directAppInit(void);
+/* Re-assert the board safe pin modes after GPIO_Init() (or any other code) has
+ * reconfigured port mode/speed registers.  Keeps P1.6/P1.7 and P3.7 high
+ * impedance and P0.0-P0.5 plus DRIVER ENABLE low. */
+extern void directAppReassertSafePins(void);
+/* Idempotent emergency-off latch: PWM outputs low, gate inputs low, comparator
+ * off, phase driving interrupts off, DRIVER ENABLE low.  Resuming motor
+ * operation after this requires a full PWM re-initialisation. */
+extern void directAppSafeOutputs(void);
+extern uint8_t directAppMotorEnablePermitted(void);
+extern uint8_t directAppFaultPinAsserted(void);
+extern void directAppEnableDriver(void);
+extern void directAppDisableDriver(void);
+/* Never returns. Keeps the bridge disabled, services the watchdog, and blinks
+ * the status LED during bring-up. DMA diagnostics remain disabled pending map
+ * and hardware verification. */
+extern void directAppSafeIdleLoop(void);
+
+#endif /* INC_DIRECT_APP_H_ */

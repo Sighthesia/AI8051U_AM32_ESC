@@ -1,0 +1,9 @@
+# Direct App build outputs (Keil C251) - ignore generated artifacts only
+firmware/DirectApp/Objects/
+firmware/DirectApp/Listings/
+firmware/DirectApp/*.hex
+firmware/DirectApp/*.map
+firmware/DirectApp/*.m51
+firmware/DirectApp/*.axf
+firmware/DirectApp/tools/__pycache__/
+firmware/DirectApp/*.bin

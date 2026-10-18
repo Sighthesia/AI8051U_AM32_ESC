@@ -1,0 +1,196 @@
+/*
+ * direct_app.c
+ *
+ * Safety gate and safe idle loop for the AI8051U Direct App build.
+ * See firmware/DirectApp/README.md.
+ */
+#include "direct_app.h"
+#include "adc.h"
+#include "commutate.h"
+#include "functions.h"
+#include "kiss_telemetry.h"
+#include "main.h"
+#include "peripherals.h"
+
+/* The six DRV8320H gate driver inputs: P0.0..P0.5 (PWMA channels 1..3). */
+#define DIRECT_APP_GATE_PINS (GPIO_ModePin_0 | GPIO_ModePin_1 | GPIO_ModePin_2 | \
+                              GPIO_ModePin_3 | GPIO_ModePin_4 | GPIO_ModePin_5)
+
+uint8_t direct_app_blockers = (uint8_t)DIRECT_APP_BLOCKERS_OPEN;
+uint8_t direct_app_nfault_asserted = 0;
+
+static void directAppGatePinsLow(void)
+{
+	/* Clear the output latch before switching to push pull so that the pins
+	 * never spend a cycle in the reset/default high-ish state. */
+	gpio_clear(P0, P00);
+	gpio_clear(P0, P01);
+	gpio_clear(P0, P02);
+	gpio_clear(P0, P03);
+	gpio_clear(P0, P04);
+	gpio_clear(P0, P05);
+	gpio_mode_set(P0, DIRECT_APP_GATE_PINS, GPIO_Mode_Out_PP);
+	gpio_mode_set(P0, DIRECT_APP_GATE_PINS, GPIO_Mode_Out_FAST);
+	gpio_clear(P0, P00);
+	gpio_clear(P0, P01);
+	gpio_clear(P0, P02);
+	gpio_clear(P0, P03);
+	gpio_clear(P0, P04);
+	gpio_clear(P0, P05);
+}
+
+uint8_t directAppFaultPinAsserted(void)
+{
+	/* nFAULT is open drain, pulled up by R16 10k to 5V on the board, active
+	 * low.  High impedance input, the board provides the pull up. */
+	gpio_mode_set(DRV_NFAULT_PORT, DRV_NFAULT_MODE_PIN, GPIO_Mode_IN_FLOATING);
+	if (DRV_NFAULT_PIN == 0) {
+		return 1;
+	}
+	return 0;
+}
+
+void directAppDisableDriver(void)
+{
+	gpio_clear(DRV_ENABLE_PORT, DRV_ENABLE_PIN);
+	gpio_mode_set(DRV_ENABLE_PORT, DRV_ENABLE_MODE_PIN, GPIO_Mode_Out_PP);
+	gpio_mode_set(DRV_ENABLE_PORT, DRV_ENABLE_MODE_PIN, GPIO_Mode_Out_FAST);
+	gpio_clear(DRV_ENABLE_PORT, DRV_ENABLE_PIN);
+}
+
+void directAppInit(void)
+{
+	/* Runs first, before any peripheral is configured.  Only GPIOs are
+	 * touched so this cannot disturb a later peripheral initialisation. */
+	directAppDisableDriver();
+	directAppGatePinsLow();
+
+	directAppFaultPinAsserted(); /* configures nFAULT as an input */
+
+	/* Status LED, P4.1 = CMPO_2 in the reference design.  The comparator stays
+	 * disabled (blocker B1), so the pin is a plain output. */
+	gpio_mode_set(STATUS_LED_PORT, STATUS_LED_MODE_PIN, GPIO_Mode_Out_PP);
+	gpio_mode_set(STATUS_LED_PORT, STATUS_LED_MODE_PIN, GPIO_Mode_Out_FAST);
+	gpio_clear(STATUS_LED_PORT, STATUS_LED_PIN);
+
+	/* Board notes, so that the pin modes are intentional and not accidental:
+	 *  - P3.7 (pin 14) is unused in the netlist; keep it high impedance.
+	 *  - P1.6/P1.7 are the CN3 control bus shared with the other MCU, keep them
+	 *    as high impedance inputs, no drive, no analog mode.
+	 */
+	gpio_mode_set(P3, GPIO_ModePin_7, GPIO_Mode_IN_FLOATING);
+	gpio_mode_set(P1, GPIO_ModePin_6 | GPIO_ModePin_7, GPIO_Mode_IN_FLOATING);
+}
+
+void directAppReassertSafePins(void)
+{
+	/* Called after GPIO_Init(): that helper only changes speed/drive bits and
+	 * leaves the mode bits, so re-assert the modes that matter for safety. */
+	directAppGatePinsLow();
+	directAppDisableDriver();
+	gpio_mode_set(P3, GPIO_ModePin_7, GPIO_Mode_IN_FLOATING);
+	gpio_mode_set(P1, GPIO_ModePin_6 | GPIO_ModePin_7, GPIO_Mode_IN_FLOATING);
+}
+
+void directAppSafeOutputs(void)
+{
+	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
+
+	/* 1. Take the PWM away from the six gate drive pins and hold them low. */
+	PWMA_ENO = 0x00;        /* pins are GPIO again */
+	PWMA->CCER1 = 0x00;     /* all channels disabled */
+	PWMA->CCER2 = 0x00;
+	PWMA->CR1 &= ~0x01;     /* stop the counter */
+	PWMA->BKR = 0x00;       /* MOE = 0: outputs forced to the idle level */
+	PWMA->OISR = 0x00;      /* ... and the idle level is low on both sides */
+	directAppGatePinsLow();
+
+	/* 2. No sensorless BEMF control: comparator and its interrupt stay off
+	 *    because CMP- cannot reach the neutral network on this package (B1). */
+	CMPEN = 0;
+	CMPOE = 0;
+	P4INTE &= ~0x02;
+
+	/* 3. Every interrupt that can start commutation. */
+	ET0 = 0;                /* commutation timer (TMR0) */
+	IE2 &= ~0x40;           /* 20 kHz AM32 loop (TMR4): also blocks "armed" */
+
+	/* 4. No DMA paths at all for Direct App: the 16-bit DMA target address is
+	 *    unverified against the XDATA buffer addresses (ADC/UART).  Disable
+	 *    every DMA channel this firmware could otherwise start. */
+	DMA_ADC_CR = 0x00;
+	DMA_UR1R_CR = 0x00;
+	DMA_UR1T_CR = 0x00;
+
+	/* 5. Gate driver off. */
+	directAppDisableDriver();
+
+	/* 6. Report the driver state. */
+	direct_app_nfault_asserted = directAppFaultPinAsserted();
+}
+
+uint8_t directAppMotorEnablePermitted(void)
+{
+	/* Unresolved safety blockers first: they are the reason this build has no
+	 * motor output. */
+	if (DIRECT_APP_BLOCKERS_OPEN != 0) {
+		return 0;
+	}
+	if (!DIRECT_APP_MOTOR_ENABLE_ACK) {
+		return 0;
+	}
+	if (directAppFaultPinAsserted()) {
+		return 0;
+	}
+	return 1;
+}
+
+void directAppEnableDriver(void)
+{
+	if (!directAppMotorEnablePermitted()) {
+		directAppSafeOutputs();
+		return;
+	}
+
+	directAppGatePinsLow();
+	gpio_mode_set(DRV_ENABLE_PORT, DRV_ENABLE_MODE_PIN, GPIO_Mode_Out_PP);
+	gpio_mode_set(DRV_ENABLE_PORT, DRV_ENABLE_MODE_PIN, GPIO_Mode_Out_FAST);
+	gpio_set(DRV_ENABLE_PORT, DRV_ENABLE_PIN);
+
+	/* DRV8320H needs about 1ms of wake up time before it accepts gate input. */
+	delayMillis(2);
+
+	if (directAppFaultPinAsserted()) {
+		/* Fault while waking up: go back to the safe state, do not run. */
+		direct_app_nfault_asserted = 1;
+		directAppSafeOutputs();
+	}
+}
+
+void directAppSafeIdleLoop(void)
+{
+	uint16_t led_counter = 0;
+
+	IWDG_Init();
+	RELOAD_WATCHDOG_COUNTER();
+
+	for (;;) {
+		/* Re-assert on every pass: cheap, and it means a stray write by any
+		 * other code path cannot leave the bridge energised. */
+		directAppSafeOutputs();
+		RELOAD_WATCHDOG_COUNTER();
+
+		/* Direct App safe idle: no ADC sampling and no DMA telemetry.  The
+		 * ADC/UART DMA target addresses are unverified, so this loop only
+		 * keeps the bridge disabled, feeds the watchdog and blinks the status
+		 * LED.  No sampling or telemetry DMA is started. */
+
+		led_counter++;
+		if (led_counter > DIRECT_APP_LED_TOGGLE_COUNTS) {
+			led_counter = 0;
+			/* Slow blink on P4.1 (LED1): the MCU is alive and the bridge is
+			 * disabled.  Loop timing is approximate, see direct_app.h. */
+			STATUS_LED_PIN = !STATUS_LED_PIN;
+		}
+	}
+}

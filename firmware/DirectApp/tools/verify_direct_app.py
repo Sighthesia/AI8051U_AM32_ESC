@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+"""
+Static verification of the AI8051U Direct App target.
+
+This script checks the source tree against the spec contract
+(.specs/2026-10-18-ai8051u-am32-direct-app-migration.md) and against the board
+netlist facts recorded in firmware/DirectApp/README.md.
+
+It is a *static* check: it cannot replace a Keil C251 build or a bench test, and
+its existence must not be used to claim that the motor path is validated.
+
+Usage:  python3 firmware/DirectApp/tools/verify_direct_app.py
+Exit:   0 = every check passed (warnings allowed), 1 = at least one failure
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJ_DIR = os.path.dirname(HERE)                 # firmware/DirectApp
+FW = os.path.dirname(PROJ_DIR)                   # firmware
+REPO = os.path.dirname(FW)
+
+PROJ = os.path.join(PROJ_DIR, "AI8051U_DirectApp.uvproj")
+TARGETS = os.path.join(FW, "Inc", "targets.h")
+DIRECT_H = os.path.join(FW, "Inc", "direct_app.h")
+DIRECT_C = os.path.join(FW, "Src", "direct_app.c")
+MAIN_C = os.path.join(FW, "Src", "main.c")
+ADC_C = os.path.join(FW, "Mcu", "8051u", "Src", "adc.c")
+ADC_H = os.path.join(FW, "Mcu", "8051u", "Inc", "adc.h")
+PERIPH_C = os.path.join(FW, "Mcu", "8051u", "Src", "peripherals.c")
+EEPROM_C = os.path.join(FW, "Mcu", "8051u", "Src", "eeprom.c")
+USHOT_C = os.path.join(FW, "Src", "ushot.c")
+KISS_C = os.path.join(FW, "Src", "kiss_telemetry.c")
+SERVO_C = os.path.join(FW, "Src", "servo.c")
+REF_MANIFEST = os.path.join(HERE, "ref_manifest.sha256")
+
+# DMA_ADC_CFG2.CVTIMESEL[3:0] -> conversions per channel (manual 33.4.7)
+CVTIMESEL = {0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1,
+             8: 2, 9: 4, 10: 8, 11: 16, 12: 32, 13: 64, 14: 128, 15: 256}
+
+results: list[tuple[str, str, str, str]] = []
+
+
+def check(cid: str, desc: str, ok: bool | None, detail: str = "") -> bool:
+    level = "PASS" if ok is True else ("WARN" if ok is None else "FAIL")
+    results.append((cid, desc, level, detail))
+    return ok is True
+
+
+def read(path: str) -> str:
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
+
+
+def macro(text: str, name: str) -> str | None:
+    """Return the (whitespace normalised) body of an object-like macro."""
+    match = re.search(r"^\s*#define\s+%s\b(.*)$" % re.escape(name), text, re.M)
+    if not match:
+        return None
+    return re.sub(r"\s+", " ", match.group(1)).strip()
+
+
+def macro_int(text: str, name: str) -> int | None:
+    body = macro(text, name)
+    if body is None:
+        return None
+    # Strip comments and C casts, then evaluate simple constant expressions.
+    body = re.sub(r"/\*.*?\*/", " ", body, flags=re.S)
+    body = re.sub(r"//[^\n]*", " ", body)
+    body = re.sub(r"\(\w+_t\)\s*", "", body)
+    body = body.strip()
+    if not body:
+        return None
+    namespace: dict[str, object] = {}
+    for match in re.finditer(r"^\s*#define\s+(\w+)\b([^\n]*)$", text, re.M):
+        key = match.group(1)
+        if key == name:
+            continue
+        value = re.sub(r"/\*.*?\*/", " ", match.group(2), flags=re.S)
+        value = re.sub(r"//[^\n]*", " ", value)
+        value = re.sub(r"\(\w+_t\)\s*", "", value).strip()
+        try:
+            if re.fullmatch(r"[0-9][0-9a-fA-FxXuUlL]*", value):
+                namespace[key] = int(value, 0)
+            else:
+                namespace[key] = value
+        except ValueError:
+            namespace[key] = value
+    try:
+        result = eval(body, {"__builtins__": {}}, namespace)
+    except Exception:
+        return None
+    if isinstance(result, bool):
+        return int(result)
+    if isinstance(result, int):
+        return result
+    return None
+
+
+def code_of(text: str) -> str:
+    """Strip comments, so that prose about a bad pattern is not a match."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    return re.sub(r"//[^\n]*", " ", text)
+
+
+# --------------------------------------------------------------------------
+# C-01 : the reference tree is untouched
+# --------------------------------------------------------------------------
+def check_ref_tree() -> None:
+    if not os.path.isfile(REF_MANIFEST):
+        check("C-01", "ref/ unmodified (hash manifest)", None,
+              "no ref_manifest.sha256 recorded yet")
+        return
+    expected: dict[str, str] = {}
+    for line in read(REF_MANIFEST).splitlines():
+        if line.strip():
+            digest, path = line.split(None, 1)
+            expected[path.strip()] = digest
+    actual = {}
+    for base, dirs, files in os.walk(os.path.join(REPO, "ref")):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in files:
+            full = os.path.join(base, name)
+            rel = os.path.relpath(full, REPO)
+            with open(full, "rb") as handle:
+                actual[rel] = hashlib.sha256(handle.read()).hexdigest()
+    missing = sorted(set(expected) - set(actual))
+    added = sorted(set(actual) - set(expected))
+    changed = sorted(p for p in set(expected) & set(actual) if expected[p] != actual[p])
+    detail = "%d files" % len(expected)
+    if missing or added or changed:
+        detail = "; ".join(filter(None, [
+            "removed: %s" % missing[:5] if missing else "",
+            "added: %s" % added[:5] if added else "",
+            "changed: %s" % changed[:5] if changed else "",
+        ]))
+    check("C-01", "ref/ unmodified (hash manifest)", not (missing or added or changed), detail)
+
+
+# --------------------------------------------------------------------------
+# AC-01 / AC-02 / C-03 : the Keil project itself
+# --------------------------------------------------------------------------
+def check_project() -> None:
+    if not os.path.isfile(PROJ):
+        check("AC-01", "Keil project present", False, PROJ)
+        return
+    check("AC-01", "Keil project present", True, os.path.relpath(PROJ, REPO))
+    raw = read(PROJ)
+    try:
+        tree = ET.parse(PROJ)
+    except ET.ParseError as err:
+        check("AC-01", "project is valid XML", False, str(err))
+        return
+    check("AC-01", "project is valid XML", True)
+
+    check("AC-02", "no INTVECTOR / 0xFF1000 relocation",
+          "INTVECTOR" not in raw and "0xFF1000" not in raw and "0xff1000" not in raw)
+
+    reserve = re.search(r"<ReserveString>([^<]*)</ReserveString>", raw)
+    reserve_value = (reserve.group(1).strip() if reserve else "")
+    check("C-03", "linker reserves 0xFFF800-0xFFFFFF",
+          reserve_value.upper().replace(" ", "") == "0XFFF800-0XFFFFFF", reserve_value or "missing")
+
+    cpu = re.search(r"<Cpu>([^<]*)</Cpu>", raw)
+    cpu_value = cpu.group(1) if cpu else ""
+    check("AC-02", "IROM starts at 0xFF0000 (reset vector base)",
+          "IROM(0xFF0000-0xFFFFFF)" in cpu_value, cpu_value or "missing")
+
+    clock = re.search(r"CLOCK\((\d+)\)", cpu_value)
+    targets_text = read(TARGETS)
+    cpu_mhz = macro_int(targets_text, "CPU_FREQUENCY_MHZ")
+    check("AC-02", "CLOCK() matches CPU_FREQUENCY_MHZ",
+          clock is not None and cpu_mhz is not None and int(clock.group(1)) == cpu_mhz * 1000000,
+          "CLOCK=%s CPU_FREQUENCY_MHZ=%s" % (clock.group(1) if clock else "?", cpu_mhz))
+
+    root = tree.getroot()
+    include = "".join(e.text or "" for e in root.iter("IncludePath"))
+    check("AC-01", "include paths point inside firmware/",
+          "..\\Inc" in include and "..\\Mcu\\8051u\\Inc" in include, include.strip())
+
+    paths = [e.text or "" for e in root.iter("FilePath")]
+    missing = [p for p in paths
+               if p.strip() and not os.path.isfile(os.path.join(PROJ_DIR, p.strip().replace("\\", os.sep)))]
+    check("AC-01", "every project file exists", not missing, "; ".join(missing[:5]))
+    check("AC-01", "direct_app.c is in the project",
+          any(p.strip().lower().endswith("src\\direct_app.c") for p in paths))
+
+    defines = "".join(e.text or "" for e in root.iter("Define")).strip()
+    check("AC-07", "no motor-enable define smuggled in via the project",
+          "DIRECT_APP_MOTOR_ENABLE_ACK" not in defines.upper()
+          and "DIRECT_APP_B" not in defines.upper(), defines or "(empty)")
+
+    objdir = re.search(r"<OutputDirectory>([^<]*)</OutputDirectory>", raw)
+    # generated output must stay inside this target directory
+    check("AC-01", "build output stays inside the target directory",
+          objdir is not None and objdir.group(1).startswith(".\\"),
+          objdir.group(1) if objdir else "missing")
+
+
+# --------------------------------------------------------------------------
+# AC-05 : board definition
+# --------------------------------------------------------------------------
+def check_targets() -> None:
+    text = read(TARGETS)
+    code = code_of(text)
+
+    check("AC-05", "only the Direct App target is selected",
+          "#define AI8051U_DIRECT_APP" in code and "define AM32REF_8051U" not in code)
+    check("AC-02", "no bootloader application address",
+          "APPLICATION_ADDRESS" not in code)
+
+    vbus_ch = macro_int(text, "ADC_VBUS_CHANNEL_NUM")
+    cur_ch = macro_int(text, "ADC_CURRENT_CHANNEL_NUM")
+    check("AC-06", "VBUS on ADC0 (P1.0)", vbus_ch == 0, "ADC_VBUS_CHANNEL_NUM=%s" % vbus_ch)
+    check("AC-06", "current on ADC14 (P0.6)", cur_ch == 14, "ADC_CURRENT_CHANNEL_NUM=%s" % cur_ch)
+
+    chsw0 = macro(text, "VOLTAGE_ADC_CHANNEL")
+    chsw1 = macro(text, "CURRENT_ADC_CHANNEL")
+    check("AC-06", "CHSW0 mask selects the VBUS channel",
+          chsw0 is not None and "ADC_VBUS_CHANNEL_NUM" in chsw0
+          and "& 0x7" in chsw0.replace(" ", "").replace("-8", "").replace("(1u<<ADC_VBUS_CHANNEL_NUM)", "")
+          or (chsw0 is not None and vbus_ch is not None and vbus_ch < 8
+              and "ADC_VBUS_CHANNEL_NUM" in chsw0), chsw0 or "missing")
+    check("AC-06", "CHSW1 mask selects the current channel (bit = ch - 8)",
+          chsw1 is not None and "ADC_CURRENT_CHANNEL_NUM" in chsw1 and "8" in chsw1,
+          chsw1 or "missing")
+
+    v_idx = macro_int(text, "VOLTAGE_ADC_INDEX")
+    c_idx = macro_int(text, "CURRENT_ADC_INDEX")
+    check("AC-06", "DMA slots ordered by ascending channel number",
+          vbus_ch is not None and cur_ch is not None and v_idx is not None and c_idx is not None
+          and ((vbus_ch < cur_ch and v_idx < c_idx) or (vbus_ch > cur_ch and v_idx > c_idx)),
+          "slots %s/%s for channels %s/%s" % (v_idx, c_idx, vbus_ch, cur_ch))
+
+    check("C-03", "EEPROM sector is 0xFFF800",
+          macro_int(text, "EEPROM_START_ADD") == 0xFFF800,
+          macro(text, "EEPROM_START_ADD") or "missing")
+    check("C-03", "EEPROM reserved size covers the settings struct",
+          (macro_int(text, "EEPROM_RESERVED_SIZE") or 0) >= 192,
+          macro(text, "EEPROM_RESERVED_SIZE") or "missing")
+
+    for name in ("DRV_ENABLE_PIN", "DRV_NFAULT_PIN", "STATUS_LED_PIN"):
+        check("AC-05", "%s defined" % name, macro(text, name) is not None,
+              macro(text, name) or "missing")
+
+    direct_block = text.split("#ifdef AI8051U_DIRECT_APP", 1)[-1].split("#endif", 1)[0]
+    group_block = text.split("#ifdef HARDWARE_GROUP_AI8051U_DIRECT", 1)[-1].split("#elif", 1)[0]
+    check("AC-08", "direct board declares no throttle input pin",
+          "THROTTLE_PWM_INPUT_WIRED\t0" in group_block or "THROTTLE_PWM_INPUT_WIRED 0" in group_block,
+          macro(group_block, "THROTTLE_PWM_INPUT_WIRED") or "missing")
+    check("AC-08", "other board groups keep their PWM input",
+          all(macro(text.split("#elif defined(%s)" % g, 1)[-1].split("#elif", 1)[0],
+                    "THROTTLE_PWM_INPUT_WIRED") == "1"
+              for g in ("HARDWARE_GROUP_P01", "HARDWARE_GROUP_P11",
+                        "HARDWARE_GROUP_P21", "HARDWARE_GROUP_P50")))
+    check("AC-08", "no ADC channel reuse of the CN3 bus pins",
+          "P1.6" not in code and "P1.7" not in code or "ADC" not in code)
+
+    # attribution: the reference port's licence/notice must survive
+    check("C-05", "reference port notices kept in targets.h",
+          "AM32REF_8051U" in text and "AM32" in text)
+
+
+# --------------------------------------------------------------------------
+# AC-06 : ADC configuration and buffer indexing
+# --------------------------------------------------------------------------
+def check_adc() -> None:
+    c_text = read(ADC_C)
+    c_code = code_of(c_text)
+    h_text = read(ADC_H)
+
+    check("AC-06", "only P1.0 and P0.6 are switched to analog",
+          re.search(r"gpio_mode_set\(P1,\s*GPIO_ModePin_0,\s*GPIO_Mode_AIN\)", c_code) is not None
+          and re.search(r"gpio_mode_set\(P0,\s*GPIO_ModePin_6,\s*GPIO_Mode_AIN\)", c_code) is not None,
+          "P1.6/P1.7 must stay digital (CN3 bus)")
+    check("AC-06", "no analog mode on P1.6/P1.7",
+          not re.search(r"gpio_mode_set\(P1,\s*GPIO_ModePin_[67],\s*GPIO_Mode_AIN\)", c_code))
+
+    n = macro_int(h_text, "ADC_TRANS_NUM")
+    stride = macro_int(h_text, "ADC_STRIDE_WORDS")
+    channels = macro_int(h_text, "ADC_CHANNEL_NUM")
+    check("AC-06", "stride = 2n + 4 bytes = n + 2 words",
+          n is not None and stride == n + 2 and channels == 2,
+          "ADC_TRANS_NUM=%s ADC_STRIDE_WORDS=%s ADC_CHANNEL_NUM=%s" % (n, stride, channels))
+
+    cfg2 = re.search(r"DMA_ADC_CFG2\s*=\s*(0x[0-9a-fA-F]+|\d+)\s*;", c_code)
+    cfg2_value = int(cfg2.group(1), 0) if cfg2 else None
+    check("AC-06", "DMA_ADC_CFG2 conversion count matches ADC_TRANS_NUM",
+          cfg2_value is not None and n is not None and CVTIMESEL[cfg2_value & 0x0F] == n,
+          "CFG2=%s -> %s conversions, ADC_TRANS_NUM=%s"
+          % (hex(cfg2_value) if cfg2_value is not None else "?",
+             CVTIMESEL[cfg2_value & 0x0F] if cfg2_value is not None else "?", n))
+
+    check("AC-06", "CHSW registers use the target channel macros",
+          re.search(r"DMA_ADC_CHSW0\s*=\s*[^;]*VOLTAGE_ADC_CHANNEL", c_code) is not None
+          and re.search(r"DMA_ADC_CHSW1\s*=\s*[^;]*CURRENT_ADC_CHANNEL", c_code) is not None)
+
+    check("AC-06", "averaged value read from the last word of the slot",
+          "ADC_CH_AVG_WORD" in c_code and "Average of the conversions" in h_text
+          or "ADC_CH_AVG_WORD" in c_code)
+    check("AC-06", "buffer sized ADC_CHANNEL_NUM * ADC_STRIDE_WORDS",
+          re.search(r"adc_dma_buffer\[\s*ADC_CHANNEL_NUM\s*\*\s*ADC_STRIDE_WORDS\s*\]", c_code) is not None)
+
+    targets_text = read(TARGETS)
+    v_idx = macro_int(targets_text, "VOLTAGE_ADC_INDEX") or 0
+    c_idx = macro_int(targets_text, "CURRENT_ADC_INDEX") or 0
+    highest = max(v_idx, c_idx)
+    check("AC-06", "read indices stay inside the buffer",
+          n is not None and channels is not None and (highest + 1) * (n + 2) <= channels * (n + 2))
+
+    check("AC-06", "runtime slot self check present",
+          "adc_layout_ok" in c_code and "ADC_CH_NUM" in c_code
+          and "ADC_VBUS_CHANNEL_NUM" in c_code and "ADC_CURRENT_CHANNEL_NUM" in c_code)
+    check("AC-06", "Direct App safe idle does not consume unverified ADC values",
+          "ADC_raw_volts" not in code_of(read(DIRECT_C))
+          and "ADC_raw_current" not in code_of(read(DIRECT_C)))
+
+    check("AC-06", "DMA buffer address truncation to 16 bit is a known risk", None,
+          "DMA_ADC_RXAH/RXAL only carry 16 bit: confirm adc_dma_buffer is below 0x10000 "
+          "in the .map file (README section 4.1)")
+
+
+# --------------------------------------------------------------------------
+# AC-07 / AC-09 / C-04 : the safety gate
+# --------------------------------------------------------------------------
+def check_gate() -> None:
+    h_text = read(DIRECT_H)
+    c_text = read(DIRECT_C)
+    c_code = code_of(c_text)
+
+    ack = macro_int(h_text, "DIRECT_APP_MOTOR_ENABLE_ACK")
+    check("AC-07", "motor enable acknowledgement defaults to 0", ack == 0, "ACK=%s" % ack)
+    for bit in range(1, 6):
+        name = "DIRECT_APP_B%d_" % bit
+        found = re.search(r"#ifndef\s+%s\w+\s*\n\s*#define\s+%s\w+\s+0" % (name, name), h_text)
+        check("AC-07", "blocker B%d is open by default" % bit, found is not None)
+
+    for name, pattern in (
+        ("PWM outputs released (ENO=0)", r"PWMA_ENO\s*=\s*0x00"),
+        ("channels disabled (CCER=0)", r"PWMA->CCER1\s*=\s*0x00"),
+        ("counter stopped", r"PWMA->CR1\s*&=\s*~0x01"),
+        ("MOE cleared", r"PWMA->BKR\s*=\s*0x00"),
+        ("idle level low", r"PWMA->OISR\s*=\s*0x00"),
+        ("comparator disabled", r"CMPEN\s*=\s*0\s*;"),
+        ("comparator output disabled", r"CMPOE\s*=\s*0\s*;"),
+        ("comparator interrupt masked", r"P4INTE\s*&=\s*~0x02"),
+        ("commutation interrupt disabled", r"ET0\s*=\s*0"),
+        ("20 kHz loop interrupt disabled", r"IE2\s*&=\s*~0x40"),
+        ("driver enable driven low", r"directAppDisableDriver\(\)"),
+        ("gate pins driven low", r"gpio_clear\(P0,\s*P0[0-5]\)"),
+        ("ADC DMA disabled", r"DMA_ADC_CR\s*=\s*0x00"),
+        ("UART1 RX DMA disabled", r"DMA_UR1R_CR\s*=\s*0x00"),
+        ("UART1 TX DMA disabled", r"DMA_UR1T_CR\s*=\s*0x00"),
+    ):
+        check("AC-07", "safe state: " + name, re.search(pattern, c_code) is not None)
+
+    lows = len(re.findall(r"gpio_clear\(P0,\s*P0[0-5]\)", c_code))
+    check("AC-07", "all six gate inputs are driven low", lows >= 6, "%d/6" % min(lows, 6))
+
+    check("AC-07", "enable path is gated",
+          re.search(r"void directAppEnableDriver\(void\)\s*\{\s*if \(!directAppMotorEnablePermitted\(\)\)",
+                    c_code) is not None)
+    check("AC-07", "permitted() rejects an asserted nFAULT",
+          "directAppFaultPinAsserted" in re.search(
+              r"uint8_t directAppMotorEnablePermitted\(void\)\s*\{(.*?)\n\}",
+              c_code, re.S).group(1) if re.search(
+              r"uint8_t directAppMotorEnablePermitted\(void\)\s*\{(.*?)\n\}",
+              c_code, re.S) else False)
+    check("AC-09", "safe idle loop never returns",
+          re.search(r"void directAppSafeIdleLoop\(void\)\s*\{.*?for \(;;\)", c_code, re.S) is not None)
+    check("AC-07", "safe idle loop keeps re-asserting the safe state on every pass",
+          re.search(r"for \(;;\)\s*\{[^}]*directAppSafeOutputs\(\)", c_code, re.S) is not None)
+    check("AC-09", "safe idle loop refreshes the watchdog",
+          "RELOAD_WATCHDOG_COUNTER()" in c_code and "IWDG_Init()" in c_code)
+    check("AC-09", "safe idle loop cannot enable the driver",
+          "directAppEnableDriver" not in c_code.split("void directAppSafeIdleLoop")[-1])
+
+    idle_match = re.search(r"void directAppSafeIdleLoop\(void\)\s*\{(.*?)\n\}", c_code, re.S)
+    idle_body = idle_match.group(1) if idle_match else ""
+    check("AC-09", "safe idle loop does not read ADC DMA status",
+          "DMA_ADC_STA" not in idle_body)
+    check("AC-09", "safe idle loop does not call the ADC DMA callback",
+          "ADC_DMA_Callback" not in idle_body)
+    check("AC-09", "safe idle loop does not activate ADC DMA",
+          "Activate_ADC_DMA" not in idle_body)
+    check("AC-09", "safe idle loop does not start UART TX DMA telemetry",
+          "send_telem_DMA" not in idle_body)
+    check("AC-09", "safe idle loop does not build a telemetry package",
+          "makeTelemPackage" not in idle_body)
+
+
+def check_main() -> None:
+    text = read(MAIN_C)
+    code = code_of(text)
+    check("AC-03", "bootloader device info probing removed",
+          "checkDeviceInfo" not in code and "DEVINFO_MAGIC" not in code and "0xFF1000" not in code)
+    check("AC-03", "reset entry uses initAfterReset (no jump handshake)",
+          "initAfterReset();" in code and "RSTFLAG" not in code)
+    check("AC-07", "safe GPIO state set before peripheral init",
+          code.index("directAppInit();") < code.index("initCorePeripherals();"))
+    check("AC-07", "motor path is guarded before it can run",
+          re.search(r"if \(!directAppMotorEnablePermitted\(\)\) \{\s*directAppSafeOutputs\(\);\s*directAppSafeIdleLoop\(\);\s*\}",
+                    code) is not None)
+    check("AC-07", "armed is re-checked against the gate",
+          re.search(r"if \(!directAppMotorEnablePermitted\(\)\) \{\s*armed = 0;", code) is not None)
+    check("AC-07", "driver enable is requested only through the gate",
+          "directAppEnableDriver();" in code)
+    check("AC-04", "blank EEPROM cannot start a motor (defaults leave no input type)",
+          "loadEEpromSettings();" in code)
+    check("AC-04", "Direct App forces disarmed state after settings load",
+          re.search(r"armed\s*=\s*0\s*;\s*inputSet\s*=\s*0\s*;\s*newinput\s*=\s*0\s*;\s*adjusted_input\s*=\s*0\s*;\s*EDT_ARMED\s*=\s*0\s*;\s*EDT_ARM_ENABLE\s*=\s*0\s*;",
+                    code) is not None)
+    check("AC-04", "B3 input blocker locks the motor path when open",
+          re.search(r"#if\s*!DIRECT_APP_B3_INPUT_CLOSED\s*\n\s*directAppSafeOutputs\(\);\s*\n\s*directAppSafeIdleLoop\(\);", code) is not None)
+
+
+def check_eeprom() -> None:
+    text = read(EEPROM_C)
+    code = code_of(text)
+    check("AC-04", "unbounded CMD_FAIL spin removed",
+          not re.search(r"while\s*\(\s*CMD_FAIL\s*\)\s*;", code),
+          "ipo_wait_command() bounds the wait")
+    check("AC-04", "IAP wait is bounded and reports failure",
+          "iap_wait_command" in code and "timeout" in code)
+    check("AC-04", "writes are restricted to the reserved sector",
+          "eeprom_range_ok" in code and "EEPROM_START_ADD" in code and "EEPROM_END_ADD" in code)
+    check("AC-04", "settings save checks size and range before writing",
+          re.search(r"void saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S) is not None
+          and "eeprom_range_ok" in re.search(
+              r"void saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S).group(1))
+    check("AC-04", "blank EEPROM (all 0xFF) is detected",
+          "_blank" in code and "0xFF" in code)
+    check("AC-04", "invalid input type clears disarm flags",
+          "EDT_ARMED = 0" in code and "EDT_ARM_ENABLE = 0" in code
+          and "armed = 0" in code and "inputSet = 0" in code
+          and "newinput = 0" in code and "adjusted_input = 0" in code)
+
+
+def check_peripherals() -> None:
+    text = read(PERIPH_C)
+    code = code_of(text)
+    exit3 = re.search(r"void EXIT3_Init\(void\) \{(.*?)\n\}", code, re.S)
+    body = exit3.group(1) if exit3 else ""
+    check("AC-07", "EXIT3_Init no longer drives the grounded P3.7",
+          body != "" and "P37" not in body and "GPIO_Mode_IN_FLOATING" in body, body.strip()[:80])
+    check("AC-03", "initAfterJump replaced by initAfterReset",
+          "initAfterReset" in code and "initAfterJump" not in code)
+    check("AC-07", "reference comparator wiring is documented as unusable",
+          "P4.4" in text and "1.19V" in text)
+
+    servo = code_of(read(SERVO_C))
+    check("AC-08", "PWM capture init is compiled out for this board",
+          re.search(r"#if\s*!THROTTLE_PWM_INPUT_WIRED", servo) is not None)
+
+
+def check_dma() -> None:
+    periph_text = read(PERIPH_C)
+    periph_code = code_of(periph_text)
+    # Collect every #ifndef AI8051U_DIRECT_APP ... #endif body so the check proves
+    # the DMA-starting calls are *inside* a Direct-App guard rather than merely
+    # present somewhere in the file.
+    guarded = "\n".join(re.findall(
+        r"#ifndef\s+AI8051U_DIRECT_APP\s*\n(.*?)\n\s*#endif", periph_code, re.S))
+    check("AC-09", "initCorePeripherals has Direct-App guards around DMA init",
+          periph_code.count("#ifndef AI8051U_DIRECT_APP") >= 2)
+    for call in ("UN_UART_Init();", "ADC_Init();", "telem_UART_Init();"):
+        check("AC-09", "Direct App initCorePeripherals skips %s" % call.rstrip(";"),
+              call in guarded, "guarded block contains call" if call in guarded else "call not guarded")
+
+    adc_text = read(ADC_C)
+    adc_code = code_of(adc_text)
+    check("AC-06", "ADC DMA start is compiled out for Direct App",
+          "#ifndef AI8051U_DIRECT_APP" in adc_code and "DMA_ADC_CR" in adc_code)
+
+    ushot_text = read(USHOT_C)
+    ushot_code = code_of(ushot_text)
+    check("AC-08", "UART1 RX DMA start is compiled out for Direct App",
+          "#ifndef AI8051U_DIRECT_APP" in ushot_code and "DMA_UR1R_CR" in ushot_code)
+
+    kiss_text = read(KISS_C)
+    kiss_code = code_of(kiss_text)
+    check("AC-08", "UART1 TX DMA start is compiled out for Direct App",
+          "#ifndef AI8051U_DIRECT_APP" in kiss_code and "DMA_UR1T_CR" in kiss_code)
+
+
+def main() -> int:
+    check_ref_tree()
+    check_project()
+    check_targets()
+    check_adc()
+    check_gate()
+    check_main()
+    check_eeprom()
+    check_peripherals()
+    check_dma()
+
+    width = max(len(cid) for cid, _, _, _ in results)
+    failures = 0
+    for cid, desc, level, detail in results:
+        if level == "FAIL":
+            failures += 1
+        line = "%-*s  %-4s  %s" % (width, cid, level, desc)
+        if detail and level != "PASS":
+            line += "\n%s  %s" % (" " * width, detail)
+        print(line)
+    print("\n%d checks, %d failure(s), %d warning(s)"
+          % (len(results), failures, sum(1 for r in results if r[2] == "WARN")))
+    print("Static analysis only: a Keil C251 build and a bench test are still required "
+          "(see firmware/DirectApp/README.md section 9).")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

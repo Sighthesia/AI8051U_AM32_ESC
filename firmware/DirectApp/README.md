@@ -1,0 +1,363 @@
+# AI8051U Direct App (无 bootloader 直启固件)
+
+参考来源：
+- https://github.com/Icey7122/AM32_AI8051U
+- https://github.com/am32-firmware/AM32
+
+面向 `ref/Netlist_五寸六旋翼_双路BLDC电调_2026-09-14.tel` 这块双路 BLDC 电调板的
+AI8051U 固件目标：**上电即运行（reset vector = 0），不经过 AM32 bootloader，不使用
+`0xFF1000` 应用重定位**。
+
+本目录是该目标的“板级适配 + 安全闸门 + 验证记录”集合。固件源码仍在 `../`（`firmware/`）
+树内，只有 `firmware/DirectApp/` 下的工程文件与本 README 属于本目标独有内容。
+
+- 工程文件：`AI8051U_DirectApp.uvproj`（Keil uVision / MCS-251，C251）
+- 板级定义唯一入口：`../Inc/targets.h`（`AI8051U_DIRECT_APP` + `HARDWARE_GROUP_AI8051U_DIRECT`）
+- 安全闸门：`../Inc/direct_app.h`、`../Src/direct_app.c`
+- 静态自检：`python3 tools/verify_direct_app.py`
+
+---
+
+## 1. 当前状态（重要）
+
+**本固件默认禁止电机输出。** 这不是文档提示，而是编译期 + 运行期硬闸门：
+
+| 层 | 机制 | 位置 |
+|---|---|---|
+| 1 | `DIRECT_APP_MOTOR_ENABLE_ACK` 默认为 0 | `../Inc/direct_app.h` |
+| 2 | B1..B5 每个阻塞项独立开关，默认为“未关闭” | `../Inc/direct_app.h` |
+| 3 | `main()` 判定未放行后进入 `directAppSafeIdleLoop()`，**永不返回** | `../Src/main.c` |
+| 4 | 安全态下关闭 20 kHz 中断 ⇒ `armed` 永远无法置 1 | `direct_app.c` |
+| 5 | 只有 `directAppEnableDriver()` 能拉高 DRIVER ENABLE，且它先查闸门 | `direct_app.c` |
+| 6 | 20 kHz 中 `armed` 赋值点也复查闸门与 nFAULT | `../Src/main.c` |
+
+默认（闸门关闭）行为：
+
+- 6 个栅极驱动输入 P0.0–P0.5 = 推挽输出**低电平**（不依赖 PWM 外设，见 §5.2）；
+- DRV8320H `ENABLE`（P3.5）= 低电平（板上另有 R17 10k 下拉）；
+- PWM 外设 `ENO=0`、`CCER=0`、`CR1` 停止、`MOE=0`、`OISR=0`；
+- 比较器 `CMPEN=0`、`CMPOE=0`、`P4INTE` 比较器中断屏蔽；
+- 换相定时器中断 `ET0=0`、20 kHz 中断 `IE2.6=0`、UART1 接收 DMA 停止；
+- DMA 路径在 Keil map 未确认前保持禁用：Direct App 不启动 ADC DMA、UART1 RX/TX DMA 与遥测 UART 初始化；安全待机循环因此只重置安全输出、喂狗、翻转 P4.1 状态灯，ADC/遥测代码保留但不会运行（待 DMA 地址确认后恢复）；
+- P4.1 = LED1 慢闪（约 0.3–0.5 s 翻转一次，用于确认 MCU 存活）。
+
+**未达成的能力一律不声明**：DShot、PWM 油门捕获、CN3 配置协议、过流/过压/温度保护、
+有感/无感闭环运行、可飞。见 §7。
+
+---
+
+## 2. 引脚与通道映射（依据网表）
+
+器件：U1 = AI8051U-34K64-QFN48（ESC1），U5 = 同型号（ESC2）。下表为 U1，U5 对称。
+
+| U1 pin | 端口 | 板上网络 | 用途 | 固件配置 |
+|---|---|---|---|---|
+| 40 | P0.0 | `AIN_H_1` | A 相高侧栅极输入 | PWMA ch1P，`PWMA_PS=0x55` |
+| 39 | P0.1 | `AIN_L_1` | A 相低侧栅极输入 | ch1N |
+| 38 | P0.2 | `BIN_H_1` | B 相高侧 | ch2P |
+| 37 | P0.3 | `BIN_L_1` | B 相低侧 | ch2N |
+| 36 | P0.4 | `CIN_H_1` | C 相高侧 | ch3P |
+| 35 | P0.5 | `CIN_L_1` | C 相低侧 | ch3N |
+| 34 | P0.6 | `ADC_I_1` → INA180A2 输出 | 母线低侧电流 | **ADC14**（AIN） |
+| 43 | P1.0 | `ADC_VBUS_1`（R5 33k / R6 4.7k / R33 1k / C13 100nF） | 电池电压 | **ADC0**（AIN） |
+| 3 | P1.6 | `CTRL_RX`（R1 100R，与 U5 共线） | CN3 控制总线收 | 高阻输入，**不动** |
+| 4 | P1.7 | `CTRL_TX`（R2 33R + D1 二极管，与 U5 共线） | CN3 控制总线发 | 高阻输入，**不动** |
+| 6 | P3.0 | `RXD_1` → 排针 U4.3 | UART1 收（唯二可用信号脚） | UART1 |
+| 8 | P3.1 | `TXD_1` → 排针 U4.4 | UART1 TX | Direct App 默认不启动 TX DMA |
+| 10 | P3.3 | `nFAULT_1`（R16 10k 上拉到 5V） | DRV8320H 故障（低有效） | 高阻输入，轮询 |
+| 12 | P3.5 | `ENABLE_1`（R17 10k 下拉到 GND） | DRV8320H 使能 | 推挽输出，安全态为 0 |
+| 14 | P3.7 | 未在网表中连接（unused） | 不使用 | 高阻输入，不驱动 |
+| 15/16 | P5.6/P5.7 | `OSC_OUT/OSC_IN` + X1 40 MHz | 外部晶振 | **本固件不使用**（见 B2） |
+| 24 | P5.0 | `C_BMEF_1` | C 相 BEMF（比较器正端） | AIN（比较器已禁用） |
+| 25 | P5.1 | `B_BMEF_1` | B 相 BEMF | AIN |
+| 30 | P4.5 | `V_NEUTRAL_1`（R13/R14/R15 33k 星形） | 虚拟中性点 | AIN，**不是比较器负端**（B1） |
+| 31 | P4.1 | `CMP_O_1` → LED1 + R25 1k | 比较器输出/指示灯 | 比较器禁用后作状态灯 |
+| 32 | P4.6 | `A_BMEF_1` | A 相 BEMF | AIN |
+| 29 | UCAP | 无外部电容（USB 不用，允许） | — | — |
+| 41 | Vcc | 5V | ADC 参考 | — |
+| 17/49 | GND | GND | — | — |
+
+参考移植（`ref/Icey7122_AM32_AI8051U`）的映射错误，本目标已修正：
+
+1. `VOLTAGE_ADC_PIN 2 / CURRENT_ADC_PIN 1` + `CH7/CH6`：采样的是 P1.7/P1.6，
+   与本板 P1.0/P0.6 采样网络不符，并会把 CN3 共线脚设为模拟输入。参考代码使用
+   扫描槽位编号 1/2；本目标改用显式的零基槽位 0/1，并计划用槽内通道号自检。
+2. `INPUT_PIN = P1.1`：板上未连接；P1.1 不能作为油门输入使用。
+3. `EXIT3_Init()` 把 P3.7 配成推挽输出并置 1：P3.7 在网表中未连接；Direct App
+   保持其高阻，不把 P3.7 误认为 GND。
+4. `checkDeviceInfo()` 从 `0xFF1000-32` 读 bootloader 魔数并据此改 `eeprom_address`：
+   直启固件没有 bootloader，已删除。
+
+---
+
+## 3. ADC 配置与换算（均**未标定**，当前 Direct App **不运行**）
+
+> **当前编译目标不启动 ADC DMA**：`initCorePeripherals()` 中 `UN_UART_Init()` /
+> `ADC_Init()` / `telem_UART_Init()` 均被 `#ifndef AI8051U_DIRECT_APP` 跳过，
+> `directAppSafeIdleLoop()` 不读 ADC DMA、不发遥测。下列 ADC 配置、缓冲布局与
+> 换算公式仅作为后续恢复 DMA 路径时的参考保留；须由 Keil map、C251 pointer/link map
+> 与 STC DMA 手册共同确认 XDATA/DMA 地址映射后才可恢复。运行期唯一 bringup 可观测为
+> P4.1 状态灯与看门狗。
+
+- 通道：VBUS = CH0（P1.0），电流 = CH14（P0.6）。
+  `DMA_ADC_CHSW0 = 0x01`，`DMA_ADC_CHSW1 = 0x40`。
+- 每通道 64 次转换求平均：`DMA_ADC_CFG2 = 0x0D`（`CVTIMESEL = 0b1101`）。
+- 缓冲布局（手册 33.4.10）：每通道 `2n+4 = 132` 字节，`n = 64`：
+
+  ```
+  +0      .. +127 : 64 个原始转换结果（高字节在前）
+  +128            : 该槽位的 ADC 通道号
+  +129            : 平均值余数
+  +130 / +131     : 平均值（高/低字节）
+  ```
+
+  通道按通道号升序入槽，故 VBUS 在槽 0、电流在槽 1；平均值取该槽最后一个
+  `uint16_t`（宏 `ADC_CH_AVG_WORD(idx)`）。`ADC_DMA_Callback()` 用槽内通道号
+  自检（`adc_layout_ok`），槽位与映射不符时**不更新**电压/电流值。
+
+- 电池电压（`../Src/main.c`、`direct_app.c` 同一表达式，单位 10 mV）：
+  `battery_voltage = (7*prev + (raw*5000/4095*TARGET_VOLTAGE_DIVIDER)/100) >> 3`
+
+  `TARGET_VOLTAGE_DIVIDER = 80` 由网表分压比推出：`(33k+4.7k)/4.7k = 8.0213`，
+  AM32 该表达式单位为 10 mV，故 `10*8.0213 ≈ 80`（-0.26%）。ADC 参考为 5V，
+  取决于板上 U3(SCT2600TVBR) 精度，**未标定**。
+- 电流（单位 10 mA）：
+  `actual_current = (raw*5000/41 - CURRENT_OFFSET*100) / MILLIVOLT_PER_AMP`
+
+  `MILLIVOLT_PER_AMP = 50`：INA180A2（增益 50）× 1 mΩ 采样电阻 R4（低侧）。
+  `CURRENT_OFFSET = 0`（未实测零点）。
+- **该电流通道当前不运行，也不是保护**：Direct App 默认关闭 ADC DMA。即使后续恢复，
+  DMA 采样与 PWM 周期不同步，且增益/零点未标定；任何过流保护声明都不成立（B4）。
+
+---
+
+## 4. 构建与烧录
+
+### 4.1 构建（Keil C251，Windows）
+
+```
+Keil uVision5 → 打开 firmware/DirectApp/AI8051U_DirectApp.uvproj
+Target: DirectApp   （器件 STC8051U-32Bit Series，MCS-251）
+```
+
+工程关键设置（相对参考工程 `ref/.../AM32_AI8051U.uvproj` 的改动）：
+
+| 项 | 参考工程 | 本工程 |
+|---|---|---|
+| C251 MiscControls | `INTVECTOR(0x1000)` | **空** |
+| Lx51 ReserveString | `0xFF0003-0xFF1003` | **`0xFFF800-0xFFFFFF`** |
+| `CLOCK(...)` | 35 MHz | **40 MHz**（与 `CPU_FREQUENCY_MHZ` 一致） |
+| IncludePath | `.\Inc;.\Mcu\8051u\Inc` | `..\Inc;..\Mcu\8051u\Inc` |
+| 新增源文件 | — | `..\Src\direct_app.c` |
+| CPU 内存 | `IROM(0xFF0000-0xFFFFFF)` | 不变（reset 向量位于 `0xFF0000`） |
+
+构建后必须检查 `.map`（见 §6.3 与 §8）：
+
+1. `RESET`/`?C_STARTUP` 位于 `0xFF0000`，向量表在 `0xFF0000` 起（**无** `0x1000` 偏移）；
+2. 代码段不与 `0xFFF800-0xFFFFFF`（EEPROM 保留区）重叠，链接器不应有覆盖警告；
+3. `adc_dma_buffer` / `dma_buffer` / `aTxBuffer`（`xdata`）地址必须位于
+   `0x10000` 以下 — DMA 地址寄存器 `DMA_ADC_RXA*`、`DMA_UR1R_RXA*`、
+   `DMA_UR1T_TXA*` 只有 16 位，而本工程 `.uvproj` 声明的 XRAM 地址空间为
+   `0x10000-0x17FFF`，因此存在潜在地址映射冲突。
+   **不能仅凭“buffer < 0x10000”作为已满足条件**：必须由 Keil C251 的 `.map`、
+   C251 pointer/link map 与 STC DMA 手册共同确认地址模型和指针 ABI 后，才能恢复。
+   在此之前 Direct App 默认关闭 ADC RX、UART RX/TX DMA；
+   map 未确认前不得恢复这些路径。
+
+### 4.2 STC-ISP 下载设置（必须与固件一致）
+
+| 选项 | 要求 | 原因 |
+|---|---|---|
+| IRC 频率 | **40 MHz** | `CPU_FREQUENCY_MHZ=40` 决定 PWM 24 kHz、UART1 500 kbaud、TMR3 延时、`IAP_TPS`。参考工程自身 `CLOCK` 写的是 35 MHz，说明该值从未被核实（B2） |
+| 数据闪存/EEPROM 区 | 必须让 `0xFFF800–0xFFF9FF` 落在 EEPROM 区内（本 64K 器件参考实现用 2K，即 `0xFFF800–0xFFFFFF`） | `eeprom_address = 0xFFF800`；若 EEPROM 基址不是 `0xFFF800`，IAP 擦除会被硬件拒绝（见 §5.4） |
+| 上电启动看门狗 | 任意 | `directAppSafeIdleLoop()` 每轮喂狗 |
+| 外部晶振 | 不使用 | 固件从不使能 XOSC（详见 B2） |
+
+> 注意：`AI8051U_32_MDU32.LIB` / `AI8051U_32_TFPU.LIB` 与 `STC8051U.H` 由 Keil
+> 器件包/STC 提供的路径解析（与参考工程一致），仓库内不包含。
+
+---
+
+## 5. 安全闸门与关键行为
+
+### 5.1 启动顺序（`../Src/main.c`）
+
+```
+initAfterReset()              // CKCON/WTST/EAXFR(访问 XFR)/IAP_TPS；无 RSTFLAG 握手
+directAppInit()               // 最早的安全 GPIO：ENABLE=0、6 个栅极输入=推挽低、nFAULT/P3.7 高阻、P1.6/P1.7 高阻、状态灯输出
+initCorePeripherals()         // 时钟、GPIO、CMP(输出禁用)、UART1、PWMA(ENO=0/MOE=0)、
+                              // TMR0/1/3/4/11、UN_PWMB；Direct App 跳过 UN_UART_Init/ADC_Init/
+                              // telem_UART_Init；GPIO_Init 后 directAppReassertSafePins 确保
+                              // P1.6/P1.7/P3.7 浮空
+loadEEpromSettings()          // 读 512B 数据闪存；空白(0xFF)则用默认值
+[版本不符→仅 RAM 默认，不自动写 flash]
+armed/inputSet/... = 0       // 空白/非法 EEPROM 强制 disarmed
+#if !DIRECT_APP_B3_INPUT_CLOSED // B3 编译期闸门
+directAppSafeOutputs(); directAppSafeIdleLoop();
+#endif
+if (!directAppMotorEnablePermitted()) { directAppSafeOutputs(); directAppSafeIdleLoop(); }
+... 正常 AM32 路径（仅当闸门放行）...
+```
+
+### 5.2 为什么栅极输入用“推挽拉低”而不是 `allOff()`
+
+STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引脚交回 GPIO；
+`GPIO_Init()` 只做了速度/驱动强度设置，模式仍为复位默认的准双向口，带弱上拉 ⇒
+两个栅极输入都会呈现逻辑高。DRV8320H 有防直通，但那是“高侧+低侧输入同时为高”
+的未定义驱动状态。本目标改为：`ENO=0` + `MOE=0`（`BKR=0x00`，输出强制为
+`OISR` 空闲电平）+ `OISR=0x00` + 引脚为推挽输出低 ⇒ 不依赖 PWM 外设状态，
+栅极恒为低。
+
+### 5.3 P3.7 未使用
+
+网表中 U1/U5 的 pin 14 (P3.7) 没有连接；pin 17 是电源 GND 脚，不能推导 P3.7 接地。
+`EXIT3_Init()` 原来把它配成推挽输出并置 1，现已改为高阻输入；INT3 只作软件触发用
+（`IC_IRQHandler` / `IC_UART_IRQHandler` 写 `INT3IF`），手册 13.5.6 明确 INT3 仅下降沿触发，
+静态引脚不会产生外部中断。
+
+### 5.4 EEPROM / IAP
+
+- 保留区：`0xFFF800` 起 512 B（`EEPROM_START_ADD` / `EEPROM_RESERVED_SIZE` /
+  `EEPROM_END_ADD`），链接器保留整段 `0xFFF800-0xFFFFFF`。
+- `save_flash_nolib()` 增加范围校验，只允许写保留区；`saveEEpromSettings()`
+  校验结构体大小与地址。
+- `CMD_FAIL` 是“需软件清零的失败标志”，原 `while (CMD_FAIL);` 在命令被拒
+  （例如地址不在 EEPROM 区）时会**死循环**，上电即挂死。现改为带上限等待
+  （`iap_wait_command()`），失败即退出并安全返回，不写坏代码区。
+- 空白 EEPROM（0xFF）时 `loadEEpromSettings()` 使用默认值：`input_type=0xFF`
+  ⇒ 无输入类型 ⇒ 即使闸门放开也无法进入运行（这是有意的第二道默认安全）。
+
+### 5.5 如何（以及不能）放开闸门
+
+`../Inc/direct_app.h`：
+
+```c
+#define DIRECT_APP_MOTOR_ENABLE_ACK 0     /* 总开关 */
+#define DIRECT_APP_B1_COMPARATOR_CLOSED 0 /* B1..B5 必须逐个为 1 */
+...
+```
+
+或在 Keil 工程 `C251 → Define` 里定义同名宏（默认留空即可）。
+**每个 Bx 只允许在“该阻塞项已解决并上机实测通过”后置 1。**
+全部满足后才会走正常 AM32 路径。注意即使放开，B1 未真正解决时无感换相仍然不可能工作。
+
+---
+
+## 6. 阻塞项（未解决前不允许电机使能）
+
+### B1 — 比较器负端无法接虚拟中性点（硬阻塞）
+
+- 手册 19.0：比较器正端可为 P4.6 / P5.0 / P5.1 / ADCIN，负端只能是 **P4.4 或内部
+  1.19 V 参考**；并且明确写着“由于 USB 的 UCAP 管脚占用了 P4.4 的 Pin 脚，所以目前的
+  LQFP48 和 LQFP44 脚都没有 P4.4 口，所以比较器的负端只能选择内部 1.19V 的参考电压”。
+- 本板 QFN48：**P4.4 无引脚**（pin 29 = UCAP），而虚拟中性点 `V_NEUTRAL_1` 接的是
+  **pin 30 = P4.5**，P4.5 只能作比较器**输出**（`CMPO_S=0`）或 GPIO/ALE，
+  不是比较器输入。
+- 参考代码 `CMPEXCFG = PHASE_x_COMP`（`CMPNS=0` ⇒ 负端 = P4.4 = UCAP 节点），
+  换相用的过零检测在此封装上不可能有效 ⇒ **无感换相无法验证**。
+- 结果：本目标关闭比较器与其中断；`V_NEUTRAL` 仅作 AIN（不加载）。
+
+**解除条件（任一）**：改板把中性点接到可作 CMP- 的引脚；或改用 ADC 直接采样
+三相相电压做软件过零（需重新设计控制环与中断时序，并上机验证）；或换用有 P4.4 的封装。
+
+### B2 — 系统时钟未与 `CPU_FREQUENCY_MHZ` 对齐
+
+- `configSystemClock()` 启动了 PLL/IRC48M 并选择 PLL 作高速 I/O 时钟，但 **未写
+  `IRTRIM/IRCBAND/CLKDIV` 选择主频**，`MCKSEL/MCK2SEL` 保持复位值 ⇒ 主时钟来自内部
+  高精度 IRC 的上电默认值，而不是板上 40 MHz 晶振（`XOSCCR/ENXOSC` 从未设置）。
+- 参考工程 `CLOCK(35000000)` 与 `CPU_FREQUENCY_MHZ 40` 互相矛盾，进一步说明该定值
+  从未核实。
+- 影响面：PWM 频率（24 kHz 假设）、UART1 500 kbaud、`delayMicros/delayMillis`
+  （TMR3 预分频按 40 MHz 算）、`IAP_TPS`、所有 PID/换相时序常数。
+
+**解除条件**：用 ISP 设定 IRC=40 MHz 并在示波器/逻辑分析仪上实测（例如输出
+`MCLKO` 或测 PWM 周期），或改写时钟配置使用外部 40 MHz 晶振
+（`XOSCCR`：`ENXOSC=1`、`XITYPE=1`、`GAIN=1`、`XCFILTER=00`，待 `XOSCST` 后
+`MCKSEL=01`；`P5.6/P5.7` 需设为高阻输入）后重测。
+
+### B3 — 板上没有可用的油门输入脚
+
+- P1.1（参考移植的选择）在网表中未连接；
+- P1.6/P1.7 是双 MCU 共用 CN3 总线，必须保持数字；
+- 仅有 P3.0/P3.1（每路独立排针 U4/U8）可用，且是 UART1。
+
+因此 `THROTTLE_PWM_INPUT_WIRED=0`，`UN_PWMB_Init()` 不配置 PWM 捕获；
+参考移植的 “UART1 DShot” 测试结论为未成功，本目标**不声明**支持 DShot/PWM 输入。
+
+### B4 — 电流采样未同步、未标定
+
+见 §3 末。不得据此声明过流保护。
+
+### B5 — CN3 总线为双 MCU 共享且协议未实现
+
+`CTRL_TX` 由两路经二极管并接到 CN3.1，`CTRL_RX` 经 100R 同时驱动两片 MCU 的 P1.6；
+二极管只避免电气硬冲突，逻辑上同时发送仍会互相干扰。本目标不实现该总线协议，
+也未在它在上面发现任何配置/油门约定。
+
+---
+
+## 7. 明确未支持 / 不声明的功能
+
+- DShot（任何速率）/ 双向 DShot / EDT：**未支持、未测试**；虽有 `ushot.c` 与
+  `UN_UART_Init()`，但本项目不声明可用。
+- PWM/Servo 油门捕获：板上无对应引脚（B3）。
+- 串口配置协议（CN3）：未实现（B5）。
+- 过流、过压/低压、堵转、温度保护：**不声明**（B4；低压/温度相关代码沿用参考实现，
+  未在本板验证）。
+- 遥测/诊断输出：当前 Direct App **不发送**任何遥测/诊断帧——`telem_UART_Init()`
+  与 `kiss_telemetry.c` 的 TX DMA 路径均被编译期跳过，`directAppSafeIdleLoop()`
+  不调用 `makeTelemPackage()`/`send_telem_DMA()`。`Src/kiss_telemetry.c` 中的帧为
+  自定义 float 诊断帧，**不得**在未证实协议确实属于 KISS 前称为 “KISS 标准遥测”；
+  UART1 仅保留为独立排针接口，DMA TX 恢复需等 Keil map 确认。
+- 外部 40 MHz 晶振：板上装有两颗 X1/X2，但本固件不使用（B2）。P5.6/P5.7 保持
+  准双向默认模式，未被配置为振荡器。
+- USB：不使用（UCAP pin 29 无外部电容，手册允许“USB 不用则不接电容”）。
+- 电机运行本身：默认禁止（§1）。
+
+---
+
+## 8. 验收清单（对照 `.specs/2026-10-18-...md`）
+
+| ID | 要求（spec 语义） | 状态 | 证据 |
+|---|---|---|---|
+| AC-01 | 隔离 Keil C251 工程与文档 | ⚠️ 静态 | 工程 XML 有效、仅 DirectApp target、输出留在 target 目录；尚无 Keil 编译产物 |
+| AC-02 | reset/vector 地址 0，无 `INTVECTOR(0x1000)`/`0xFF1000` | ⚠️ 未完成 | 静态：`initAfterReset()`、`IROM(0xFF0000-0xFFFFFF)`、`CLOCK(40000000)`；仍需 Keil map 证明 reset vector 与向量表 |
+| AC-03 | 删除 bootloader device-info probing 与跳转初始化 | ✅ 静态 | `checkDeviceInfo()` 已删；`initAfterReset()` 无 RSTFLAG 握手 |
+| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ 未完成 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 98 pass/0 fail/1 warn）；仍需 Keil map 与上机确认 |
+| AC-05 | 板级映射：PWM/BEMF/neutral/ENABLE/nFAULT/ADC/CN3/UART1 | ✅ 静态 | 网表引脚与 `targets.h` 映射一致；硬件上电仍需验证 |
+| AC-06 | ADC 通道/索引/换算 | ⚠️ 静态 | CH0=P1.0、CH14=P0.6、CHSW0/1、slot 0/1、`adc_layout_ok`；缩放未标定，电流采样异步，不声明保护；Direct App 在 DMA map 未确认前禁用 DMA 路径 |
+| AC-07 | 安全栅极/PWM/驱动初始化 | ⚠️ 仅静态 Fail-safe | `directAppInit()`/`directAppSafeOutputs()` 与 nFAULT 检查已实现；PWM/CMP/EXIT3/P3.7 安全初始化已修正；初始化安全改动已加，但未测硬件 |
+| AC-08 | throttle/config/telemetry 接口分离 | ✅ 静态 | `THROTTLE_PWM_INPUT_WIRED=0`；P1.6/P1.7 高阻；UART1 P3.0/P3.1 单独使用 |
+| AC-09 | 未支持功能与分级验证清单 | ✅ | README §6 B1-B5 与 §7 已记录 |
+| AC-10 | 独立审查与阻塞记录 | ⚠️ 未完成 | 本报告记录 blocker；B1-B5、时钟、DMA 地址模型、GPIO/CMP 初始化窗口未解决，需 build/map/硬件补证 |
+| AC-11 | 静态/构建检查 | ⚠️ | 静态 script/XML 通过；`tools/verify_direct_app.py` 已运行（98 项，0 fail + 1 DMA warning）；Keil 未编译 |
+
+---
+
+## 9. 仍需在 Windows/硬件上完成（本次未能执行）
+
+1. **编译**：Keil C251 构建本工程，处理任何编译/链接告警；核对 §4.1 的三条 map 检查，尤其确认 XDATA 指针与 16 位 DMA 地址寄存器的映射。确认前 Direct App 保持 DMA 路径禁用；确认后再由工程师恢复并重跑自检。
+2. **DMA 路径恢复验证**：确认 xdata DMA 目标地址后，重新启用 `adc.c`/`peripherals.c` 中 Direct App 的 DMA 初始化并检查 ADC/遥测行为。
+3. **时钟实测**（B2）：确认 `CPU_FREQUENCY_MHZ=40` 与实际主频一致。
+4. **上电首检（禁止接电机，或至少不接电机电源）**：
+   - 万用表：P3.5 应为 0 V；P0.0–P0.5 应为 0 V（推挽低）；
+   - LED1（P4.1）慢闪 ⇒ 固件在运行；
+    - UART/ADC DMA 当前关闭：不应期待遥测帧或采样值；只有 P4.1 状态灯和看门狗可观测；
+    - Keil map 确认 DMA 地址映射、并由工程师恢复 DMA 后，才测试 UART、VBUS 分压和电流零点；
+   - 读 DRV8320H nFAULT（P3.3）在 5 V 供电下应为高。
+5. **只有上述全部通过并解决 B1–B5 后**，才允许逐个把
+   `DIRECT_APP_Bx_*_CLOSED` 与 `DIRECT_APP_MOTOR_ENABLE_ACK` 置 1，
+   每次只放开一项并重做安全测试（建议先低压、限流电源、堵转状态验证）。
+
+---
+
+## 10. 静态自检
+
+```bash
+python3 firmware/DirectApp/tools/verify_direct_app.py
+```
+
+检查内容：工程文件的 `INTVECTOR`/保留段/时钟、`targets.h` 的引脚与通道定义、
+`adc.c` 的通道与槽位一致性、`main.c` 无 bootloader 依赖、栅极默认低电平路径、
+EEPROM 保留区与 IAP 范围校验是否存在。**它不能替代编译与上机验证。**
+最近一次运行结果：`98 checks, 0 failure(s), 1 warning(s)`（唯一警告为 DMA XDATA/16-bit 地址映射，待 Keil map 和 C251 指针模型复核）。
