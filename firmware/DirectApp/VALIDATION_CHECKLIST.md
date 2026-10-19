@@ -9,6 +9,11 @@
 - [ ] P4.1 LED1 为 2 Hz 心跳灯（每 250 ms 翻转）；量 10 个周期 ≈ 5.0 s 可粗验 40 MHz（B2，见 README §5.6）。
 - [ ] B1 判定实验（独立一次烧写，见 README §6 B1）：烧 `DIRECT_APP_B1_PROBE=1` 构建，LED1 改为镜像
       `CMPRES`，每秒熄灭 100 ms 表示程序在跑；按 §6 步骤 A/B/C 判定比较器负端是否接上虚拟中性点。
+- [ ] map 静态核对（不接板即可做）：默认构建的 `Listings/AI8051U_DirectApp.map` **不得**出现
+      `?PR?IV?41`，也不应出现 `?PR?IV?21`；`python3 tools/verify_direct_app.py` 应 0 failure。
+- [ ] B1 关闭构建（`DIRECT_APP_B1_COMPARATOR_CLOSED=1`）map 核对：应出现 `FF00ABH ?PR?IV?21`
+      与 `?PR?CMP_ISR?_?STC8051U_IT`，仍**不得**出现 `?PR?IV?41`；烧录后 P4.1 仍是 2 Hz 心跳灯
+      （`CMPOE=0`，见 README §4.1.2）。
 - [ ] 当前 Direct App 默认关闭 UART/ADC DMA：本阶段不应期待 UART 诊断帧或 ADC 读数。
 - [ ] 仅在 Keil map 与 DMA 地址映射确认、代码路径经审查后，恢复 DMA 并单独验证 UART。
 - [ ] DMA 恢复后再校准 VBUS 分压（`TARGET_VOLTAGE_DIVIDER`）和电流零点（`CURRENT_OFFSET`）。
@@ -22,9 +27,31 @@
 - [ ] 无感换相仍被 B1 阻塞（**待判定**）：判定前不得运行电机。判定实验见 README §6 B1：
       `DIRECT_APP_B1_PROBE=1` 构建 → 断电桥、把 `CMPRES` 镜像到 LED1 → 断开电机，用 10k 把
       5V 接到 A 相焊盘，LED 稳定亮 = `CMP-` 看到了虚拟中性点（B1 可关闭）；LED 无反应 =
-      B1 成立（需改板/换封装）。
+      B1 成立（需改板/换封装）。判定通过后按 README §6 B1 的步骤关闭 B1：比较器过零路径
+      （比较器自身向量 21）已实现，但**过零时序必须先按 C 节标定**，再谈运行电机。
 - [ ] 仅在 B1-B5 全部解决并上机实测通过后，逐个置 `DIRECT_APP_Bx_*_CLOSED=1` 与 `DIRECT_APP_MOTOR_ENABLE_ACK=1`。
 
 ## 明确未验证
 
-DShot、PWM 油门捕获、CN3 配置协议、过流/过压/温度保护、有感/无感闭环、可飞。
+DShot、PWM 油门捕获、CN3 配置协议、过流/过压/温度保护、有感/无感闭环、可飞；
+比较器过零时序（`CMPCR2` 滤波延迟、`CMPIF` 置位时机、中断响应延迟）——见下面 C 节，
+未完成前不得声明“过零已工作”。
+
+## C. 比较器过零时序标定（仅在 B1 判定通过、置 `DIRECT_APP_B1_COMPARATOR_CLOSED=1` 后；全部未验证）
+
+前置：示波器（≥2 通道）、限流电源；先做不接电机的静态台架，再做低速/低占空比运行。
+
+- [ ] 构建与 map：`DIRECT_APP_B1_COMPARATOR_CLOSED=1` 构建 `0 Error(s)`；map 有
+      `FF00ABH ?PR?IV?21` 与 `?PR?CMP_ISR?_?STC8051U_IT`，且**不得**出现 `?PR?IV?41`
+      （README §4.1.2 的实测表即此检查）。
+- [ ] 静态核对：P4.1 仍为 2 Hz 心跳灯（`CMPOE=0`）；示波器确认比较器输出没有驱动 P4.1。
+- [ ] 标定构建：在 `CMP_IRQHandler` 里临时翻转一个空闲 GPIO 作诊断脚（标定后删除；
+      **不要**用 P4.1）。
+- [ ] 相电压过零 → 中断入口延迟实测（示波器双通道：CH1 相分压节点/虚拟中性点，CH2 诊断脚）：
+      分别记录注入/静止与低速旋转两种工况；用 `CMPCR2` LCDTY=41 与改小值（如 0x10、0x00）
+      做对照，判断数字滤波贡献的延迟。
+- [ ] `CMPIF` 置位时机确认：阈值即置位，还是过滤波后才置位（与上一项延迟一致则为过阈即置位）。
+- [ ] 低速轮询 → 中断切换（`old_routine`/`zcfoundroutine()` → `enableCompInterrupts()`）
+      不产生重复或丢失过零：与 `zero_crosses` 计数、示波器波形对照。
+- [ ] 上述全部通过后，才允许在限流/低压/无桨条件下运行电机；在此之前不得声明
+      “过零已工作”或“无感换相可用”。
