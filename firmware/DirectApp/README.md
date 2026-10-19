@@ -25,7 +25,7 @@ AI8051U 固件目标：**上电即运行（reset vector = 0），不经过 AM32 
 | 层 | 机制 | 位置 |
 |---|---|---|
 | 1 | `DIRECT_APP_MOTOR_ENABLE_ACK` 默认为 0 | `../Inc/direct_app.h` |
-| 2 | B1..B5 每个阻塞项独立开关，默认为“未关闭” | `../Inc/direct_app.h` |
+| 2 | B1..B5 每个阻塞项独立开关；B1 已通过上机判定并置 1，B2..B5 仍为“未关闭” | `../Inc/direct_app.h` |
 | 3 | `main()` 判定未放行后进入 `directAppSafeIdleLoop()`，**永不返回** | `../Src/main.c` |
 | 4 | 安全态下关闭 20 kHz 中断 ⇒ `armed` 永远无法置 1 | `direct_app.c` |
 | 5 | 只有 `directAppEnableDriver()` 能拉高 DRIVER ENABLE，且它先查闸门 | `direct_app.c` |
@@ -71,11 +71,11 @@ AI8051U 固件目标：**上电即运行（reset vector = 0），不经过 AM32 
 | 12 | P3.5 | `ENABLE_1`（R17 10k 下拉到 GND） | DRV8320H 使能 | 推挽输出，安全态为 0 |
 | 14 | P3.7 | 未在网表中连接（unused） | 不使用 | 高阻输入，不驱动 |
 | 15/16 | P5.6/P5.7 | `OSC_OUT/OSC_IN` + X1 40 MHz | 外部晶振 | **本固件不使用**（见 B2） |
-| 24 | P5.0 | `C_BMEF_1` | C 相 BEMF（分压 33k/4.7k） | 比较器正端 CMPPS=1（本构建禁用）；AI8051U 上 **不是** ADC 通道 |
-| 25 | P5.1 | `B_BMEF_1` | B 相 BEMF（分压 33k/4.7k） | 比较器正端 CMPPS=2（本构建禁用）；**不是** ADC 通道 |
-| 30 | P4.5 | `V_NEUTRAL_1`（R13/R14/R15 10k 星形，合成自三相分压节点） | 虚拟中性点 | 该 pin 同时提供 **P4.4 = 比较器负端 CMP-**（CMP- 固定为 P4.4），见 B1 与 §4.1.2；本构建禁用比较器 |
+| 24 | P5.0 | `C_BMEF_1` | C 相 BEMF（分压 33k/4.7k） | 比较器正端 CMPPS=1（仅在闸门放行后启用，现行映射见 §6 B1）；AI8051U 上 **不是** ADC 通道 |
+| 25 | P5.1 | `B_BMEF_1` | B 相 BEMF（分压 33k/4.7k） | 比较器正端 CMPPS=2（仅在闸门放行后启用，现行映射见 §6 B1）；**不是** ADC 通道 |
+| 30 | P4.5 | `V_NEUTRAL_1`（R13/R14/R15 10k 星形，合成自三相分压节点） | 虚拟中性点 | 该 pin 同时提供 **P4.4 = 比较器负端 CMP-**（CMP- 固定为 P4.4），见 B1 与 §4.1.2；比较器只在运行期闸门放行后才使能（B1 已关闭，但 B2..B5 未关闭时不会执行到那里） |
 | 31 | P4.1 | `CMP_O_1` → LED1 + R25 1k（LED 另一端经 R25 到 GND） | 比较器输出/指示灯 | **始终**作状态灯（推挽输出，高=亮）：`CMPOE` 恒为 0，比较器输出不驱动该脚；P4.1 口中断（向量 41）在 C251 中不可编码、全生命周期屏蔽（§4.1.2） |
-| 32 | P4.6 | `A_BMEF_1`（分压 33k/4.7k） | A 相 BEMF | 比较器正端 CMPPS=0（本构建禁用）；**不是** ADC 通道 |
+| 32 | P4.6 | `A_BMEF_1`（分压 33k/4.7k） | A 相 BEMF | 比较器正端 CMPPS=0（仅在闸门放行后启用，现行映射见 §6 B1）；**不是** ADC 通道 |
 | 29 | UCAP | 无外部电容（USB 不用，允许） | — | — |
 | 41 | Vcc | 5V | ADC 参考 | — |
 | 17/49 | GND | GND | — | — |
@@ -173,9 +173,8 @@ Windows 上可直接用 GUI；Linux 下用 Wine 前缀（见 §4.1.1）。
    在此之前 Direct App 默认关闭 ADC RX、UART RX/TX DMA；
    map 未确认前不得恢复这些路径。
 4. **中断向量数量与来源**（对应 `tools/verify_direct_app.py` 的 `B1`/`AC-10` 检查）：
-   默认构建只允许 `?PR?IV?1`(TMR0) 与 `?PR?IV?20`(TMR4)；
-   `DIRECT_APP_B1_COMPARATOR_CLOSED=1` 构建额外允许 `?PR?IV?21`（比较器，
-   位于 `FF00ABH`，伴随 `?PR?CMP_ISR?_?STC8051U_IT`）；
+   B1 已关闭，所以默认构建允许 `?PR?IV?1`(TMR0)、`?PR?IV?20`(TMR4) 与
+   `?PR?IV?21`（比较器，位于 `FF00ABH`，必须伴随 `?PR?CMP_ISR?_?STC8051U_IT`）；
    **任何构建都不得出现 `?PR?IV?41`**——P4.1 口中断在 C251 中不可编码，
    它的来源（`P4INTE`/`P4IM0`）在 Direct App 里必须始终屏蔽。
 
@@ -188,7 +187,7 @@ WINEPREFIX=~/.local/share/c251-wine wine <Keil>/UV4/UV4.exe \
     -r AI8051U_DirectApp.uvproj -t DirectApp -j0 -o uv4_build.log
 ```
 
-结果：`0 Error(s), 114 Warning(s)`（74 个 C 编译告警 + 40 个链接告警，绝大多数为
+结果：`0 Error(s), 112 Warning(s)`（C 编译告警 + 链接告警，绝大多数为
 `register` 关键字被 C251 忽略与未调用段的 `L16/L57` 提示），产物：
 
 | 产物 | 位置 |
@@ -197,14 +196,14 @@ WINEPREFIX=~/.local/share/c251-wine wine <Keil>/UV4/UV4.exe \
 | HEX（HEX-386） | `firmware/DirectApp/Objects/AI8051U_DirectApp.hex` |
 | MAP | `firmware/DirectApp/Listings/AI8051U_DirectApp.map` |
 
-map 实测（默认构建，`Program Size: data=18.7 edata+hdata=856 xdata=412 const=2517 code=14060`）：
+map 实测（默认构建 = B1 已关闭，`Program Size: data=26.7 edata+hdata=857 xdata=412 const=2522 code=14106`）：
 
 | 检查 | 实测值 | 结论 |
 |---|---|---|
-| 复位向量 | `FF0000: 02 27 5F` → `LJMP 0xFF275F` | 命中 `?C_C51STARTUP`，从 0 地址直接启动 |
-| 中断向量 | 仅 `?PR?IV?1`(TMR0) 与 `?PR?IV?20`(TMR4) | 未使用的高号向量未进表；`DIRECT_APP_B1_COMPARATOR_CLOSED=1` 构建另加 `?PR?IV?21`（见 §4.1.2） |
-| CODE 段 | `FF0000-FF36EB` | 与参考工程不同，**不再**从 `0xFF1003` 起 |
-| HCONST 段 | `FF36EC-FF40C0` | 镜像末尾 `0xFF40C0` |
+| 复位向量 | `FF0000: 02 27 10` → `LJMP 0xFF2710` | 命中 `?C_C51STARTUP`，从 0 地址直接启动 |
+| 中断向量 | `?PR?IV?1`(TMR0)、`?PR?IV?20`(TMR4)、`?PR?IV?21`(CMP，`FF00ABH`) | B1 已关闭；**无 `?PR?IV?41`**（见 §4.1.2） |
+| CODE 段 | `FF0000-FF3719` | 与参考工程不同，**不再**从 `0xFF1003` 起 |
+| HCONST 段 | `FF371A-FF40F3` | 镜像末尾 `0xFF40F3` |
 | EEPROM 保留 | `RESERVE (0xFFF800-0xFFFFFF)` | 代码/常量未侵入 |
 | `adc_dma_buffer` | `0x010000` | **高于 16 位可寻址**，见下 |
 | `dma_buffer` | `0x010108` | 同上 |
@@ -271,38 +270,40 @@ HEX-386。此前输出以 `:10000000...` 开头（无扩展基址记录），烧
 代码位置：`../Mcu/8051u/Inc/commutate.h`（宏分支）、`../Mcu/8051u/Src/commutate.c`
 （`comp_edge_rising`）、`../Mcu/8051u/Src/stc8051u_it.c`（`CMP_IRQHandler`）、
 `../Src/direct_app.c`（`directAppEnableComparatorZeroCross()`）、`../Src/main.c`
-（调用点）。**整条新路径都挂在 `DIRECT_APP_B1_COMPARATOR_CLOSED`（默认 0）之下**，
-与所有既有闸门一致。
+（调用点）。**整条新路径都挂在 `DIRECT_APP_B1_COMPARATOR_CLOSED` 之下**；
+该宏已于 2026-10-19 上机判定后置 1，但运行期仍受 B2..B5 闸门约束。
 
-**两种构建的实录**（本机 Keil C251 V5.60 / Wine，2026-10-19）：
+**构建实录**（本机 Keil C251 V5.60 / Wine，2026-10-19，四个补丁应用之后）：
 
 | 构建 | Define | 结果 | map 中的中断向量 |
 |---|---|---|---|
-| 默认 | 空（`<Define></Define>`） | `0 Error(s), 114 Warning(s)`，`data=18.7 edata+hdata=856 xdata=412 const=2517 code=14060` | 仅 `?PR?IV?1`(TMR0)、`?PR?IV?20`(TMR4)；**无 21、无 41** |
-| B1 关闭 | `DIRECT_APP_B1_COMPARATOR_CLOSED=1` | `0 Error(s), 113 Warning(s)`，`data=26.7 edata+hdata=857 xdata=412 const=2522 code=14042` | `FF00ABH ?PR?IV?21`；`?PR?CMP_ISR?_?STC8051U_IT @FF3102H`；**无 41** |
+| 默认（B1 已关闭） | 空（`<Define></Define>`） | `0 Error(s), 112 Warning(s)`，`data=26.7 edata+hdata=857 xdata=412 const=2522 code=14106` | `FF00ABH ?PR?IV?21`、`?PR?CMP_ISR?_?STC8051U_IT @FF3176H`；**无 41**（另有 `?PR?IV?1`/`?PR?IV?20`） |
+| 补丁前对照 | 空（B1 仍为 0） | `0 Error(s)`，`data=18.7 edata+hdata=856 xdata=412 const=2517 code=14106` | 仅 `?PR?IV?1`、`?PR?IV?20`；**无 21、无 41** |
 
-（对照：本改动前的默认构建为 `code=14051`；默认构建 +9 字节来自
-`directAppSafeOutputs()` 新增的 `PIE/NIE/CMPIF` 清零。B1 关闭构建的 `data` 变大是因为
-新增了 `comp_edge_rising` 等符号占用直接寻址区。）
+（两行的 `code` 恰好同为 14106，但镜像并不相同：B1 关闭后 `?PR?IV?21` 与 `CMP_ISR`
+进了镜像，`data` 18.7→26.7、`const` 2517→2522。判断是否生效要看向量表与符号，
+不要看 `code` 总数。）
 
-> 注意：这两行是**编译/链接事实**，只证明向量 21 的 ISR 能装进镜像、向量 41 没有出现。
+> 注意：这些是**编译/链接事实**，只证明向量 21 的 ISR 能装进镜像、向量 41 没有出现。
 > 它**不**证明过零检测能用——过零的时序、滤波延迟与 AM32 算法的配合全部未上机，见 §9。
 
-### 4.1.3 中断优先级与定时器时间基（**已分析，待 B1 判定后与过零路径一起改**）
+### 4.1.3 中断优先级与定时器时间基（**B1 判定后已应用，运行行为待上机验证**）
 
-本节全部来自**代码与手册证据的推导**，未做任何上机测量；结论是"待处理的修复项"，
-不是"已验证的配置"。
+本节的分析来自**代码与手册证据的推导**；(a)(b) 是当时的现状与依据，(c)(d)(e) 的修复已经
+写进代码（2026-10-19，与 B1 判定一起）。**没有任何一项做过电机运行验证**：B3..B5 未关闭，
+`directAppSafeIdleLoop()` 仍然吃掉整个运行期，所以这几处改动目前只是"编译进去、上电不执行"，
+第一次带电机验证时按 `VALIDATION_CHECKLIST.md` D 节逐项确认。
 
 #### (a) 参考实现原本的排布：3 / 2 / 0
 
 | 中断 | 级别 | 证据 |
 |---|---|---|
-| 换相定时器 TMR0（COM） | **3（最高）** | `../Mcu/8051u/Src/peripherals.c:322-326` 的 `#else` 分支 `PT0H = 1; PT0 = 1;` |
-| 零交叉（参考走 P4.1 口中断，向量 41） | **2** | `peripherals.c:192` 的 `PINIPH = 0x10` ⇒ `P4IPH = 1`、`P4IP = 0`（手册 14.1.4：`PINIPL/PINIPH` 是端口中断优先级寄存器，`0/1/2/3`） |
+| 换相定时器 TMR0（COM） | **3（最高）** | 参考实现用 `PT0H = 1; PT0 = 1;`（`../Mcu/8051u/Src/peripherals.c` 的 `TMR0_Init()`；原代码只在非 Direct App 分支里写，现改为无条件写） |
+| 零交叉（参考走 P4.1 口中断，向量 41） | **2** | 参考实现 `peripherals.c` 的 `PINIPH = 0x10` ⇒ `P4IPH = 1`、`P4IP = 0`（手册 14.1.4：`PINIPL/PINIPH` 是端口中断优先级寄存器，`0/1/2/3`）；改用向量 21 后对应位是 `PCMPH/PCMP` |
 | 20 kHz 主环 TMR4 | **固定最低（无优先级位）** | 手册 13.1 中断源表把 Timer4 列为「优先级固定为最低优先级」；13.3 表中 Timer4 行没有优先级设置位，`STC8051U.H` 里也不存在 `PT4/PT4H` |
 | 上游 AM32 同构 | — | `ref/AM32/Mcu/e230/Src/peripherals.c:69` 比较器 `nvic_irq_enable(ADC_CMP_IRQn, 0)`（最高）、同文件 `:215` 20 kHz 环 `TIMER13_IRQn` 级别 3（最低）；`ref/AM32/Src/main.c:2094-2101` 把 `COM_TIMER_IRQ` 与 `COMP0/COMP1_IRQ` 一起放在最高级 |
 
-#### (b) Direct App 的现状：全部级别 0（漏设）
+#### (b) 当时的现状：全部级别 0（漏设）——**已修**
 
 - `PT0H/PT0` 只在 `#else`（非 Direct App）分支里写 ⇒ Direct App 里换相 TMR0 也是级别 0。
 - 过零改用**比较器中断（向量 21）**后，对应的优先级位不再是 `P4IP*`，而是
@@ -316,41 +317,48 @@ HEX-386。此前输出以 `:10000000...` 开头（无扩展基址记录），烧
   CMPIF 置 1，并向 CPU 提出中断请求。此标志位必须用户软件清零」⇒ 被同级拖住只是**延迟**，
   不是丢失。真正会丢沿的只有 AM32 自己主动消隐 `maskPhaseInterrupts()`（`PIE/NIE = 0`）的窗口。
 
-#### (c) 待做的修复（B1 判定通过后与过零路径一起改）
+#### (c) 修复（已应用）
 
-1. `TMR0_Init()` 的 Direct App 分支补 `PT0H = 1; PT0 = 1;`（换相回到级别 3）；
-2. `directAppEnableComparatorZeroCross()` 里加 `PCMPH = 1; PCMP = 0;`（零交叉级别 2，复刻
-   参考实现的 3/2/0）；
-3. 代价与风险：多一级嵌套；EDATA 栈只有 256 B（map `?STACK` 0x26B-0x36A），`CMP_ISR` 用
-   `USING(2)`、TMR0 用 `USING(1)`、TMR4 用默认 bank 0，寄存器组不冲突，但**必须上机确认
-   嵌套后不溢栈**，且 TMR4 的实际执行时间会被进一步拉长（见 (f)）。
+1. `TMR0_Init()` 现在无条件写 `PT0H = 1; PT0 = 1;`（换相级别 3）；`ET0` 仍保持 0，
+   Direct App 不会因为这条改动而开始换相。
+2. `directAppEnableComparatorZeroCross()` 加了 `PCMPH = 1; PCMP = 0;`（零交叉级别 2，
+   复刻参考实现的 3/2/0）。该函数只在运行时闸门放行后才会被调用。
+3. 代价与风险（**未上机验证**）：多一级嵌套；EDATA 栈只有 256 B（map `?STACK`
+   0x26B-0x36A），`CMP_ISR` 用 `USING(2)`、TMR0 用 `USING(1)`、TMR4 用默认 bank 0，
+   寄存器组不冲突，但**必须上机确认嵌套后不溢栈**，且 TMR4 的实际执行时间会被进一步拉长
+   （见 (f)）。
 
-#### (d) TMR1 时间基比上游约定快一倍
+#### (d) TMR1 时间基（已改为 1 µs/tick）
 
-- `TMR1_Init()`：`TM1PS = CPU_FREQUENCY_MHZ / 2 - 1` ⇒ 定时器时钟 2 MHz ⇒ **0.5 µs / tick**。
+- 旧：`TMR1_Init()` 的 `TM1PS = CPU_FREQUENCY_MHZ / 2 - 1` ⇒ 2 MHz ⇒ **0.5 µs / tick**。
   上游 AM32 的 interval 计数约定是 **µs**（`ref/AM32/Src/functions.c:52` 注释
   "as 16bit microseconds"，`ref/AM32/Src/main.c:2230` "ecom time is time for one electrical
   revolution in microseconds"）。
-- 影响：换相角运算**自洽**（`commutation_interval`/`waitTime`/`advance` 都在同一 tick 下按比例
-  运算，且换相等待用的 TMR0 同样是 0.5 µs/tick），但**所有把它当 µs 用的硬编码阈值等效减半**：
-  `INTERVAL_TIMER_COUNT() < 125`、`average_interval > 125`、`average_interval > 2500`
-  （轮询↔中断切换点）、`commutation_interval > 2500 / 2000 / 500`、
-  `bad_count_threshold = CPU_FREQUENCY_MHZ / 24`（`../Mcu/8051u/Src/commutate.c`）。
-- 处理方式未定（改 `TM1PS` 为 `CPU_FREQUENCY_MHZ - 1` 得到 1 µs，还是把常量×2），**必须先用
-  已知转速实测对照**再定，因为 TMR0 的换相等待也要同步考虑。
+- 影响：换相角运算本身**自洽**（`commutation_interval`/`waitTime`/`advance` 在同一 tick 下按
+  比例运算），但**所有把它当 µs 用的硬编码阈值等效减半**：`INTERVAL_TIMER_COUNT() < 125`、
+  `average_interval > 125`、`average_interval > 2500`（轮询↔中断切换点）、
+  `commutation_interval > 2500 / 2000 / 500`、`bad_count_threshold = CPU_FREQUENCY_MHZ / 24`。
+- 决定：把时间基改成 1 µs（`TM1PS = CPU_FREQUENCY_MHZ - 1`），**并且 TMR0 同步改成
+  `TM0PS = CPU_FREQUENCY_MHZ - 1`**。两个必须一起改：`waitTime` 用 TMR1 tick 计量、再装进
+  TMR0，tick 不一致会把换相等待变成一半。这样所有上游 µs 常量回到原意。
+- 代价：16 位计数器在 1 µs 下的量程从 32.7 ms 变为 65.5 ms（更宽），`INTERVAL_TIMER_COUNT()
+  > 45000` 的含义也随之从 22.5 ms 变成 45 ms。**低速端仍有 65.5 ms 溢出上限**，第一次带电机
+  时要用已知转速核对一次换相间隔（转速 × 极对数），确认没有溢出。
+- 这一项**不能算已验证**：只有电机真正转起来、且用已知转速核对过间隔计数，才能关闭。
 
-#### (e) PWM 工作时钟：手册自相矛盾，代码未显式设置
+#### (e) PWM 工作时钟：手册自相矛盾，现在由代码显式设定
 
 - 时钟路径：`PWMA 工作时钟 = HSCLK / PWMA_CLKDIV`，`HSCLK = HSIOCK / HSCLKDIV`
   （手册 6.3.11 / 6.3.13 与时钟树），`CLKSEL = 0x00` 时 `HSIOCK = MCLK`，
-  且 `peripherals.c:112` 已写 `HSCLKDIV = 0x00` ⇒ HSCLK = 40 MHz。
+  且 `peripherals.c` 已写 `HSCLKDIV = 0x00` ⇒ HSCLK = 40 MHz。
 - `PWMA_CLKDIV` 的**复位值手册有两处互相矛盾**：SFR 复位值表写 `0000,0010`（= 2 ⇒ HSCLK/2
   ⇒ 20 MHz ⇒ 本工程 `PWM_AUTORELOAD` = 1665 得 **12 kHz**），而 XFR 寄存器复位值总表写
   `0000,0000`（⇒ 40 MHz ⇒ 24 kHz）。三份参考实现（本工程、`ref/Icey7122...`、
   `ref/Seekfree...`）**都不写这个寄存器**。
-- 待做：在 `PWMA_Init()` 里显式 `PWMA_CLKDIV = 0x00;`，让 `PWM_CLOCK_MHZ =
-  CPU_FREQUENCY_MHZ` 的假设**由代码保证**而不依赖复位值；上机用示波器测相端周期
-  （24 kHz ⇒ 41.67 µs，若量到 83.3 µs 则说明复位值是 2）归入 B2。
+- 已做：`PWMA_Init()` 里显式写 `PWMA_CLKDIV = 0x00;`（手册 6.3.13：0 和 1 都是 `/1`），
+  让 `PWM_CLOCK_MHZ = CPU_FREQUENCY_MHZ` 由代码保证而不依赖复位值。
+- 仍需上机：示波器测相端周期（24 kHz ⇒ 41.67 µs，若量到 83.3 µs 则说明实际分频不是 /1）。
+  归入 B2。
 
 #### (f) 20 kHz 主环耗时（仅量级估算，必须实测）
 
@@ -439,18 +447,19 @@ STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引
 
 ```c
 #define DIRECT_APP_MOTOR_ENABLE_ACK 0     /* 总开关 */
-#define DIRECT_APP_B1_COMPARATOR_CLOSED 0 /* B1..B5 必须逐个为 1 */
+#define DIRECT_APP_B1_COMPARATOR_CLOSED 1 /* 已上机判定（2026-10-19） */
+#define DIRECT_APP_B2_CLOCK_CLOSED 0      /* B2..B5 仍必须逐个为 1 */
 ...
 ```
 
 或在 Keil 工程 `C251 → Define` 里定义同名宏（默认留空即可）。
 **每个 Bx 只允许在“该阻塞项已解决并上机实测通过”后置 1。**
-全部满足后才会走正常 AM32 路径。注意即使放开，B1 未真正解决时无感换相仍然不可能工作。
+全部满足后才会走正常 AM32 路径。注意即使放开 B1，无感换相也还需要过零标定（§9 第 7 项），
+且 B2..B5 未关闭时这条路根本执行不到。
 
-> B1 是一个特例：它一旦置 1，`../Src/direct_app.c` 的
-> `directAppEnableComparatorZeroCross()` 与向量 21 的 ISR 会被编进镜像（§4.1.2、§6 B1）。
-> 这仍然只是“代码就位”——过零时序、滤波延迟与提前角的配合必须先在台上标定，
-> 标定前不得把它当成无感换相可用。
+> B1 已置 1，所以 `../Src/direct_app.c` 的 `directAppEnableComparatorZeroCross()` 与
+> 向量 21 的 ISR 已编进默认镜像（§4.1.2、§6 B1）。这仍然只是"代码就位"——过零时序、
+> 滤波延迟与提前角的配合必须先在台上标定，标定前不得把它当成无感换相可用。
 
 ### 5.6 心跳灯（P4.1）为什么改用 TMR3 时基
 
@@ -486,7 +495,7 @@ STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引
 
 ## 6. 阻塞项（未解决前不允许电机使能）
 
-### B1 — 无感过零（比较器负端接虚拟中性点）：**待上机判定**（原判“硬阻塞”已被证据推翻）
+### B1 — 无感过零（比较器负端接虚拟中性点）：**已通过上机判定（2026-10-19）**
 
 **前一版结论**是“本封装没有 P4.4，比较器负端只能用内部 1.19 V，无感换相不可能”。
 新证据表明该结论**站不住**，但手册自相矛盾，必须由一次板上实验定案。
@@ -558,16 +567,26 @@ STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引
 或把三相 BEMF 改接到 ADC 通道——注意 P4.6/P5.0/P5.1 **不是** AI8051U 的 ADC 通道，
 所以“ADC 软件过零”在本板上也要改板）；或换有 P4.4 的封装/型号。
 
-**当前状态**：探针构建已实现并通过 Keil 编译（`0 Error(s)`），默认关闭
-（`DIRECT_APP_B1_PROBE 0`）。第一次固定 `CMPPS=0` 的实测出现"注入 5 V 反而变灭"，
-按上面的推理指向 CMP+ 映射而非 CMP- 未接；探针已改为轮换 `CMPPS` 并广播段号，
-**待第二次上机确认映射**。**判定结果出来前，B1 仍算未关闭。**
+**当前状态：已完成，判定通过。** 探针构建 `0 Error(s)`、默认关闭（`DIRECT_APP_B1_PROBE 0`）。
+2026-10-19 上机：电机接上、电桥未加电，只给 MCU 供电，手转电机——
+**静止时每秒一次 60 ms 短亮，转动时 LED 常亮，停手后退回短亮**。即"静止安静、转动才翻转"，
+说明虚拟中性点确实送到了比较器负端（pin 30 / P4.4），反电动势过零可以被看到。
+（`CMPCR2=0x40`、`CHYS=00` 下测的，与 §4.1.2 的正式路径滤波设置不同。）
 
-**判定通过后如何启用零交叉路径**（方案 A 已实现，编译期默认关闭，见 §4.1.2）：
+因此 `DIRECT_APP_B1_COMPARATOR_CLOSED` 已在 `../Inc/direct_app.h` 置 **1**。
 
-1. 把 `DIRECT_APP_B1_COMPARATOR_CLOSED` 置 1：改 `../Inc/direct_app.h`，或在 Keil
-   `C251 → Define` 里写 `DIRECT_APP_B1_COMPARATOR_CLOSED=1`（与 `DIRECT_APP_B1_PROBE=1`
-   分开构建，探针构建永不放行电机）。这一步只是**把代码编进去**，不代表已标定。
+**这次判定没有回答的部分**（不要当成已验证）：
+
+- 只证明了"至少有一路 `CMP+` 能看到反电动势"，**没有逐相确认** P4.6/P5.0/P5.1 与
+  A/B/C 的对应关系。现行映射来自网表 + 手册（pin 32 = A_BMEF ⇒ P4.6 = `CMPPS 0`；
+  pin 25 = B_BMEF ⇒ P5.1 = `CMPPS 2`；pin 24 = C_BMEF ⇒ P5.0 = `CMPPS 1`），
+  第一次带电机换相时用"能正常起转"和"某一相缺失时换相失败"来复核。
+- 没有测过任何过零延迟/滤波相位（见下面第 6 条）。
+
+**B1 已关闭后，零交叉路径的启用状态**（方案 A 已实现）：
+
+1. `DIRECT_APP_B1_COMPARATOR_CLOSED` 已置 1（`../Inc/direct_app.h`）。这一步只是**把代码
+   编进去并与 map 核对**，不代表已标定。
 2. 重新构建并检查 map：应出现 `FF00ABH ?PR?IV?21`（向量地址 `00ABH`）与
    `?PR?CMP_ISR?_?STC8051U_IT`，且**不得**出现 `?PR?IV?41` —— 见 §4.1.2 的实测表。
    `python3 tools/verify_direct_app.py` 的 `B1` 检查覆盖这两个不变量。
@@ -675,16 +694,16 @@ delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常
 | ID | 要求（spec 语义） | 状态 | 证据 |
 |---|---|---|---|
 | AC-01 | 隔离 Keil C251 工程与文档 | ✅ 静态+构建 | 工程 XML 有效、仅 DirectApp target、输出留在 target 目录；Keil C251 构建 0 error |
-| AC-02 | reset/vector 地址 0，无 `INTVECTOR(0x1000)`/`0xFF1000` | ✅ 构建验证 | `IROM(0xFF0000-0xFFFFFF)`、`CLOCK(40000000)`；`configSystemClock()` 用 `CHIPID18/24` 把 HIRC 固定到 40 MHz；map：`?CO?start251?4 @FF0000` = `02 27 5F` → `?C_C51STARTUP @FF275F`；向量仅 1(TMR0)/20(TMR4)（B1 关闭构建另加 `?PR?IV?21`，见 §4.1.2）；HEX 带 `:0200000400FFFB` 基址 |
+| AC-02 | reset/vector 地址 0，无 `INTVECTOR(0x1000)`/`0xFF1000` | ✅ 构建验证 | `IROM(0xFF0000-0xFFFFFF)`、`CLOCK(40000000)`；`configSystemClock()` 用 `CHIPID18/24` 把 HIRC 固定到 40 MHz；map：`?CO?start251?4 @FF0000` = `02 27 10` → `?C_C51STARTUP @FF2710`；向量 1(TMR0)/20(TMR4)/21(CMP)，无 41（见 §4.1.2）；HEX 带 `:0200000400FFFB` 基址 |
 | AC-03 | 删除 bootloader device-info probing 与跳转初始化 | ✅ 静态 | `checkDeviceInfo()` 已删；`initAfterReset()` 无 RSTFLAG 握手 |
-| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 148 项，0 fail）；map 确认镜像止于 `0xFF40C0`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
+| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 162 项，0 fail）；map 确认镜像止于 `0xFF40F3`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
 | AC-05 | 板级映射：PWM/BEMF/neutral/ENABLE/nFAULT/ADC/CN3/UART1 | ✅ 静态 | 网表引脚与 `targets.h` 映射一致；硬件上电仍需验证 |
 | AC-06 | ADC 通道/索引/换算 | ⚠️ 静态 | CH0=P1.0、CH14=P0.6、CHSW0/1、slot 0/1、`adc_layout_ok`；缩放未标定，电流采样异步，不声明保护；map 证实 DMA buffer 在 `0x10000+`，DMA 路径继续禁用 |
 | AC-07 | 安全栅极/PWM/驱动初始化 | ⚠️ 仅静态 Fail-safe | `directAppInit()`/`directAppSafeOutputs()` 与 nFAULT 检查已实现；PWM/CMP/EXIT3/P3.7 安全初始化已修正；初始化安全改动已加，但未测硬件 |
 | AC-08 | throttle/config/telemetry 接口分离 | ✅ 静态 | `THROTTLE_PWM_INPUT_WIRED=0`；P1.6/P1.7 高阻；UART1 P3.0/P3.1 单独使用 |
 | AC-09 | 未支持功能与分级验证清单 | ✅ | README §6 B1-B5 与 §7 已记录 |
-| AC-10 | 独立审查与阻塞记录 | ⚠️ 未完成 | 本报告记录 blocker；B1-B5、时钟、GPIO/CMP 初始化窗口未解决，需硬件补证。DMA 地址模型已由 map **证实为不兼容**（见 §4.1.1）；B1 的比较器过零路径已实现且由 map 证实向量 21 可链接/向量 41 不出现（§4.1.2），但时序未上机标定 |
-| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：148 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 114 warning（B1 关闭构建 113 warning） |
+| AC-10 | 独立审查与阻塞记录 | ⚠️ 未完成 | 本报告记录 blocker；B2–B5、时钟、GPIO/CMP 初始化窗口未解决，需硬件补证（B1 已于 2026-10-19 上机判定通过）。DMA 地址模型已由 map **证实为不兼容**（见 §4.1.1）；B1 的比较器过零路径已实现且由 map 证实向量 21 可链接/向量 41 不出现（§4.1.2），但时序未上机标定 |
+| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：162 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 112 warning |
 
 ---
 
@@ -700,23 +719,21 @@ delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常
    并在硬件上验证写入位置正确；在此之前 `adc.c`/`peripherals.c` 的 DMA 初始化保持编译关闭。
 3. **时钟实测**（B2）：重新构建时在 Define 中加 `DIRECT_APP_MCLK_OUTPUT_DIV=40`，
    测 P4.7 应为 1 MHz（或测 PWM 相端 24 kHz）；确认后把宏改回 0。
-4. **B1 判定实验（当前最优先，见 §6 B1）**：把 `DIRECT_APP_B1_PROBE=1` 加进 Keil Define，
-   烧一个探针固件；按 §6 B1 的步骤 A/B/C 判定比较器负端到底是不是虚拟中性点。
-   判定通过就把 `DIRECT_APP_B1_COMPARATOR_CLOSED=1` 关闭 B1：比较器过零路径
-   （向量 21）已就位，但**先做下面第 7 项的延迟标定**再谈运行；判定失败则 B1 维持，
-   需要改板或换封装。
+4. **B1 判定实验：已完成（2026-10-19 通过，见 §6 B1）**。手转电机时比较器输出
+   静止安静、转动常亮，证明虚拟中性点确实到了 CMP-。`DIRECT_APP_B1_COMPARATOR_CLOSED`
+   已置 1，比较器过零路径（向量 21）编入默认构建；**先做下面第 7 项的延迟标定**再谈运行。
+   仍未回答：CMP+ 的逐相映射（P4.6/P5.0/P5.1 ↔ A/B/C）只能靠“能否起转”复核。
 5. **上电首检（禁止接电机，或至少不接电机电源）**：
    - 万用表：P3.5 应为 0 V；P0.0–P0.5 应为 0 V（推挽低）；
-   - LED1（P4.1）2 Hz 心跳灯（每 250 ms 翻转，TMR3 时基）⇒ 固件在运行；可用秒表量 10 个周期 ≈ 5.0 s 粗验主频（B2，见 §5.6）；B1 关闭构建也要先确认 P4.1 仍是心跳灯（`CMPOE=0`，见 §4.1.2）；
+   - LED1（P4.1）2 Hz 心跳灯（每 250 ms 翻转，TMR3 时基）⇒ 固件在运行；可用秒表量 10 个周期 ≈ 5.0 s 粗验主频（B2，见 §5.6）；**B1 已关闭，必须确认 P4.1 仍是心跳灯**（`CMPOE=0`，见 §4.1.2）；
     - UART/ADC DMA 当前关闭：不应期待遥测帧或采样值；只有 P4.1 状态灯和看门狗可观测；
     - Keil map 确认 DMA 地址映射、并由工程师恢复 DMA 后，才测试 UART、VBUS 分压和电流零点；
    - 读 DRV8320H nFAULT（P3.3）在 5 V 供电下应为高。
-6. **只有上述全部通过并解决 B1–B5 后**，才允许逐个把
+6. **只有上述全部通过并解决 B2–B5 后**（B1 已关闭），才允许逐个把
    `DIRECT_APP_Bx_*_CLOSED` 与 `DIRECT_APP_MOTOR_ENABLE_ACK` 置 1，
    每次只放开一项并重做安全测试（建议先低压、限流电源、堵转状态验证）。
-7. **比较器过零时序标定（B1 关闭后、运行电机前；全部为未验证项）**：
-   - map/上电核对：`DIRECT_APP_B1_COMPARATOR_CLOSED=1` 构建在 map 里有
-     `FF00ABH ?PR?IV?21`、无 `?PR?IV?41`；P4.1 仍为 2 Hz 心跳灯。
+7. **比较器过零时序标定（B1 已关闭、运行电机前；全部为未验证项）**：
+   - map/上电核对：默认构建在 map 里有 `FF00ABH ?PR?IV?21`、无 `?PR?IV?41`；P4.1 仍为 2 Hz 心跳灯。
    - 示波器（双通道）：CH1 测相分压节点（三相 BEMF 分压后的 A/B/C 点）或虚拟中性点；
      CH2 测 ISR 诊断脚——注意 `CMPOE` 必须保持 0，比较器结果不能引到 P4.1，所以
      标定构建要在 `CMP_IRQHandler` 里临时加一次 GPIO 翻转（标定后删除），
@@ -729,13 +746,13 @@ delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常
    - 核对低速轮询（`old_routine`）→ 中断模式的切换在比较器路径下不产生重复/丢失
      过零（用 `zero_crosses` 计数与示波器对照）。
    - 上述全部通过前，**不得声明“过零已工作/无感换相可用”**。
-8. **中断优先级与定时器时间基（分析已完成，修复待做；见 §4.1.3 与清单 D 节）**：
-   - 优先级：当前 Direct App 全部为级别 0，需补 `PT0H=1; PT0=1;`（TMR0）与
-     `PCMPH=1; PCMP=0;`（比较器零交叉），复刻参考实现的 3/2/0；改完必须验证不溢栈。
+8. **中断优先级与定时器时间基（修复已应用，运行行为待上机验证；见 §4.1.3 与清单 D 节）**：
+   - 优先级：`PT0H=1; PT0=1;`（TMR0 级别 3）与 `PCMPH=1; PCMP=0;`（比较器级别 2）
+     已写进代码，复刻参考实现的 3/2/0；**必须上机验证不溢栈**。
    - 20 kHz 主环耗时：用空闲 GPIO 翻转实测，必须显著 < 50 µs。
-   - PWM 时钟：在 `PWMA_Init()` 显式写 `PWMA_CLKDIV = 0x00`，并实测相端周期 41.67 µs（24 kHz）。
-   - TMR1 时间基（0.5 µs/tick vs 上游 µs 约定）：先用已知转速核对，再决定是否改 `TM1PS`
-     或把相关常量×2。
+   - PWM 时钟：`PWMA_Init()` 已显式写 `PWMA_CLKDIV = 0x00`；实测相端周期应为 41.67 µs（24 kHz）。
+   - 时间基：`TM0PS`/`TM1PS` 已一起改成 `CPU_FREQUENCY_MHZ - 1`（1 µs/tick，与上游 µs 常量一致），
+     第一次带电机时用已知转速核对换相间隔没有溢出（上限 65.5 ms）。
 
 ---
 
@@ -748,8 +765,9 @@ python3 firmware/DirectApp/tools/verify_direct_app.py
 检查内容：工程文件的 `INTVECTOR`/保留段/时钟、`targets.h` 的引脚与通道定义、
 `adc.c` 的通道与槽位一致性、`main.c` 无 bootloader 依赖、栅极默认低电平路径、
 EEPROM 保留区与 IAP 范围校验是否存在，以及 B1 比较器过零路径（向量 21/41、
-`PIE`/`NIE`/`CMPIF`、`CMPOE` 保持 0、map 中不得出现 `?PR?IV?41`）。
+`PIE`/`NIE`/`CMPIF`、`CMPOE` 保持 0、map 中必须出现 `?PR?IV?21` 且不得出现 `?PR?IV?41`），
+外加中断优先级（`PT0`/`PCMP`）与 TMR0/TMR1 时间基的回归检查。
 **它不能替代编译与上机验证。**
-最近一次运行结果：`148 checks, 0 failure(s), 4 warning(s)`（默认构建；B1 关闭构建
-同样 0 fail；警告均为已证实的 DMA XDATA/16-bit 地址映射及风险提示，待 Keil map 和
+最近一次运行结果：`162 checks, 0 failure(s), 4 warning(s)`（默认构建，B1 已关闭；
+警告均为已证实的 DMA XDATA/16-bit 地址映射及风险提示，待 Keil map 和
 C251 指针模型复核）。

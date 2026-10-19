@@ -142,20 +142,19 @@ void CMP_Init(void)
 	/*
 	 * Comparator initialisation as used by the reference port.
 	 *
-	 * NOTE (B1, open): CMPEXCFG (below) selects CMP- = P4.4.  Manual section
+	 * B1 is CLOSED.  CMPEXCFG (below) selects CMP- = P4.4.  Manual section
 	 * 19.0 says the 48 pin packages have no P4.4 pin (USB UCAP takes it) and
 	 * that CMP- can then only be the internal 1.19V reference, but the pin
 	 * table for this very package lists P4.4, P4.5 and CMP- on one and the
-	 * same pin (pin 30), and the shipping SeekFree AI8051U34K ESC uses that
-	 * pin as CMP- (see firmware/DirectApp/README.md section 6, B1).
+	 * same pin (pin 30).  The DIRECT_APP_B1_PROBE hand spin build settled it
+	 * on hardware: with the bridge off and the motor turned by hand the
+	 * comparator output toggles, i.e. CMP- really is bonded to pin 30 and
+	 * sees the virtual neutral (see firmware/DirectApp/README.md section 6).
 	 *
-	 * This board wires its virtual neutral network to pin 30 and the
-	 * comparator output to P4.1 (LED1), so the question is exactly whether
-	 * CMP- is bonded there.  It is decided on the bench by the
-	 * DIRECT_APP_B1_PROBE build (see Inc/direct_app.h), not by this comment.
-	 * Until that verdict, the Direct App keeps the comparator and its
-	 * interrupt disabled (see directAppSafeOutputs()).  The code is kept so
-	 * that the block is visible when B1 gets resolved.
+	 * Direct App still keeps CMPEN/CMPOE and the comparator interrupt off
+	 * here; only directAppEnableComparatorZeroCross() turns it on, and only
+	 * after the runtime blocker gate has let the motor path through (it
+	 * cannot while B2..B5 are open).
 	 */
 	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_PP);
 	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_FAST);
@@ -214,6 +213,13 @@ void PWMA_Init(void)
 	PWMA_IOAUX = 0x00;
 	PWMA->OISR = 0x00;
 	PWMA->CR2	= 0x00;
+
+	/* Explicitly select HSCLK/1.  The manual gives two different reset values
+	 * for this register (2 in the SFR table, 0 in the XFR table) and none of
+	 * the reference ports writes it, so leaving it to reset would make
+	 * PWM_AUTORELOAD's 24 kHz depend on which value the silicon actually
+	 * has.  PWM_CLOCK_MHZ = CPU_FREQUENCY_MHZ is a code guarantee now. */
+	PWMA_CLKDIV = 0x00;
 
 	PWMA->ARRH    = PWM_AUTORELOAD >> 8;
 	PWMA->ARRL    = PWM_AUTORELOAD & 0xFF;
@@ -311,24 +317,30 @@ void setPWMCompare3(uint16_t comparethree)
 
 void TMR0_Init(void)
 {
-	TM0PS = CPU_FREQUENCY_MHZ / 2 - 1;
+	/* 1 us per tick (40 MHz / (39+1)).  TMR1 uses the same prescaler, which
+	 * is required: waitTime is measured in TMR1 ticks and then loaded into
+	 * TMR0, so the two timers must share one tick length.  AM32's upstream
+	 * constants are all in microseconds, so 1 us is also the right unit for
+	 * the interval checks in commutate.c. */
+	TM0PS = CPU_FREQUENCY_MHZ - 1;
 	AUXR |= 0x80;
 	TMOD &= 0xF0;
 	TMOD |= 0x01;
 	TMR0_SET(0);
 	TF0 = 0;
 	TR0 = 1;
-#ifdef AI8051U_DIRECT_APP
 	ET0 = 0;
-#else
-	ET0 = 1;
+	/* Highest priority: the commutation edge must pre-empt both the 20 kHz
+	 * loop (fixed lowest) and the zero cross comparator (level 2).  The
+	 * reference branch below had this and the Direct App build lost it. */
 	PT0H = 1; PT0 = 1;
-#endif
 }
 
 void TMR1_Init(void) {
 	//非自动重装载模式
-	TM1PS = CPU_FREQUENCY_MHZ / 2 - 1;			//设置定时器时钟预分频 ( 注意:并非所有系列都有此寄存器,详情请查看数据手册 )
+	/* 1 us per tick, same as TMR0: AM32 treats commutation_interval,
+	 * waitTime and advance as microseconds (see README 4.1.3 (d)). */
+	TM1PS = CPU_FREQUENCY_MHZ - 1;			//设置定时器时钟预分频 ( 注意:并非所有系列都有此寄存器,详情请查看数据手册 )
 	AUXR |= 0x40;			//定时器时钟1T模式
 	TMOD &= 0x0F;			//设置定时器模式
 	TMOD |= 0x10;			//设置定时器模式

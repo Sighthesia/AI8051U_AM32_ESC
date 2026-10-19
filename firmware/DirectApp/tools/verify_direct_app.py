@@ -475,19 +475,21 @@ def check_build_artifacts() -> None:
 
     # B1 zero cross path: vector 41 (P4.1 port interrupt) cannot be encoded by
     # C251 and must never be linked; the B1 closed build uses the comparator's
-    # own vector 21 (00ABH) instead.
+    # own vector 21 (00ABH) instead.  B1 is closed by default now, so vector 21
+    # is expected in every build.
     check("B1", "P4.1 port interrupt vector 41 is never linked",
           not re.search(r"\?PR\?IV\?41\b", map_text),
           "vector 41 cannot be encoded by C251 and the P4.1 port interrupt must "
           "stay masked forever")
+    b1_closed = macro_int(read(DIRECT_H), "DIRECT_APP_B1_COMPARATOR_CLOSED") == 1
     vector21 = re.search(r"^\s*([0-9A-F]{4,8})H\b.*\?PR\?IV\?21\b", map_text, re.M)
-    check("B1", "comparator vector 21 is only linked with the CMP_ISR handler",
-          vector21 is None or "CMP_ISR" in map_text,
-          "no vector 21 in the default build" if vector21 is None
-          else "map came from the DIRECT_APP_B1_COMPARATOR_CLOSED=1 build")
+    check("B1", "comparator vector 21 is linked with the CMP_ISR handler",
+          (vector21 is not None and "?PR?CMP_ISR?_?STC8051U_IT" in map_text)
+          if b1_closed else vector21 is None,
+          "B1 closed, so ?PR?IV?21 must be present together with CMP_ISR")
     check("B1", "comparator vector 21 sits at its 00ABH vector address",
-          vector21 is None or vector21.group(1).upper() == "FF00AB",
-          "?PR?IV?21 at %sH" % (vector21.group(1) if vector21 else "not linked (default build)"))
+          vector21 is not None and vector21.group(1).upper() == "FF00AB",
+          "?PR?IV?21 at %sH" % (vector21.group(1) if vector21 else "not linked"))
 
     # XDATA/DMA: a 16 bit DMA address register cannot reach 0x10000 and above.
     for symbol in ("adc_dma_buffer", "dma_buffer", "aTxBuffer"):
@@ -512,10 +514,28 @@ def check_gate() -> None:
 
     ack = macro_int(h_text, "DIRECT_APP_MOTOR_ENABLE_ACK")
     check("AC-07", "motor enable acknowledgement defaults to 0", ack == 0, "ACK=%s" % ack)
-    for bit in range(1, 6):
-        name = "DIRECT_APP_B%d_" % bit
-        found = re.search(r"#ifndef\s+%s\w+\s*\n\s*#define\s+%s\w+\s+0" % (name, name), h_text)
-        check("AC-07", "blocker B%d is open by default" % bit, found is not None)
+    # Name every blocker explicitly.  A "DIRECT_APP_B1_" prefix match would also
+    # hit DIRECT_APP_B1_PROBE and silently accept a closed B1.
+    for macro_name, closed in (
+        ("DIRECT_APP_B1_COMPARATOR_CLOSED", True),
+        ("DIRECT_APP_B2_CLOCK_CLOSED", False),
+        ("DIRECT_APP_B3_INPUT_CLOSED", False),
+        ("DIRECT_APP_B4_CURRENT_CLOSED", False),
+        ("DIRECT_APP_B5_CN3_CLOSED", False),
+    ):
+        bit = macro_name[11]
+        check("AC-07", "blocker B%s is %s by default" % (bit, "closed" if closed else "open"),
+              macro_int(h_text, macro_name) == (1 if closed else 0),
+              "%s=%s" % (macro_name, macro_int(h_text, macro_name)))
+    check("AC-07", "closing B1 alone still leaves the motor gate closed",
+          all(macro_int(h_text, m) == 0 for m in (
+              "DIRECT_APP_B3_INPUT_CLOSED", "DIRECT_APP_B4_CURRENT_CLOSED",
+              "DIRECT_APP_B5_CN3_CLOSED")),
+          "the motor path needs B3..B5 as well")
+    b_open = re.search(r"#define\s+DIRECT_APP_BLOCKERS_OPEN\s*\((.*?)\)\s*\n", h_text, re.S)
+    gate_expr = re.sub(r"\s+", " ", b_open.group(1)) if b_open else ""
+    check("AC-07", "every blocker still contributes to DIRECT_APP_BLOCKERS_OPEN",
+          all(("DIRECT_APP_B%d_" % b) in gate_expr for b in range(1, 6)), gate_expr[:120])
 
     for name, pattern in (
         ("PWM outputs released (ENO=0)", r"PWMA_ENO\s*=\s*0x00"),
@@ -713,6 +733,29 @@ def check_peripherals() -> None:
     check("AC-08", "PWM capture init is compiled out for this board",
           re.search(r"#if\s*!THROTTLE_PWM_INPUT_WIRED", servo) is not None)
 
+    # --- B1 follow-up patches (README 4.1.3) --------------------------------
+    # These four were recorded during the B1 analysis and applied together with
+    # the B1 verdict.
+    tmr0 = re.search(r"void TMR0_Init\(void\)\s*\{(.*?)\n\}", code, re.S)
+    tmr0_body = tmr0.group(1) if tmr0 else ""
+    tmr1 = re.search(r"void TMR1_Init\(void\)\s*\{(.*?)\n\}", code, re.S)
+    tmr1_body = tmr1.group(1) if tmr1 else ""
+    pwm = re.search(r"void PWMA_Init\(void\)\s*\{(.*?)\n\}", code, re.S)
+    pwm_body = pwm.group(1) if pwm else ""
+    check("B1", "TMR0 (commutation) runs at the highest interrupt priority",
+          re.search(r"PT0H\s*=\s*1\s*;\s*PT0\s*=\s*1\s*;", tmr0_body) is not None,
+          "the reference branch's priority was lost in the Direct App build")
+    check("B1", "TMR0 stays masked after the priority patch",
+          re.search(r"ET0\s*=\s*0\s*;", tmr0_body) is not None,
+          "raising the priority must not start the commutation timer")
+    check("B1", "TMR0 and TMR1 share one 1 us tick",
+          re.search(r"TM0PS\s*=\s*CPU_FREQUENCY_MHZ\s*-\s*1\s*;", tmr0_body) is not None
+          and re.search(r"TM1PS\s*=\s*CPU_FREQUENCY_MHZ\s*-\s*1\s*;", tmr1_body) is not None,
+          "waitTime is measured in TMR1 ticks and loaded into TMR0")
+    check("B1", "PWMA_CLKDIV is written explicitly (HSCLK/1)",
+          re.search(r"PWMA_CLKDIV\s*=\s*0x00\s*;", pwm_body) is not None,
+          "the manual's two reset values would make PWM_CLOCK_MHZ ambiguous")
+
 
 def check_dma() -> None:
     periph_text = read(PERIPH_C)
@@ -819,6 +862,9 @@ def check_comparator_zero_cross() -> None:
           and re.search(r"CMPIF\s*=\s*0", enable_body) is not None
           and re.search(r"P4INTE\s*&=\s*~0x02", enable_body) is not None,
           "CMPOE = 0 keeps P4.1 as the status LED")
+    check("B1", "the comparator interrupt is priority 2 (below TMR0, above the loop)",
+          re.search(r"PCMPH\s*=\s*1\s*;\s*PCMP\s*=\s*0\s*;", enable_body) is not None,
+          "PINIPH/PINIPL only cover the P4 port interrupt, not vector 21")
     check("B1", "the comparator is only enabled after the runtime gate",
           "directAppEnableComparatorZeroCross();" in main_c
           and main_c.index("directAppEnableComparatorZeroCross();")

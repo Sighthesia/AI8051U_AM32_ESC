@@ -105,11 +105,14 @@ void directAppSafeOutputs(void)
 	PWMA->OISR = 0x00;      /* ... and the idle level is low on both sides */
 	directAppGatePinsLow();
 
-	/* 2. No sensorless BEMF control: comparator and its interrupt stay off
-	 *    because CMP- cannot reach the neutral network (B1) until it is
-	 *    closed.  The P4.1 port interrupt (vector 41) can never be used by
-	 *    this build, so the comparator interrupt is masked at the comparator
-	 *    itself (PIE/NIE) and its pending flag is cleared. */
+	/* 2. No sensorless BEMF control in the safe state.  B1 was closed on
+	 *    hardware (the comparator does see the virtual neutral), but the
+	 *    comparator is only switched on by
+	 *    directAppEnableComparatorZeroCross(), which runs after the runtime
+	 *    blocker gate.  Here it stays off, and the P4.1 port interrupt
+	 *    (vector 41) can never be used by this build at all, so it is masked
+	 *    forever and the comparator interrupt is masked at the comparator
+	 *    itself (PIE/NIE) with its pending flag cleared. */
 	CMPEN = 0;
 	CMPOE = 0;
 	PIE = 0;
@@ -201,6 +204,12 @@ void directAppEnableComparatorZeroCross(void)
 	CMPO_S = 1;           /* CMPOE=0, so this does not touch P4.1 */
 	CMPEXCFG = 0x00;      /* CMP+ = P4.6 until commutate() picks a phase */
 	CMPIF = 0;            /* clear before enabling */
+	/* Zero cross = priority 2: above the 20 kHz loop (Timer4 is fixed at the
+	 * lowest priority) and below the commutation timer TMR0 (3).  The
+	 * reference port got this from PINIPH/PINIPL = 0x10, but those are the
+	 * P4 port interrupt priority bits and the zero cross now uses the
+	 * comparator's own vector 21, so it needs PCMP/PCMPH. */
+	PCMPH = 1; PCMP = 0;
 	CMPEN = 1;            /* comparator on, interrupts still masked */
 }
 #endif

@@ -16,8 +16,8 @@ Prepare an isolated AM32 AI8051U firmware target that boots as an application di
 - [x] **C-06**: Do not stage or commit the pre-existing/untracked `ref/` tree.
 
 ## 3. Atomized Acceptance Criteria
-- [x] **AC-01**: Add an isolated Keil C251 project/build target and documentation for the direct-app image; keep all generated outputs inside the new target directory. (Static: project exists; Keil build pending)
-- [ ] **AC-02**: The target uses reset/vector address zero (no `INTVECTOR(0x1000)` or `0xFF1000` application relocation) and emits an image suitable for direct AI8051U ISP programming. (Blocked: no Keil C251 build; static only)
+- [x] **AC-01**: Add an isolated Keil C251 project/build target and documentation for the direct-app image; keep all generated outputs inside the new target directory. (Keil C251 build verified: 0 Error(s), outputs under `firmware/DirectApp/Objects` and `Listings`)
+- [ ] **AC-02**: The target uses reset/vector address zero (no `INTVECTOR(0x1000)` or `0xFF1000` application relocation) and emits an image suitable for direct AI8051U ISP programming. (Build+map verified: reset vector at FF0000 -> `?C_C51STARTUP`, HEX-386 base `:0200000400FFFB`; on-chip flashing still pending)
 - [x] **AC-03**: Remove bootloader device-info probing and jump-dependent initialization from the direct-app path while retaining only required MCU startup setup.
 - [ ] **AC-04**: Reserve EEPROM/data-flash at `0xFFF800`, verify image/linker limits, and describe first-boot settings initialization safely. (Partially verified: static/layout only; blank/invalid EEPROM disarm handling statically fixed, hardware confirmation pending)
 - [x] **AC-05**: Provide a board target matching two independent AI8051U MCUs, six DRV8320H input nets per MCU, the mapped BEMF/comparator nets, enable/fault nets, and the actual analog sampling nets. (Static mapping verified)
@@ -25,8 +25,8 @@ Prepare an isolated AM32 AI8051U firmware target that boots as an application di
 - [ ] **AC-07**: Startup establishes safe gate-driver/PWM states before enabling the driver; fault input behavior is documented and implemented where safely inferable. (Static Fail-safe implementation present; PWM/CMP/EXIT3/safety-pin initialization corrected; initialization safety changes added, but not hardware-tested)
 - [x] **AC-08**: Document throttle/config/telemetry interfaces as separate board nets; do not silently reuse unconnected P1.1 or confuse UART1 P3.0 with the shared P1.6/P1.7 UART3 control bus.
 - [x] **AC-09**: Record features that remain unsupported/unverified and provide a staged single-ESC, current-limited validation checklist before dual-ESC use.
-- [ ] **AC-10**: Independent review checks reset/vector and EEPROM layout, QFN48 pin mapping, ADC configuration/scaling, gate-driver safe startup, and protocol/interface claims; findings are resolved or recorded as blockers. (Partially verified; B1-B5, Keil build/map, DMA xdata address model, GPIO/CMP init window remain blockers/pending)
-- [x] **AC-11**: Run available static/build checks; if Keil C251 is unavailable, report this plainly and list the exact Windows-side build/programming verification still required. (Static script/xml/diff checks pass; 98 pass/0 fail/1 DMA warning; Keil not compiled)
+- [ ] **AC-10**: Independent review checks reset/vector and EEPROM layout, QFN48 pin mapping, ADC configuration/scaling, gate-driver safe startup, and protocol/interface claims; findings are resolved or recorded as blockers. (Partially verified; B2-B5, DMA xdata address model, GPIO/CMP init window remain blockers/pending. B1 closed 2026-10-19 by the hand-spin comparator probe; Keil build/map verified)
+- [x] **AC-11**: Run available static/build checks; if Keil C251 is unavailable, report this plainly and list the exact Windows-side build/programming verification still required. (`tools/verify_direct_app.py`: 162 checks, 0 fail, 4 warn; Keil C251 build 0 Error(s) under Wine)
 
 ## 4. Edge Cases & Boundary Conditions
 - A blank EEPROM/data-flash must not cause motor outputs to become active; default settings must be safe and well-defined.
@@ -39,7 +39,8 @@ Prepare an isolated AM32 AI8051U firmware target that boots as an application di
 ## 5. Execution & Verification Log
 - [x] Inspect the supplied netlist, AM32 2.18 project, AI8051U manual, and TI DRV8320 documentation.
 - [x] Implement isolated direct-app target and board-specific adaptation (static implementation).
-- [~] Independent reviewer audit: static findings recorded; B1-B5, Keil build/map, DMA xdata address model, GPIO/CMP init window remain blockers/pending; PWM/CMP/EXIT3/safety-pin init corrected statically; blank/invalid EEPROM disarm fixed statically.
-- [~] Verify acceptance criteria and available checks: static checks run (98 pass/0 fail/1 DMA warning); Keil C251 unavailable, hardware validation pending.
+- [~] Independent reviewer audit: static findings recorded; B2-B5, DMA xdata address model, GPIO/CMP init window remain blockers/pending (B1 closed 2026-10-19 on hardware); PWM/CMP/EXIT3/safety-pin init corrected statically; blank/invalid EEPROM disarm fixed statically.
+- [x] Verify acceptance criteria and available checks: `tools/verify_direct_app.py` 162 checks / 0 fail / 4 warn; Keil C251 build 0 Error(s); hardware validation of the motor path pending.
+- [x] B1 comparator zero-cross path enabled (`DIRECT_APP_B1_COMPARATOR_CLOSED=1`) with vector 21 in the map and no vector 41; interrupt priority (TMR0=3, CMP=2) and a shared 1 µs TMR0/TMR1 time base applied in code, all pending bench verification.
 - [x] Code-level safety hardening applied: CMP/PWMA/EXIT3/GPIO guarded for AI8051U_DIRECT_APP; blank/invalid EEPROM disarm handling fixed; normal reference targets unchanged.
 - [x] DMA paths disabled for Direct App pending Keil map confirmation of XDATA <0x10000 (`adc.c`, `peripherals.c`).

@@ -28,11 +28,16 @@
  * Clearing one of these is a claim of done work, so it must not be done
  * "to make it build".
  * ------------------------------------------------------------------------ */
-/* B1  The virtual neutral net is on P4.5, which is not a comparator negative
- *     input on the QFN48 package (P4.4 is the USB UCAP pin).  Sensorless BEMF
- *     zero cross detection is therefore not implementable as designed. */
+/* B1  CLOSED on hardware (2026-10-19).  The virtual neutral network is on
+ *     pin 30 and the comparator negative input (P4.4, bonded to the same pad
+ *     as P4.5 on QFN48) does see it: hand spinning the motor with the bridge
+ *     off makes the comparator output toggle (firmware/DirectApp/README.md
+ *     section 6 B1).  CMP+ = P4.6 / P5.0 / P5.1 via CMPPS is unchanged.
+ *
+ *     This only enables the zero cross source.  The motor path itself is still
+ *     blocked by B2..B5. */
 #ifndef DIRECT_APP_B1_COMPARATOR_CLOSED
-#define DIRECT_APP_B1_COMPARATOR_CLOSED 0
+#define DIRECT_APP_B1_COMPARATOR_CLOSED 1
 #endif
 /* B2  configSystemClock() now programs the HIRC to 40 MHz from the factory
  *     CHIPID18/CHIPID24 trims, independently of the STC-ISP clock setting, but
@@ -95,6 +100,11 @@
 
 /* --------------------------------------------------------------------------
  * B1 bench probe (bench-only build, default off)
+ *
+ * Verdict: B1 was closed on hardware with this probe on 2026-10-19 (the
+ * comparator output toggles when the motor is turned by hand with the bridge
+ * off, see firmware/DirectApp/README.md section 6).  The probe is kept for
+ * re-verification, e.g. after a board revision.
  *
  * The AI8051U comparator can only use P4.4 or the internal 1.19 V reference as
  * its negative input, and manual section 19 claims the 48-pin packages have no
