@@ -246,6 +246,7 @@ void directAppSafeIdleLoop(void)
 #if DIRECT_APP_B1_PROBE
 void directAppB1ProbeLoop(void)
 {
+	uint8_t phase;
 	uint8_t chunk;
 
 	/* Bridge off first.  directAppSafeOutputs() also clears CMPEN/CMPOE, so
@@ -272,8 +273,17 @@ void directAppB1ProbeLoop(void)
 	 * package, which is where the board's virtual neutral goes: that is the
 	 * question this probe answers).  No hysteresis, forward output, 0.1us
 	 * analog filter, LCDTY=16 digital filter.  No comparator interrupt: the
-	 * probe polls CMPRES, so no vector above C251's 0..31 range is needed. */
-	CMPEXCFG = (uint8_t)(DIRECT_APP_B1_PROBE_CMPPS & 0x03);
+	 * probe polls CMPRES, so no vector above C251's 0..31 range is needed.
+	 *
+	 * The probe cycles CMPPS 0 -> 1 -> 2 instead of using one fixed phase.
+	 * The first bench run showed that injecting 5 V into the pad believed to
+	 * be phase A *lowered* CMPRES.  A single-phase injection can only lower
+	 * CMPRES by raising the neutral above the selected CMP+ input, so either
+	 * the injected pad was not the selected phase or the CMP+ pin mapping is
+	 * not what the pin table suggests.  Cycling the mux and announcing the
+	 * index with 1/2/3 LED pulses settles the mapping in one run, without a
+	 * multimeter and without rebuilding per phase. */
+	P_SW2 |= 0x80; /* CMPEXCFG lives in the XFR space */
 	CMPCR2 = 0x10;
 	CMPCR1 = 0x80; /* CMPEN = 1 only: CMPOE = 0, PIE = NIE = 0 */
 
@@ -281,36 +291,36 @@ void directAppB1ProbeLoop(void)
 	RELOAD_WATCHDOG_COUNTER();
 
 	for (;;) {
-		/* ~900 ms of continuous mirroring: LED on <=> CMPRES = 1 <=>
-		 * CMP+ (phase divider) above CMP- (virtual neutral). */
-		for (chunk = 0; chunk < 90; chunk++) {
-			/* TMR3 gives the 10 ms window (and keeps feeding the watchdog
-			 * inside it, the WDT budget is ~315 ms). */
-			T3R = 0;
-			TMR3_RELOAD(10000);
-			T3IF = 0;
-			T3R = 1;
-			while (!T3IF) {
-				STATUS_LED_PIN = CMPRES;
+		for (phase = 0; phase < 3; phase++) {
+			/* One, two or three forced bright pulses announce CMPPS 0
+			 * (P4.6), 1 (P5.0) or 2 (P5.1).  Forced pulses are visible
+			 * whether the mirror below ends up on or off. */
+			CMPEXCFG = (uint8_t)phase;
+			for (chunk = 0; chunk <= phase; chunk++) {
+				STATUS_LED_PIN = 1;
 				RELOAD_WATCHDOG_COUNTER();
+				delayMillis(120);
+				STATUS_LED_PIN = 0;
+				RELOAD_WATCHDOG_COUNTER();
+				delayMillis(120);
+			}
+			delayMillis(400);
+
+			/* ~2 s of continuous mirroring: LED on <=> CMPRES = 1 <=>
+			 * the selected CMP+ divider above CMP- (virtual neutral). */
+			for (chunk = 0; chunk < 200; chunk++) {
+				/* TMR3 gives the 10 ms window (and keeps feeding the
+				 * watchdog inside it, the WDT budget is ~315 ms). */
+				T3R = 0;
+				TMR3_RELOAD(10000);
+				T3IF = 0;
+				T3R = 1;
+				while (!T3IF) {
+					STATUS_LED_PIN = CMPRES;
+					RELOAD_WATCHDOG_COUNTER();
+				}
 			}
 		}
-
-		/* Liveness marker: four 30 ms pulses, deliberately *blinking* rather
-		 * than a steady "dark" gap.  A steady gap would be invisible when
-		 * CMPRES is 0 (which is exactly the "B1 failed" outcome), so the old
-		 * marker made a dead MCU and a working-but-idle comparator look
-		 * identical.  Blinking produces four visible edges whether the LED
-		 * was continuously on or continuously off. */
-		for (chunk = 0; chunk < 4; chunk++) {
-			STATUS_LED_PIN = 1;
-			RELOAD_WATCHDOG_COUNTER();
-			delayMillis(30);
-			STATUS_LED_PIN = 0;
-			RELOAD_WATCHDOG_COUNTER();
-			delayMillis(30);
-		}
-		STATUS_LED_PIN = CMPRES;
 	}
 }
 #endif

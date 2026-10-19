@@ -7,9 +7,10 @@
 - [ ] 烧录 HEX 首地址为 0；STC-ISP IRC 频率设 40 MHz；EEPROM 区覆盖 0xFFF800。
 - [ ] 上电后 P3.5 (ENABLE) = 0 V；P0.0-P0.5 = 0 V。
 - [ ] P4.1 LED1 为 2 Hz 心跳灯（每 250 ms 翻转）；量 10 个周期 ≈ 5.0 s 可粗验 40 MHz（B2，见 README §5.6）。
-- [ ] B1 判定实验（独立一次烧写，见 README §6 B1）：烧 `DIRECT_APP_B1_PROBE=1` 构建，LED1 改为镜像
-      `CMPRES`，每约 0.9 s 插入 4 次 30 ms 亮/灭闪烁表示程序在跑（**先确认有闪烁**，
-      没闪烁=程序没跑，不能当作 B1 结论）；按 §6 步骤 A/B/C 判定比较器负端是否接上虚拟中性点。
+- [ ] B1 判定实验（独立一次烧写，见 README §6 B1）：烧 `DIRECT_APP_B1_PROBE=1` 构建，LED1 镜像
+      `CMPRES`；探针自动轮换 `CMPPS` 0→1→2，每段先给 1/2/3 次亮脉冲报段号、再镜像约 2 s。
+      断开电机，用 10k 把 5 V 接到 A 相焊盘，记录**哪一段**的 LED 稳定亮：
+      1 次 = P4.6（手册映射），2/3 次 = P5.0/P5.1（需修正映射），都不亮 = 注入点不是 CMP+。
 - [ ] map 静态核对（不接板即可做）：默认构建的 `Listings/AI8051U_DirectApp.map` **不得**出现
       `?PR?IV?41`，也不应出现 `?PR?IV?21`；`python3 tools/verify_direct_app.py` 应 0 failure。
 - [ ] B1 关闭构建（`DIRECT_APP_B1_COMPARATOR_CLOSED=1`）map 核对：应出现 `FF00ABH ?PR?IV?21`
