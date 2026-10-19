@@ -59,11 +59,26 @@ static uint16_t get_timer_us16(void) {
 }
 
 /*
-  delay by microseconds, max 65535
+  delay by microseconds, max 65535 per TMR3 reload.
+  Longer delays are split into 65000 us chunks: the old code passed the
+  argument straight into TMR3_RELOAD(uint16_t), so delayMicros(100000UL)
+  silently became 34464 us (34.5 ms) instead of 100 ms.
  */
 void delayMicros(uint32_t micros) {
+	while (micros > 65000UL) {
+		T3R = 0;
+		TMR3_RELOAD(65000);
+		T3IF = 0;
+		T3R = 1;
+		while (!T3IF)
+			;
+		micros -= 65000UL;
+	}
+	if (micros == 0) {
+		return;
+	}
 	T3R = 0;
-	TMR3_RELOAD(micros);
+	TMR3_RELOAD((uint16_t)micros);
 	T3IF = 0;
 	T3R = 1;
 	while (!T3IF)

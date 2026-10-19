@@ -253,12 +253,20 @@ void directAppB1ProbeLoop(void)
 	directAppSafeOutputs();
 
 	/* Analog inputs, high impedance, digital input disabled: the phase
-	 * dividers and the virtual neutral network are driven by the board. */
-	gpio_mode_set(P4, GPIO_ModePin_5 | GPIO_ModePin_6, GPIO_Mode_AIN);
+	 * dividers and the virtual neutral network are driven by the board.
+	 * P4.4 must be included: it is the comparator negative input and shares
+	 * its pad with P4.5 on this package.  CMP_Init() already set it, but the
+	 * probe repeats it so the probe cannot inherit a quasi-bidirectional
+	 * (internal weak pull up) P4.4 from any earlier code path -- that would
+	 * pull the neutral network up and make the probe report a false "B1
+	 * failed". */
+	gpio_mode_set(P4, GPIO_ModePin_4 | GPIO_ModePin_5 | GPIO_ModePin_6, GPIO_Mode_AIN);
 	gpio_mode_set(P5, GPIO_ModePin_0 | GPIO_ModePin_1, GPIO_Mode_AIN);
 	/* P4.1 stays a firmware driven output: CMPOE is left clear and CMPRES is
 	 * mirrored, so the LED keeps working and no port driver contends with the
-	 * comparator output driver. */
+	 * comparator output driver.  CMPOE must stay 0 here: with CMPOE = 1 the
+	 * comparator drives the pad and the firmware's LED writes below would be
+	 * overridden, which would also hide the liveness tick. */
 
 	/* CMP+ = P4.6/P5.0/P5.1 by CMPPS, CMP- = P4.4 (same pin as P4.5 on this
 	 * package, which is where the board's virtual neutral goes: that is the
@@ -267,7 +275,7 @@ void directAppB1ProbeLoop(void)
 	 * probe polls CMPRES, so no vector above C251's 0..31 range is needed. */
 	CMPEXCFG = (uint8_t)(DIRECT_APP_B1_PROBE_CMPPS & 0x03);
 	CMPCR2 = 0x10;
-	CMPCR1 = 0x82; /* CMPEN = 1, CMPOE = 1, PIE = NIE = 0 */
+	CMPCR1 = 0x80; /* CMPEN = 1 only: CMPOE = 0, PIE = NIE = 0 */
 
 	IWDG_Init();
 	RELOAD_WATCHDOG_COUNTER();
@@ -288,10 +296,20 @@ void directAppB1ProbeLoop(void)
 			}
 		}
 
-		/* Liveness marker: 100 ms dark.  Without it a comparator that never
-		 * moves would look exactly like a hung MCU. */
-		STATUS_LED_PIN = 0;
-		delayMicros(100000UL);
+		/* Liveness marker: four 30 ms pulses, deliberately *blinking* rather
+		 * than a steady "dark" gap.  A steady gap would be invisible when
+		 * CMPRES is 0 (which is exactly the "B1 failed" outcome), so the old
+		 * marker made a dead MCU and a working-but-idle comparator look
+		 * identical.  Blinking produces four visible edges whether the LED
+		 * was continuously on or continuously off. */
+		for (chunk = 0; chunk < 4; chunk++) {
+			STATUS_LED_PIN = 1;
+			RELOAD_WATCHDOG_COUNTER();
+			delayMillis(30);
+			STATUS_LED_PIN = 0;
+			RELOAD_WATCHDOG_COUNTER();
+			delayMillis(30);
+		}
 		STATUS_LED_PIN = CMPRES;
 	}
 }

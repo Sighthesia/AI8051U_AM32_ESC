@@ -593,6 +593,21 @@ def check_gate() -> None:
           "for (;;)" in probe_body and "RELOAD_WATCHDOG_COUNTER()" in probe_body)
     check("AC-09", "B1 probe polls CMPRES (no comparator interrupt, no vector > 31)",
           "CMPRES" in probe_body and "CMPIF" not in probe_body)
+    # The probe must keep CMPOE clear: with CMPOE = 1 the comparator drives
+    # P4.1 and the firmware's LED writes are overridden, which would also hide
+    # the liveness marker.  CMPCR1 = 0x80 is CMPEN only.
+    check("AC-09", "B1 probe leaves CMPOE clear so P4.1 stays a firmware output",
+          re.search(r"CMPCR1\s*=\s*0x80\s*;", probe_body) is not None
+          and "CMPCR1 = 0x82" not in probe_body,
+          "CMPOE = 1 would let the comparator drive the pad")
+    check("AC-09", "B1 probe marks liveness with visible edges, not a dark gap",
+          "STATUS_LED_PIN = 1;" in probe_body
+          and re.search(r"delayMillis\(", probe_body) is not None,
+          "a dark gap is invisible when CMPRES is 0")
+    check("AC-09", "B1 probe drives P4.4 as an analog input (no weak pull up)",
+          re.search(r"gpio_mode_set\(P4,[^;]*GPIO_ModePin_4[^;]*GPIO_Mode_AIN\)", probe_body)
+          is not None,
+          "a quasi-bidirectional P4.4 would pull the neutral network up")
     permit_match = re.search(
         r"uint8_t directAppMotorEnablePermitted\(void\)\s*\{(.*?)\n\}", c_code, re.S)
     permit_body = permit_match.group(1) if permit_match else ""
