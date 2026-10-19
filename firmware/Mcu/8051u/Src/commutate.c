@@ -21,6 +21,11 @@ bool zcfound = 0; // 零交叉发现
 bool do_once_sinemode;
 uint8_t desync_happened = 0; // 失步标志
 
+#if defined(AI8051U_DIRECT_APP) && DIRECT_APP_B1_COMPARATOR_CLOSED
+/* 比较器中断边沿选择（commutate.h 的 Direct App 分支用；见该处注释）。 */
+uint8_t comp_edge_rising = 0; // 1 = 上升沿
+#endif
+
 // Counters
 int8_t step = 0; // 换相步骤
 uint8_t filter_level = 0; // 滤波等级

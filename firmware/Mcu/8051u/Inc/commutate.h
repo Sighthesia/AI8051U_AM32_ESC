@@ -9,17 +9,38 @@
 #define INC_COMMUTATE_H_
 
 #include "mcu.h"
+#include "direct_app.h"
 
 #define COMP_P46 0x00
 #define COMP_P50 0x01
 #define COMP_P51 0x02
 
+#if defined(AI8051U_DIRECT_APP) && DIRECT_APP_B1_COMPARATOR_CLOSED
+/* Direct App + B1 判定通过：过零走比较器自身中断（向量 21 / 00ABH）。
+ * CMPCR1 的 PIE（上升沿）/ NIE（下降沿）既是边沿选择也是中断使能，不像
+ * P4IM0 那样可以"只选边沿不使能"，所以把边沿选择记在 comp_edge_rising，
+ * 真正的使能仍只发生在 PeriodElapsedCallback() 的 enableCompInterrupts()，
+ * 否则 zcfoundroutine() 的低速轮询模式（old_routine）会被 changeCompInput()
+ * 提前打开中断。
+ * P4.1 口中断（向量 41）在 C251 里无法编码，整个 Direct App 生命周期内
+ * 都不能使能，因此 CMPOE 保持 0、P4.1 继续作状态灯。 */
+extern uint8_t comp_edge_rising; // 比较器中断边沿：1 = 上升沿
+#define ENABLE_RISE_INTERRUPT()		(comp_edge_rising = 1)
+#define ENABLE_FALL_INTERRUPT()		(comp_edge_rising = 0)
+#define maskPhaseInterrupts()		do { PIE = 0; NIE = 0; } while (0)
+#define enableCompInterrupts()		do { CMPIF = 0; \
+										if (comp_edge_rising) { NIE = 0; PIE = 1; } \
+										else { PIE = 0; NIE = 1; } } while (0)
+#else
+/* 参考分支（非 Direct App，或 B1 未判定的 Direct App）：比较器结果经 CMPOE
+ * 送到 P4.1，过零用 P4.1 口中断（向量 41）。 */
 #define ENABLE_RISE_INTERRUPT()		P4IM0 |= 0x02
 #define ENABLE_FALL_INTERRUPT()			P4IM0 &= ~0x02
-
-#define getCompOutputLevel()	(CMPRES)
 #define maskPhaseInterrupts()	P4INTE &= ~0x02
 #define enableCompInterrupts()	P4INTE |= 0x02
+#endif
+
+#define getCompOutputLevel()	(CMPRES)
 
 extern bool forward; // 正转
 extern bool rising; // 上升沿

@@ -136,6 +136,16 @@ extern uint8_t directAppMotorEnablePermitted(void);
 extern uint8_t directAppFaultPinAsserted(void);
 extern void directAppEnableDriver(void);
 extern void directAppDisableDriver(void);
+#if defined(AI8051U_DIRECT_APP) && DIRECT_APP_B1_COMPARATOR_CLOSED
+/* Only compiled when B1 is closed, and only called after the runtime gate has
+ * let the motor path through.  Turns the comparator on (CMPEN=1) but leaves
+ * its interrupt masked (PIE=NIE=0, armed later by PeriodElapsedCallback());
+ * CMPOE stays 0, so P4.1 remains the status LED.  Vector 41 can never be
+ * encoded by C251, so the zero cross uses the comparator's own vector 21.
+ * CMPCR2 (LCDTY digital filter, analog filter) is not calibrated yet, see
+ * firmware/DirectApp/README.md section 4.1.2. */
+extern void directAppEnableComparatorZeroCross(void);
+#endif
 /* Never returns. Keeps the bridge disabled, services the watchdog, and blinks
  * the status LED during bring-up. DMA diagnostics remain disabled pending map
  * and hardware verification. */

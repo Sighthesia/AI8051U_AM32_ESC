@@ -396,6 +396,13 @@ void main(void)
 	}
 
 	/* Only an explicitly armed build reaches here. */
+#if defined(AI8051U_DIRECT_APP) && DIRECT_APP_B1_COMPARATOR_CLOSED
+	/* B1 comparator path (see Inc/direct_app.h): comparator on, zero crosses
+	 * on the comparator's own interrupt (vector 21), P4.1 stays the status
+	 * LED.  This only runs when the whole gate above has let the motor path
+	 * through; with B1 open this code is not compiled. */
+	directAppEnableComparatorZeroCross();
+#endif
 	ET0 = 1;
 	IE2 |= 0x40;
 

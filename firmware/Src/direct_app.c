@@ -106,9 +106,15 @@ void directAppSafeOutputs(void)
 	directAppGatePinsLow();
 
 	/* 2. No sensorless BEMF control: comparator and its interrupt stay off
-	 *    because CMP- cannot reach the neutral network on this package (B1). */
+	 *    because CMP- cannot reach the neutral network (B1) until it is
+	 *    closed.  The P4.1 port interrupt (vector 41) can never be used by
+	 *    this build, so the comparator interrupt is masked at the comparator
+	 *    itself (PIE/NIE) and its pending flag is cleared. */
 	CMPEN = 0;
 	CMPOE = 0;
+	PIE = 0;
+	NIE = 0;
+	CMPIF = 0;
 	P4INTE &= ~0x02;
 
 	/* 3. Every interrupt that can start commutation. */
@@ -171,6 +177,33 @@ void directAppEnableDriver(void)
 		directAppSafeOutputs();
 	}
 }
+
+#if defined(AI8051U_DIRECT_APP) && DIRECT_APP_B1_COMPARATOR_CLOSED
+void directAppEnableComparatorZeroCross(void)
+{
+	/* Sensorless zero cross source for a build where B1 is closed.
+	 *
+	 * CMP- is P4.4 (shares pin 30 with P4.5, where the board's virtual
+	 * neutral network goes) and CMP+ is selected per commutation step by
+	 * phaseouts.c.  CMPOE stays 0, so the comparator output never drives
+	 * P4.1: LED1 keeps working as the status LED and the P4.1 port
+	 * interrupt (vector 41) is never enabled.  Zero crosses arrive on the
+	 * comparator's own interrupt (vector 21); the edge is armed later by
+	 * PeriodElapsedCallback() -> enableCompInterrupts(), not here.
+	 *
+	 * CMPCR2 = 41 matches the reference port: analog filter on (DISFLT=0)
+	 * plus LCDTY=41 digital filter ticks.  The delay this adds relative to
+	 * the real zero cross interacts with AM32's filter_level and is NOT
+	 * calibrated yet; it is a bench item (README section 4.1.2). */
+	P4INTE &= ~0x02;      /* vector 41 (P4.1 port) stays masked forever */
+	CMPCR1 = 0x00;        /* full reset: CMPEN=0, CMPIF=0, PIE=NIE=0, CMPOE=0 */
+	CMPCR2 = 41;          /* LCDTY=41, DISFLT=0, INVCMPO=0 */
+	CMPO_S = 1;           /* CMPOE=0, so this does not touch P4.1 */
+	CMPEXCFG = 0x00;      /* CMP+ = P4.6 until commutate() picks a phase */
+	CMPIF = 0;            /* clear before enabling */
+	CMPEN = 1;            /* comparator on, interrupts still masked */
+}
+#endif
 
 void directAppSafeIdleLoop(void)
 {
