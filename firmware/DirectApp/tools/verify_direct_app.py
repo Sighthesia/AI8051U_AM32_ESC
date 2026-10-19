@@ -31,6 +31,10 @@ TARGETS = os.path.join(FW, "Inc", "targets.h")
 DIRECT_H = os.path.join(FW, "Inc", "direct_app.h")
 DIRECT_C = os.path.join(FW, "Src", "direct_app.c")
 MAIN_C = os.path.join(FW, "Src", "main.c")
+COMMUTATE_H = os.path.join(FW, "Mcu", "8051u", "Inc", "commutate.h")
+COMMUTATE_C = os.path.join(FW, "Mcu", "8051u", "Src", "commutate.c")
+IT_H = os.path.join(FW, "Mcu", "8051u", "Inc", "stc8051u_it.h")
+IT_C = os.path.join(FW, "Mcu", "8051u", "Src", "stc8051u_it.c")
 ADC_C = os.path.join(FW, "Mcu", "8051u", "Src", "adc.c")
 ADC_H = os.path.join(FW, "Mcu", "8051u", "Inc", "adc.h")
 PERIPH_C = os.path.join(FW, "Mcu", "8051u", "Src", "peripherals.c")
@@ -469,6 +473,22 @@ def check_build_artifacts() -> None:
           not too_high,
           "vectors found: %s" % (", ".join(str(n) for n in sorted(set(vectors))) or "none"))
 
+    # B1 zero cross path: vector 41 (P4.1 port interrupt) cannot be encoded by
+    # C251 and must never be linked; the B1 closed build uses the comparator's
+    # own vector 21 (00ABH) instead.
+    check("B1", "P4.1 port interrupt vector 41 is never linked",
+          not re.search(r"\?PR\?IV\?41\b", map_text),
+          "vector 41 cannot be encoded by C251 and the P4.1 port interrupt must "
+          "stay masked forever")
+    vector21 = re.search(r"^\s*([0-9A-F]{4,8})H\b.*\?PR\?IV\?21\b", map_text, re.M)
+    check("B1", "comparator vector 21 is only linked with the CMP_ISR handler",
+          vector21 is None or "CMP_ISR" in map_text,
+          "no vector 21 in the default build" if vector21 is None
+          else "map came from the DIRECT_APP_B1_COMPARATOR_CLOSED=1 build")
+    check("B1", "comparator vector 21 sits at its 00ABH vector address",
+          vector21 is None or vector21.group(1).upper() == "FF00AB",
+          "?PR?IV?21 at %sH" % (vector21.group(1) if vector21 else "not linked (default build)"))
+
     # XDATA/DMA: a 16 bit DMA address register cannot reach 0x10000 and above.
     for symbol in ("adc_dma_buffer", "dma_buffer", "aTxBuffer"):
         match = re.search(r"^\s*([0-9A-F]{8})H\b.*\b%s\b" % re.escape(symbol), map_text, re.M)
@@ -679,6 +699,87 @@ def check_dma() -> None:
           "#ifndef AI8051U_DIRECT_APP" in kiss_code and "DMA_UR1T_CR" in kiss_code)
 
 
+def check_comparator_zero_cross() -> None:
+    """B1 zero cross path: comparator's own interrupt (vector 21) instead of the
+    P4.1 port interrupt (vector 41), which Keil C251 cannot encode."""
+    com_h = read(COMMUTATE_H)
+    it_h = read(IT_H)
+    it_c = read(IT_C)
+    direct_c = code_of(read(DIRECT_C))
+    main_c = code_of(read(MAIN_C))
+
+    # --- the zero cross macros in commutate.h --------------------------------
+    match = re.search(
+        r"#if\s+defined\(AI8051U_DIRECT_APP\)\s*&&\s*DIRECT_APP_B1_COMPARATOR_CLOSED\s*\n(.*?)\n#else\b",
+        com_h, re.S)
+    branch = match.group(1) if match else ""
+    branch_code = code_of(branch)
+    check("B1", "commutate.h has a Direct App + B1 closed zero cross branch",
+          branch != "")
+    check("B1", "the Direct App + B1 closed branch never writes P4INTE/P4IM0",
+          branch != "" and "P4INTE" not in branch_code and "P4IM0" not in branch_code,
+          "vector 41 must stay masked for the whole Direct App lifetime")
+    check("B1", "the comparator macros select the edge via PIE/NIE",
+          re.search(r"PIE\s*=\s*1", branch_code) is not None
+          and re.search(r"NIE\s*=\s*1", branch_code) is not None
+          and re.search(r"PIE\s*=\s*0", branch_code) is not None
+          and re.search(r"NIE\s*=\s*0", branch_code) is not None,
+          "PIE = rising edge, NIE = falling edge")
+    check("B1", "arming the comparator interrupt clears CMPIF first",
+          re.search(r"CMPIF\s*=\s*0", branch_code) is not None)
+    check("B1", "the interrupt edge is remembered in comp_edge_rising",
+          "extern uint8_t comp_edge_rising;" in branch
+          and re.search(r"uint8_t\s+comp_edge_rising\s*=\s*0\s*;", read(COMMUTATE_C)) is not None)
+
+    # --- vector selection in stc8051u_it.h -----------------------------------
+    it_h_code = code_of(it_h)
+    check("B1", "CMP_IRQHandler uses the comparator vector for the B1 closed build",
+          re.search(
+              r"#if\s+defined\(AI8051U_DIRECT_APP\)\s*&&\s*DIRECT_APP_B1_COMPARATOR_CLOSED\s*\n"
+              r"#define\s+CMP_IRQHandler\(val\)\s+CMP_ISR\(val\)\s+INTERRUPT\(CMP_VECTOR\)",
+              it_h_code) is not None, "INTERRUPT(CMP_VECTOR) = vector 21 / 00ABH")
+    check("B1", "the reference branch keeps the P4INT_VECTOR handler",
+          re.search(r"INTERRUPT\(P4INT_VECTOR\)\s+USING\(2\)", it_h) is not None)
+
+    # --- the ISR in stc8051u_it.c --------------------------------------------
+    da_match = re.search(
+        r"#if\s+defined\(AI8051U_DIRECT_APP\)\s*&&\s*DIRECT_APP_B1_COMPARATOR_CLOSED\s*\n"
+        r"(.*?)\n#elif\b", it_c, re.S)
+    da_handler = code_of(da_match.group(1)) if da_match else ""
+    check("B1", "Direct App comparator ISR calls interruptRoutine() and clears CMPIF",
+          da_handler != "" and "CMP_IRQHandler" in da_handler
+          and "interruptRoutine()" in da_handler
+          and re.search(r"CMPIF\s*=\s*0", da_handler) is not None,
+          "manual 13.5.19: CMPIF is cleared by writing 0")
+    ref_match = re.search(r"#elif\s+!defined\(AI8051U_DIRECT_APP\)\s*\n(.*?)\n#endif", it_c, re.S)
+    ref_handler = code_of(ref_match.group(1)) if ref_match else ""
+    check("B1", "reference branch keeps the P4INTF based handler",
+          ref_handler != "" and "P4INTF" in ref_handler and "CMPIF" not in ref_handler)
+
+    # --- safe state and enable path ------------------------------------------
+    safe = re.search(r"void directAppSafeOutputs\(void\)\s*\{(.*?)\n\}", direct_c, re.S)
+    safe_body = safe.group(1) if safe else ""
+    check("AC-07", "safe state masks the comparator interrupt at its source (PIE/NIE)",
+          re.search(r"PIE\s*=\s*0", safe_body) is not None
+          and re.search(r"NIE\s*=\s*0", safe_body) is not None
+          and re.search(r"CMPIF\s*=\s*0", safe_body) is not None)
+
+    enable = re.search(
+        r"#if\s+defined\(AI8051U_DIRECT_APP\)\s*&&\s*DIRECT_APP_B1_COMPARATOR_CLOSED\s*\n"
+        r"void\s+directAppEnableComparatorZeroCross\(void\)\s*\{(.*?)\n\}", direct_c, re.S)
+    enable_body = enable.group(1) if enable else ""
+    check("B1", "the comparator is enabled but its output stays away from P4.1",
+          enable_body != "" and "CMPOE" not in enable_body
+          and re.search(r"CMPEN\s*=\s*1", enable_body) is not None
+          and re.search(r"CMPIF\s*=\s*0", enable_body) is not None
+          and re.search(r"P4INTE\s*&=\s*~0x02", enable_body) is not None,
+          "CMPOE = 0 keeps P4.1 as the status LED")
+    check("B1", "the comparator is only enabled after the runtime gate",
+          "directAppEnableComparatorZeroCross();" in main_c
+          and main_c.index("directAppEnableComparatorZeroCross();")
+          > main_c.index("directAppSafeIdleLoop();"))
+
+
 def main() -> int:
     check_ref_tree()
     check_project()
@@ -690,6 +791,7 @@ def main() -> int:
     check_eeprom()
     check_peripherals()
     check_dma()
+    check_comparator_zero_cross()
     check_build_artifacts()
 
     width = max(len(cid) for cid, _, _, _ in results)
