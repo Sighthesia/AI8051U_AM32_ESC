@@ -267,9 +267,11 @@ static void probeDelayMs(uint16_t ms)
 void directAppB1ProbeLoop(void)
 {
 	uint8_t phase;
-	uint16_t chunk; /* 16 bit: the mirror window counter goes past 255 and a
-	                 * uint8_t would wrap at 256, making `chunk < 300` always
-	                 * true and hanging the probe in the first window. */
+	uint16_t chunk;
+	uint16_t phase_edges;
+	uint16_t best_edges;
+	uint8_t first;
+	uint8_t changed;
 
 	/* Bridge off first.  directAppSafeOutputs() also clears CMPEN/CMPOE, so
 	 * the comparator is enabled after it, never before. */
@@ -278,72 +280,84 @@ void directAppB1ProbeLoop(void)
 	/* Analog inputs, high impedance, digital input disabled: the phase
 	 * dividers and the virtual neutral network are driven by the board.
 	 * P4.4 must be included: it is the comparator negative input and shares
-	 * its pad with P4.5 on this package.  CMP_Init() already set it, but the
-	 * probe repeats it so the probe cannot inherit a quasi-bidirectional
-	 * (internal weak pull up) P4.4 from any earlier code path -- that would
-	 * pull the neutral network up and make the probe report a false "B1
-	 * failed". */
+	 * its pad with P4.5 on this package. */
 	gpio_mode_set(P4, GPIO_ModePin_4 | GPIO_ModePin_5 | GPIO_ModePin_6, GPIO_Mode_AIN);
 	gpio_mode_set(P5, GPIO_ModePin_0 | GPIO_ModePin_1, GPIO_Mode_AIN);
-	/* P4.1 stays a firmware driven output: CMPOE is left clear and CMPRES is
-	 * mirrored, so the LED keeps working and no port driver contends with the
-	 * comparator output driver.  CMPOE must stay 0 here: with CMPOE = 1 the
-	 * comparator drives the pad and the firmware's LED writes below would be
-	 * overridden, which would also hide the liveness tick. */
 
-	/* CMP+ = P4.6/P5.0/P5.1 by CMPPS, CMP- = P4.4 (same pin as P4.5 on this
-	 * package, which is where the board's virtual neutral goes: that is the
-	 * question this probe answers).  No hysteresis, forward output, 0.1us
-	 * analog filter, LCDTY=16 digital filter.  No comparator interrupt: the
-	 * probe polls CMPRES, so no vector above C251's 0..31 range is needed.
+	/* CMP+ = P4.6 / P5.0 / P5.1 selected by CMPPS, CMP- = P4.4 (the pad the
+	 * board's virtual neutral network uses).  CMPOE stays 0 so P4.1 keeps
+	 * driving LED1 from firmware.  No comparator interrupt: CMPRES is polled.
 	 *
-	 * The probe cycles CMPPS 0 -> 1 -> 2 instead of using one fixed phase.
-	 * The first bench run showed that injecting 5 V into the pad believed to
-	 * be phase A *lowered* CMPRES.  A single-phase injection can only lower
-	 * CMPRES by raising the neutral above the selected CMP+ input, so either
-	 * the injected pad was not the selected phase or the CMP+ pin mapping is
-	 * not what the pin table suggests.  Cycling the mux and announcing the
-	 * index with 1/2/3 LED pulses settles the mapping in one run, without a
-	 * multimeter and without rebuilding per phase. */
+	 * Hand spin test: instead of injecting a DC level into a pad and reading
+	 * a static comparator level, spin the motor by hand and look for zero
+	 * cross events.  A spinning rotor puts a back EMF on every phase, so the
+	 * selected CMP+ crosses CMP- twice per electrical period.  Nothing has to
+	 * be identified on the board and a common mode injection cannot cancel
+	 * the signal: if the analog path is connected, CMPRES toggles.
+	 * DISFLT = 1 removes the digital filter delay so the crossings are not
+	 * smoothed away. */
 	P_SW2 |= 0x80; /* CMPEXCFG lives in the XFR space */
-	CMPCR2 = 0x10;
+	CMPCR2 = 0x40; /* DISFLT = 1, LCDTY = 0, INVCMPO = 0 */
 	CMPCR1 = 0x80; /* CMPEN = 1 only: CMPOE = 0, PIE = NIE = 0 */
 
 	IWDG_Init();
 	RELOAD_WATCHDOG_COUNTER();
 
+	/* Three quick blinks at power up: the probe is running. */
+	for (chunk = 0; chunk < 3; chunk++) {
+		STATUS_LED_PIN = 1;
+		probeDelayMs(80);
+		STATUS_LED_PIN = 0;
+		probeDelayMs(80);
+	}
+
 	for (;;) {
+		best_edges = 0;
+
+		/* ~0.5 s of observation, split evenly over the three CMP+ inputs
+		 * so a wrong pin mapping cannot hide the signal.  Each 10 ms slot
+		 * counts at most one crossing, which keeps the poll loop fast
+		 * enough to catch a hand spun back EMF (a few tens of Hz). */
 		for (phase = 0; phase < 3; phase++) {
-			/* One, two or three slow forced pulses announce CMPPS 0
-			 * (P4.6), 1 (P5.0) or 2 (P5.1). */
 			CMPEXCFG = (uint8_t)phase;
-			for (chunk = 0; chunk <= phase; chunk++) {
-				STATUS_LED_PIN = 1;
-				probeDelayMs(250);
-				STATUS_LED_PIN = 0;
-				probeDelayMs(250);
-			}
-
-			/* One full second of darkness separates the announcement from the
-			 * mirror window.  Without it a lit mirror window visually merges
-			 * with the last announcement pulse and it is impossible to tell
-			 * which segment was actually high. */
-			probeDelayMs(1000);
-
-			/* ~3 s of continuous mirroring: LED on <=> CMPRES = 1 <=>
-			 * the selected CMP+ divider above CMP- (virtual neutral). */
-			for (chunk = 0; chunk < 300; chunk++) {
-				/* TMR3 gives the 10 ms window (and keeps feeding the
-				 * watchdog inside it, the WDT budget is ~315 ms). */
+			probeDelayMs(2); /* let the comparator mux settle */
+			phase_edges = 0;
+			for (chunk = 0; chunk < 16; chunk++) {
 				T3R = 0;
 				TMR3_RELOAD(10000);
 				T3IF = 0;
 				T3R = 1;
+				first = CMPRES;
+				changed = 0;
 				while (!T3IF) {
-					STATUS_LED_PIN = CMPRES;
+					if (CMPRES != first) {
+						changed = 1;
+					}
 					RELOAD_WATCHDOG_COUNTER();
 				}
+				phase_edges += changed;
 			}
+			if (phase_edges > best_edges) {
+				best_edges = phase_edges;
+			}
+		}
+
+		/* Solid LED = at least one CMP+ input is toggling: a real back EMF
+		 * crosses in roughly 40% of the 10 ms slots at hand spun speed, so
+		 * 4 out of 16 is a clear signal and not noise.  No edges = one short
+		 * bright tick about once per second, so a dead probe still looks
+		 * alive.  The rotor state is the discriminator: a floating input
+		 * that only picks up noise reads "solid" while the motor is still, a
+		 * real back EMF reads "solid" only while the rotor turns. */
+		if (best_edges >= 4) {
+			STATUS_LED_PIN = 1;
+		} else {
+			STATUS_LED_PIN = 0;
+			probeDelayMs(60);
+			STATUS_LED_PIN = 1;
+			probeDelayMs(40);
+			STATUS_LED_PIN = 0;
+			probeDelayMs(400);
 		}
 	}
 }

@@ -7,11 +7,13 @@
 - [ ] 烧录 HEX 首地址为 0；STC-ISP IRC 频率设 40 MHz；EEPROM 区覆盖 0xFFF800。
 - [ ] 上电后 P3.5 (ENABLE) = 0 V；P0.0-P0.5 = 0 V。
 - [ ] P4.1 LED1 为 2 Hz 心跳灯（每 250 ms 翻转）；量 10 个周期 ≈ 5.0 s 可粗验 40 MHz（B2，见 README §5.6）。
-- [ ] B1 判定实验（独立一次烧写，见 README §6 B1）：烧 `DIRECT_APP_B1_PROBE=1` 构建，LED1 镜像
-      `CMPRES`；探针自动轮换 `CMPPS` 0→1→2，每段先给 1/2/3 次慢脉冲（250 ms 亮/灭）报段号、
-      1 s 全暗分隔、再镜像约 3 s（一轮约 15 s）。
-      断开电机，用 10k 把 5 V 接到 A 相焊盘，记录**哪一段**的 LED 稳定亮：
-      1 次 = P4.6（手册映射），2/3 次 = P5.0/P5.1（需修正映射），都不亮 = 注入点不是 CMP+。
+- [ ] B1 判定实验（独立一次烧写，见 README §6 B1）：烧 `DIRECT_APP_B1_PROBE=1` 构建。
+      **接上电机**（R5 这一路），MCU 供电即可，母线可以不加电。上电应先看到 3 次快闪；
+      静止时 LED 为每秒一次 60 ms 短亮；用手（或电钻）快速连续转动电机，LED 应变为**常亮**，
+      停手后约 0.5 s 退回每秒短亮。判据：**静止安静 + 转动常亮** = B1 通过；
+      静止就常亮 = 该输入悬空拾噪；怎么转都不亮 = 三个 CMP+ 都看不到反电动势。
+      手转太慢判不出来时换电钻。探针里 `CHYS = 00`（0 mV 迟滞）；若噪声大改成
+      `CHYS = 01`（10 mV 迟滞）。
 - [ ] map 静态核对（不接板即可做）：默认构建的 `Listings/AI8051U_DirectApp.map` **不得**出现
       `?PR?IV?41`，也不应出现 `?PR?IV?21`；`python3 tools/verify_direct_app.py` 应 0 failure。
 - [ ] B1 关闭构建（`DIRECT_APP_B1_COMPARATOR_CLOSED=1`）map 核对：应出现 `FF00ABH ?PR?IV?21`
