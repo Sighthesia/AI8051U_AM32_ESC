@@ -79,9 +79,19 @@
 	(DIRECT_APP_B4_CURRENT_CLOSED ? 0 : DIRECT_APP_BLOCKER_B4) | \
 	(DIRECT_APP_B5_CN3_CLOSED ? 0 : DIRECT_APP_BLOCKER_B5))
 
-/* Safe idle only services the watchdog and status LED while DMA is disabled. */
-#define DIRECT_APP_LED_TOGGLE_COUNTS 3000
-#define DIRECT_APP_TELEMETRY_COUNTS 4000
+/* Safe idle only services the watchdog and status LED while DMA is disabled.
+ *
+ * The heartbeat is built on the TMR3 microsecond time base (which is derived
+ * from CPU_FREQUENCY_MHZ) and *not* on a loop iteration counter: one pass of
+ * the safe loop is only a few microseconds long, so a counter made the LED
+ * toggle in the tens of kHz range, i.e. it looked almost constantly lit on
+ * hardware (see firmware/DirectApp/README.md section 5.6).  The watchdog is fed
+ * every DIRECT_APP_WDT_FEED_MS while a LED state is held, so the blink period
+ * can be long and human readable without risking a watchdog reset.  Budget:
+ * WDT_PS = 4 gives 12 x 32768 x 2^5 / SYSclk = ~315 ms at 40 MHz
+ * (manual section 8.1.1), so 10 ms leaves a wide margin. */
+#define DIRECT_APP_LED_BLINK_MS 250
+#define DIRECT_APP_WDT_FEED_MS 10
 
 extern uint8_t direct_app_blockers;        /* DIRECT_APP_BLOCKERS_OPEN */
 extern uint8_t direct_app_nfault_asserted; /* 1 while DRV8320H nFAULT is low */

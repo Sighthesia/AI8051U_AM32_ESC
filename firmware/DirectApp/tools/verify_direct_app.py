@@ -549,6 +549,14 @@ def check_gate() -> None:
           "send_telem_DMA" not in idle_body)
     check("AC-09", "safe idle loop does not build a telemetry package",
           "makeTelemPackage" not in idle_body)
+    check("AC-09", "safe idle heartbeat uses the TMR3 microsecond time base",
+          "delayMicros" in idle_body and "DIRECT_APP_LED_BLINK_MS" in idle_body)
+    check("AC-09", "watchdog is fed while a LED state is held",
+          re.search(r"while \(held_ms < DIRECT_APP_LED_BLINK_MS\) \{[^}]*RELOAD_WATCHDOG_COUNTER\(\)",
+                    idle_body) is not None)
+    check("AC-09", "a LED state is held for a human readable time",
+          re.search(r"#define DIRECT_APP_LED_BLINK_MS (\d+)", read(DIRECT_H)) is not None and
+          int(re.search(r"#define DIRECT_APP_LED_BLINK_MS (\d+)", read(DIRECT_H)).group(1)) >= 50)
 
 
 def check_main() -> None:

@@ -169,28 +169,38 @@ void directAppEnableDriver(void)
 
 void directAppSafeIdleLoop(void)
 {
-	uint16_t led_counter = 0;
-
 	IWDG_Init();
 	RELOAD_WATCHDOG_COUNTER();
 
 	for (;;) {
+		uint16_t held_ms = 0;
+
 		/* Re-assert on every pass: cheap, and it means a stray write by any
 		 * other code path cannot leave the bridge energised. */
 		directAppSafeOutputs();
-		RELOAD_WATCHDOG_COUNTER();
 
 		/* Direct App safe idle: no ADC sampling and no DMA telemetry.  The
 		 * ADC/UART DMA target addresses are unverified, so this loop only
 		 * keeps the bridge disabled, feeds the watchdog and blinks the status
-		 * LED.  No sampling or telemetry DMA is started. */
-
-		led_counter++;
-		if (led_counter > DIRECT_APP_LED_TOGGLE_COUNTS) {
-			led_counter = 0;
-			/* Slow blink on P4.1 (LED1): the MCU is alive and the bridge is
-			 * disabled.  Loop timing is approximate, see direct_app.h. */
-			STATUS_LED_PIN = !STATUS_LED_PIN;
+		 * LED.  No sampling or telemetry DMA is started.
+		 *
+		 * The heartbeat waits on the TMR3 microsecond base (configured for
+		 * CPU_FREQUENCY_MHZ) instead of counting loop passes, so the blink
+		 * rate no longer depends on the compiled loop cost.  The watchdog is
+		 * fed inside the wait, and the safe state is re-asserted there too, so
+		 * a long wait cannot lose either. */
+		while (held_ms < DIRECT_APP_LED_BLINK_MS) {
+			RELOAD_WATCHDOG_COUNTER();
+			directAppSafeOutputs();
+			delayMicros(DIRECT_APP_WDT_FEED_MS * 1000UL);
+			held_ms += DIRECT_APP_WDT_FEED_MS;
 		}
+
+		/* Slow blink on P4.1 (LED1): the MCU is alive and the bridge is
+		 * disabled.  The blink period is a coarse clock (B2) indicator: the
+		 * wait is derived from CPU_FREQUENCY_MHZ, so a measured period that
+		 * differs from 2 x DIRECT_APP_LED_BLINK_MS by more than the crystal /
+		 * calibration tolerance means the real clock differs. */
+		STATUS_LED_PIN = !STATUS_LED_PIN;
 	}
 }

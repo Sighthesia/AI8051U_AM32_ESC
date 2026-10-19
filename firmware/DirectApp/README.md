@@ -39,7 +39,7 @@ AI8051U 固件目标：**上电即运行（reset vector = 0），不经过 AM32 
 - 比较器 `CMPEN=0`、`CMPOE=0`、`P4INTE` 比较器中断屏蔽；
 - 换相定时器中断 `ET0=0`、20 kHz 中断 `IE2.6=0`、UART1 接收 DMA 停止；
 - DMA 路径在 Keil map 未确认前保持禁用：Direct App 不启动 ADC DMA、UART1 RX/TX DMA 与遥测 UART 初始化；安全待机循环因此只重置安全输出、喂狗、翻转 P4.1 状态灯，ADC/遥测代码保留但不会运行（待 DMA 地址确认后恢复）；
-- P4.1 = LED1 慢闪（约 0.3–0.5 s 翻转一次，用于确认 MCU 存活）。
+- P4.1 = LED1 心跳：2 Hz 方波（每 250 ms 翻转，TMR3 时基，见 §5.6），用于确认 MCU 存活。
 
 **未达成的能力一律不声明**：DShot、PWM 油门捕获、CN3 配置协议、过流/过压/温度保护、
 有感/无感闭环运行、可飞。见 §7。
@@ -188,14 +188,14 @@ WINEPREFIX=~/.local/share/c251-wine wine <Keil>/UV4/UV4.exe \
 | HEX（HEX-386） | `firmware/DirectApp/Objects/AI8051U_DirectApp.hex` |
 | MAP | `firmware/DirectApp/Listings/AI8051U_DirectApp.map` |
 
-map 实测（`Program Size: data=18.7 edata+hdata=856 xdata=412 const=2517 code=14041`）：
+map 实测（`Program Size: data=18.7 edata+hdata=856 xdata=412 const=2517 code=14051`）：
 
 | 检查 | 实测值 | 结论 |
 |---|---|---|
 | 复位向量 | `FF0000: 02 27 5F` → `LJMP 0xFF275F` | 命中 `?C_C51STARTUP`，从 0 地址直接启动 |
 | 中断向量 | 仅 `?PR?IV?1`(TMR0) 与 `?PR?IV?20`(TMR4) | 未使用的高号向量未进表 |
-| CODE 段 | `FF0000-FF36D8` | 与参考工程不同，**不再**从 `0xFF1003` 起 |
-| HCONST 段 | `FF36D9-FF40AD` | 镜像末尾 `0xFF40AD` |
+| CODE 段 | `FF0000-FF36E2` | 与参考工程不同，**不再**从 `0xFF1003` 起 |
+| HCONST 段 | `FF36E3-FF40B7` | 镜像末尾 `0xFF40B7` |
 | EEPROM 保留 | `RESERVE (0xFFF800-0xFFFFFF)` | 代码/常量未侵入 |
 | `adc_dma_buffer` | `0x010000` | **高于 16 位可寻址**，见下 |
 | `dma_buffer` | `0x010108` | 同上 |
@@ -293,6 +293,36 @@ STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引
 **每个 Bx 只允许在“该阻塞项已解决并上机实测通过”后置 1。**
 全部满足后才会走正常 AM32 路径。注意即使放开，B1 未真正解决时无感换相仍然不可能工作。
 
+### 5.6 心跳灯（P4.1）为什么改用 TMR3 时基
+
+首个上机样品（`0 Error(s)` 的本次构建）观察到：P4.1 上的 LED1 **高频闪烁、肉眼接近常亮**，
+而不是 §1 原先写的“0.3–0.5 s 翻转一次”。原因不是故障，而是节拍实现方式错了：
+
+- 原实现用 `DIRECT_APP_LED_TOGGLE_COUNTS = 3000` 数循环趟数。安全待机每一趟只有
+  `directAppSafeOutputs()` + 喂狗 + 计数器，在 40 MHz 下只有几微秒量级，
+  3000 趟远小于 0.3 s ⇒ 实际翻转在几十 kHz 量级 ⇒ 看着像常亮。
+  该“0.3–0.5 s”是文档按错误的每趟耗时估计写出来的，**从未实测**。
+- 现实现改为在 `DIRECT_APP_LED_BLINK_MS`（默认 250 ms）内用
+  `delayMicros(DIRECT_APP_WDT_FEED_MS * 1000)`（TMR3，预分频按 `CPU_FREQUENCY_MHZ`
+  配置）分步等待，每步都喂狗并重申安全态，等待结束翻转 LED。
+  于是 LED 为 **2 Hz 方波（周期 500 ms）**，与编译后的循环耗时无关。
+  每步 10 ms 喂狗是必须的：`IWDG_Init()` 用 `WDT_PS=4`，按手册 8.1.1 公式
+  `12 × 32768 × 2^5 / SYSclk ≈ 315 ms @40 MHz`，即看门狗预算只有约 0.3 s
+  （该预算本身也随主频变化），所以长等待期间必须持续喂狗。
+
+**这一现象已被用作 B2 的粗观测手段**：等待时间由“按 40 MHz 配置的 TMR3”产生，所以
+
+```
+实测翻转周期 ≈ 500 ms × (40 MHz / 实际主频)
+```
+
+用秒表量 10 个周期（应为 5.0 s）：若明显偏长/偏短（例如 8 s 或 3 s），说明实际主频不是
+40 MHz，或 TMR3 预分频/时钟源与 `CPU_FREQUENCY_MHZ` 不符。它只能做**粗判**
+（秒表分辨率有限），不能替代 B2 要求的 P4.7 时钟输出/DShot 级示波器测量。
+
+> 顺带结论：LED 在闪 ⇒ 复位后确实执行到了 `configSystemClock()` 之后的安全待机循环，
+> 直启、GPIO、TMR3 都在工作；但它**不能**单独证明主频就是 40 MHz（B2 仍为打开状态）。
+
 ---
 
 ## 6. 阻塞项（未解决前不允许电机使能）
@@ -338,13 +368,19 @@ STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引
 出厂校准典型误差 ±0.3%，全温范围约 −1.35%～+1.30%，而且频段/校准值是否与手上这批
 芯片匹配只能在板子上确认。影响面：PWM 24 kHz、UART1 500 kbaud、`delayMicros/
 delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常数。
+首个上机样品（本次构建）已确认固件跑到安全待机循环：P4.1 出现心跳灯（§5.6），
+但那只是“在跑”，不是“跑在 40 MHz”。
 
-**解除条件**：在 Keil 的 Define 中加入 `DIRECT_APP_MCLK_OUTPUT_DIV=40` 重新构建，
-用示波器测 **P4.7 = 1 MHz**（或直接测任一 PWM 相端：24 kHz，周期 41.67 µs），
-误差应在 ±1% 内；同时确认 UART1 500 kbaud 收发正常。测完必须把该宏改回 0
-（生产固件不在 P4.7 上输出时钟）。若实测偏差超限，可改用板上 40 MHz 晶振
-（`XOSCCR`：`ENXOSC=1`、`XITYPE=1`、`GAIN=1`、`XCFILTER=00`，待 `XOSCST` 后
-`MCKSEL=01`；`P5.6/P5.7` 需设为高阻输入）后重测。
+**解除条件（由易到难）**：
+1. **秒表粗判**（无需仪器）：心跳灯为 2 Hz 方波，量 10 个周期应 ≈ 5.0 s；
+   偏差 >10% 即说明主频/TMR3 时基与 40 MHz 不符（§5.6）。
+2. **示波器**：在 Keil 的 Define 中加入 `DIRECT_APP_MCLK_OUTPUT_DIV=40` 重新构建，
+   测 **P4.7 = 1 MHz**（或直接测任一 PWM 相端：24 kHz，周期 41.67 µs），误差应在
+   ±1% 内；同时确认 UART1 500 kbaud 收发正常。测完必须把该宏改回 0
+   （生产固件不在 P4.7 上输出时钟）。
+3. 若实测偏差超限，可改用板上 40 MHz 晶振
+   （`XOSCCR`：`ENXOSC=1`、`XITYPE=1`、`GAIN=1`、`XCFILTER=00`，待 `XOSCST` 后
+   `MCKSEL=01`；`P5.6/P5.7` 需设为高阻输入）后重测。
 
 ### B3 — 板上没有可用的油门输入脚
 
@@ -394,14 +430,14 @@ delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常
 | AC-01 | 隔离 Keil C251 工程与文档 | ✅ 静态+构建 | 工程 XML 有效、仅 DirectApp target、输出留在 target 目录；Keil C251 构建 0 error |
 | AC-02 | reset/vector 地址 0，无 `INTVECTOR(0x1000)`/`0xFF1000` | ✅ 构建验证 | `IROM(0xFF0000-0xFFFFFF)`、`CLOCK(40000000)`；`configSystemClock()` 用 `CHIPID18/24` 把 HIRC 固定到 40 MHz；map：`?CO?start251?4 @FF0000` = `02 27 5F` → `?C_C51STARTUP @FF275F`；向量仅 1(TMR0)/20(TMR4)；HEX 带 `:0200000400FFFB` 基址 |
 | AC-03 | 删除 bootloader device-info probing 与跳转初始化 | ✅ 静态 | `checkDeviceInfo()` 已删；`initAfterReset()` 无 RSTFLAG 握手 |
-| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 124 项，0 fail）；map 确认镜像止于 `0xFF40AD`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
+| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 127 项，0 fail）；map 确认镜像止于 `0xFF40B7`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
 | AC-05 | 板级映射：PWM/BEMF/neutral/ENABLE/nFAULT/ADC/CN3/UART1 | ✅ 静态 | 网表引脚与 `targets.h` 映射一致；硬件上电仍需验证 |
 | AC-06 | ADC 通道/索引/换算 | ⚠️ 静态 | CH0=P1.0、CH14=P0.6、CHSW0/1、slot 0/1、`adc_layout_ok`；缩放未标定，电流采样异步，不声明保护；map 证实 DMA buffer 在 `0x10000+`，DMA 路径继续禁用 |
 | AC-07 | 安全栅极/PWM/驱动初始化 | ⚠️ 仅静态 Fail-safe | `directAppInit()`/`directAppSafeOutputs()` 与 nFAULT 检查已实现；PWM/CMP/EXIT3/P3.7 安全初始化已修正；初始化安全改动已加，但未测硬件 |
 | AC-08 | throttle/config/telemetry 接口分离 | ✅ 静态 | `THROTTLE_PWM_INPUT_WIRED=0`；P1.6/P1.7 高阻；UART1 P3.0/P3.1 单独使用 |
 | AC-09 | 未支持功能与分级验证清单 | ✅ | README §6 B1-B5 与 §7 已记录 |
 | AC-10 | 独立审查与阻塞记录 | ⚠️ 未完成 | 本报告记录 blocker；B1-B5、时钟、GPIO/CMP 初始化窗口未解决，需硬件补证。DMA 地址模型已由 map **证实为不兼容**（见 §4.1.1） |
-| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：124 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 114 warning |
+| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：127 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 114 warning |
 
 ---
 
@@ -419,7 +455,7 @@ delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常
    测 P4.7 应为 1 MHz（或测 PWM 相端 24 kHz）；确认后把宏改回 0。
 4. **上电首检（禁止接电机，或至少不接电机电源）**：
    - 万用表：P3.5 应为 0 V；P0.0–P0.5 应为 0 V（推挽低）；
-   - LED1（P4.1）慢闪 ⇒ 固件在运行；
+   - LED1（P4.1）2 Hz 心跳灯（每 250 ms 翻转，TMR3 时基）⇒ 固件在运行；可用秒表量 10 个周期 ≈ 5.0 s 粗验主频（B2，见 §5.6）；
     - UART/ADC DMA 当前关闭：不应期待遥测帧或采样值；只有 P4.1 状态灯和看门狗可观测；
     - Keil map 确认 DMA 地址映射、并由工程师恢复 DMA 后，才测试 UART、VBUS 分压和电流零点；
    - 读 DRV8320H nFAULT（P3.3）在 5 V 供电下应为高。
@@ -438,4 +474,4 @@ python3 firmware/DirectApp/tools/verify_direct_app.py
 检查内容：工程文件的 `INTVECTOR`/保留段/时钟、`targets.h` 的引脚与通道定义、
 `adc.c` 的通道与槽位一致性、`main.c` 无 bootloader 依赖、栅极默认低电平路径、
 EEPROM 保留区与 IAP 范围校验是否存在。**它不能替代编译与上机验证。**
-最近一次运行结果：`124 checks, 0 failure(s), 4 warning(s)`（警告均为已证实的 DMA XDATA/16-bit 地址映射及风险提示，待 Keil map 和 C251 指针模型复核）。
+最近一次运行结果：`127 checks, 0 failure(s), 4 warning(s)`（警告均为已证实的 DMA XDATA/16-bit 地址映射及风险提示，待 Keil map 和 C251 指针模型复核）。
