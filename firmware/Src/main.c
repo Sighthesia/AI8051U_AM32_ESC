@@ -343,6 +343,15 @@ void main(void)
 
 	// enableCorePeripherals();
 
+#if DIRECT_APP_B1_PROBE
+	/* Bench-only comparator probe (see Inc/direct_app.h and
+	 * DirectApp/README.md section 6 B1): decides on the board whether P4.4
+	 * (CMP-), which shares pin 30 with P4.5, can see the virtual neutral.
+	 * Never returns, never enables the driver and never starts PWM. */
+	directAppSafeOutputs();
+	directAppB1ProbeLoop();
+#endif
+
 	loadEEpromSettings();
 
 

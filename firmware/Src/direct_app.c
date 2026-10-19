@@ -131,6 +131,11 @@ void directAppSafeOutputs(void)
 
 uint8_t directAppMotorEnablePermitted(void)
 {
+#if DIRECT_APP_B1_PROBE
+	/* A B1 probe build hands P4.1 to the comparator and must never drive the
+	 * bridge, so motor operation is refused unconditionally. */
+	return 0;
+#endif
 	/* Unresolved safety blockers first: they are the reason this build has no
 	 * motor output. */
 	if (DIRECT_APP_BLOCKERS_OPEN != 0) {
@@ -204,3 +209,57 @@ void directAppSafeIdleLoop(void)
 		STATUS_LED_PIN = !STATUS_LED_PIN;
 	}
 }
+
+#if DIRECT_APP_B1_PROBE
+void directAppB1ProbeLoop(void)
+{
+	uint8_t chunk;
+
+	/* Bridge off first.  directAppSafeOutputs() also clears CMPEN/CMPOE, so
+	 * the comparator is enabled after it, never before. */
+	directAppSafeOutputs();
+
+	/* Analog inputs, high impedance, digital input disabled: the phase
+	 * dividers and the virtual neutral network are driven by the board. */
+	gpio_mode_set(P4, GPIO_ModePin_5 | GPIO_ModePin_6, GPIO_Mode_AIN);
+	gpio_mode_set(P5, GPIO_ModePin_0 | GPIO_ModePin_1, GPIO_Mode_AIN);
+	/* P4.1 stays a firmware driven output: CMPOE is left clear and CMPRES is
+	 * mirrored, so the LED keeps working and no port driver contends with the
+	 * comparator output driver. */
+
+	/* CMP+ = P4.6/P5.0/P5.1 by CMPPS, CMP- = P4.4 (same pin as P4.5 on this
+	 * package, which is where the board's virtual neutral goes: that is the
+	 * question this probe answers).  No hysteresis, forward output, 0.1us
+	 * analog filter, LCDTY=16 digital filter.  No comparator interrupt: the
+	 * probe polls CMPRES, so no vector above C251's 0..31 range is needed. */
+	CMPEXCFG = (uint8_t)(DIRECT_APP_B1_PROBE_CMPPS & 0x03);
+	CMPCR2 = 0x10;
+	CMPCR1 = 0x82; /* CMPEN = 1, CMPOE = 1, PIE = NIE = 0 */
+
+	IWDG_Init();
+	RELOAD_WATCHDOG_COUNTER();
+
+	for (;;) {
+		/* ~900 ms of continuous mirroring: LED on <=> CMPRES = 1 <=>
+		 * CMP+ (phase divider) above CMP- (virtual neutral). */
+		for (chunk = 0; chunk < 90; chunk++) {
+			/* TMR3 gives the 10 ms window (and keeps feeding the watchdog
+			 * inside it, the WDT budget is ~315 ms). */
+			T3R = 0;
+			TMR3_RELOAD(10000);
+			T3IF = 0;
+			T3R = 1;
+			while (!T3IF) {
+				STATUS_LED_PIN = CMPRES;
+				RELOAD_WATCHDOG_COUNTER();
+			}
+		}
+
+		/* Liveness marker: 100 ms dark.  Without it a comparator that never
+		 * moves would look exactly like a hung MCU. */
+		STATUS_LED_PIN = 0;
+		delayMicros(100000UL);
+		STATUS_LED_PIN = CMPRES;
+	}
+}
+#endif

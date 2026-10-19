@@ -558,6 +558,27 @@ def check_gate() -> None:
           re.search(r"#define DIRECT_APP_LED_BLINK_MS (\d+)", read(DIRECT_H)) is not None and
           int(re.search(r"#define DIRECT_APP_LED_BLINK_MS (\d+)", read(DIRECT_H)).group(1)) >= 50)
 
+    # B1 bench probe (see README section 6): must be off by default, must stay
+    # on the safe side of the gate, and must not need any interrupt vector.
+    probe = macro_int(h_text, "DIRECT_APP_B1_PROBE")
+    check("AC-07", "B1 bench probe is off by default", probe == 0, "B1_PROBE=%s" % probe)
+    probe_match = re.search(
+        r"#if DIRECT_APP_B1_PROBE\s*\nvoid directAppB1ProbeLoop\(void\)\s*\{(.*?)\n\}",
+        c_code, re.S)
+    probe_body = probe_match.group(1) if probe_match else ""
+    check("AC-09", "B1 probe keeps the bridge off and never enables the driver",
+          probe_body != "" and "directAppEnableDriver" not in probe_body
+          and "PWMA_ENO" not in probe_body and "directAppSafeOutputs()" in probe_body)
+    check("AC-09", "B1 probe never returns and keeps feeding the watchdog",
+          "for (;;)" in probe_body and "RELOAD_WATCHDOG_COUNTER()" in probe_body)
+    check("AC-09", "B1 probe polls CMPRES (no comparator interrupt, no vector > 31)",
+          "CMPRES" in probe_body and "CMPIF" not in probe_body)
+    permit_match = re.search(
+        r"uint8_t directAppMotorEnablePermitted\(void\)\s*\{(.*?)\n\}", c_code, re.S)
+    permit_body = permit_match.group(1) if permit_match else ""
+    check("AC-07", "permitted() refuses motor operation in a probe build",
+          re.search(r"#if\s+DIRECT_APP_B1_PROBE.*?return 0;", permit_body, re.S) is not None)
+
 
 def check_main() -> None:
     text = read(MAIN_C)
@@ -582,6 +603,10 @@ def check_main() -> None:
                     code) is not None)
     check("AC-04", "B3 input blocker locks the motor path when open",
           re.search(r"#if\s*!DIRECT_APP_B3_INPUT_CLOSED\s*\n\s*directAppSafeOutputs\(\);\s*\n\s*directAppSafeIdleLoop\(\);", code) is not None)
+    check("AC-09", "B1 probe build takes over right after peripheral init",
+          re.search(r"#if DIRECT_APP_B1_PROBE\s*\n\s*directAppSafeOutputs\(\);\s*\n\s*directAppB1ProbeLoop\(\);",
+                    code) is not None
+          and code.index("directAppB1ProbeLoop();") < code.index("loadEEpromSettings();"))
 
 
 def check_eeprom() -> None:
@@ -615,8 +640,9 @@ def check_peripherals() -> None:
           body != "" and "P37" not in body and "GPIO_Mode_IN_FLOATING" in body, body.strip()[:80])
     check("AC-03", "initAfterJump replaced by initAfterReset",
           "initAfterReset" in code and "initAfterJump" not in code)
-    check("AC-07", "reference comparator wiring is documented as unusable",
-          "P4.4" in text and "1.19V" in text)
+    check("AC-07", "comparator negative input (B1) documented as unresolved, bench-decided",
+          "P4.4" in text and "1.19V" in text and "B1" in text
+          and "DIRECT_APP_B1_PROBE" in text)
 
     servo = code_of(read(SERVO_C))
     check("AC-08", "PWM capture init is compiled out for this board",

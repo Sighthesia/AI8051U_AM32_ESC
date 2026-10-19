@@ -93,6 +93,31 @@
 #define DIRECT_APP_LED_BLINK_MS 250
 #define DIRECT_APP_WDT_FEED_MS 10
 
+/* --------------------------------------------------------------------------
+ * B1 bench probe (bench-only build, default off)
+ *
+ * The AI8051U comparator can only use P4.4 or the internal 1.19 V reference as
+ * its negative input, and manual section 19 claims the 48-pin packages have no
+ * P4.4 (compare: the pin table for this package lists P4.4 together with P4.5
+ * and CMP- on one pin, and the shipping SeekFree AI8051U34K ESC uses exactly
+ * that pin as the comparator negative input).  DIRECT_APP_B1_PROBE=1 builds a
+ * firmware that decides this on the board: the comparator runs with
+ * CMP+ = DIRECT_APP_B1_PROBE_CMPPS and CMP- = P4.4, its output drives P4.1,
+ * which on this board is LED1, while the bridge stays disabled.  See
+ * firmware/DirectApp/README.md section 6 (B1) for the measurement procedure.
+ *
+ * A probe build must never be shipped: it is mutually exclusive with motor
+ * operation (directAppMotorEnablePermitted() returns 0) and it stops driving
+ * the P4.1 heartbeat.
+ * ------------------------------------------------------------------------ */
+#ifndef DIRECT_APP_B1_PROBE
+#define DIRECT_APP_B1_PROBE 0
+#endif
+/* CMPPS[1:0]: 0 = P4.6 (A_BMEF_1), 1 = P5.0 (C_BMEF_1), 2 = P5.1 (B_BMEF_1). */
+#ifndef DIRECT_APP_B1_PROBE_CMPPS
+#define DIRECT_APP_B1_PROBE_CMPPS 0
+#endif
+
 extern uint8_t direct_app_blockers;        /* DIRECT_APP_BLOCKERS_OPEN */
 extern uint8_t direct_app_nfault_asserted; /* 1 while DRV8320H nFAULT is low */
 
@@ -115,5 +140,11 @@ extern void directAppDisableDriver(void);
  * the status LED during bring-up. DMA diagnostics remain disabled pending map
  * and hardware verification. */
 extern void directAppSafeIdleLoop(void);
+#if DIRECT_APP_B1_PROBE
+/* Bench-only (see the B1 probe note above): never returns.  Keeps the bridge
+ * disabled but enables the comparator so that its output can be observed on
+ * P4.1 (LED1).  Does not drive P4.1 from the port. */
+extern void directAppB1ProbeLoop(void);
+#endif
 
 #endif /* INC_DIRECT_APP_H_ */

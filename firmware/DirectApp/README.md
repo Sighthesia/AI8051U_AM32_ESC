@@ -41,6 +41,9 @@ AI8051U 固件目标：**上电即运行（reset vector = 0），不经过 AM32 
 - DMA 路径在 Keil map 未确认前保持禁用：Direct App 不启动 ADC DMA、UART1 RX/TX DMA 与遥测 UART 初始化；安全待机循环因此只重置安全输出、喂狗、翻转 P4.1 状态灯，ADC/遥测代码保留但不会运行（待 DMA 地址确认后恢复）；
 - P4.1 = LED1 心跳：2 Hz 方波（每 250 ms 翻转，TMR3 时基，见 §5.6），用于确认 MCU 存活。
 
+另有一个**默认关闭的上机探针构建** `DIRECT_APP_B1_PROBE=1`（见 §6 B1）：它只为了判定
+“比较器负端能否看到虚拟中性点”，仍然是电桥全关、永不放行电机，因此不属于“输出能力”。
+
 **未达成的能力一律不声明**：DShot、PWM 油门捕获、CN3 配置协议、过流/过压/温度保护、
 有感/无感闭环运行、可飞。见 §7。
 
@@ -68,11 +71,11 @@ AI8051U 固件目标：**上电即运行（reset vector = 0），不经过 AM32 
 | 12 | P3.5 | `ENABLE_1`（R17 10k 下拉到 GND） | DRV8320H 使能 | 推挽输出，安全态为 0 |
 | 14 | P3.7 | 未在网表中连接（unused） | 不使用 | 高阻输入，不驱动 |
 | 15/16 | P5.6/P5.7 | `OSC_OUT/OSC_IN` + X1 40 MHz | 外部晶振 | **本固件不使用**（见 B2） |
-| 24 | P5.0 | `C_BMEF_1` | C 相 BEMF（比较器正端） | AIN（比较器已禁用） |
-| 25 | P5.1 | `B_BMEF_1` | B 相 BEMF | AIN |
-| 30 | P4.5 | `V_NEUTRAL_1`（R13/R14/R15 33k 星形） | 虚拟中性点 | AIN，**不是比较器负端**（B1） |
-| 31 | P4.1 | `CMP_O_1` → LED1 + R25 1k | 比较器输出/指示灯 | 比较器禁用后作状态灯 |
-| 32 | P4.6 | `A_BMEF_1` | A 相 BEMF | AIN |
+| 24 | P5.0 | `C_BMEF_1` | C 相 BEMF（分压 33k/4.7k） | 比较器正端 CMPPS=1（本构建禁用）；AI8051U 上 **不是** ADC 通道 |
+| 25 | P5.1 | `B_BMEF_1` | B 相 BEMF（分压 33k/4.7k） | 比较器正端 CMPPS=2（本构建禁用）；**不是** ADC 通道 |
+| 30 | P4.5 | `V_NEUTRAL_1`（R13/R14/R15 10k 星形，合成自三相分压节点） | 虚拟中性点 | 该 pin 同时提供 **P4.4 = 比较器负端 CMP-**，见 B1；本构建禁用比较器 |
+| 31 | P4.1 | `CMP_O_1` → LED1 + R25 1k（LED 另一端经 R25 到 GND） | 比较器输出/指示灯 | 比较器禁用后作状态灯（推挽输出，高=亮） |
+| 32 | P4.6 | `A_BMEF_1`（分压 33k/4.7k） | A 相 BEMF | 比较器正端 CMPPS=0（本构建禁用）；**不是** ADC 通道 |
 | 29 | UCAP | 无外部电容（USB 不用，允许） | — | — |
 | 41 | Vcc | 5V | ADC 参考 | — |
 | 17/49 | GND | GND | — | — |
@@ -327,20 +330,56 @@ STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引
 
 ## 6. 阻塞项（未解决前不允许电机使能）
 
-### B1 — 比较器负端无法接虚拟中性点（硬阻塞）
+### B1 — 无感过零（比较器负端接虚拟中性点）：**待上机判定**（原判“硬阻塞”已被证据推翻）
 
-- 手册 19.0：比较器正端可为 P4.6 / P5.0 / P5.1 / ADCIN，负端只能是 **P4.4 或内部
-  1.19 V 参考**；并且明确写着“由于 USB 的 UCAP 管脚占用了 P4.4 的 Pin 脚，所以目前的
-  LQFP48 和 LQFP44 脚都没有 P4.4 口，所以比较器的负端只能选择内部 1.19V 的参考电压”。
-- 本板 QFN48：**P4.4 无引脚**（pin 29 = UCAP），而虚拟中性点 `V_NEUTRAL_1` 接的是
-  **pin 30 = P4.5**，P4.5 只能作比较器**输出**（`CMPO_S=0`）或 GPIO/ALE，
-  不是比较器输入。
-- 参考代码 `CMPEXCFG = PHASE_x_COMP`（`CMPNS=0` ⇒ 负端 = P4.4 = UCAP 节点），
-  换相用的过零检测在此封装上不可能有效 ⇒ **无感换相无法验证**。
-- 结果：本目标关闭比较器与其中断；`V_NEUTRAL` 仅作 AIN（不加载）。
+**前一版结论**是“本封装没有 P4.4，比较器负端只能用内部 1.19 V，无感换相不可能”。
+新证据表明该结论**站不住**，但手册自相矛盾，必须由一次板上实验定案。
 
-**解除条件（任一）**：改板把中性点接到可作 CMP- 的引脚；或改用 ADC 直接采样
-三相相电压做软件过零（需重新设计控制环与中断时序，并上机验证）；或换用有 P4.4 的封装。
+证据（按强度）：
+
+1. **引脚表**：手册 2.1.3（LQFP48/QFN48 管脚图）的引脚功能串把 P4.4 与 P4.5、CMP-
+   列在**同一引脚**上：
+   `P4.5/ALE/CMPO/QSPIIO3_3/P4.4/RD/TxD_4/CCP2_2/PWMAPS5_2/CMP-`；
+   PDIP40 表（2.1.2 附近）同样把该功能串放在 pin 30。也就是说 48 脚封装的 P4.4/P4.5
+   是同一个 pad，`CMP-` 随 P4.5 一起引出。
+2. **手册 19.0 的文字**却写“LQFP48 和 LQFP44 都没有 P4.4 口，所以比较器的负端只能
+   选择内部 1.19V 的参考”——与上一条直接冲突。
+3. **量产参考设计**：`ref/AI8051U_BLDC_Project`（SeekFree AI8051U34K 无感电调，含说明书
+   与测试视频）的原理图逐脚与本板一致：**pin 30 = MID（虚拟中性点）、pin 31 = CMPO、
+   pin 32 = ABMF、pin 25 = CBMF**；其 `bldc/comparator.c` 正是用
+   `CMPEXCFG = 0x00/0x01/0x02`（`CMPNS=0` ⇒ 负端 = **P4.4**，`CMPPS` 分时选 A/B/C 相）
+   + `CMPO_S=1`（输出到 P4.1）做无感换相，并且把 `IO_P44` 与 `IO_P45` 都初始化成高阻。
+4. **本板前级就是为此设计的**：每相 33k/4.7k 分压（R7/R8 等）后由 R13/R14/R15 三个
+   10k 合成**虚拟中性点**，该节点接 U1 **pin 30**；比较器输出 pin 31 直接驱动 LED1。
+   若 CMP- 不可用，这套星形网络没有任何存在的理由。
+
+**判定实验（`DIRECT_APP_B1_PROBE=1` 构建，无需改板、无需示波器）**：
+
+- 该构建只做一件事：关闭电桥（栅极全低、`ENABLE=0`、PWM 不进输出），把比较器打开
+  （`CMP+` = `DIRECT_APP_B1_PROBE_CMPPS` 选的相，`CMP-` = P4.4，`CMPEXCFG = CMPPS`，
+  `CMPCR2 = 0x10`，`CMPCR1 = 0x82`），并把 `CMPRES` **镜像到 P4.1 的 LED1**
+  （LED 亮 ⇔ `CMPRES=1` ⇔ 相分压 > 虚拟中性点）。它不驱动 `CMPO`（`CMPOE=0`），
+  因此 LED 不会被比较器输出驱动电路抢走；每秒插入 100 ms 熄灭作为“程序在跑”的标记。
+  探针构建**永不放行电机**（`directAppMotorEnablePermitted()` 直接返回 0）。
+- 步骤 A（判“有没有接上”）：**断开电机**，用一只 10k 电阻把 **5V 电源**接到 A 相
+  电机焊盘，观察 LED1：
+  - LED 稳定**亮** ⇒ `CMP-` 看到了虚拟中性点（5V 经 33k/4.7k 分压≈0.63V，中性点
+    ≈0.21V）⇒ **P4.4 已引出，B1 可关闭**；
+  - LED 只按每秒标记闪、对相电压无反应 ⇒ `CMP-` 不是该节点（更可能是内部 1.19V：
+    0.63V 根本越不过 1.19V）⇒ B1 成立，需要改板或换方案。
+- 步骤 B（区分“内部 1.19V 参考”与“虚拟中性点”）：把注入电压提到 12 V（或直接接
+  电池正极经 10k），此时相分压 ≈1.5V：两种情况下 LED 都会亮，**不能区分**。真正的
+  区分点是**阈值是否随 VBUS 走**——用可调电源（或用 5V/12V 两档）分别找 LED 的翻转
+  注入电压：阈值≈0.126×VBUS/3 并随 VBUS 变化 ⇒ 中性点；阈值恒在 ≈1.19V ⇒ 内部参考。
+- 步骤 C（端到端）：接上电机，用手或电钻慢转（电钻更快、BEMF 更大），LED 应随转子
+  位置快速翻转（每电周期 6 次）。这一条同时验证到“过零信号可用于换相”。
+
+**若步骤 A 判定失败（B1 成立）的出路**：改板（把虚拟中性点接到真正可用的 CMP- 引脚，
+或把三相 BEMF 改接到 ADC 通道——注意 P4.6/P5.0/P5.1 **不是** AI8051U 的 ADC 通道，
+所以“ADC 软件过零”在本板上也要改板）；或换有 P4.4 的封装/型号。
+
+**当前状态**：探针构建已实现并通过 Keil 编译（`0 Error(s)`），默认关闭
+（`DIRECT_APP_B1_PROBE 0`，出厂固件不含比较器）。**判定结果出来前，B1 仍算未关闭。**
 
 ### B2 — 系统时钟已在固件内固定为 40 MHz，但尚未实测
 
@@ -430,14 +469,14 @@ delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常
 | AC-01 | 隔离 Keil C251 工程与文档 | ✅ 静态+构建 | 工程 XML 有效、仅 DirectApp target、输出留在 target 目录；Keil C251 构建 0 error |
 | AC-02 | reset/vector 地址 0，无 `INTVECTOR(0x1000)`/`0xFF1000` | ✅ 构建验证 | `IROM(0xFF0000-0xFFFFFF)`、`CLOCK(40000000)`；`configSystemClock()` 用 `CHIPID18/24` 把 HIRC 固定到 40 MHz；map：`?CO?start251?4 @FF0000` = `02 27 5F` → `?C_C51STARTUP @FF275F`；向量仅 1(TMR0)/20(TMR4)；HEX 带 `:0200000400FFFB` 基址 |
 | AC-03 | 删除 bootloader device-info probing 与跳转初始化 | ✅ 静态 | `checkDeviceInfo()` 已删；`initAfterReset()` 无 RSTFLAG 握手 |
-| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 127 项，0 fail）；map 确认镜像止于 `0xFF40B7`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
+| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 133 项，0 fail）；map 确认镜像止于 `0xFF40B7`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
 | AC-05 | 板级映射：PWM/BEMF/neutral/ENABLE/nFAULT/ADC/CN3/UART1 | ✅ 静态 | 网表引脚与 `targets.h` 映射一致；硬件上电仍需验证 |
 | AC-06 | ADC 通道/索引/换算 | ⚠️ 静态 | CH0=P1.0、CH14=P0.6、CHSW0/1、slot 0/1、`adc_layout_ok`；缩放未标定，电流采样异步，不声明保护；map 证实 DMA buffer 在 `0x10000+`，DMA 路径继续禁用 |
 | AC-07 | 安全栅极/PWM/驱动初始化 | ⚠️ 仅静态 Fail-safe | `directAppInit()`/`directAppSafeOutputs()` 与 nFAULT 检查已实现；PWM/CMP/EXIT3/P3.7 安全初始化已修正；初始化安全改动已加，但未测硬件 |
 | AC-08 | throttle/config/telemetry 接口分离 | ✅ 静态 | `THROTTLE_PWM_INPUT_WIRED=0`；P1.6/P1.7 高阻；UART1 P3.0/P3.1 单独使用 |
 | AC-09 | 未支持功能与分级验证清单 | ✅ | README §6 B1-B5 与 §7 已记录 |
 | AC-10 | 独立审查与阻塞记录 | ⚠️ 未完成 | 本报告记录 blocker；B1-B5、时钟、GPIO/CMP 初始化窗口未解决，需硬件补证。DMA 地址模型已由 map **证实为不兼容**（见 §4.1.1） |
-| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：127 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 114 warning |
+| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：133 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 114 warning |
 
 ---
 
@@ -453,13 +492,16 @@ delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常
    并在硬件上验证写入位置正确；在此之前 `adc.c`/`peripherals.c` 的 DMA 初始化保持编译关闭。
 3. **时钟实测**（B2）：重新构建时在 Define 中加 `DIRECT_APP_MCLK_OUTPUT_DIV=40`，
    测 P4.7 应为 1 MHz（或测 PWM 相端 24 kHz）；确认后把宏改回 0。
-4. **上电首检（禁止接电机，或至少不接电机电源）**：
+4. **B1 判定实验（当前最优先，见 §6 B1）**：把 `DIRECT_APP_B1_PROBE=1` 加进 Keil Define，
+   烧一个探针固件；按 §6 B1 的步骤 A/B/C 判定比较器负端到底是不是虚拟中性点。
+   判定通过就把比较器路径写进正式构建并关闭 B1；判定失败则 B1 维持，需要改板或换封装。
+5. **上电首检（禁止接电机，或至少不接电机电源）**：
    - 万用表：P3.5 应为 0 V；P0.0–P0.5 应为 0 V（推挽低）；
    - LED1（P4.1）2 Hz 心跳灯（每 250 ms 翻转，TMR3 时基）⇒ 固件在运行；可用秒表量 10 个周期 ≈ 5.0 s 粗验主频（B2，见 §5.6）；
     - UART/ADC DMA 当前关闭：不应期待遥测帧或采样值；只有 P4.1 状态灯和看门狗可观测；
     - Keil map 确认 DMA 地址映射、并由工程师恢复 DMA 后，才测试 UART、VBUS 分压和电流零点；
    - 读 DRV8320H nFAULT（P3.3）在 5 V 供电下应为高。
-5. **只有上述全部通过并解决 B1–B5 后**，才允许逐个把
+6. **只有上述全部通过并解决 B1–B5 后**，才允许逐个把
    `DIRECT_APP_Bx_*_CLOSED` 与 `DIRECT_APP_MOTOR_ENABLE_ACK` 置 1，
    每次只放开一项并重做安全测试（建议先低压、限流电源、堵转状态验证）。
 
@@ -474,4 +516,4 @@ python3 firmware/DirectApp/tools/verify_direct_app.py
 检查内容：工程文件的 `INTVECTOR`/保留段/时钟、`targets.h` 的引脚与通道定义、
 `adc.c` 的通道与槽位一致性、`main.c` 无 bootloader 依赖、栅极默认低电平路径、
 EEPROM 保留区与 IAP 范围校验是否存在。**它不能替代编译与上机验证。**
-最近一次运行结果：`127 checks, 0 failure(s), 4 warning(s)`（警告均为已证实的 DMA XDATA/16-bit 地址映射及风险提示，待 Keil map 和 C251 指针模型复核）。
+最近一次运行结果：`133 checks, 0 failure(s), 4 warning(s)`（警告均为已证实的 DMA XDATA/16-bit 地址映射及风险提示，待 Keil map 和 C251 指针模型复核）。

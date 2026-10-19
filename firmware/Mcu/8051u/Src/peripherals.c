@@ -142,14 +142,20 @@ void CMP_Init(void)
 	/*
 	 * Comparator initialisation as used by the reference port.
 	 *
-	 * NOTE: on the QFN48 package this comparator cannot do AM32 style BEMF
-	 * zero cross detection.  CMPEXCFG (below) selects CMP- = P4.4, but P4.4 is
-	 * consumed by the USB UCAP pin on this package (Ai8051U manual section
-	 * 19.0), so the negative input can only be the internal 1.19V reference.
-	 * The neutral network of this board is wired to P4.5, which is a comparator
-	 * *output* option, not an input.  Therefore the Direct App keeps the
-	 * comparator and its interrupt disabled (see directAppSafeOutputs()).
-	 * The code is kept so that the block is visible when B1 gets resolved.
+	 * NOTE (B1, open): CMPEXCFG (below) selects CMP- = P4.4.  Manual section
+	 * 19.0 says the 48 pin packages have no P4.4 pin (USB UCAP takes it) and
+	 * that CMP- can then only be the internal 1.19V reference, but the pin
+	 * table for this very package lists P4.4, P4.5 and CMP- on one and the
+	 * same pin (pin 30), and the shipping SeekFree AI8051U34K ESC uses that
+	 * pin as CMP- (see firmware/DirectApp/README.md section 6, B1).
+	 *
+	 * This board wires its virtual neutral network to pin 30 and the
+	 * comparator output to P4.1 (LED1), so the question is exactly whether
+	 * CMP- is bonded there.  It is decided on the bench by the
+	 * DIRECT_APP_B1_PROBE build (see Inc/direct_app.h), not by this comment.
+	 * Until that verdict, the Direct App keeps the comparator and its
+	 * interrupt disabled (see directAppSafeOutputs()).  The code is kept so
+	 * that the block is visible when B1 gets resolved.
 	 */
 	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_PP);
 	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_FAST);
