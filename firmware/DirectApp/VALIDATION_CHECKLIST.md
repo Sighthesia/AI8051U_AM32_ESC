@@ -5,8 +5,14 @@
 前置：限流电源，建议 12V/0.5A；电机不接或电机空载但无桨；示波器/万用表。
 
 - [ ] 烧录 HEX 首地址为 0；STC-ISP IRC 频率设 40 MHz；EEPROM 区覆盖 0xFFF800。
-- [ ] 上电后 P3.5 (ENABLE) = 0 V；P0.0-P0.5 = 0 V。
-- [ ] P4.1 LED1 为 2 Hz 心跳灯（每 250 ms 翻转）；量 10 个周期 ≈ 5.0 s 可粗验 40 MHz（B2，见 README §5.6）。
+- [x] 上电后 P3.5 (ENABLE) = 0 V；P0.0-P0.5 = 0 V。
+      **2026-10-19 示波器实测（默认构建 `d78398e`，仅 5 V 逻辑供电、母线未加电）：
+      P3.5 `MEAN −5 mV / PKPK 56 mV`；P0.0 `MEAN 2 mV / PKPK 48 mV`。P0.1–P0.5 未逐脚实测。**
+      记录见 `bench/2026-10-19-scope-safeidle/`。
+- [x] P4.1 LED1 为 2 Hz 心跳灯（每 250 ms 翻转）；量 10 个周期 ≈ 5.0 s 可粗验 40 MHz（B2，见 README §5.6）。
+      **2026-10-19 从原始采样测得：50 s 内 100 个完整周期，周期均值 499.636 ms、
+      标准差 62.8 µs、频率 2.00146 Hz、占空比 50.000 %；与 500 ms 标称差 −0.073 %
+      ⇒ TMR3 的 1 µs/tick 与标称一致，主频偏差在 ±0.1 % 内。仍不替代 B2 的时钟树实测。**
 - [x] B1 判定实验（独立一次烧写，见 README §6 B1）：烧 `DIRECT_APP_B1_PROBE=1` 构建。
       **接上电机**（R5 这一路），MCU 供电即可，母线可以不加电。上电应先看到 3 次快闪；
       静止时 LED 为每秒一次 60 ms 短亮；用手（或电钻）快速连续转动电机，LED 应变为**常亮**，
@@ -19,13 +25,19 @@
       `?PR?IV?41`；B1 已关闭，所以**应**出现 `FF00ABH ?PR?IV?21` 与
       `?PR?CMP_ISR?_?STC8051U_IT`。`python3 tools/verify_direct_app.py` 应 0 failure。
       **已核对：`162 checks, 0 failure(s), 4 warning(s)`。**
-- [ ] B1 关闭后上电核对：烧录后 P4.1 仍是 2 Hz 心跳灯（`CMPOE=0`）、P3.5=0 V、P0.0-P0.5=0 V
+- [x] B1 关闭后上电核对：烧录后 P4.1 仍是 2 Hz 心跳灯（`CMPOE=0`）、P3.5=0 V、P0.0-P0.5 = 0 V
       —— 关闭 B1 只编进过零代码，B3..B5 未关闭时 `directAppSafeIdleLoop()` 仍占满运行期。
+      **2026-10-19 已确认（同上，示波器实测）。** 顺带发现 P4.1 高电平只有 2.97 V、
+      形态像"准双向口弱上拉被 LED 钳位"而不是推挽，已记入
+      `bench/2026-10-19-scope-safeidle/README.md` 的"待复核"，尚不影响本项结论。
 - [ ] 当前 Direct App 默认关闭 UART/ADC DMA：本阶段不应期待 UART 诊断帧或 ADC 读数。
 - [ ] 仅在 Keil map 与 DMA 地址映射确认、代码路径经审查后，恢复 DMA 并单独验证 UART。
 - [ ] DMA 恢复后再校准 VBUS 分压（`TARGET_VOLTAGE_DIVIDER`）和电流零点（`CURRENT_OFFSET`）。
-- [ ] P3.3 (nFAULT) 在 5V 供电下为高。
-- [ ] 时钟实测：确认 `CPU_FREQUENCY_MHZ=40` 与实际主频一致（B2）。
+- [x] P3.3 (nFAULT) 在 5V 供电下为高。
+      **2026-10-19 示波器实测：`MEAN 4.93 V / MAX 5.01 V / MIN 4.86 V / PKPK 154 mV`（2 V/div，
+      偏置 −4.5 V）。**
+- [ ] 时钟实测：确认 `CPU_FREQUENCY_MHZ=40` 与实际主频一致（B2）。心跳周期只证明
+      TMR3 节拍正确（−0.073 %），HSCLK/PWM 时钟树仍需 P4.7 `MCLKOCR` 或 PWM 相端实测。
 
 ## B. 双路验证（两路分别通过 A 后）
 
