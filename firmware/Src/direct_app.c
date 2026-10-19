@@ -312,21 +312,25 @@ void directAppB1ProbeLoop(void)
 
 	for (;;) {
 		for (phase = 0; phase < 3; phase++) {
-			/* One, two or three forced bright pulses announce CMPPS 0
-			 * (P4.6), 1 (P5.0) or 2 (P5.1).  Forced pulses are visible
-			 * whether the mirror below ends up on or off. */
+			/* One, two or three slow forced pulses announce CMPPS 0
+			 * (P4.6), 1 (P5.0) or 2 (P5.1). */
 			CMPEXCFG = (uint8_t)phase;
 			for (chunk = 0; chunk <= phase; chunk++) {
 				STATUS_LED_PIN = 1;
-				probeDelayMs(120);
+				probeDelayMs(250);
 				STATUS_LED_PIN = 0;
-				probeDelayMs(120);
+				probeDelayMs(250);
 			}
-			probeDelayMs(400);
 
-			/* ~2 s of continuous mirroring: LED on <=> CMPRES = 1 <=>
+			/* One full second of darkness separates the announcement from the
+			 * mirror window.  Without it a lit mirror window visually merges
+			 * with the last announcement pulse and it is impossible to tell
+			 * which segment was actually high. */
+			probeDelayMs(1000);
+
+			/* ~3 s of continuous mirroring: LED on <=> CMPRES = 1 <=>
 			 * the selected CMP+ divider above CMP- (virtual neutral). */
-			for (chunk = 0; chunk < 200; chunk++) {
+			for (chunk = 0; chunk < 300; chunk++) {
 				/* TMR3 gives the 10 ms window (and keeps feeding the
 				 * watchdog inside it, the WDT budget is ~315 ms). */
 				T3R = 0;

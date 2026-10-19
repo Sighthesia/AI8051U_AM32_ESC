@@ -617,6 +617,9 @@ def check_gate() -> None:
           re.search(r"gpio_mode_set\(P4,[^;]*GPIO_ModePin_4[^;]*GPIO_Mode_AIN\)", probe_body)
           is not None,
           "a quasi-bidirectional P4.4 would pull the neutral network up")
+    check("AC-09", "B1 probe separates the announcement from the mirror window",
+          re.search(r"probeDelayMs\(\s*1000\s*\)", probe_body) is not None,
+          "a lit mirror window merges with the last announcement pulse without a gap")
     check("AC-09", "B1 probe cycles CMPPS so the CMP+ mapping can be identified",
           re.search(r"CMPEXCFG\s*=\s*\(uint8_t\)phase", probe_body) is not None
           and re.search(r"for \(phase = 0; phase < 3; phase\+\+\)", probe_body) is not None,
