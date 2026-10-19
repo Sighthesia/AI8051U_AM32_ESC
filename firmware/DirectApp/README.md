@@ -288,6 +288,81 @@ HEX-386。此前输出以 `:10000000...` 开头（无扩展基址记录），烧
 > 注意：这两行是**编译/链接事实**，只证明向量 21 的 ISR 能装进镜像、向量 41 没有出现。
 > 它**不**证明过零检测能用——过零的时序、滤波延迟与 AM32 算法的配合全部未上机，见 §9。
 
+### 4.1.3 中断优先级与定时器时间基（**已分析，待 B1 判定后与过零路径一起改**）
+
+本节全部来自**代码与手册证据的推导**，未做任何上机测量；结论是"待处理的修复项"，
+不是"已验证的配置"。
+
+#### (a) 参考实现原本的排布：3 / 2 / 0
+
+| 中断 | 级别 | 证据 |
+|---|---|---|
+| 换相定时器 TMR0（COM） | **3（最高）** | `../Mcu/8051u/Src/peripherals.c:322-326` 的 `#else` 分支 `PT0H = 1; PT0 = 1;` |
+| 零交叉（参考走 P4.1 口中断，向量 41） | **2** | `peripherals.c:192` 的 `PINIPH = 0x10` ⇒ `P4IPH = 1`、`P4IP = 0`（手册 14.1.4：`PINIPL/PINIPH` 是端口中断优先级寄存器，`0/1/2/3`） |
+| 20 kHz 主环 TMR4 | **固定最低（无优先级位）** | 手册 13.1 中断源表把 Timer4 列为「优先级固定为最低优先级」；13.3 表中 Timer4 行没有优先级设置位，`STC8051U.H` 里也不存在 `PT4/PT4H` |
+| 上游 AM32 同构 | — | `ref/AM32/Mcu/e230/Src/peripherals.c:69` 比较器 `nvic_irq_enable(ADC_CMP_IRQn, 0)`（最高）、同文件 `:215` 20 kHz 环 `TIMER13_IRQn` 级别 3（最低）；`ref/AM32/Src/main.c:2094-2101` 把 `COM_TIMER_IRQ` 与 `COMP0/COMP1_IRQ` 一起放在最高级 |
+
+#### (b) Direct App 的现状：全部级别 0（漏设）
+
+- `PT0H/PT0` 只在 `#else`（非 Direct App）分支里写 ⇒ Direct App 里换相 TMR0 也是级别 0。
+- 过零改用**比较器中断（向量 21）**后，对应的优先级位不再是 `P4IP*`，而是
+  `PCMP/PCMPH`（`STC8051U.H:230/240`，手册 13.3 表中 CMP 行「`PCMP,PCMPH` 0/1/2/3」），
+  而**没有任何代码写它** ⇒ 零交叉级别 0。即：`PINIPH = 0x10` 这条"零交叉＝级别 2"的
+  设定在换到向量 21 之后失效了，这是需要补回来的点。
+- 后果：零交叉与 20 kHz 主环**同级**。手册 13.2 原文「当两个相同优先级的中断同时产生时，
+  将由查询次序来决定系统先响应哪个中断」，13.3 表的次序是 TMR0(1) → TMR4(20) → **CMP(21)
+  最后** ⇒ 主环先被服务、零交叉排在后面；TMR4 无法被调低（本来就最低），只能把零交叉调高。
+- **不会丢沿**：手册 19.3.1 原文「当 PIE 或 NIE 被使能后，若产生相应的中断信号，硬件自动将
+  CMPIF 置 1，并向 CPU 提出中断请求。此标志位必须用户软件清零」⇒ 被同级拖住只是**延迟**，
+  不是丢失。真正会丢沿的只有 AM32 自己主动消隐 `maskPhaseInterrupts()`（`PIE/NIE = 0`）的窗口。
+
+#### (c) 待做的修复（B1 判定通过后与过零路径一起改）
+
+1. `TMR0_Init()` 的 Direct App 分支补 `PT0H = 1; PT0 = 1;`（换相回到级别 3）；
+2. `directAppEnableComparatorZeroCross()` 里加 `PCMPH = 1; PCMP = 0;`（零交叉级别 2，复刻
+   参考实现的 3/2/0）；
+3. 代价与风险：多一级嵌套；EDATA 栈只有 256 B（map `?STACK` 0x26B-0x36A），`CMP_ISR` 用
+   `USING(2)`、TMR0 用 `USING(1)`、TMR4 用默认 bank 0，寄存器组不冲突，但**必须上机确认
+   嵌套后不溢栈**，且 TMR4 的实际执行时间会被进一步拉长（见 (f)）。
+
+#### (d) TMR1 时间基比上游约定快一倍
+
+- `TMR1_Init()`：`TM1PS = CPU_FREQUENCY_MHZ / 2 - 1` ⇒ 定时器时钟 2 MHz ⇒ **0.5 µs / tick**。
+  上游 AM32 的 interval 计数约定是 **µs**（`ref/AM32/Src/functions.c:52` 注释
+  "as 16bit microseconds"，`ref/AM32/Src/main.c:2230` "ecom time is time for one electrical
+  revolution in microseconds"）。
+- 影响：换相角运算**自洽**（`commutation_interval`/`waitTime`/`advance` 都在同一 tick 下按比例
+  运算，且换相等待用的 TMR0 同样是 0.5 µs/tick），但**所有把它当 µs 用的硬编码阈值等效减半**：
+  `INTERVAL_TIMER_COUNT() < 125`、`average_interval > 125`、`average_interval > 2500`
+  （轮询↔中断切换点）、`commutation_interval > 2500 / 2000 / 500`、
+  `bad_count_threshold = CPU_FREQUENCY_MHZ / 24`（`../Mcu/8051u/Src/commutate.c`）。
+- 处理方式未定（改 `TM1PS` 为 `CPU_FREQUENCY_MHZ - 1` 得到 1 µs，还是把常量×2），**必须先用
+  已知转速实测对照**再定，因为 TMR0 的换相等待也要同步考虑。
+
+#### (e) PWM 工作时钟：手册自相矛盾，代码未显式设置
+
+- 时钟路径：`PWMA 工作时钟 = HSCLK / PWMA_CLKDIV`，`HSCLK = HSIOCK / HSCLKDIV`
+  （手册 6.3.11 / 6.3.13 与时钟树），`CLKSEL = 0x00` 时 `HSIOCK = MCLK`，
+  且 `peripherals.c:112` 已写 `HSCLKDIV = 0x00` ⇒ HSCLK = 40 MHz。
+- `PWMA_CLKDIV` 的**复位值手册有两处互相矛盾**：SFR 复位值表写 `0000,0010`（= 2 ⇒ HSCLK/2
+  ⇒ 20 MHz ⇒ 本工程 `PWM_AUTORELOAD` = 1665 得 **12 kHz**），而 XFR 寄存器复位值总表写
+  `0000,0000`（⇒ 40 MHz ⇒ 24 kHz）。三份参考实现（本工程、`ref/Icey7122...`、
+  `ref/Seekfree...`）**都不写这个寄存器**。
+- 待做：在 `PWMA_Init()` 里显式 `PWMA_CLKDIV = 0x00;`，让 `PWM_CLOCK_MHZ =
+  CPU_FREQUENCY_MHZ` 的假设**由代码保证**而不依赖复位值；上机用示波器测相端周期
+  （24 kHz ⇒ 41.67 µs，若量到 83.3 µs 则说明复位值是 2）归入 B2。
+
+#### (f) 20 kHz 主环耗时（仅量级估算，必须实测）
+
+- 251「一个周期数等于一个系统时钟」（手册 A.1.2），`CKCON/WTST = 0`
+  （`peripherals.c:60-61`）⇒ 25 ns/周期、无代码等待。
+- map 规模：`tenKhzRoutine` 914 B、`doPidCalculations` 303 B（乘除由 TFPU/MDU32 硬件加速），
+  按 ≈2 B/指令估算 ⇒ 常路径约 300-600 周期 ≈ **8-15 µs**；每 20 拍（`PID_LOOP_DIVIDER` ⇒
+  1 kHz）的 PID 那一拍可能到 **30-50 µs**（±2× 不确定度）。
+- 若实测 ≥ 50 µs（20 kHz 周期）：`T4IF` 在进入中断时已由硬件清零，超时会让主环连续重入、
+  近乎吃满 CPU，同级且查询次序最后的 TMR0/CMP 只能抢到缝隙 ⇒ 换相抖动/失步。**必须用空闲
+  GPIO 翻转实测**（见 `VALIDATION_CHECKLIST.md` D 节）。
+
 ### 4.2 STC-ISP 下载设置（必须与固件一致）
 
 | 选项 | 要求 | 原因 |
@@ -628,6 +703,13 @@ delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常
    - 核对低速轮询（`old_routine`）→ 中断模式的切换在比较器路径下不产生重复/丢失
      过零（用 `zero_crosses` 计数与示波器对照）。
    - 上述全部通过前，**不得声明“过零已工作/无感换相可用”**。
+8. **中断优先级与定时器时间基（分析已完成，修复待做；见 §4.1.3 与清单 D 节）**：
+   - 优先级：当前 Direct App 全部为级别 0，需补 `PT0H=1; PT0=1;`（TMR0）与
+     `PCMPH=1; PCMP=0;`（比较器零交叉），复刻参考实现的 3/2/0；改完必须验证不溢栈。
+   - 20 kHz 主环耗时：用空闲 GPIO 翻转实测，必须显著 < 50 µs。
+   - PWM 时钟：在 `PWMA_Init()` 显式写 `PWMA_CLKDIV = 0x00`，并实测相端周期 41.67 µs（24 kHz）。
+   - TMR1 时间基（0.5 µs/tick vs 上游 µs 约定）：先用已知转速核对，再决定是否改 `TM1PS`
+     或把相关常量×2。
 
 ---
 

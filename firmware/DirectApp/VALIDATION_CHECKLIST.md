@@ -55,3 +55,24 @@ DShot、PWM 油门捕获、CN3 配置协议、过流/过压/温度保护、有�
       不产生重复或丢失过零：与 `zero_crosses` 计数、示波器波形对照。
 - [ ] 上述全部通过后，才允许在限流/低压/无桨条件下运行电机；在此之前不得声明
       “过零已工作”或“无感换相可用”。
+
+## D. 中断优先级与定时器时间基（分析已完成，修复待做；见 README §4.1.3）
+
+前置：这部分不需要接电机即可测（GPIO 翻转 + 示波器），应在 C 节之前做完。
+
+- [ ] **优先级补丁**（当前 Direct App 全部级别 0，见 README §4.1.3(b)）：`TMR0_Init()` 的
+      Direct App 分支补 `PT0H=1; PT0=1;`，`directAppEnableComparatorZeroCross()` 里加
+      `PCMPH=1; PCMP=0;`。改完构件重新编译并跑 `python3 tools/verify_direct_app.py`。
+- [ ] **栈深度**：优先级改完后做中断嵌套压力测试（20 kHz 环 + 换相 + 过零同时发生），
+      确认不溢栈（EDATA 栈 256 B，map `?STACK`），且无异常复位。
+- [ ] **20 kHz 主环耗时实测**：在 `TWENTY_KHZ_IRQHandler` 入口/出口翻转一个空闲 GPIO（**不要**
+      用 P4.1），测常路径与含 PID 那一拍（`PID_LOOP_DIVIDER`）的最长脉宽；应显著小于 50 µs，
+      否则主环会吃满 CPU（README §4.1.3(f)）。同样测 `interruptRoutine()` /
+      `PeriodElapsedCallback()` 的时长。
+- [ ] **过零延迟复测**：优先级排好后再做一次 C 节的延迟测量，确认过零不再被 20 kHz 环整体推迟。
+- [ ] **PWM 周期实测（B2 的一部分）**：示波器测某一相输出周期；24 kHz ⇒ 41.67 µs。若量到
+      ≈83.3 µs（12 kHz），说明 `PWMA_CLKDIV` 复位值为 2，按 README §4.1.3(e) 在
+      `PWMA_Init()` 里显式写 `PWMA_CLKDIV = 0x00`。
+- [ ] **TMR1 时间基核对**：用已知转速（外部驱动或低速开环）核对 `commutation_interval`
+      与理论值，判断是否按 README §4.1.3(d) 把 `TM1PS` 改成 `CPU_FREQUENCY_MHZ - 1`
+      （1 µs/tick）或把相关常量×2；改前不要动这些阈值。
