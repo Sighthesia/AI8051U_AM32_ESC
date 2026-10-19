@@ -267,7 +267,9 @@ static void probeDelayMs(uint16_t ms)
 void directAppB1ProbeLoop(void)
 {
 	uint8_t phase;
-	uint8_t chunk;
+	uint16_t chunk; /* 16 bit: the mirror window counter goes past 255 and a
+	                 * uint8_t would wrap at 256, making `chunk < 300` always
+	                 * true and hanging the probe in the first window. */
 
 	/* Bridge off first.  directAppSafeOutputs() also clears CMPEN/CMPOE, so
 	 * the comparator is enabled after it, never before. */

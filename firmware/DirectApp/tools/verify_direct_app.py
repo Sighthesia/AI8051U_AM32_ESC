@@ -620,6 +620,16 @@ def check_gate() -> None:
     check("AC-09", "B1 probe separates the announcement from the mirror window",
           re.search(r"probeDelayMs\(\s*1000\s*\)", probe_body) is not None,
           "a lit mirror window merges with the last announcement pulse without a gap")
+    # A uint8_t counter compared against a bound above 255 never terminates.
+    # scan3 used `uint8_t chunk` with `chunk < 300` and hung in the first
+    # mirror window: the board looked dead instead of reporting a result.
+    window_bound = re.search(r"for \(chunk = 0; chunk < (\d+); chunk\+\+\)", probe_body)
+    check("AC-09", "B1 probe window counter can reach its loop bound",
+          window_bound is not None
+          and int(window_bound.group(1)) <= 65535
+          and "uint16_t chunk;" in probe_body
+          and "uint8_t chunk;" not in probe_body,
+          "a uint8_t counter compared against a bound over 255 wraps forever")
     check("AC-09", "B1 probe cycles CMPPS so the CMP+ mapping can be identified",
           re.search(r"CMPEXCFG\s*=\s*\(uint8_t\)phase", probe_body) is not None
           and re.search(r"for \(phase = 0; phase < 3; phase\+\+\)", probe_body) is not None,
