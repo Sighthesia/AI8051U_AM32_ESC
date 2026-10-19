@@ -583,7 +583,7 @@ def check_gate() -> None:
     probe = macro_int(h_text, "DIRECT_APP_B1_PROBE")
     check("AC-07", "B1 bench probe is off by default", probe == 0, "B1_PROBE=%s" % probe)
     probe_match = re.search(
-        r"#if DIRECT_APP_B1_PROBE\s*\nvoid directAppB1ProbeLoop\(void\)\s*\{(.*?)\n\}",
+        r"void directAppB1ProbeLoop\(void\)\s*\{(.*?)\n\}",
         c_code, re.S)
     probe_body = probe_match.group(1) if probe_match else ""
     check("AC-09", "B1 probe keeps the bridge off and never enables the driver",
@@ -602,8 +602,17 @@ def check_gate() -> None:
           "CMPOE = 1 would let the comparator drive the pad")
     check("AC-09", "B1 probe marks liveness with visible edges, not a dark gap",
           "STATUS_LED_PIN = 1;" in probe_body
-          and re.search(r"delayMillis\(", probe_body) is not None,
+          and re.search(r"probeDelayMs\(", probe_body) is not None,
           "a dark gap is invisible when CMPRES is 0")
+    # The IWDG timeout is about 315 ms at 40 MHz: any single unfed wait longer
+    # than that resets the MCU mid-segment.  The scan build regressed here once
+    # (delayMillis(400) between segments) and only ever showed the one-pulse
+    # announcement.
+    check("AC-09", "B1 probe splits long waits so the watchdog cannot reset it",
+          re.search(r"static void probeDelayMs\(uint16_t ms\)", c_code) is not None
+          and "ms > 100" in c_code
+          and re.search(r"delayMillis\(\s*(?:[4-9]\d\d|\d{4,})\s*\)", probe_body) is None,
+          "a single wait above ~100 ms must feed the watchdog in between")
     check("AC-09", "B1 probe drives P4.4 as an analog input (no weak pull up)",
           re.search(r"gpio_mode_set\(P4,[^;]*GPIO_ModePin_4[^;]*GPIO_Mode_AIN\)", probe_body)
           is not None,

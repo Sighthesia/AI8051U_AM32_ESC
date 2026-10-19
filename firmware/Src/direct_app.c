@@ -244,6 +244,26 @@ void directAppSafeIdleLoop(void)
 }
 
 #if DIRECT_APP_B1_PROBE
+/* Watchdog safe millisecond delay for the probe.  The IWDG timeout is about
+ * 315 ms at 40 MHz (12 x 32768 x 2^(PS+1) / SYSclk with WDT_PS = 4), so any
+ * single wait longer than 100 ms is split and the watchdog is fed between the
+ * slices.  A plain delayMillis(400) reset the MCU in the middle of every
+ * segment: the first scan build only ever showed the one pulse announcement
+ * and never reached the mirror window, so the injection had no visible
+ * effect. */
+static void probeDelayMs(uint16_t ms)
+{
+	while (ms > 100) {
+		RELOAD_WATCHDOG_COUNTER();
+		delayMillis(100);
+		ms -= 100;
+	}
+	RELOAD_WATCHDOG_COUNTER();
+	if (ms != 0) {
+		delayMillis(ms);
+	}
+}
+
 void directAppB1ProbeLoop(void)
 {
 	uint8_t phase;
@@ -298,13 +318,11 @@ void directAppB1ProbeLoop(void)
 			CMPEXCFG = (uint8_t)phase;
 			for (chunk = 0; chunk <= phase; chunk++) {
 				STATUS_LED_PIN = 1;
-				RELOAD_WATCHDOG_COUNTER();
-				delayMillis(120);
+				probeDelayMs(120);
 				STATUS_LED_PIN = 0;
-				RELOAD_WATCHDOG_COUNTER();
-				delayMillis(120);
+				probeDelayMs(120);
 			}
-			delayMillis(400);
+			probeDelayMs(400);
 
 			/* ~2 s of continuous mirroring: LED on <=> CMPRES = 1 <=>
 			 * the selected CMP+ divider above CMP- (virtual neutral). */
