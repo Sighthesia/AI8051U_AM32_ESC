@@ -184,10 +184,27 @@ Windows 上可直接用 GUI；Linux 下用 Wine 前缀（见 §4.1.1）。
 ### 4.1.1 实际构建记录（Keil C251，已执行）
 
 构建环境：Wine 前缀 `~/.local/share/c251-wine` 内的 Keil `UV4.exe` + `C251 V5.60`。
+本机可直接编译，无需 Windows。
+
+```fish
+# fish 写法：先设变量，再执行
+set UV4 /home/Sighthesia/.local/share/c251-wine/drive_c/users/Sighthesia/AppData/Local/Keil_v5/UV4/UV4.exe
+WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
+    -r AI8051U_DirectApp.uvproj -t DirectApp -j0 -o /tmp/opencode/build_direct.log
+```
+
+```bash
+# bash 写法
+UV4=/home/Sighthesia/.local/share/c251-wine/drive_c/users/Sighthesia/AppData/Local/Keil_v5/UV4/UV4.exe
+WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
+    -r AI8051U_DirectApp.uvproj -t DirectApp -j0 -o /tmp/opencode/build_direct.log
+```
+
+编译后**只看两行**确认结果（`fixme:` 开头的 Wine 输出是噪声）：
 
 ```
-WINEPREFIX=~/.local/share/c251-wine wine <Keil>/UV4/UV4.exe \
-    -r AI8051U_DirectApp.uvproj -t DirectApp -j0 -o uv4_build.log
+Program Size: data=... code=...
+".\Objects\AI8051U_DirectApp" - 0 Error(s), 112 Warning(s).
 ```
 
 结果：`0 Error(s), 112 Warning(s)`（C 编译告警 + 链接告警，绝大多数为

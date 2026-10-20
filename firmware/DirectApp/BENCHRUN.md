@@ -387,15 +387,23 @@ BENCH_DUTY_CEILING=400             ; 上限同步放到 20 %
 
 ## 9. 构建记录
 
+```fish
+set UV4 /home/Sighthesia/.local/share/c251-wine/drive_c/users/Sighthesia/AppData/Local/Keil_v5/UV4/UV4.exe
+WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
+    -r AI8051U_DirectApp.uvproj -t BenchRun -j0 -o /tmp/opencode/build_bench.log
 ```
-WINEPREFIX=~/.local/share/c251-wine wine <Keil>/UV4/UV4.exe \
-    -r AI8051U_DirectApp.uvproj -t BenchRun -j0 -o build_bench.log
-```
+
+本机（Linux + Wine）可直接编译，不需要 Windows。`fixme:` 开头的输出是 Wine 噪声，
+只看 `Program Size:` 和 `Error(s)` 两行。
 
 | target | 结果 | Program Size |
 |---|---|---|
-| `DirectApp`（默认，回归） | `0 Error(s), 112 Warning(s)` | `data=26.7 edata+hdata=857 xdata=412 const=2522 **code=14106**`（与改动前一致） |
-| `BenchRun` | `0 Error(s), 109 Warning(s)` | `data=26.7 edata+hdata=861 xdata=412 const=2538 **code=14732**` |
+| `DirectApp`（默认，回归） | `0 Error(s), 112 Warning(s)` | `data=26.7 edata+hdata=857 xdata=412 const=2522 **code=14166**` |
+| `BenchRun` | `0 Error(s), 111 Warning(s)` | `data=26.7 edata+hdata=861 xdata=412 const=2538 **code=15237**` |
+
+> 上表为 2026-10-20 加入提前角 / 油门上限开关后重新编译的结果。
+> `BenchRun` 的 code 由 14732 增至 15237（+505 字节），来自
+> `benchSettingsMatch()` 的逐字段比对。`DirectApp` 为 14166。
 
 `BenchRun` 的 map 关键项：
 
