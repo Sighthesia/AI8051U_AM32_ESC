@@ -126,7 +126,7 @@ DIRECT_APP_B5_CN3_CLOSED=1
 | `input_type` | `AUTO_IN`(0) | 让 `ushot=servoPwm=0` |
 | `bi_direction` | 0 | `setInput()` 直接 `adjusted_input = newinput` |
 | `motor_poles` | 14 | 7 对极；**按你的电机改** |
-| `motor_kv` | 0 | 只用低转速限幅 |
+| `motor_kv` | **42**（=1700KV） | 见下方 §7.6，`0` 会关掉低速限幅 |
 | `pwm_frequency` | 24 | 24 kHz |
 | `startup_power` | 60 | `min_startup_duty = 120` |
 | `advance_level` | 2 | 15° 档 |
@@ -196,6 +196,79 @@ DIRECT_APP_B5_CN3_CLOSED=1
 45 ms 换相超时与 BEMF 超时计数仍是兜底。
 
 **以上全部只是代码与编译层面的修改，未经上机验证。**
+
+## 7.6 电机参数与低速限幅（2026-10-20 修正）
+
+台架电机：**12N14P，1700KV**。极对数 7，对应 `motor_poles = 14`（正确）。
+
+`motor_kv` 原来是 **0，这是错的**。代码里：
+
+```c
+motor_kv = (eeppack.motor_kv * 40) + 20;      // 0 -> 20
+if (motor_kv < 300) { low_rpm_throttle_limit = 0; }   // 低速限幅被关掉
+low_rpm_level  = motor_kv / 100 / (32 / poles);
+high_rpm_level = motor_kv / 12  / (32 / poles);
+```
+
+| 参数 | 原值(0) | 现值(42=1700KV) | 影响 |
+|---|---|---|---|
+| `motor_kv` | 20 | **1700** | — |
+| `low_rpm_throttle_limit` | **0 关闭** | **1 启用** | 低速占空比上限 |
+| `low_rpm_level` | 0 | 8 | 限幅起始转速 |
+| `high_rpm_level` | 0 | 70 | 限幅结束转速 |
+| `reverse_speed_threshold` | 1000 | 740 | 仅换向用 |
+
+`low_rpm_throttle_limit` 启用后，`duty_cycle_maximum` 在低速只有约
+`throttle_max_at_low_rpm = 400`（即 2000 刻度的 20%），随转速升到 2000。
+关闭它意味着**低速也按 100% 上限驱动**，这正是低速大转矩脉动、抖动的来源。
+
+注：本构建的油门本身已被钳在 10%（`input<=247`、`duty<=200`），
+所以启用限幅后实际仍取更严的一侧，不会超过 10%。
+
+### 设置版本号（避免手动擦 EEPROM）
+
+原来"只在整段空白时才写"的规则，遇到已写入过的板子就会**跳过**，改参数不生效。
+现增加 `BENCH_SETTINGS_REV`（当前 **2**），存放在 `eeppack.reserved_1`（偏移 2，
+其余固件不使用）：
+
+- 空白扇区 → 写入；
+- 已有本构建的块但 revision 旧 → **重写**；
+- `firmware_name` 不是 `"BENCH"` → 视为用户配置，**不碰**；
+- 写完回读校验 revision，不符则 `bench_ready=0` 退回安全待机。
+
+以后改任何 `BENCH_*` 参数，只需把 `BENCH_SETTINGS_REV` 加 1，重新烧写即可生效。
+
+## 7.7 示波器实测：抖动态 vs 流畅态（2026-10-20）
+
+探头：C1 = A 相（相对 GND）、C4 = A 相上桥 PWM、C2 = ENABLE、C3 = nFAULT。
+样本：500 MSa/s（2 ns/点），单次触发。
+
+| 量 | 抖动帧 | 流畅帧 |
+|---|---|---|
+| ENABLE (C2) | 稳定 4.9 V | 稳定 4.9 V |
+| nFAULT (C3) | 稳定 4.9 V，无拉低 | 稳定 4.9 V，无拉低 |
+| 上桥 PWM 占空比 | **10.04 %** | **10.03 %** |
+| PWM 周期 | 41.61 µs | 41.62 µs |
+| 每扇区连续 PWM 数 | 6 个 | 4–5 个 |
+| 导通窗 / 总周期 | 33 % | 33 % |
+| 换相周期 | 770 µs（≈11 100 rpm） | 624 µs（≈13 700 rpm） |
+| 浮空窗内 BEMF 峰 | 6.9 V | **8.8 V** |
+| 浮空窗内凹陷 | 每 41.6 µs 一个、深 **−5.6 V** | 前 46 µs 干净，之后才有 |
+
+结论（按证据强度）：
+
+1. **换相结构本身正常**：33 % 导通、连续 PWM、占空比 10 %、无异常关断，
+   ENABLE 与 nFAULT 全程无异常。此前的"导通窗只占 17 %"是采样窗口太短造成的
+   误判，已撤销。
+2. **唯一稳定的差异是转速**：抖动态 11 100 rpm，流畅态 13 700 rpm。
+3. 浮空窗内 **−5.6 V 的周期性凹陷 = 该相下桥体二极管导通续流**，
+   说明换相时该相电流尚未归零，即**提前角偏大**：
+   `advance = (commutation_interval >> 3) * advance_level`，当前
+   `advance_level = 2` → 15°。
+4. 低转速下同样 15° 对应的绝对时间更长，电流更来不及换相，因此**低速更严重**；
+   这解释了"只在低速抖、捏停后重新抖"。
+
+**以上第 3、4 条是实测推断，尚未通过改变 `advance_level` 验证。**
 
 ## 8. 已知风险（务必先读）
 

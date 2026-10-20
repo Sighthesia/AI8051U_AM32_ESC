@@ -110,8 +110,14 @@
 /* Values written on a blank part.  A bench configuration, not a flight one. */
 #define BENCH_EEPROM_VERSION      1
 #define BENCH_INPUT_TYPE          AUTO_IN
-#define BENCH_MOTOR_POLES         14   /* 7 pole pairs */
-#define BENCH_MOTOR_KV            0
+#define BENCH_MOTOR_POLES         14   /* 12N14P = 7 pole pairs */
+/* 1700 KV, 12N14P.  loadEEpromSettings() computes
+ *     motor_kv = (eeppack.motor_kv * 40) + 20
+ * so 42 gives 1700.  This is not cosmetic: motor_kv < 300 switches
+ * low_rpm_throttle_limit off, and that limit is what keeps the commanded duty
+ * at ~20 % while the motor is slow.  With motor_kv = 0 the motor was driven at
+ * full duty ceiling at low speed, which is the low-speed rattle. */
+#define BENCH_MOTOR_KV            42
 #define BENCH_PWM_FREQUENCY       24
 #define BENCH_STARTUP_POWER       60   /* 60 -> min_startup_duty 120 of 1665 */
 #define BENCH_ADVANCE_LEVEL       2
@@ -122,6 +128,13 @@
 #define BENCH_SINE_MODE_POWER     5
 #define BENCH_TEMP_LIMIT          255
 #define BENCH_CURRENT_LIMIT       0    /* 0 = do not enable the current limiter */
+
+/* Settings revision.  Bumped whenever any BENCH_* value above changes, so a
+ * board that already carries an older bench block gets reprogrammed instead of
+ * silently keeping the stale numbers (the sector is not blank, so the "only
+ * write a blank part" rule would otherwise skip it).  Stored in the reserved
+ * byte at offset 2, which nothing else reads. */
+#define BENCH_SETTINGS_REV        2
 
 static uint8_t bench_ready = 0;
 
@@ -145,18 +158,36 @@ uint8_t directAppBenchEnsureSettings(void)
 {
 	uint8_t *p = eepromBuffer.buffer;
 	uint16_t i;
+	uint8_t blank;
 
-	/* Never touch a sector that already holds something: it may be a real
-	 * configuration somebody tuned on purpose. */
-	if (!benchEepromBlank(eepromBuffer.buffer, sizeof(eepromBuffer.buffer))) {
-		bench_ready = 1;
-		return 1;
+	/* The sector is rewritten only when it is blank or when it carries a bench
+	 * block from an older BENCH_SETTINGS_REV.  Anything else is treated as a
+	 * real configuration somebody tuned on purpose and is left alone.
+	 *
+	 * reserved_1 (offset 2) is unused by the rest of the firmware; this build
+	 * stores the bench settings revision there. */
+	blank = benchEepromBlank(eepromBuffer.buffer, sizeof(eepromBuffer.buffer));
+	if (!blank) {
+		if (eepromBuffer.eeppack.reserved_1 == BENCH_SETTINGS_REV) {
+			bench_ready = 1;
+			return 1;           /* already at the current bench revision */
+		}
+		if (eepromBuffer.eeppack.firmware_name[0] != 'B' ||
+		    eepromBuffer.eeppack.firmware_name[1] != 'E' ||
+		    eepromBuffer.eeppack.firmware_name[2] != 'N' ||
+		    eepromBuffer.eeppack.firmware_name[3] != 'C' ||
+		    eepromBuffer.eeppack.firmware_name[4] != 'H') {
+			bench_ready = 1;
+			return 1;           /* not ours: leave it untouched */
+		}
+		/* Our own block, older revision: fall through and rewrite it. */
 	}
 
 	for (i = 0; i < sizeof(eepromBuffer.buffer); i++) {
 		p[i] = 0x00;
 	}
 
+	eepromBuffer.eeppack.reserved_1 = BENCH_SETTINGS_REV;
 	eepromBuffer.eeppack.eeprom_version = BENCH_EEPROM_VERSION;
 	eepromBuffer.eeppack.version.major = VERSION_MAJOR;
 	eepromBuffer.eeppack.version.minor = VERSION_MINOR;
@@ -208,10 +239,12 @@ uint8_t directAppBenchEnsureSettings(void)
 
 	saveEEpromSettings();
 
-	/* Prove it landed.  A rejected IAP leaves the sector blank, and then
-	 * loadEEpromSettings() disarms and this build falls back to safe idle. */
+	/* Prove it landed.  A rejected IAP leaves the sector blank (or at the old
+	 * revision), and then loadEEpromSettings() disarms and this build falls
+	 * back to safe idle instead of running on half-applied settings. */
 	read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
-	if (benchEepromBlank(eepromBuffer.buffer, sizeof(eepromBuffer.buffer))) {
+	if (benchEepromBlank(eepromBuffer.buffer, sizeof(eepromBuffer.buffer)) ||
+	    eepromBuffer.eeppack.reserved_1 != BENCH_SETTINGS_REV) {
 		bench_ready = 0;
 		return 0;
 	}
