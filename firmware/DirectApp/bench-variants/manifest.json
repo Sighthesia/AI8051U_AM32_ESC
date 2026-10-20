@@ -1,0 +1,44 @@
+[
+ {
+  "variant": "base",
+  "hex": "AI8051U_BenchRun_base.hex",
+  "bytes": 50023,
+  "sha256": "1110f8e88ba6d62d",
+  "code": "15237"
+ },
+ {
+  "variant": "adv0",
+  "hex": "AI8051U_BenchRun_adv0.hex",
+  "bytes": 50011,
+  "sha256": "733606ba6d5c8845",
+  "code": "15231"
+ },
+ {
+  "variant": "adv1",
+  "hex": "AI8051U_BenchRun_adv1.hex",
+  "bytes": 50023,
+  "sha256": "a3d0df072c003ca4",
+  "code": "15237"
+ },
+ {
+  "variant": "adv3",
+  "hex": "AI8051U_BenchRun_adv3.hex",
+  "bytes": 50023,
+  "sha256": "6a1960e2bb66415d",
+  "code": "15237"
+ },
+ {
+  "variant": "thr15",
+  "hex": "AI8051U_BenchRun_thr15.hex",
+  "bytes": 50085,
+  "sha256": "82cc94115cf120bb",
+  "code": "15255"
+ },
+ {
+  "variant": "thr20",
+  "hex": "AI8051U_BenchRun_thr20.hex",
+  "bytes": 50085,
+  "sha256": "ee86ee8b36b71b4a",
+  "code": "15255"
+ }
+]
