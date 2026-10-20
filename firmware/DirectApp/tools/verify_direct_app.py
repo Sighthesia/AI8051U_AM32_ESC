@@ -31,6 +31,7 @@ TARGETS = os.path.join(FW, "Inc", "targets.h")
 DIRECT_H = os.path.join(FW, "Inc", "direct_app.h")
 DIRECT_C = os.path.join(FW, "Src", "direct_app.c")
 MAIN_C = os.path.join(FW, "Src", "main.c")
+BENCH_C = os.path.join(FW, "Src", "bench_run.c")
 COMMUTATE_H = os.path.join(FW, "Mcu", "8051u", "Inc", "commutate.h")
 COMMUTATE_C = os.path.join(FW, "Mcu", "8051u", "Src", "commutate.c")
 IT_H = os.path.join(FW, "Mcu", "8051u", "Inc", "stc8051u_it.h")
@@ -227,6 +228,28 @@ def check_project() -> None:
             bench_ok = has_ack and has_b3 and has_b2 and has_b4 and has_b5
             check("AC-07", "bench target %s enables the bench gate and every blocker" % name,
                   bench_ok, defines[:160])
+
+            # The over-10 % experiment needs BOTH the throttle and the duty
+            # ceiling raised, plus the explicit opt-in.  Raising only one of
+            # them leaves the other clamp in place, so the bench would run at
+            # 10 % while the operator believes it is at 20 %.  src/bench_run.c
+            # enforces the same rule with #error; this check catches an uvproj
+            # edit that never gets compiled.
+            upper = defines.upper().replace(" ", "")
+            over_optin = "DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1" in upper
+            throttle_def = re.search(r"DIRECT_APP_BENCH_THROTTLE=(\d+)", upper)
+            ceiling_def = re.search(r"BENCH_DUTY_CEILING=(\d+)", upper)
+            throttle_v = int(throttle_def.group(1)) if throttle_def else 247
+            ceiling_v = int(ceiling_def.group(1)) if ceiling_def else 200
+            if over_optin:
+                check("AC-07", "bench target %s raises throttle and ceiling together" % name,
+                      throttle_v > 247 and ceiling_v > 200 and ceiling_v <= 400,
+                      "throttle=%d ceiling=%d (needs both >10%%, ceiling <=400)"
+                      % (throttle_v, ceiling_v))
+            else:
+                check("AC-07", "bench target %s keeps the 10 %% contract" % name,
+                      throttle_v <= 247 and ceiling_v <= 200,
+                      "throttle=%d ceiling=%d" % (throttle_v, ceiling_v))
 
     check("AC-07", "no motor-enable define smuggled into the default target",
           (default_defines or "") == "", default_defines or "(empty)")
@@ -693,6 +716,62 @@ def check_gate() -> None:
           re.search(r"#if\s+DIRECT_APP_B1_PROBE.*?return 0;", permit_body, re.S) is not None)
 
 
+def check_bench_settings_consistency() -> None:
+    """The bench EEPROM change-detection must cover every field it writes.
+
+    bench_run.c decides whether to rewrite the settings sector by comparing the
+    stored block against the values the current build wants.  A field that the
+    write path sets but benchSettingsMatch() never compares is invisible to
+    that check: changing its BENCH_* macro would be skipped and the experiment
+    would look like "this parameter has no effect".  This is exactly the false
+    negative the comparison was added to remove, so guard the invariant.
+    """
+    if not os.path.isfile(BENCH_C):
+        check("AC-11", "bench_run.c present", False, BENCH_C)
+        return
+    text = read(BENCH_C)
+    if "benchSettingsMatch" not in text:
+        check("AC-11", "bench settings change-detection present", False,
+              "benchSettingsMatch() missing")
+        return
+    check("AC-11", "bench settings change-detection present", True)
+
+    match_fn = text[text.index("static uint8_t benchSettingsMatch"):
+                    text.index("/* Settings bootstrap")]
+    ensure_fn = text[text.index("uint8_t directAppBenchEnsureSettings"):
+                     text.index("saveEEpromSettings")]
+
+    compared = set(re.findall(r"eepromBuffer\.eeppack\.(\w+)", match_fn))
+    written = set(re.findall(r"eepromBuffer\.eeppack\.(\w+)\s*=", ensure_fn))
+
+    # Arrays and nested structs are assigned through subscripts/members, which
+    # the simple pattern above does not see.  They are checked separately.
+    arrays = {"firmware_name", "tune"}
+    nested = {"version", "limits", "servo", "can"}
+    missing = sorted(written - compared - arrays - nested)
+    check("AC-11", "every written bench field is also compared", not missing,
+          "written but never compared: %s" % missing)
+
+    # Fields whose value is written must be compared with the same expression.
+    pairs = re.findall(r"eepromBuffer\.eeppack\.(\w+) = (\w+)", ensure_fn)
+    mismatched = []
+    for field, value in pairs:
+        want = "eepromBuffer.eeppack.%s != %s" % (field, value)
+        if want not in match_fn:
+            mismatched.append("%s (writes %s)" % (field, value))
+    check("AC-11", "compared values match written values", not mismatched,
+          "; ".join(mismatched[:6]))
+
+    # tune[] must be all-0xFF on both sides.
+    check("AC-11", "tune[] written and compared as all-0xFF",
+          "tune[i] = 0xFF" in ensure_fn and "tune[i] != 0xFF" in match_fn)
+
+    # The over-10 % experiment must never be reachable without the opt-in.
+    check("AC-11", "over-10 % throttle requires the explicit opt-in",
+          "DIRECT_APP_BENCH_ALLOW_OVER_10PCT" in text and
+          "#if !DIRECT_APP_BENCH_ALLOW_OVER_10PCT" in text)
+
+
 def check_main() -> None:
     text = read(MAIN_C)
     code = code_of(text)
@@ -907,6 +986,7 @@ def main() -> int:
     check_adc()
     check_gate()
     check_main()
+    check_bench_settings_consistency()
     check_eeprom()
     check_peripherals()
     check_dma()
