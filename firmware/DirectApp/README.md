@@ -15,6 +15,9 @@ AI8051U 固件目标：**上电即运行（reset vector = 0），不经过 AM32 
 - 板级定义唯一入口：`../Inc/targets.h`（`AI8051U_DIRECT_APP` + `HARDWARE_GROUP_AI8051U_DIRECT`）
 - 安全闸门：`../Inc/direct_app.h`、`../Src/direct_app.c`
 - 静态自检：`python3 tools/verify_direct_app.py`
+- **台架运行模式（可选、默认关闭）**：`BENCHRUN.md`、`../Src/bench_run.c`。
+  该模式会真正驱动电桥（上电蜂鸣 + 自动解锁 + 开环/闭环 + 永不停机），
+  只能无桨限流台架使用；默认 `DirectApp` target 不含它。
 
 ---
 

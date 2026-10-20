@@ -201,10 +201,38 @@ def check_project() -> None:
     check("AC-01", "direct_app.c is in the project",
           any(p.strip().lower().endswith("src\\direct_app.c") for p in paths))
 
-    defines = "".join(e.text or "" for e in root.iter("Define")).strip()
-    check("AC-07", "no motor-enable define smuggled in via the project",
-          "DIRECT_APP_MOTOR_ENABLE_ACK" not in defines.upper()
-          and "DIRECT_APP_B" not in defines.upper(), defines or "(empty)")
+    # Per-target define audit.  The default DirectApp target must never carry a
+    # motor-enable or blocker define: those belong in the header where the
+    # defaults are documented.  A *separate*, explicitly named bench target may
+    # carry them, but only if it is a target of its own and only if it sets the
+    # bench gate; that keeps the default image incapable of driving a motor
+    # without the operator choosing a different target.
+    def target_defines(target):
+        name = target.find("TargetName")
+        fields = [e.text or "" for e in target.iter("Define")]
+        return (name.text if name is not None else "?"), "".join(fields).strip()
+
+    default_defines = None
+    bench_ok = False
+    for target in root.findall("Targets/Target"):
+        name, defines = target_defines(target)
+        if name == "DirectApp":
+            default_defines = defines
+        elif defines.upper().find("DIRECT_APP_BENCH_RUN=1") >= 0:
+            has_ack = "DIRECT_APP_MOTOR_ENABLE_ACK=1" in defines.upper()
+            has_b3 = "DIRECT_APP_B3_INPUT_CLOSED=1" in defines.upper()
+            has_b2 = "DIRECT_APP_B2_CLOCK_CLOSED=1" in defines.upper()
+            has_b4 = "DIRECT_APP_B4_CURRENT_CLOSED=1" in defines.upper()
+            has_b5 = "DIRECT_APP_B5_CN3_CLOSED=1" in defines.upper()
+            bench_ok = has_ack and has_b3 and has_b2 and has_b4 and has_b5
+            check("AC-07", "bench target %s enables the bench gate and every blocker" % name,
+                  bench_ok, defines[:160])
+
+    check("AC-07", "no motor-enable define smuggled into the default target",
+          (default_defines or "") == "", default_defines or "(empty)")
+    check("AC-07", "the bench mode is only reachable through its own target",
+          bench_ok or "DIRECT_APP_BENCH_RUN" not in (default_defines or ""),
+          "bench target present: %s" % bench_ok)
 
     objdir = re.search(r"<OutputDirectory>([^<]*)</OutputDirectory>", raw)
     # generated output must stay inside this target directory

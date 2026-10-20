@@ -1,0 +1,221 @@
+# BenchRun 构建（上电蜂鸣 + 自动解锁 + 开环启动 + 闭环 + 永不停机）
+
+> **这不是飞行固件。** 它默认不存在于任何镜像里，只有显式选择 `BenchRun`
+> target 才会编进去。用途是**台架**：无桨、限流电源、电机可自由旋转。
+
+被测对象：一块 ESC（U1 + U2 + 对应功率级）。另一路保持默认安全镜像。
+
+---
+
+## 1. 和默认构建的关系
+
+| | `DirectApp`（默认） | `BenchRun`（本文件） |
+|---|---|---|
+| 编译产物 | `Objects/AI8051U_DirectApp.hex` | `Objects/BenchRun/AI8051U_BenchRun.hex` |
+| 电机闸门 | 全关，`directAppSafeIdleLoop()` 永不返回 | 全部宏置 1，走正常 AM32 路径 |
+| PWM 输出 | `ENO=0`、`MOE=0`、计数器停 | 使能驱动器后释放给 PWMA |
+| 上电蜂鸣 | 不会（走不到） | **会**，`playStartupTune()` |
+| 油门 | 无输入通路（B3） | `bench_run.c` 内部发布固定值 |
+| 复位后行为 | 心跳灯，桥臂静止 | 蜂鸣 → 解锁 → 开环启动 |
+
+`Inc/direct_app.h` 里的宏默认值**一个字都没改**（B1 已关，B2–B5 打开，`ACK=0`）。
+所有开关只在 `.uvproj` 的 `BenchRun` target 的 `Define` 里：
+
+```
+DIRECT_APP_BENCH_RUN=1,
+DIRECT_APP_MOTOR_ENABLE_ACK=1,
+DIRECT_APP_B2_CLOCK_CLOSED=1,
+DIRECT_APP_B3_INPUT_CLOSED=1,
+DIRECT_APP_B4_CURRENT_CLOSED=1,
+DIRECT_APP_B5_CN3_CLOSED=1
+```
+
+`bench_run.c` 用 `#error` 强制要求这些宏同时在位，少一个就编不过——避免出现
+“只剩一半开关”的中间镜像。
+
+> ⚠️ `DIRECT_APP_B2/B4/B5_CLOSED=1` 在本构建里**是“允许它在台架上带风险运行”的
+> 声明，不是“这些问题已解决”**。B2（时钟未实测）、B4（电流未采样未标定）、
+> B5（CN3 协议未实现）在台架之外仍然是打开状态，README §6 的结论不变。
+
+---
+
+## 2. 上电时序
+
+```
+复位
+ ├─ initAfterReset()                 时钟/IAP 时序
+ ├─ directAppInit()                  6 个栅极推挽低、ENABLE=0、nFAULT 输入
+ ├─ initCorePeripherals()            时钟、GPIO、CMP(关)、PWMA(ENO=0/MOE=0)、TMR0..TMR11
+ ├─ loadEEpromSettings()
+ ├─ directAppBenchEnsureSettings()   ★ 空白 EEPROM 时写一份台架默认参数（只此一次）
+ ├─ loadEEpromSettings()             ★ 重新读，使 input_type=AUTO_IN 生效
+ ├─ [版本/空白检查]                  input_type 合法 ⇒ 不再被强制 disarm
+ ├─ 清 armed/inputSet/...            ★ 之后由 bench 重新置位
+ ├─ B3 闸门                          B3=1 ⇒ 不进入安全待机
+ ├─ directAppMotorEnablePermitted()  全部 CLOSED 且 ACK=1 且 nFAULT 高 ⇒ 放行
+ ├─ directAppEnableComparatorZeroCross()  CMPEN=1，CMPOE=0，PCMP=2
+ ├─ ET0=1; IE2|=0x40                 换相中断 + 20 kHz 主环开始跑
+ ├─ directAppEnableDriver()          ENABLE(P3.5)=1，等 2 ms，复查 nFAULT
+ ├─ directAppBenchReleasePwm()       ★ ENO=0x3F、BKR=0x88、CR1=0x81
+ ├─ playStartupTune()                ★ AM32 三声上电蜂鸣（此刻驱动已醒，能出声）
+ ├─ directAppBenchInit()             ★ 发布油门、置 armed（在蜂鸣之后，避免边鸣边转）
+ └─ while(1) 主循环
+      └─ 20 kHz 中断 → tenKhzRoutine → directAppBenchTick
+            └─ 每 10 拍（2 kHz）调一次 setInput()
+                  └─ running==0 ⇒ allOff() → startMotor() ⇒ 开环第一步换相
+```
+
+**两个“必须”的顺序原因**（顺序错了会静默失败）：
+
+1. **蜂鸣必须在 `directAppEnableDriver()` 之后**。DRV8320H 在 shutdown 状态下栅极
+   驱动关闭，此时驱动绕组不会响。
+2. **`armed` 必须在 `playStartupTune()` 之后置位**。音调函数会反复改写 PWM 预分频、
+   自动重装和比较值；如果此时 20 kHz 主环已经在启动电机，两者会互相破坏。
+
+---
+
+## 3. 开环 → 闭环是怎么发生的
+
+不是本模块实现的，直接用 AM32 原有状态机：
+
+- `startMotor()`（`commutate.c:318`）先 `commutate()` 走一步，`running=1`，
+  `commutation_interval=10000`、`SET_INTERVAL_TIMER_COUNT(5000)`，并挂上比较器中断；
+- 随后 `commutation_interval` 从 10 ms 逐步收敛；
+- 只要 `commutation_interval` 还没降到 2000 µs，`old_routine` 保持 1，
+  过零由 20 kHz 循环里的 `getBemfState()`/`zcfoundroutine()` **轮询**得到
+  （即“开环 + 轮询过零”）；
+- `zcfoundroutine()` 里 `if (commutation_interval < 2000) { old_routine = 0;
+  enableCompInterrupts(); }` ⇒ 之后走比较器中断（向量 21），即闭环。
+
+所以“允许进入闭环”= 不给它设置阻断条件，让它自己跨过那个 2000 µs 的门槛。
+**跨不过去就一直停在开环**，这也符合“不停止、持续重试”。
+
+---
+
+## 4. 油门与占空比上限（10 %）
+
+两道上限同时存在，取更严的一边：
+
+| 限 | 值 | 位置 |
+|---|---|---|
+| 油门行程 | `input ≤ 247`（47..2047 的 10 %） | `DIRECT_APP_BENCH_THROTTLE` |
+| 指令占空比 | `duty_cycle_setpoint ≤ 200`（0..2000 的 10 %） | `BENCH_DUTY_CEILING` |
+
+第二道是必要的：`startup_power=60` 时，`map(input, 47, 2047, minimum_duty_cycle, 2000)`
+在 `input=247` 处落在 **227**（≈11.4 %），超过 10 %。所以额外钳到 200。
+
+`PWM_MAX_ARR = 1665`（24 kHz @ 40 MHz）时，`duty 200 / 2000` ⇒ CCR ≈ 166 ⇒ **10.0 %**。
+
+---
+
+## 5. EEPROM 只写一次
+
+你的板子 EEPROM 是空白（全 `0xFF`）。空白时 `loadEEpromSettings()` 把
+`input_type` 置 255 ⇒ 直接 disarm ⇒ 蜂鸣和解锁都走不到。
+
+`directAppBenchEnsureSettings()` 的处理：
+
+- **只有当整段 512 B 全是 `0xFF` 才写**；一旦有任何非 `0xFF` 字节就当作用户配置，不碰；
+- 写入走 `saveEEpromSettings()`，它本身会校验地址与长度都在 `0xFFF800` 保留区内；
+- 写完立刻回读校验；回读仍为空 ⇒ `bench_ready=0` ⇒ 后续全部跳过，镜像退回安全待机。
+
+写入的台架参数：
+
+| 字段 | 值 | 说明 |
+|---|---|---|
+| `input_type` | `AUTO_IN`(0) | 让 `ushot=servoPwm=0` |
+| `bi_direction` | 0 | `setInput()` 直接 `adjusted_input = newinput` |
+| `motor_poles` | 14 | 7 对极；**按你的电机改** |
+| `motor_kv` | 0 | 只用低转速限幅 |
+| `pwm_frequency` | 24 | 24 kHz |
+| `startup_power` | 60 | `min_startup_duty = 120` |
+| `advance_level` | 2 | 15° 档 |
+| `beep_volume` | 5 | |
+| `tune[]` | 全 `0xFF` | ⇒ 用内置三声蜂鸣 |
+| `stuck_rotor_protection` | 0 | **按你的要求不自动停** |
+| `stall_protection` | 0 | 同上 |
+| `brake_on_stop` | 0 | 不停机所以无关 |
+| `limits.current` | 0 | ⇒ `use_current_limit=0`，不开电流环 |
+| `low_voltage_cut_off` | 0 | 台架不启用 |
+
+> 若之后要改电机极对数，必须**先擦除 `0xFFF800` 段**（或在 STC-ISP 里改 EEPROM 选项
+> 重新烧），否则固件会认为“已有配置”而不重写。
+
+---
+
+## 6. 明确不具备的保护
+
+| 保护 | 状态 |
+|---|---|
+| 过流 | **没有**。ADC DMA 被禁用（buffer 在 `0x010000`，超出 16 位 DMA 地址），`actual_current` 恒 0，`use_current_limit` 也为 0 |
+| 堵转 | **没有**。`stuck_rotor_protection=0`，且你要求“不停止” |
+| 低压 | **没有**。`low_voltage_cut_off=0`，且电压本身采样不到 |
+| 温度 | **没有**。温度通道同样不采样 |
+| 信号超时复位 | **被屏蔽**。`benchTick` 每拍把 `signaltimeout` 清零，否则 `main()` 会在 0.5 s 后复位 |
+| 看门狗 | 有，但主循环持续喂 |
+
+**唯一的实际保护是限流电源（你的是 5 A）。** 所以：
+
+- 堵转时电流会顶在 5 A 限流点，MOS 和电机持续发热，可能几十秒内烫手；
+- 手边要能随时断电（拔 XT30 或关电源），不要靠软件停。
+
+---
+
+## 7. 上机步骤
+
+1. **无桨**、电机可自由旋转、母线经限流电源（先设 **5 V / 0.5 A** 试蜂鸣，再升到
+   你的目标电压 / 5 A）；
+2. 烧 `Objects/BenchRun/AI8051U_BenchRun.hex`（HEX-386，基址 `0xFF0000`）；
+3. STC-ISP 的 EEPROM 区选 **2K，覆盖 `0xFFF800–0xFFFFFF`**，否则 IAP 会被拒绝、
+   蜂鸣不会响；
+4. 上电后应该听到**三声上电蜂鸣**；
+5. 蜂鸣结束约几十毫秒内电机开始转（开环），P4.1 状态灯 1 Hz 闪；
+6. 观察电流表：空载应在几百 mA 量级。**明显偏高或抖动说明换相/极对数不对**，
+   立即断电；
+7. 要停只能断电（或用 STC-ISP 重新烧回 `DirectApp`）。
+
+---
+
+## 8. 已知风险（务必先读）
+
+1. **B2 时钟未实测**：如果实际主频不是 40 MHz，24 kHz PWM、1 µs 时间基、
+   换相间隔全部按比例偏。开环仍可能转，但闭环门槛（2000 µs）会跟着漂。
+2. **比较器过零时序未标定**：`CMPCR2=41` 的数字滤波延迟、`CMPIF` 置位时机、
+   中断入口延迟都没测过。闭环能“进”不代表换相角对。
+3. **逐相 CMP+ 映射未确认**：B1 只证明“至少一相能看到反电动势”。若映射错，
+   表现为起转后抖动、异响、电流飙升。
+4. **20 kHz 主环耗时未实测**：README §4.1.3(f) 估计 8–50 µs，可能贴近 50 µs 上限。
+   本构建又加了一次 `setInput()`（每 10 拍），会进一步抬高最坏耗时。
+5. **中断优先级嵌套的栈**：EDATA 栈 256 B，TMR0(级 3)/CMP(级 2)/TMR4(最低)
+   嵌套后未做过压力测试。
+6. **IAP 首次写 flash**：`saveEEpromSettings()` 的地址校验是静态确认的，
+   真实器件上的写入行为第一次验证就在这次上电。
+
+---
+
+## 9. 构建记录
+
+```
+WINEPREFIX=~/.local/share/c251-wine wine <Keil>/UV4/UV4.exe \
+    -r AI8051U_DirectApp.uvproj -t BenchRun -j0 -o build_bench.log
+```
+
+| target | 结果 | Program Size |
+|---|---|---|
+| `DirectApp`（默认，回归） | `0 Error(s), 112 Warning(s)` | `data=26.7 edata+hdata=857 xdata=412 const=2522 **code=14106**`（与改动前一致） |
+| `BenchRun` | `0 Error(s), 109 Warning(s)` | `data=26.7 edata+hdata=861 xdata=412 const=2538 **code=14732**` |
+
+`BenchRun` 的 map 关键项：
+
+| 检查 | 实测 |
+|---|---|
+| 复位向量 | `FF0000` → `?C_C51STARTUP` |
+| 中断向量 | `?PR?IV?1`(TMR0)、`?PR?IV?20`(TMR4)、`?PR?IV?21`(CMP @ `FF00ABH`) |
+| 向量 41 | **不存在** |
+| 台架符号 | `DIRECTAPPBENCH{TICK,INIT,RELEASEPWM,ENSURESETTINGS}?_?BENCH_RUN` 均在 CODE 段 |
+
+`python3 firmware/DirectApp/tools/verify_direct_app.py`：**164 checks, 0 failure(s), 4 warning(s)**。
+校验脚本新增两条针对本构建的规则：
+
+- 默认 `DirectApp` target 的 `Define` 必须**为空**；
+- 若存在台架 target，它必须**同时**带 `BENCH_RUN=1` + `ACK=1` + B2..B5 全 `=1`。

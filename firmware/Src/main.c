@@ -1,6 +1,7 @@
 #include "main.h"
 #include "commutate.h"
 #include "direct_app.h"
+#include "bench_run.h"
 #include "eeprom.h"
 #include "mcu.h"
 #include "targets.h"
@@ -109,6 +110,11 @@ uint16_t armed_timeout_count = 0; // 握手超时计数器
 
 
 void tenKhzRoutine(void){
+#if DIRECT_APP_BENCH_RUN
+	/* Bench run mode keeps the throttle and armed state pinned at 20 kHz, so
+	 * the normal AM32 input path below starts the motor and keeps it running. */
+	directAppBenchTick();
+#endif
 	duty_cycle = duty_cycle_setpoint;
 	tenkhzcounter++;
 	ledcounter++;
@@ -354,6 +360,15 @@ void main(void)
 
 	loadEEpromSettings();
 
+#if DIRECT_APP_BENCH_RUN
+	/* Bench run mode (firmware/Src/bench_run.c): a blank part would otherwise
+	 * be disarmed by the blank-EEPROM rule below and the startup beep would
+	 * never be reached.  Provision one minimal settings block, then reload.
+	 * This never runs with DIRECT_APP_BENCH_RUN=0. */
+	directAppBenchEnsureSettings();
+	loadEEpromSettings();
+#endif
+
 
     if (VERSION_MAJOR != eepromBuffer.eeppack.version.major ||
 		VERSION_MINOR != eepromBuffer.eeppack.version.minor ||
@@ -447,6 +462,13 @@ void main(void)
      * the Direct App safety gate: it does nothing, and re-asserts the safe
      * state instead, while any blocker is open or nFAULT is asserted. */
     directAppEnableDriver();
+#if DIRECT_APP_BENCH_RUN
+    /* The driver is awake, so the gate pins can now reach the MOSFETs.  Hand
+     * them back to PWMA: the Direct App default leaves ENO=0, MOE=0 and the
+     * counter stopped, and without this the startup tune below is silent and
+     * the motor path would never switch. */
+    directAppBenchReleasePwm();
+#endif
 #endif
 #ifdef USE_LED_STRIP
     send_LED_RGB(125, 0, 0);
@@ -529,6 +551,14 @@ void main(void)
 	min_startup_duty = min_startup_duty + 200 + ((eepromBuffer.eeppack.pwm_frequency * 100)/24);
 	minimum_duty_cycle = minimum_duty_cycle + 50 + ((eepromBuffer.eeppack.pwm_frequency * 50 )/24);
 	startup_max_duty_cycle = startup_max_duty_cycle + 400;
+#endif
+
+#if DIRECT_APP_BENCH_RUN
+	/* Arm only now: the startup tune has finished, so the tune helper is no
+	 * longer writing the PWM prescaler and compare registers that the motor
+	 * needs.  Arming earlier would let the 20 kHz loop start the motor while
+	 * playStartupTune() was still reconfiguring PWMA. */
+	directAppBenchInit();
 #endif
 
 	while (1)
