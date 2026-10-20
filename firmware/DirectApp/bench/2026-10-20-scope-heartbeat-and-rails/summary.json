@@ -1,0 +1,121 @@
+{
+ "date": "2026-10-20",
+ "image": "d78398e default build (B1 closed), same image as 2026-10-19",
+ "power": "5 V logic only, bus unpowered, motor disconnected",
+ "instrument": "Siglent SDS824X HD fw 4.8.12.1.1.6.5, TCP 192.168.10.2:5025",
+ "frame_50s": {
+  "timebase_s_per_div": 5.0,
+  "sample_rate_sa_s": 500000.0,
+  "record_points": 25000000,
+  "span_s": 50.0,
+  "channel_C1_points": 25000000,
+  "C1_dt_s": 2e-06,
+  "C2_C3_C4_points": 5000000,
+  "C2_C3_C4_dt_s": 1e-05,
+  "trigger": "TRMD SINGLE, EDGE C1 rising 1.5 V, left aligned margin 2 div",
+  "states": [
+   "Arm",
+   "Ready",
+   "Trig'd",
+   "Ready",
+   "Stop"
+  ]
+ },
+ "C1_P4_1": {
+  "rising_edges": 100,
+  "falling_edges": 101,
+  "period_mean_ms": 499.8492,
+  "period_min_ms": 499.748,
+  "period_max_ms": 499.98,
+  "period_sigma_us": 48.6,
+  "freq_hz": 2.0006,
+  "freq_error_pct": 0.0302,
+  "duty_mean_pct": 50.0001,
+  "duty_min_pct": 49.9924,
+  "duty_max_pct": 50.0068,
+  "duty_n": 99,
+  "high_mean_V": 2.9532,
+  "low_mean_V": -0.0319,
+  "high_phase_count": 101,
+  "high_phase_duration_ms": 249.926,
+  "high_phase_pkpk_max_mV": 233.3,
+  "lsb_mV": 33.33,
+  "no_reset_note": "no period outlier near 250 ms or 750 ms; a reset would have shortened one interval",
+  "plateau_core_count": 100,
+  "plateau_core_mean_V": 2.9545,
+  "plateau_core_pkpk_median_mV": 66.7,
+  "plateau_core_pkpk_max_mV": 100.0,
+  "plateau_last_minus_first_mean_mV": 20.97,
+  "plateau_droop_note": "no droop beyond one or two LSBs over the whole 250 ms high phase; a weak pull-up would sag or need tens of ms to charge",
+  "high_level_precise_V": 2.9747,
+  "high_level_precise_note": "0.2 V/div, LSB 6.67 mV, 100 ms of one high phase: mean 2.9747 V, pkpk 20 mV, last-minus-first -0.7 mV (no droop)",
+  "plateau_last_minus_first_note": "at 1 V/div one LSB is 33.3 mV, so this residual is quantisation plus ADC dither, not a droop; the 0.2 V/div check gives -0.7 mV over 100 ms"
+ },
+ "C2_ENABLE_P3_5": {
+  "median_V": -0.0333,
+  "min_V": -0.0333,
+  "max_V": 0.0,
+  "pkpk_mV": 33.3,
+  "lsb_mV": 33.33,
+  "verdict": "0 V within 1 LSB; DRV8320H in shutdown"
+ },
+ "C3_nFAULT_P3_3": {
+  "median_V": 4.9,
+  "min_V": 4.8333,
+  "max_V": 4.9667,
+  "pkpk_mV": 133.3,
+  "lsb_mV": 66.67,
+  "verdict": "high, no fault; also tracks the 5 V rail and shows no sag while the MCU runs"
+ },
+ "C4_AIN_H_P0_0": {
+  "median_V": 0.0,
+  "min_V": -0.0333,
+  "max_V": 0.0,
+  "pkpk_mV": 33.3,
+  "lsb_mV": 33.33,
+  "verdict": "0 V within 1 LSB"
+ },
+ "threshold_screening": [
+  {
+   "channel": "C2",
+   "net": "ENABLE_1 / P3.5",
+   "edge": "rising 1.0 V",
+   "window_s": 60.0,
+   "triggered": false
+  },
+  {
+   "channel": "C4",
+   "net": "AIN_H_1 / P0.0",
+   "edge": "rising 1.0 V",
+   "window_s": 60.0,
+   "triggered": false
+  },
+  {
+   "channel": "C3",
+   "net": "nFAULT_1 / P3.3",
+   "edge": "falling 1.0 V",
+   "window_s": 60.0,
+   "triggered": false
+  }
+ ],
+ "edge_shape_C1": {
+  "rise_10_90_ns": 5.73,
+  "fall_90_10_ns": 5.38,
+  "slew_V_per_us": 411.7,
+  "current_into_10pF_mA": 4.1,
+  "current_into_15pF_mA": 6.2,
+  "current_into_20pF_mA": 8.2,
+  "fall_undershoot_V": -1.785,
+  "settle_within_30mV_ns": 102,
+  "probe_point": "C1 clipped at the LED1/R25 pad, see the interpretation section"
+ },
+ "interpretation_2v95": {
+  "observed_high_V": 2.975,
+  "vcc_from_nfault_pullup_V": 4.93,
+  "if_pin_push_pull_expected_V": 4.93,
+  "current_through_R25_at_2v95_mA": 2.98,
+  "led_vf_if_node_is_R25_side_V": 1.96,
+  "conclusion": "a 5.7 ns edge into a 10x probe needs 4-8 mA of transient drive, while a pin-level 2.975 V through LED1+R25 would require the pin to be unable to source even 3 mA; the two are mutually exclusive for a CMOS port, so the clip is almost certainly on the LED-cathode / R25 side rather than on U1 pin 31. That also explains the 30 ns recovery tail (1k x ~30 pF) after the falling edge. Consequence: the 2.97 V is NOT evidence of a weak pull-up, and P4.1's push-pull strength is neither confirmed nor refuted by this frame.",
+  "status": "leading explanation, needs a 1-minute re-clip to confirm"
+ }
+}

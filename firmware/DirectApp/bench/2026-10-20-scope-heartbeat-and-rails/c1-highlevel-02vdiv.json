@@ -1,0 +1,11 @@
+{
+ "note": "P4.1 high phase measured at 0.2 V/div so the vertical LSB is 6.67 mV instead of 33.3 mV",
+ "vdiv_V": 0.2,
+ "offset_V": -2.4,
+ "lsb_mV": 6.67,
+ "window": "first 100 ms of one 250 ms high phase, 100 ns/point (WAV:INT 5 on a 50 ms/div frame)",
+ "mean_V": 2.9747,
+ "pkpk_mV": 20.0,
+ "last_minus_first_mV": -0.71,
+ "conclusion": "flat to one to three LSBs over 100 ms; no pull-up style charging or sag"
+}
