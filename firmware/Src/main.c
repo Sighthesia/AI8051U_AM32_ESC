@@ -576,10 +576,17 @@ void main(void)
             input_ready = 0;
         }
 #endif
-		if(zero_crosses < 5){
+		/* Consecutive-consistent-sample threshold for the polled zero cross
+		 * (getBemfState() runs once per 20 kHz pass, so 2 means 100 us of
+		 * agreement).  The old code doubled it whenever zero_crosses < 5,
+		 * which is exactly the start-up and the post-desync recovery window:
+		 * it made the first crossings 100 us later than the ones that follow.
+		 * Keep the doubling only while the estimator has never seen a crossing
+		 * at all, and drop it as soon as one is found. */
+		if (zero_crosses == 0) {
 			min_bemf_counts_up = TARGET_MIN_BEMF_COUNTS * 2;
 			min_bemf_counts_down = TARGET_MIN_BEMF_COUNTS * 2;
-		}else{
+		} else {
 			min_bemf_counts_up = TARGET_MIN_BEMF_COUNTS;
 			min_bemf_counts_down = TARGET_MIN_BEMF_COUNTS;
 		}
@@ -682,7 +689,29 @@ void main(void)
             if ((getAbsDif(last_average_interval, average_interval) > average_interval >> 1) && (average_interval < 2000)) { // throttle resitricted before zc 20.
                 zero_crosses = 0;
                 desync_happened++;
-                if ((!eepromBuffer.eeppack.bi_direction && (input > 47)) || commutation_interval > 1000) {
+                /* A desync does not have to stop the motor.  The old condition
+                 * also fired whenever commutation_interval > 1000 us, i.e. the
+                 * moment the rotor was slowed down by hand, and it set
+                 * running = 0.  That threw away the rotor speed estimate and
+                 * forced a fresh open-loop start from min_startup_duty/2,
+                 * which is the long rattle the bench showed.
+                 *
+                 * Keep running = 1 and let the chain below re-synchronise:
+                 * old_routine = 1 now has a working polled zero cross again
+                 * (see the CUSTOM_RAMP note further down) and the commutation
+                 * timer keeps stepping, so the loop can pull back in without
+                 * stopping the motor.
+                 *
+                 * A genuinely stuck rotor is still caught: it shows up as a
+                 * commutation interval far beyond what the electrical speed
+                 * can explain, and as a repeated failure to find any zero
+                 * cross.  The commutation timer's own 45 ms timeout and the
+                 * BEMF timeout counter remain as the backstop for that. */
+                if (!eepromBuffer.eeppack.bi_direction && (input > 47) &&
+                    commutation_interval > 1000 && average_interval > 1000) {
+                    /* Both the instantaneous and the smoothed interval are
+                     * long: the rotor is nowhere near the commanded speed, so
+                     * this is not a hand-braked but a non-following rotor. */
                     running = 0;
                 }
                 old_routine = 1;
@@ -805,8 +834,26 @@ void main(void)
 	throttle_max_at_high_rpm / 2, 1);
 			}
 
-			if (zero_crosses < 100 && commutation_interval > 500) {
-				filter_level = 12;
+			/* Comparator-interrupt filtering.
+			 *
+			 * interruptRoutine() requires filter_level consecutive samples of
+			 * the same level before it accepts a zero cross, so a larger value
+			 * rejects more PWM noise but also delays (or drops) the real
+			 * crossing.  The old code used 12 for every slow commutation, which
+			 * at low speed means 12 consecutive samples spread over several
+			 * PWM periods: the BEMF is smallest exactly there, so a genuine
+			 * crossing was often filtered away and the loop fell back to the
+			 * 45 ms counter timeout.
+			 *
+			 * Bench observation this addresses: the motor only rattled at low
+			 * speed, and hand-braking a smooth run put it back into the rattle.
+			 *
+			 * Keep the scale non-zero, but cap the slow end at 6 instead of 12
+			 * and shorten it further while the loop is still recovering
+			 * (zero_crosses < 100) where the estimator is least trustworthy. */
+			if (commutation_interval > 500) {
+				/* slowest electrical speed: minimum confidence per sample */
+				filter_level = (zero_crosses < 100) ? 3 : 6;
 			} else {
 				filter_level = map(average_interval, 100, 500, 3, 12);
 			}
@@ -819,7 +866,20 @@ void main(void)
 	auto_advance_level = map(duty_cycle, 100, 2000, 13, 23);
             }
             /**************** old routine*********************/
-#ifdef CUSTOM_RAMP
+            /* Polled zero cross.  This must NOT be conditional on CUSTOM_RAMP:
+             * in this port CUSTOM_RAMP is never defined, so the whole block used
+             * to compile out.  old_routine is the state startMotor() leaves
+             * behind and the state a desync falls back to, and while it is set
+             * there is no other zero cross source at all:
+             *   - the comparator interrupt is only armed by zcfoundroutine()
+             *     (this block) or by PeriodElapsedCallback(), and the latter
+             *     only runs with old_routine cleared;
+             *   - so with this block gone the motor ran on the commutation
+             *     timer alone and waited for the 45 ms counter timeout below.
+             * That is what produced the long, high-vibration open loop at
+             * start-up and every time the motor was slowed down by hand.
+             * CUSTOM_RAMP may change the ramp rate, never whether a zero cross
+             * can be detected at all. */
             if (old_routine && running) {
                 maskPhaseInterrupts();
                 getBemfState();
@@ -837,7 +897,6 @@ void main(void)
                     }
                 }
             }
-#endif
 			if (INTERVAL_TIMER_COUNT() > 45000 && running == 1) {
 				bemf_timeout_happened++;
 
