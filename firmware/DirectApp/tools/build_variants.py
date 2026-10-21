@@ -28,6 +28,47 @@ BASE = ("DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,"
         "DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,"
         "DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1")
 
+
+def duty_to_throttle(duty: int) -> int:
+    """Invert input.c's map(input, 47, 2047, minimum_duty_cycle, 2000).
+
+    minimum_duty_cycle = startup_power / 2 = 30 for BENCH_STARTUP_POWER 60.
+    Returned value is what DIRECT_APP_BENCH_THROTTLE must be so that
+    duty_cycle_setpoint lands on `duty` out of 2000.
+    """
+    lo, hi, out_lo, out_hi = 47, 2047, 30, 2000
+    return lo + round((duty - out_lo) * (hi - lo) / (out_hi - out_lo))
+
+
+def duty_variant(duty: int) -> str:
+    """Define string for a target commanded duty out of 2000.
+
+    Below 10 % the default clamps are already wide enough.  Above it, all three
+    macros have to move together or one of them silently trims the result:
+    the compile-time #error, BENCH_DUTY_CEILING, and startup_max_duty_cycle
+    (raised by directAppBenchInit when the opt-in is set).
+    """
+    throttle = duty_to_throttle(duty)
+    if duty <= 200:
+        return "DIRECT_APP_BENCH_THROTTLE=%d" % throttle
+    return ("DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,"
+            "DIRECT_APP_BENCH_THROTTLE=%d,"
+            "BENCH_DUTY_CEILING=%d" % (throttle, duty + 20))
+
+
+def duty_entry(duty: int) -> tuple:
+    """(defines, description) for a target duty, named by what it really reaches.
+
+    The throttle field is an integer, so the inverse map lands within one count
+    of the requested duty.  The description quotes the achieved value, not the
+    requested one, so the bench notes cannot claim a duty the image never
+    commands.
+    """
+    throttle = duty_to_throttle(duty)
+    actual = 30 + (throttle - 47) * (2000 - 30) // (2047 - 47)
+    return (duty_variant(duty),
+            "%.1f %% duty (%d/2000), 15 deg advance" % (100.0 * actual / 2000, actual))
+
 # name -> extra defines, description
 VARIANTS = {
     # Baseline: identical to the image already on the board.  Kept so the
@@ -54,6 +95,17 @@ VARIANTS = {
               "DIRECT_APP_BENCH_THROTTLE=423,"
               "BENCH_DUTY_CEILING=400",
               "20 % duty (400/2000), 15 deg advance"),
+
+    # Fine sweep between the two points the bench actually distinguished:
+    # 10 % rattles, 15 % runs continuously, 20 % stalls.  The transition is
+    # somewhere in 10..15 and the failure mode changes by 20, so locate it
+    # rather than guess.  Duty out of 2000.
+    "d225": duty_entry(225),
+    "d250": duty_entry(250),
+    "d275": duty_entry(275),
+    "d325": duty_entry(325),
+    "d350": duty_entry(350),
+    "d375": duty_entry(375),
 }
 
 
