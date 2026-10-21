@@ -10,25 +10,25 @@
  {
   "variant": "hs45brake",
   "hex": "AI8051U_BenchRun_hs45brake.hex",
-  "code": "15690",
-  "bytes": 51549,
-  "sha256": "6f4feecba529b71775a1b6d70e82d04607281571e7f1dd665ceeed49cfdce258",
+  "code": "15760",
+  "bytes": 51754,
+  "sha256": "0144b6ce0ed34b83151e84bc2741dc95444c8c76d2f7120fa9cc49b13395b09a",
   "description": "profile high 900 -> low 200 -> brake 1500, 2000/2000/1500 ms, 3 cycles, stop below 65 us"
  },
  {
   "variant": "hs45coast",
   "hex": "AI8051U_BenchRun_hs45coast.hex",
-  "code": "15654",
-  "bytes": 51451,
-  "sha256": "a3ae7bcb28fc24da696e40fd4fe8798d6c5bafc1bee3cfc1ab48a1b3d13216c9",
+  "code": "15724",
+  "bytes": 51643,
+  "sha256": "a678f5fb9bebe8099a9c6f20b2beee845555df96a1445735f5cea695b383a72a",
   "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, stop below 65 us"
  },
  {
   "variant": "hs90brake",
   "hex": "AI8051U_BenchRun_hs90brake.hex",
-  "code": "15690",
-  "bytes": 51549,
-  "sha256": "315b18061c17ca4a1fd364b7407403e27c08139cff32b4641e8605dfbe426bcd",
+  "code": "15760",
+  "bytes": 51754,
+  "sha256": "266a24f90b7c2f0c449aa497dbfcc615207e7c0867cb74cdeb1d41ebdd18548e",
   "description": "profile high 1800 -> low 200 -> brake 1500, 2000/2000/1500 ms, 2 cycles, stop below 48 us"
  }
 ]

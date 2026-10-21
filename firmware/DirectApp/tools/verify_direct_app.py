@@ -243,10 +243,16 @@ def check_project() -> None:
             throttle_v = int(throttle_def.group(1)) if throttle_def else 247
             ceiling_v = int(ceiling_def.group(1)) if ceiling_def else 200
             if over_optin:
+                # A high-speed build legitimately goes above 20 %, but only
+                # with its own opt-in.  Without this the check rejected every
+                # profile variant, which is how it was first noticed.
+                high = "DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1" in upper
+                ceiling_cap = 2000 if high else 400
                 check("AC-07", "bench target %s raises throttle and ceiling together" % name,
-                      throttle_v > 247 and ceiling_v > 200 and ceiling_v <= 400,
-                      "throttle=%d ceiling=%d (needs both >10%%, ceiling <=400)"
-                      % (throttle_v, ceiling_v))
+                      throttle_v > 247 and ceiling_v > 200 and ceiling_v <= ceiling_cap,
+                      "throttle=%d ceiling=%d (needs both >10%%, ceiling <=%d%s)"
+                      % (throttle_v, ceiling_v, ceiling_cap,
+                         ", high-speed opt-in present" if high else ""))
             else:
                 check("AC-07", "bench target %s keeps the 10 %% contract" % name,
                       throttle_v <= 247 and ceiling_v <= 200,
@@ -831,6 +837,36 @@ def check_bench_settings_consistency() -> None:
           m is not None and m.group(1) == "0",
           "default is %s; it adds 300 ms before every start"
           % (m.group(1) if m else "missing"))
+
+
+    # Profile mode must restore the six-step bridge when it leaves the
+    # brake/coast phase, and must hold signaltimeout down in every phase.
+    # Missing the first left CCER disabled for ever, so the next HIGH phase
+    # drove a dead bridge and the motor never restarted (nFAULT stayed high).
+    # Missing the second let the 0.5 s input timeout expire during a 1.5 s
+    # brake, which dropped armed and released the bridge for good.
+    if "DIRECT_APP_BENCH_PROFILE" in text:
+        code = code_of(text)
+        # benchEndBrake is called from benchProfileTick(), not from the tick,
+        # so search the whole file for the call site.
+        check("AC-11", "profile leaves the brake phase back on six-step",
+              "benchEndBrake();" in code,
+              "nothing calls benchEndBrake() on leaving the brake phase")
+        tick = code_of(text[text.index("void directAppBenchTick"):
+                            text.index("#endif /* DIRECT_APP_BENCH_RUN */")])
+        # signaltimeout must be cleared unconditionally, i.e. before the
+        # "if (bench_profile_phase != 2)" branch.  Locate the branch by its
+        # distinctive substring rather than the full expression, which the
+        # compiler listing may wrap.
+        marker = "bench_profile_phase != 2"
+        if marker in tick:
+            before_branch = tick[:tick.index(marker)]
+            check("AC-11", "profile clears signaltimeout in every phase",
+                  "signaltimeout = 0" in before_branch,
+                  "the brake phase would let the input timeout expire")
+        else:
+            check("AC-11", "profile clears signaltimeout in every phase", False,
+                  "could not locate the driving-phase branch")
 
 
     # The bench must never reset itself.  AM32 increments signaltimeout every

@@ -76,6 +76,7 @@
 #include "peripherals.h"
 #include "functions.h"
 #include "sounds.h"
+#include "phaseouts.h"
 
 #if DIRECT_APP_BENCH_RUN
 
@@ -689,6 +690,28 @@ static void benchStartBrake(void)
 	SET_DUTY_CYCLE_ALL((uint16_t)(arr - ((duty * arr) / 2000)));
 }
 
+/* Leave the brake/coast phase and hand the bridge back to the six-step map.
+ *
+ * Without this, allOff() and proportionalBrake() left CCER configured their
+ * way for ever: the next HIGH phase kept publishing a throttle while every
+ * channel stayed disabled, so the motor coasted to a stop and never restarted.
+ * That is exactly what the coast profile did on the bench -- it ran up hard,
+ * coasted, and then sat still with nFAULT high, because nothing was wrong with
+ * the driver; the bridge was simply never re-armed.
+ *
+ * commutate() re-applies the CCER for the current step via comStep[step](), so
+ * one call is enough to put the six-step map back. */
+static void benchEndBrake(void)
+{
+	maskPhaseInterrupts();
+	(*comStep[step])();
+	SET_DUTY_CYCLE_ALL(0);
+	zero_crosses = 0;           /* restart the estimator from a known state */
+	old_routine = 1;            /* let AM32 re-acquire in polling mode */
+	bemfcounter = 0;
+	zcfound = 0;
+}
+
 static void benchProfileTick(void)
 {
 	uint16_t hold;
@@ -718,10 +741,14 @@ static void benchProfileTick(void)
 		}
 	}
 
-	/* Entering the brake phase switches the bridge away from the normal
-	 * six-step map, so it has to be set up once, on the transition. */
+	/* Entering the brake/coast phase switches the bridge away from the normal
+	 * six-step map; leaving it has to switch back, or the next HIGH phase
+	 * publishes a throttle into a disabled bridge and the motor never spins
+	 * again. */
 	if (bench_profile_phase == 2) {
 		benchStartBrake();
+	} else if (bench_profile_phase == 0) {
+		benchEndBrake();
 	}
 }
 #endif /* DIRECT_APP_BENCH_PROFILE */
@@ -1159,13 +1186,22 @@ void directAppBenchTick(void)
 		return;
 	}
 	bench_active_throttle = benchProfileThrottle(bench_profile_phase);
+
+	/* signaltimeout must be held down in every phase.
+	 *
+	 * AM32 resets the part when an armed ESC stops receiving throttle for
+	 * 0.5 s.  The brake/coast phase lasts 1.5 s and deliberately does not
+	 * publish a throttle, so leaving this inside the "driving phase" branch
+	 * meant the timeout expired during the brake, armed dropped and the
+	 * bridge was released for good. */
+	signaltimeout = 0;
+	armed = 1;
+	inputSet = 1;
+
 	if (bench_profile_phase != 2) {
 		/* Only the driving phases publish a throttle; the brake phase has
 		 * already reorganised the bridge and a duty here would fight it. */
 		newinput = bench_active_throttle;
-		armed = 1;
-		inputSet = 1;
-		signaltimeout = 0;
 		adjusted_input = bench_active_throttle;
 		input = bench_active_throttle;
 		tick_divider++;
@@ -1173,6 +1209,13 @@ void directAppBenchTick(void)
 			tick_divider = 0;
 			setInput();
 		}
+	} else {
+		/* Brake/coast: hold input below 47 so setInput() cannot take the
+		 * "armed and input >= 47" branch and restart the motor mid-brake.
+		 * running is left alone, so no startMotor() happens either. */
+		input = 0;
+		newinput = 0;
+		adjusted_input = 0;
 	}
 	return;
 #endif
