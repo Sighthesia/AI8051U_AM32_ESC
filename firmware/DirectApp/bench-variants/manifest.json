@@ -42,9 +42,9 @@
  {
   "variant": "hs90brake",
   "hex": "AI8051U_BenchRun_hs90brake.hex",
-  "code": "16026",
-  "bytes": 52541,
-  "sha256": "34c0eb60dfc1a34da25a4d8370b6375ce21ec7f588372e1b2d60b44cd87653cc",
-  "description": "profile high 1800 -> low 200 -> brake 1500, 2000/2000/1500 ms, 2 cycles, stop below 12 us"
+  "code": "15979",
+  "bytes": 52396,
+  "sha256": "678e387731649090626f4141f755cc3d258a10f3a2d67016b2ae1f8517a82cf3",
+  "description": "profile high 1800 -> low 200 -> brake 1500, 2000/2000/1500 ms, 2 cycles, no overspeed guard"
  }
 ]

@@ -263,7 +263,14 @@ VARIANTS = {
     # 20 us corresponds to about 71000 rpm and cannot false-trip at 45 %.
     "hs45brake": profile_entry(900, 200, 1500, 2000, 2000, 1500, 3, 20),
     "hs45coast": profile_entry(900, 200, 0, 2000, 2000, 1500, 3, 20),
-    "hs90brake": profile_entry(1800, 200, 1500, 2000, 2000, 1500, 2, 12, 4000),
+    # Guard OFF for 90 %.  The threshold cannot be set with any confidence at
+    # this duty: the nameplate 1700 KV puts 90 % at 38 556 rpm (37 us), while
+    # the measured 10 % = 12 000 rpm implies an effective ~4760 KV, i.e.
+    # 107 957 rpm (13 us).  A 12 us guard therefore sits right on the predicted
+    # operating point and would stop the run as soon as it reached speed.  The
+    # current-limited supply is the protection here; a guard that trips at the
+    # intended operating point is worse than none.
+    "hs90brake": profile_entry(1800, 200, 1500, 2000, 2000, 1500, 2, 0, 4000),
 }
 
 
