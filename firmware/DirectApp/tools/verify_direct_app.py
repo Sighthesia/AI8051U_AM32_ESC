@@ -868,6 +868,17 @@ def check_bench_settings_consistency() -> None:
             check("AC-11", "profile clears signaltimeout in every phase", False,
                   "could not locate the driving-phase branch")
 
+        # benchEndBrake must not leave old_routine set: input.c only calls
+        # startMotor() when running == 0 AND !old_routine, so old_routine = 1
+        # yields a "running" motor with no commutation source, and the motor
+        # never restarts after the first brake.
+        end = re.search(r"static void benchEndBrake\(void\)\s*\{(.*?)\n\}",
+                        code, re.S)
+        check("AC-11", "benchEndBrake leaves a restartable state",
+              end is not None and "old_routine = 0" in end.group(1)
+              and "running = 0" in end.group(1),
+              "old_routine must be cleared and running forced to 0")
+
 
     # The bench must never reset itself.  AM32 increments signaltimeout every
     # 20 kHz tick and calls NVIC_SystemReset() when it passes 0.5 s armed (and

@@ -8,27 +8,43 @@
   "description": "10 % throttle, 15 deg advance (control)"
  },
  {
-  "variant": "hs45brake",
-  "hex": "AI8051U_BenchRun_hs45brake.hex",
-  "code": "15760",
-  "bytes": 51754,
-  "sha256": "0144b6ce0ed34b83151e84bc2741dc95444c8c76d2f7120fa9cc49b13395b09a",
-  "description": "profile high 900 -> low 200 -> brake 1500, 2000/2000/1500 ms, 3 cycles, stop below 65 us"
+  "variant": "hs45noguard",
+  "hex": "AI8051U_BenchRun_hs45noguard.hex",
+  "code": "15703",
+  "bytes": 51588,
+  "sha256": "bf89e01e15c0ab0a3cc646d8641b4e9a41b374867606e947197beb1adf074ada",
+  "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, no overspeed guard"
+ },
+ {
+  "variant": "hs45hold",
+  "hex": "AI8051U_BenchRun_hs45hold.hex",
+  "code": "15699",
+  "bytes": 51580,
+  "sha256": "c8b11af74c61c1b71cda95615b6f6453d4a8cecc77961303769c224192a858a6",
+  "description": "profile high 900 -> low 900 -> coast, 2000/2000/1500 ms, 3 cycles, no overspeed guard"
  },
  {
   "variant": "hs45coast",
   "hex": "AI8051U_BenchRun_hs45coast.hex",
-  "code": "15724",
-  "bytes": 51643,
-  "sha256": "a678f5fb9bebe8099a9c6f20b2beee845555df96a1445735f5cea695b383a72a",
-  "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, stop below 65 us"
+  "code": "15750",
+  "bytes": 51733,
+  "sha256": "1bbbcaeb0f274269d1d7b1f326d8a17d85fbbd421f4bd01251f4bd96aabb11c3",
+  "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, stop below 20 us"
+ },
+ {
+  "variant": "hs45brake",
+  "hex": "AI8051U_BenchRun_hs45brake.hex",
+  "code": "15786",
+  "bytes": 51844,
+  "sha256": "bcfbe61ff8b77f9506d61947769ef0702f3a6d590ab91d3f9e44468ef4410ab4",
+  "description": "profile high 900 -> low 200 -> brake 1500, 2000/2000/1500 ms, 3 cycles, stop below 20 us"
  },
  {
   "variant": "hs90brake",
   "hex": "AI8051U_BenchRun_hs90brake.hex",
-  "code": "15760",
-  "bytes": 51754,
-  "sha256": "266a24f90b7c2f0c449aa497dbfcc615207e7c0867cb74cdeb1d41ebdd18548e",
-  "description": "profile high 1800 -> low 200 -> brake 1500, 2000/2000/1500 ms, 2 cycles, stop below 48 us"
+  "code": "15786",
+  "bytes": 51844,
+  "sha256": "a438112cf2579639eaef87b2c476c9950d0a49b487fe20776ecd8e386f98fe43",
+  "description": "profile high 1800 -> low 200 -> brake 1500, 2000/2000/1500 ms, 2 cycles, stop below 12 us"
  }
 ]

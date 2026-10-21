@@ -257,6 +257,13 @@
 #define BENCH_MAX_SPEED_INTERVAL_US 0
 #endif
 
+/* How long the overspeed condition must persist before the run is stopped.
+ * 20 kHz ticks; 200 ticks = 10 ms.  Long enough to reject a single bad zero
+ * cross, short enough that a genuine runaway is still caught. */
+#ifndef BENCH_OVERSPEED_DEBOUNCE_TICKS
+#define BENCH_OVERSPEED_DEBOUNCE_TICKS 200
+#endif
+
 /* Stop the run on nFAULT.
  *
  * The Direct App path only reads nFAULT before enabling the driver; nothing
@@ -695,21 +702,29 @@ static void benchStartBrake(void)
  * Without this, allOff() and proportionalBrake() left CCER configured their
  * way for ever: the next HIGH phase kept publishing a throttle while every
  * channel stayed disabled, so the motor coasted to a stop and never restarted.
- * That is exactly what the coast profile did on the bench -- it ran up hard,
- * coasted, and then sat still with nFAULT high, because nothing was wrong with
- * the driver; the bridge was simply never re-armed.
  *
- * commutate() re-applies the CCER for the current step via comStep[step](), so
- * one call is enough to put the six-step map back. */
+ * The estimator state must be reset, but NOT into a state that blocks a
+ * restart.  Setting old_routine = 1 here was wrong: input.c only calls
+ * startMotor() when running == 0 AND !old_routine, so with old_routine left
+ * set, setInput() would raise running to 1 without ever installing TMR0 or
+ * enabling the comparator -- a "running" motor with no commutation source.
+ * The motor then only moved when the 45 ms timeout kicked it, and never
+ * re-entered closed loop.
+ *
+ * Clearing running instead makes setInput() take its normal start path on the
+ * next call: allOff(), startMotor(), running = 1.  That is what a fresh start
+ * does, and it is what the next HIGH phase needs. */
 static void benchEndBrake(void)
 {
 	maskPhaseInterrupts();
 	(*comStep[step])();
 	SET_DUTY_CYCLE_ALL(0);
-	zero_crosses = 0;           /* restart the estimator from a known state */
-	old_routine = 1;            /* let AM32 re-acquire in polling mode */
+	zero_crosses = 0;
+	old_routine = 0;
 	bemfcounter = 0;
 	zcfound = 0;
+	/* Force the next setInput() through its start path. */
+	running = 0;
 }
 
 static void benchProfileTick(void)
@@ -1112,6 +1127,9 @@ void directAppBenchTick(void)
 	static uint16_t led_ticks = 0;
 	static uint8_t tick_divider = 0;
 	static uint8_t bench_stopped = 0;
+#if BENCH_MAX_SPEED_INTERVAL_US
+	static uint16_t bench_overspeed_ticks = 0;
+#endif
 
 	if (!bench_ready) {
 		return;
@@ -1164,12 +1182,33 @@ void directAppBenchTick(void)
 #if BENCH_MAX_SPEED_INTERVAL_US
 	/* commutation_interval is in microseconds per commutation step and is
 	 * already maintained by AM32; no extra measurement is needed.  Only
-	 * meaningful while the loop is actually running. */
+	 * meaningful while the loop is actually running.
+	 *
+	 * Two properties matter more than the threshold itself:
+	 *
+	 * 1. It must be debounced.  commutation_interval is an IIR-filtered
+	 *    estimate, and a single mis-detected zero cross -- likely at high
+	 *    duty, where dv/dt is large and filter_level is only 3 -- can collapse
+	 *    it for one sample.  Without debouncing, one bad sample stops the run
+	 *    for good, which looks exactly like "spun up, then coasted to a stop".
+	 *
+	 * 2. The threshold is only as good as the speed model behind it.  The
+	 *    nameplate 1700 KV puts 45 % at 74 us (inside a 65 us guard), but the
+	 *    measured 10 % = 12000 rpm implies an effective 4760 KV, which puts
+	 *    20 % at 59 us -- already past the guard.  So the guard as originally
+	 *    set would trip at a duty far below the one being tested.  It is now
+	 *    off by default for profile runs and, when on, requires the condition
+	 *    to hold continuously.
+	 */
 	if (running && !old_routine && commutation_interval != 0 &&
 	    commutation_interval < BENCH_MAX_SPEED_INTERVAL_US) {
-		benchStopMotor();
-		bench_stopped = 1;
-		return;
+		if (++bench_overspeed_ticks >= BENCH_OVERSPEED_DEBOUNCE_TICKS) {
+			benchStopMotor();
+			bench_stopped = 1;
+			return;
+		}
+	} else {
+		bench_overspeed_ticks = 0;
 	}
 #endif
 

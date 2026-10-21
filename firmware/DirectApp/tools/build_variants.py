@@ -248,9 +248,21 @@ VARIANTS = {
     # 90 % of a 25.2 V bus is about 22.7 V of drive; on a prop-less 12N14P that
     # is tens of thousands of rpm, so BENCH_MAX_SPEED_INTERVAL_US is set as a
     # backstop and nFAULT stops the run.
-    "hs45brake": profile_entry(900, 200, 1500, 2000, 2000, 1500, 3, 65),
-    "hs45coast": profile_entry(900, 200, 0, 2000, 2000, 1500, 3, 65),
-    "hs90brake": profile_entry(1800, 200, 1500, 2000, 2000, 1500, 2, 48),
+    # Guard OFF: the guard is the prime suspect for "spun up then coasted to
+    # a stop", and it is the only difference from base, which runs fine.  If
+    # this image runs the full profile, the guard was the cause.
+    "hs45noguard": profile_entry(900, 200, 0, 2000, 2000, 1500, 3, 0),
+
+    # Hold at 45 % with no low phase: separates "cannot start at 45 %" from
+    # "cannot survive the 45 -> 10 transition".
+    "hs45hold": profile_entry(900, 900, 0, 2000, 2000, 1500, 3, 0),
+
+    # Guard on, but set from the measured speed rather than the nameplate.
+    # 10 % measured 12000 rpm implies ~4760 effective KV, so 45 % is ~26 us;
+    # 20 us corresponds to about 71000 rpm and cannot false-trip at 45 %.
+    "hs45brake": profile_entry(900, 200, 1500, 2000, 2000, 1500, 3, 20),
+    "hs45coast": profile_entry(900, 200, 0, 2000, 2000, 1500, 3, 20),
+    "hs90brake": profile_entry(1800, 200, 1500, 2000, 2000, 1500, 2, 12),
 }
 
 

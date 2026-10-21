@@ -829,6 +829,94 @@ nFAULT guard 在第一拍就锁死，电机永远不转。
 那次给 `sounds.c` 加的喂狗**不是修复**，但保留无害（3 段各喂一次，
 符合"每段不超过周期"的原则）。
 
+## 7.16 profile 高速模式"猛转一下即停"的排查（2026-10-21）
+
+### 现象
+
+`base`（10 %、无 profile）正常转动；`hs45coast` / `hs45brake` / `hs90brake`
+都是**上电猛转一下就滑行停止**，且 **nFAULT 保持高**。
+
+nFAULT 高是决定性线索：DRV8320 没有关断，是**软件把桥关了**。
+而软件里能永久停机的只有 `benchStopMotor()`，调用点有三处：
+nFAULT 守卫（已排除）、超速守卫、`bench_profile_done`。
+
+### 根因：超速守卫阈值算错了
+
+守卫用 `commutation_interval`（换相间隔，µs）判断转速：
+
+```
+rpm = 60e6 / (interval_us × 6 × 极对数) = 60e6 / (interval × 42)
+```
+
+问题在于**阈值建立在未校准的 KV 上**：
+
+| 占空比 | 铭牌 1700KV | 按实测 10 %=12 000 rpm 外推 |
+|---|---|---|
+| 10 % | 4 284 rpm / 333 µs | 12 000 rpm / **119 µs** |
+| 20 % | 8 568 rpm / 167 µs | 24 000 rpm / **59.5 µs** |
+| 45 % | 19 278 rpm / 74 µs | 54 000 rpm / **26.5 µs** |
+| 90 % | 38 556 rpm / 37 µs | 108 000 rpm / 13 µs |
+
+原守卫 `hs45*` 设 **65 µs**（= 22 000 rpm）：
+
+- 按铭牌算，45 % 是 74 µs，只有 12 % 余量；
+- 按**实测**算，**20 % 就已经是 59.5 µs，直接触发**。
+
+也就是说：**这个守卫在远低于被测试占空比的地方就会停机。**
+`base` 之所以正常，只是因为它没设守卫（默认 0）。
+
+### 第二个缺陷：无去抖
+
+```c
+if (running && !old_routine && commutation_interval != 0 &&
+    commutation_interval < BENCH_MAX_SPEED_INTERVAL_US) {
+    benchStopMotor();   /* 一次采样就永久停机 */
+    bench_stopped = 1;
+}
+```
+
+`commutation_interval` 是 IIR 滤波值，高占空比下 dv/dt 大、
+`filter_level` 只有 3，**一次误检的零交叉就能让它瞬间塌到很小的值**，
+然后永久锁死（`bench_stopped` 没有清除路径）。
+
+### 第三个缺陷：`benchEndBrake()` 让电机无法重启
+
+```c
+zero_crosses = 0;
+old_routine = 1;      /* ← 错 */
+```
+
+`input.c` 只在 `running == 0 && !old_routine` 时才调用 `startMotor()`。
+`old_routine` 保持 1，`setInput()` 仍会把 `running` 置 1，但
+**不装 TMR0、不使能比较器** —— 一个"在运行"却没有换相源的电机。
+之后只有 45 ms 超时偶尔踹一下，永远回不到闭环。
+
+修复：清 `old_routine` 并把 `running` 置 0，让下一次 `setInput()`
+走正常的起转路径（`allOff()` → `startMotor()` → `running = 1`）。
+
+### 修复
+
+1. 守卫加去抖：连续 `BENCH_OVERSPEED_DEBOUNCE_TICKS`（默认 200 = 10 ms）
+   满足才停机；
+2. 守卫阈值按实测转速重设：`hs45*` 用 **20 µs**（≈71 000 rpm，
+   45 % 下不可能误触发），`hs90brake` 用 **12 µs**；
+3. `benchEndBrake()` 改为可重启状态。
+
+### 新增的两个诊断镜像
+
+| 变体 | 用途 |
+|---|---|
+| `hs45noguard` | **守卫关闭**，其余同 `hs45coast`。若它能跑满 profile，则守卫就是根因 |
+| `hs45hold` | HIGH 和 LOW 都是 45 %，无守卫。用于区分"45 % 起不来"与"45 %→10 % 切换失败" |
+
+### 仍未排除的可能
+
+即使守卫关掉，45 % 也可能因为**起转即 45 %** 而失步（`base` 是 10 % 起转，
+profile 第一个 tick 就是 45 %）。如果 `hs45hold` 也失败，下一步应给 profile
+加起转级（软启动状态机已存在，profile 分支只是没用它）。
+
+另外 **1 A 限流下 45 %/90 % 的观测不可信**，需要 5 A 或电池。
+
 ## 8. 已知风险（务必先读）
 
 1. **B2 时钟未实测**：如果实际主频不是 40 MHz，24 kHz PWM、1 µs 时间基、
