@@ -175,6 +175,19 @@ static int32_t benchDutyToThrottle(uint16_t duty)
 	return (int32_t)47 + ((int32_t)(duty - out_lo) * (2047 - 47)) / (2000 - out_lo);
 }
 
+/* Throttle to publish during stage 0 (the start).
+ *
+ * This used to special-case BENCH_SOFT_START_DUTY == 200 by returning the
+ * *target* throttle, on the theory that 200 was "the base throttle".  That is
+ * wrong whenever the target is above the base: ss20s10 asked for a 10 % start
+ * and silently got 20 %, so it started at the very duty it was meant to avoid
+ * and could not answer the question it was built for.  200 is simply 10 % and
+ * benchDutyToThrottle(200) already returns the right value. */
+static int32_t benchStartThrottle(void)
+{
+	return benchDutyToThrottle(BENCH_SOFT_START_DUTY);
+}
+
 #ifndef DIRECT_APP_BENCH_ALLOW_OVER_10PCT
 #define DIRECT_APP_BENCH_ALLOW_OVER_10PCT 0
 #endif
@@ -484,9 +497,7 @@ void directAppBenchInit(void)
 	bench_stage = 0;
 	bench_settle_ticks = 0;
 	bench_settle_done = 0;
-	bench_active_throttle = (BENCH_SOFT_START_DUTY == 200)
-	                        ? DIRECT_APP_BENCH_THROTTLE
-	                        : benchDutyToThrottle(BENCH_SOFT_START_DUTY);
+	bench_active_throttle = benchStartThrottle();
 #else
 	bench_active_throttle = DIRECT_APP_BENCH_THROTTLE;
 #endif
@@ -553,9 +564,7 @@ void directAppBenchTick(void)
 		if (!running || old_routine) {
 			bench_stage = 0;
 			bench_settle_ticks = 0;
-			bench_active_throttle = (BENCH_SOFT_START_DUTY == 200)
-			                        ? DIRECT_APP_BENCH_THROTTLE
-			                        : benchDutyToThrottle(BENCH_SOFT_START_DUTY);
+			bench_active_throttle = benchStartThrottle();
 		}
 	}
 #endif

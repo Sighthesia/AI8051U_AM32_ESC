@@ -90,6 +90,26 @@ def soft_start_entry(target_duty: int, start_duty: int = 298) -> tuple:
             "soft start %.1f%% then %.1f%% (target %d/2000)"
             % (100.0 * actual_s / 2000, 100.0 * actual_t / 2000, actual_t))
 
+def stage_entry(start_duty: int, target_duty: int) -> tuple:
+    """Explicit two-stage bench setup, with both duties stated in the name.
+
+    Soft start makes it possible to ask a question a single fixed duty
+    cannot: does the motor survive the start at X and then the run at Y?
+    Separating them also isolates "the loop never closed" from "the larger
+    duty killed it", which look the same from the bench.
+    """
+    target_throttle = duty_to_throttle(target_duty)
+    starts = "%d/2000 (%.1f %%)" % (start_duty, 100.0 * start_duty / 2000)
+    targets = "%d/2000 (%.1f %%)" % (target_duty, 100.0 * target_duty / 2000)
+    defines = ("DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,"
+               "DIRECT_APP_BENCH_THROTTLE=%d,"
+               "BENCH_DUTY_CEILING=%d,"
+               "DIRECT_APP_BENCH_SOFT_START=1,"
+               "BENCH_SOFT_START_DUTY=%d"
+               % (target_throttle, max(start_duty, target_duty), start_duty))
+    return (defines, "start %s -> target %s" % (starts, targets))
+
+
 # name -> extra defines, description
 VARIANTS = {
     # Baseline: identical to the image already on the board.  Kept so the
@@ -132,8 +152,15 @@ VARIANTS = {
     # These are the bench's first images where the start and the run use
     # different throttles, so they directly test whether the failure is in the
     # start or in the run.
-    "ss20": soft_start_entry(400, 298),   # start 14.9 %, then 20 %
-    "ss20s10": soft_start_entry(400, 200),  # start 10 %, then 20 %
+    # Start-hold: soft start on, but the target IS the start duty, so the
+    # motor should simply keep running.  If it spins up and then coasts to a
+    # stop here, the hand-over logic is broken and any 20 % result after it
+    # would be meaningless.
+    "ss10hold": stage_entry(200, 200),
+    "ss15hold": stage_entry(298, 298),
+
+    "ss20": stage_entry(298, 400),      # start 14.9 % -> hold 20 %
+    "ss20s10": stage_entry(200, 400),   # start 10 % -> 20 %
 }
 
 

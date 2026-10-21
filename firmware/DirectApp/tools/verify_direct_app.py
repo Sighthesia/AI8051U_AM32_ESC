@@ -793,6 +793,12 @@ def check_bench_settings_consistency() -> None:
               "bench_stage = 0" in tick and "bench_settle_ticks = 0" in tick)
         check("AC-11", "soft start requires the loop to actually close",
               "!old_routine" in tick and "zero_crosses" in tick)
+        # The start duty must not be special-cased: an "== 200 -> use the
+        # target" shortcut silently turned a 10 % start into a 20 % start and
+        # invalidated the comparison the variant existed to make.
+        check("AC-11", "start duty is not aliased to the target throttle",
+              "BENCH_SOFT_START_DUTY == 200" not in code_of(text),
+              "found a BENCH_SOFT_START_DUTY == 200 special case in code")
 
 
 def check_main() -> None:
