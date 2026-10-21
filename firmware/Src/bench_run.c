@@ -906,7 +906,15 @@ void directAppBenchInit(void)
 	 *
 	 * main() has already called directAppEnableDriver() and
 	 * directAppBenchReleasePwm(), so the bridge is awake and the tune is
-	 * audible on the windings. */
+	 * audible on the windings.
+	 *
+	 * The watchdog is already running here (main() calls IWDG_Init() right
+	 * after playStartupTune(), before this function), and the WDT period is
+	 * only ~157 ms while this tune takes ~300 ms.  playInputTune() therefore
+	 * reloads the watchdog once per 100 ms step; see the note in sounds.c.
+	 * That is what turned the bench into a "startup tune, arming tune,
+	 * startup tune, ..." loop: the tune was being cut short by a watchdog
+	 * reset, which replayed everything from the top. */
 	playInputTune();
 	RELOAD_WATCHDOG_COUNTER();
 #endif

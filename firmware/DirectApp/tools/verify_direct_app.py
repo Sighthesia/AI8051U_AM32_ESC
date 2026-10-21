@@ -32,6 +32,7 @@ DIRECT_H = os.path.join(FW, "Inc", "direct_app.h")
 DIRECT_C = os.path.join(FW, "Src", "direct_app.c")
 MAIN_C = os.path.join(FW, "Src", "main.c")
 BENCH_C = os.path.join(FW, "Src", "bench_run.c")
+SOUNDS_C = os.path.join(FW, "Src", "sounds.c")
 COMMUTATE_H = os.path.join(FW, "Mcu", "8051u", "Inc", "commutate.h")
 COMMUTATE_C = os.path.join(FW, "Mcu", "8051u", "Src", "commutate.c")
 IT_H = os.path.join(FW, "Mcu", "8051u", "Inc", "stc8051u_it.h")
@@ -815,9 +816,20 @@ def check_bench_settings_consistency() -> None:
         check("AC-11", "sweep owns the status LED (no heartbeat collision)",
               "#if !DIRECT_APP_BENCH_SWEEP" in text)
 
-    # Guards that exist because the bench has no over-current, no stall
-    # protection and no temperature action.  Both must actually call the stop,
-    # not merely log.
+    # The arming tune runs for ~300 ms after IWDG_Init(), but the watchdog
+    # period is only ~157 ms (WDT_PS = 4).  playInputTune() must therefore
+    # reload the watchdog per 100 ms step, otherwise the tune is cut short by
+    # a reset that replays the startup tune in a loop.
+    if "playInputTune" in text:
+        sounds = read(SOUNDS_C)
+        start = sounds.index("void playInputTune(void)")
+        body = sounds[start:sounds.index("void playDefaultTone", start)]
+        delays = body.count("delayMillis(")
+        feeds = body.count("RELOAD_WATCHDOG_COUNTER")
+        check("AC-11", "arming tune reloads the watchdog per step",
+              feeds >= delays,
+              "%d delayMillis vs %d reloads: 300 ms of tune against a ~157 ms watchdog"
+              % (delays, feeds))
     if "BENCH_STOP_ON_NFAULT" in text:
         tick = code_of(text[text.index("void directAppBenchTick"):
                             text.index("#endif /* DIRECT_APP_BENCH_RUN */")])
