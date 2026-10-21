@@ -687,6 +687,11 @@ rpm = 60e6 / (interval_us × 7 × 6)
 **314.6 ms > 300 ms，所以 `playInputTune()` 本来就能跑完，看门狗不会打断它。**
 那次给 `sounds.c` 加的喂狗是无害的，但**不是修复**。循环另有原因。
 
+> **解锁音默认关闭（2026-10-21 晚）。** `DIRECT_APP_BENCH_ARM_TONE` 默认 0，
+> 省掉每次启动前 300 ms 的静默。上电音已足够确认板子活着，状态由灯表示。
+> 想要 AM32 那样的解锁确认音，在 Keil Define 里加
+> `DIRECT_APP_BENCH_ARM_TONE=1`。
+
 > **灯码默认关闭（2026-10-21 晚）。** 它要 5.2–7.6 秒，每次上电都付这个
 > 代价太重。现在默认 `DIRECT_APP_BENCH_RESET_BEACON=0`：只清 RSTFLAG、
 > 不闪灯，上电约 0.9 秒就起转。怀疑复位时在 Keil Define 里加

@@ -356,10 +356,14 @@ static int32_t benchStartThrottle(void)
 /* AM32 plays a short three note confirmation (playInputTune()) at the moment it
  * arms.  The bench has no throttle input, so main()'s arming handshake
  * (!armed -> adjusted_input == 0 for 1 s) never runs and that tone would never
- * be heard.  Play it from directAppBenchInit() instead so the bench sounds like
- * AM32.  Set to 0 to start the motor ~300 ms earlier. */
+ * be heard.
+ *
+ * OFF BY DEFAULT.  It costs 300 ms of silence before every start and the bench
+ * is run many times per session; the startup tune already confirms the board is
+ * alive and the LED shows the state.  Set to 1 to make the bench sound like
+ * AM32. */
 #ifndef DIRECT_APP_BENCH_ARM_TONE
-#define DIRECT_APP_BENCH_ARM_TONE 1
+#define DIRECT_APP_BENCH_ARM_TONE 0
 #endif
 
 #if !DIRECT_APP_BENCH_ALLOW_OVER_10PCT
@@ -996,12 +1000,11 @@ void directAppBenchInit(void)
 	 * audible on the windings.
 	 *
 	 * The watchdog is already running here (main() calls IWDG_Init() right
-	 * after playStartupTune(), before this function), and the WDT period is
-	 * only ~157 ms while this tune takes ~300 ms.  playInputTune() therefore
-	 * reloads the watchdog once per 100 ms step; see the note in sounds.c.
-	 * That is what turned the bench into a "startup tune, arming tune,
-	 * startup tune, ..." loop: the tune was being cut short by a watchdog
-	 * reset, which replayed everything from the top. */
+	 * after playStartupTune(), before this function).  Its period is
+	 * 12 * 32768 * 2^(WDT_PS+1) / 40 MHz = 314.6 ms for WDT_PS = 4, and
+	 * playInputTune() takes 300 ms, so the tune fits -- but only just, which
+	 * is why sounds.c reloads it once per 100 ms step rather than relying on
+	 * the margin. */
 	playInputTune();
 	RELOAD_WATCHDOG_COUNTER();
 #endif

@@ -825,6 +825,13 @@ def check_bench_settings_consistency() -> None:
               "default is %s; it adds 5-8 s to every boot"
               % (m.group(1) if m else "missing"))
 
+    # The arming tone costs 300 ms before every start and is not needed.
+    m = re.search(r"#define DIRECT_APP_BENCH_ARM_TONE (\d)", text)
+    check("AC-11", "arming tone is off by default",
+          m is not None and m.group(1) == "0",
+          "default is %s; it adds 300 ms before every start"
+          % (m.group(1) if m else "missing"))
+
 
     # The bench must never reset itself.  AM32 increments signaltimeout every
     # 20 kHz tick and calls NVIC_SystemReset() when it passes 0.5 s armed (and
