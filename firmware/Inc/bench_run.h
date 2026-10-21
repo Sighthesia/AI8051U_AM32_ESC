@@ -37,6 +37,11 @@ void directAppBenchInit(void);
  * Called from tenKhzRoutine(). */
 void directAppBenchTick(void);
 
+/* Blink the reset cause (RSTFLAG) on the status LED, once, at the top of
+ * main().  Used to tell a watchdog reset from a low-voltage or software one
+ * without a debugger. */
+void directAppBenchReportResetCause(void);
+
 #endif /* DIRECT_APP_BENCH_RUN */
 
 #endif /* INC_BENCH_RUN_H_ */

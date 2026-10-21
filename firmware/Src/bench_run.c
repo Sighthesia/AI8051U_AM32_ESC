@@ -79,6 +79,10 @@
 
 #if DIRECT_APP_BENCH_RUN
 
+
+
+
+
 /* ------------------------------------------------------------------------- */
 /* Compile-time contract                                                      */
 /* ------------------------------------------------------------------------- */
@@ -845,6 +849,60 @@ void directAppBenchReleasePwm(void)
 	PWMA->BKR = 0x88;
 	PWMA->CR1 = 0x81;
 	PWMA->EGR = 0x01;
+}
+
+/* Reset-cause beacon.
+ *
+ * The bench was observed replaying "startup tune, arming tune, ..." forever,
+ * which means the part is resetting, not looping in software.  Guessing at the
+ * cause cost a wrong fix already (the watchdog period was misread as 157 ms
+ * when the manual's formula is 12 * 32768 * 2^(PS+1), i.e. 314.6 ms for
+ * WDT_PS = 4, so playInputTune() at 300 ms always fitted).
+ *
+ * RSTFLAG (XFR 7EFE99H) says which reset happened, so report it before
+ * anything else runs.  Encoding on the status LED: a long flash for each set
+ * bit, least significant first, then a pause and repeat.
+ *
+ *   bit0 EXRSTF   external reset pin
+ *   bit1 ROMOVF   ROM overflow / illegal code access
+ *   bit2 SWRSTF   software reset
+ *   bit3 WDTRSTF  watchdog overflow
+ *   bit4 LVDRSTF  low voltage detect
+ *
+ * Reading RSTFLAG is only meaningful for the reset that just happened, and the
+ * flags are cleared by writing 1, so this runs once at the top of main() and
+ * then clears them. */
+void directAppBenchReportResetCause(void)
+{
+	/* RSTFLAG lives in the XFR space at 7E:FE99.  initAfterReset() has already
+	 * set EAXFR, so a far read works the same way eeprom.c reads flash. */
+	uint8_t flags = *(volatile uint8_t far *)0x7EFE99UL;
+	uint8_t mask;
+	uint8_t i;
+
+	/* Clear what was just read so the next boot reports only its own cause.
+	 * Writing 1 clears (manual 8.1.4); writing 0 does nothing. */
+	*(volatile uint8_t far *)0x7EFE99UL = 0x1F;
+
+	/* "bit" is a C251 keyword, hence mask rather than bit. */
+	for (mask = 0x01; mask != 0x20; mask <<= 1) {
+		if (flags & mask) {
+			for (i = 0; i < 3; i++) {
+				STATUS_LED_PIN = 1;
+				delayMillis(150);
+				RELOAD_WATCHDOG_COUNTER();
+				STATUS_LED_PIN = 0;
+				delayMillis(150);
+				RELOAD_WATCHDOG_COUNTER();
+			}
+		} else {
+			/* Gap so two set bits cannot merge into one long burst. */
+			delayMillis(400);
+			RELOAD_WATCHDOG_COUNTER();
+		}
+	}
+	delayMillis(800);
+	RELOAD_WATCHDOG_COUNTER();
 }
 
 /* ------------------------------------------------------------------------- */

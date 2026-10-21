@@ -345,6 +345,14 @@ void main(void)
 	 * peripheral configuration can touch the gate driver inputs. */
 	directAppInit();
 
+#if DIRECT_APP_BENCH_RUN
+	/* Say why the last reset happened, now that directAppInit() has made the
+	 * status LED an output and initAfterReset() has enabled EAXFR (needed to
+	 * read RSTFLAG in the XFR space).  Kept before the tunes so the pattern is
+	 * not confused with a reset that happens later. */
+	directAppBenchReportResetCause();
+#endif
+
 	initCorePeripherals();
 
 	// enableCorePeripherals();
