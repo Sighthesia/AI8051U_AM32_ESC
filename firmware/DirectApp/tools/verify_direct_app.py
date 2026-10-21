@@ -890,6 +890,13 @@ def check_bench_settings_consistency() -> None:
         check("AC-11", "brake is released before the next drive phase",
               "prop_brake_active = 0" in code,
               "the next HIGH phase would still be in brake mode")
+        # benchEndBrake must float the bridge, not energise a phase: applying
+        # comStep[step]() there gives the rotor a torque pulse mid-coast, which
+        # is the bounce/reversal seen after the brake.
+        check("AC-11", "benchEndBrake floats the bridge instead of driving a phase",
+              end is not None and "allOff();" in end.group(1)
+              and "comStep" not in end.group(1),
+              "comStep in benchEndBrake energises a phase during the coast")
 
 
     # The bench must never reset itself.  AM32 increments signaltimeout every

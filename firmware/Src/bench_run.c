@@ -313,12 +313,21 @@
 #define BENCH_PROFILE_BRAKE_MS 1500
 #endif
 
-/* Coast gap between the brake and the next drive phase.  Without it the
- * restart lands on a rotor that is still spinning: startMotor() resets the
- * interval to 10000 us and kicks with min_startup_duty, which showed up on the
- * bench as the motor bouncing after a successful brake. */
+/* Coast gap between the brake and the next drive phase.
+ *
+ * Restarting while the rotor is still turning bounces it: startMotor() resets
+ * commutation_interval to 10000 us and pushes the open-loop sequence from step
+ * 0, so the kick lands out of phase and the rotor kicks back or reverses.
+ *
+ * The gap cannot be closed by waiting for commutation_interval to rise -- with
+ * the bridge floating AM32 stops updating it, and a stopped rotor has no
+ * interval at all.  It is therefore a fixed coast, and it has to be long: a
+ * prop-less 5-inch rotor coasts with a time constant of roughly 1-2 s, so
+ * 500 ms leaves 60-80 % of the speed and is not enough after a 90 % run.
+ * 2000 ms brings it to roughly 15-40 %, which is slow enough for the open-loop
+ * start to take over. */
 #ifndef BENCH_PROFILE_SETTLE_MS
-#define BENCH_PROFILE_SETTLE_MS 500
+#define BENCH_PROFILE_SETTLE_MS 2000
 #endif
 
 /* 0 = repeat forever. */
@@ -744,16 +753,25 @@ static void benchHoldBrake(void)
 	SET_DUTY_CYCLE_ALL((uint16_t)(arr - ((duty * arr) / 2000)));
 }
 
-/* Leave the brake/coast phase and hand the bridge back to the six-step map.
+/* Leave the brake/coast phase and release the bridge.
  *
- * Clearing running makes setInput() take its normal start path on the next
- * call (allOff(), startMotor(), running = 1), which is what a fresh start
- * does.  Setting old_routine = 1 instead was wrong: input.c only calls
- * startMotor() when running == 0 && !old_routine, so the motor ended up
- * "running" with no commutation source.
+ * Everything that could pull on the rotor is cleared here:
  *
- * duty_cycle and prop_brake_active are cleared so main.c stops applying the
- * brake level, and so the restart cannot inherit the last driving duty. */
+ *  - prop_brake_active off, so main.c stops applying the brake level;
+ *  - duty_cycle / last_duty_cycle / duty_cycle_setpoint zeroed, so the next
+ *    drive phase cannot inherit the brake or the previous driving duty;
+ *  - allOff() instead of comStep[step]().  Re-applying the six-step CCER at
+ *    this instant energises one phase while the rotor is still turning, which
+ *    is a torque pulse in the middle of a coast -- that showed up on the bench
+ *    as the motor bouncing or kicking backwards once after the brake.  The
+ *    bridge must stay floating until a real start sequence runs.
+ *  - running = 0, so the next setInput() takes its start path
+ *    (allOff(), startMotor(), running = 1) rather than resuming from stale
+ *    estimator state.
+ *
+ * old_routine is cleared rather than set: input.c only calls startMotor()
+ * when running == 0 && !old_routine, so leaving it set would produce a
+ * "running" motor with no commutation source. */
 static void benchEndBrake(void)
 {
 	maskPhaseInterrupts();
@@ -762,7 +780,7 @@ static void benchEndBrake(void)
 	duty_cycle = 0;
 	last_duty_cycle = 0;
 	duty_cycle_setpoint = 0;
-	(*comStep[step])();
+	allOff();                   /* float the bridge, do not energise a phase */
 	SET_DUTY_CYCLE_ALL(0);
 	zero_crosses = 0;
 	old_routine = 0;
@@ -1311,8 +1329,24 @@ void directAppBenchTick(void)
 		 * benchStartBrake() and are not touched by main.c. */
 		benchHoldBrake();
 	} else {
-		/* Settle: bridge released by benchEndBrake(), nothing driven.  Keeping
-		 * input at 0 stops setInput() from starting the motor during the gap. */
+		/* Settle: bridge released by benchEndBrake(), nothing driven.
+		 *
+		 * The gap exists because restarting straight after a brake bounced the
+		 * rotor.  startMotor() resets commutation_interval to 10000 us and
+		 * pushes the open-loop sequence from step 0, so if the rotor is still
+		 * turning the kick lands out of phase -- one bounce, or a brief
+		 * reversal, exactly as seen on the bench.
+		 *
+		 * Waiting for the rotor to actually stop cannot be done from
+		 * commutation_interval: with the bridge floating AM32 stops updating
+		 * it, and a stopped rotor has no interval at all, so a "wait until
+		 * slow" loop would never terminate.  A fixed coast long enough to let
+		 * the rotor slow down is the practical criterion; the length is a
+		 * bench parameter (BENCH_PROFILE_SETTLE_MS), not a guess baked into
+		 * the code.
+		 *
+		 * Keeping input at 0 stops setInput() from starting the motor during
+		 * the gap. */
 		input = 0;
 		newinput = 0;
 		adjusted_input = 0;

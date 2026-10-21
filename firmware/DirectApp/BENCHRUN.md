@@ -950,7 +950,7 @@ SET_DUTY_CYCLE_ALL(adjusted_duty_cycle);
 > `prop_brake_active = 1` 还顺带阻止了 `commutate()` 重新应用
 > `comStep[]`（`commutate.c:114-116`），否则六步 CCER 会盖掉刹车 CCER。
 
-### 弹跳：刹车结束后立刻重启
+### 弹跳 / 回转：刹车结束后立刻重启
 
 刹车结束时 `running` 被清 0，下一次 `setInput()` 调 `startMotor()`：
 
@@ -964,17 +964,35 @@ void startMotor(void) {
 ```
 
 而 `input.c:307` 又把 `last_duty_cycle = min_startup_duty`（120）。
-于是**转子还在转的时候就被重新踹一脚**，这就是"弹跳"。
+于是**转子还在转的时候就被重新踹一脚**，这就是"弹跳"和"回转"。
 
-修复：加**相位 3（settle）**，刹车后先滑行 `BENCH_PROFILE_SETTLE_MS`
-（默认 500 ms）再进入下一轮驱动：
+**500 ms 的 settle 不够。** 无桨 5 寸转子的自由滑行时间常数约 1–2 s：
+
+| 滑行时间 | τ=1s 剩余 | τ=2s 剩余 |
+|---|---|---|
+| 0.5 s | 61 % | 78 % |
+| 1.0 s | 37 % | 61 % |
+| 2.0 s | 14 % | 37 % |
+
+90 % 高速下，500 ms 后仍有 60–80 % 转速，`startMotor()` 按 10000 µs
+开环从第 0 步强推，与转子实际位置严重不符 → 回转。
+
+**不能用"等转速降下来"来判断**：桥悬空时 AM32 不再更新
+`commutation_interval`，而停转的转子根本没有间隔，等待循环永不结束。
+所以只能给一个足够长的固定滑行。
+
+修复：settle 默认改为 **2000 ms**，并把 `benchEndBrake()` 里的
+`(*comStep[step])()` 换成 `allOff()`——前者会在滑行中途给一相通电，
+本身就是一次力矩脉冲（弹跳的另一个来源）。
+
+相位表：
 
 | 相位 | 内容 |
 |---|---|
 | 0 | HIGH 驱动 |
 | 1 | LOW 驱动 |
 | 2 | 刹车 / 滑行 |
-| 3 | **settle 滑行**（新） |
+| 3 | **settle 滑行 2000 ms** |
 
 `benchEndBrake()` 在进入相位 3 时调用（释放刹车但不驱动），
 相位 3 期间 `input = 0`，不会触发 `startMotor()`。
@@ -986,7 +1004,7 @@ void startMotor(void) {
 | 0 HIGH | 2000 ms | 六步驱动 |
 | 1 LOW | 2000 ms | 六步驱动 |
 | 2 BRAKE | 1500 ms | 低边斩波（或滑行） |
-| 3 SETTLE | 500 ms | 悬空 |
+| 3 SETTLE | **2000 ms** | 悬空 |
 
 ### 判读
 
@@ -994,7 +1012,7 @@ void startMotor(void) {
 |---|---|
 | 刹车能稳定停住且不弹跳 | 正常 |
 | 仍偶尔刹不住 | `BRAKE_DUTY` 偏低，或电源进入 CC 导致母线跌落 |
-| 刹车后仍弹跳 | settle 不够长，调大 `BENCH_PROFILE_SETTLE_MS` |
+| 刹车后仍弹跳 | settle 仍不够，继续调大 `BENCH_PROFILE_SETTLE_MS`（当前 2000 ms） |
 | 刹车时 nFAULT 拉低 | 刹车电流过大，超过 VDS 门限（R19 悬空 = 0.60 V） |
 
 ## 8. 已知风险（务必先读）
