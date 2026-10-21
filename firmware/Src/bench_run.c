@@ -859,8 +859,10 @@ void directAppBenchReleasePwm(void)
 
 /* Reset-cause beacon.
  *
- * The bench was observed replaying "startup tune, arming tune, ..." forever,
- * which means the part is resetting, not looping in software.
+ * OFF BY DEFAULT.  It takes 5-8 seconds (five bit slots, each up to five
+ * flashes plus gaps) and that delay lands on every single power-up, which is
+ * far too much to pay once the question it answers has been answered.  Enable
+ * it with DIRECT_APP_BENCH_RESET_BEACON=1 when a reset is suspected.
  *
  * Encoding: bit N flashes N+1 times, with a fixed gap between bits.  The
  * first version flashed every set bit three times, which made two adjacent set
@@ -877,8 +879,18 @@ void directAppBenchReleasePwm(void)
  * Reading RSTFLAG is only meaningful for the reset that just happened, and the
  * flags are cleared by writing 1, so this runs once at the top of main() and
  * then clears them. */
+#ifndef DIRECT_APP_BENCH_RESET_BEACON
+#define DIRECT_APP_BENCH_RESET_BEACON 0
+#endif
+
 void directAppBenchReportResetCause(void)
 {
+#if !DIRECT_APP_BENCH_RESET_BEACON
+	/* Still clear the flags, so a later diagnosis starts from a known state,
+	 * but do not spend seconds blinking. */
+	*(volatile uint8_t far *)0x7EFE99UL = 0x1F;
+	return;
+#else
 	/* RSTFLAG lives in the XFR space at 7E:FE99.  initAfterReset() has already
 	 * set EAXFR, so a far read works the same way eeprom.c reads flash. */
 	uint8_t flags = *(volatile uint8_t far *)0x7EFE99UL;
@@ -919,6 +931,7 @@ void directAppBenchReportResetCause(void)
 	/* Long pause before the tunes start. */
 	delayMillis(1000);
 	RELOAD_WATCHDOG_COUNTER();
+#endif	/* DIRECT_APP_BENCH_RESET_BEACON */
 }
 
 /* ------------------------------------------------------------------------- */

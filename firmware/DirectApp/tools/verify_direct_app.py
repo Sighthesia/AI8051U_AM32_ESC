@@ -816,6 +816,16 @@ def check_bench_settings_consistency() -> None:
         check("AC-11", "sweep owns the status LED (no heartbeat collision)",
               "#if !DIRECT_APP_BENCH_SWEEP" in text)
 
+    # The reset beacon must stay off by default: it costs 5-8 s on every
+    # power-up, which is unacceptable once it has served its purpose.
+    if "DIRECT_APP_BENCH_RESET_BEACON" in text:
+        m = re.search(r"#define DIRECT_APP_BENCH_RESET_BEACON (\d)", text)
+        check("AC-11", "reset beacon is off by default",
+              m is not None and m.group(1) == "0",
+              "default is %s; it adds 5-8 s to every boot"
+              % (m.group(1) if m else "missing"))
+
+
     # The bench must never reset itself.  AM32 increments signaltimeout every
     # 20 kHz tick and calls NVIC_SystemReset() when it passes 0.5 s armed (and
     # 2 s unarmed).  The bench has no receiver, so it would always reach that
