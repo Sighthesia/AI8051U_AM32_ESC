@@ -444,6 +444,12 @@ static int32_t benchStartThrottle(void)
 
 static uint8_t bench_ready = 0;
 
+/* Set at the very end of directAppBenchInit(), i.e. once the DRV8320 has been
+ * enabled and the tunes have finished.  directAppBenchTick() does nothing
+ * before this, so the nFAULT guard cannot latch a stop while the driver is
+ * still asleep. */
+static uint8_t bench_started = 0;
+
 /* Compare the stored block against the values this build wants.  The revision
  * byte alone is not enough: if somebody changes a BENCH_* macro and forgets to
  * bump BENCH_SETTINGS_REV, the old "revision matches, skip the write" path
@@ -1030,6 +1036,32 @@ void directAppBenchInit(void)
 	if (DIRECT_APP_BENCH_ALLOW_OVER_10PCT && startup_max_duty_cycle < BENCH_DUTY_CEILING) {
 		startup_max_duty_cycle = BENCH_DUTY_CEILING;
 	}
+
+	/* Everything the bench needs is now in place: the driver is enabled, the
+	 * tunes have finished and the first throttle is published.  Only from here
+	 * may directAppBenchTick() start guarding and driving. */
+	bench_started = 1;
+
+	/* If the driver is not actually enabled, nothing below will spin and there
+	 * is no other visible symptom.  directAppEnableDriver() silently falls
+	 * back to the safe state when nFAULT is asserted during its 2 ms wake-up,
+	 * so record that here: a steady LED at this point means "the bridge was
+	 * never handed to us", which is a different problem from "the motor
+	 * refused to start". */
+	if (directAppFaultPinAsserted()) {
+		/* Five slow flashes, then stay off: nFAULT was low after wake-up. */
+		uint8_t k;
+		for (k = 0; k < 5; k++) {
+			STATUS_LED_PIN = 1;
+			delayMillis(200);
+			RELOAD_WATCHDOG_COUNTER();
+			STATUS_LED_PIN = 0;
+			delayMillis(200);
+			RELOAD_WATCHDOG_COUNTER();
+		}
+		bench_started = 0;
+		return;
+	}
 }
 
 void directAppBenchTick(void)
@@ -1039,6 +1071,23 @@ void directAppBenchTick(void)
 	static uint8_t bench_stopped = 0;
 
 	if (!bench_ready) {
+		return;
+	}
+
+	/* Nothing below is valid until directAppBenchInit() has run.
+	 *
+	 * bench_ready is set as soon as the EEPROM block is provisioned, which is
+	 * well before main() enables the DRV8320 (ENABLE is driven high much
+	 * later, at directAppEnableDriver()).  While the driver is still asleep
+	 * its nFAULT output is not a reliable "no fault" indication, so the
+	 * nFAULT guard below would latch a stop during that window and the motor
+	 * would never start.  That is exactly what happened: after the reset loop
+	 * was fixed, the bench sat stopped instead of spinning.
+	 *
+	 * A dedicated flag, not "throttle == 0": a sweep starts at a non-zero
+	 * duty and a future mode might legitimately command zero. */
+	if (!bench_started) {
+		signaltimeout = 0;
 		return;
 	}
 
