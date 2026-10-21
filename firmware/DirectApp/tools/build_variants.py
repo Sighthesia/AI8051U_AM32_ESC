@@ -24,6 +24,34 @@ UV4 = (WINE_PREFIX + "/drive_c/users/Sighthesia/AppData/Local"
        "/Keil_v5/UV4/UV4.exe")
 OUTROOT = os.path.join(PROJ_DIR, "bench-variants")
 
+# Variants that are no longer needed for the current line of investigation.
+#
+# Kept in the table rather than deleted: each one is the image behind a
+# recorded bench result (see bench-variants/README.md and BENCHRUN.md), and
+# deleting the definition would make those notes unreproducible.  They are
+# simply not built by default, and their hex is removed from bench-variants/ so
+# the directory only holds images that still match the current source.
+#
+# A name listed here can still be built explicitly: build_variants.py adv0
+#
+RETIRED = {
+    # Advance-angle sweep: all four values measured, none changed the rattle.
+    # Conclusion recorded in BENCHRUN.md 7.10; no reason to rebuild them.
+    "adv0", "adv1", "adv3",
+
+    # Duty sweep around 10-20 %: superseded by the profile mode, and the
+    # 20 % region is now known to trip nFAULT.
+    "d225", "d250", "d275", "d325", "d350", "d375",
+    "thr15", "thr20",
+
+    # Soft-start experiments: the start/run split is now part of the profile,
+    # and ss10hold/ss15hold answered the self-check question.
+    "ss10hold", "ss15hold", "ss20", "ss20s10",
+
+    # Coarse duty sweep: replaced by the profile for high->low and braking.
+    "sweep", "sweepfast",
+}
+
 BASE = ("DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,"
         "DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,"
         "DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1")
@@ -287,8 +315,29 @@ def build(name: str, extra: str, desc: str) -> bool:
     return True
 
 
+def prune_retired() -> None:
+    """Delete archived images for retired variants.
+
+    Their hex was built from older source, so leaving it in bench-variants/
+    invites flashing a stale image and attributing its behaviour to the current
+    firmware -- which is exactly how a 20 % start was once mistaken for a 10 %
+    one.  The definitions stay in VARIANTS so a recorded result can still be
+    reproduced with an explicit name.
+    """
+    removed = []
+    for name in sorted(RETIRED):
+        dest = os.path.join(OUTROOT, name)
+        if os.path.isdir(dest):
+            shutil.rmtree(dest)
+            removed.append(name)
+    if removed:
+        print("\nremoved retired images: %s" % ", ".join(removed))
+
+
 def main() -> int:
-    wanted = sys.argv[1:] or list(VARIANTS)
+    explicit = sys.argv[1:]
+    # Default builds only the active set; retired variants need an explicit name.
+    wanted = explicit or [n for n in VARIANTS if n not in RETIRED]
     unknown = [w for w in wanted if w not in VARIANTS]
     if unknown:
         print("unknown variant(s): %s" % ", ".join(unknown))
@@ -297,6 +346,7 @@ def main() -> int:
 
     original = read_defines()
     print("saving original BenchRun defines:\n  %s" % original)
+    print("building %d variant(s): %s" % (len(wanted), ", ".join(wanted)))
     results = {}
     try:
         for name in wanted:
@@ -306,10 +356,13 @@ def main() -> int:
         set_defines(original)
         print("\nrestored original BenchRun defines")
 
-    print("\n%-8s %-6s %s" % ("variant", "result", "description"))
+    if not explicit:
+        prune_retired()
+
+    print("\n%-10s %-6s %s" % ("variant", "result", "description"))
     for name in wanted:
-        print("%-8s %-6s %s" % (name, "OK" if results[name] else "FAIL",
-                                VARIANTS[name][1]))
+        print("%-10s %-6s %s" % (name, "OK" if results[name] else "FAIL",
+                                 VARIANTS[name][1]))
     print("\nhex files in %s" % OUTROOT)
     return 0 if all(results.values()) else 1
 

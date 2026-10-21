@@ -2,43 +2,33 @@
  {
   "variant": "base",
   "hex": "AI8051U_BenchRun_base.hex",
-  "bytes": 50023,
-  "sha256": "1110f8e88ba6d62d",
-  "code": "15237"
+  "code": "15551",
+  "bytes": 51095,
+  "sha256": "c7aed2d5d1ae2e003a029a4d0e118650dcc04ff78854266feb8d663d41529eb7",
+  "description": "10 % throttle, 15 deg advance (control)"
  },
  {
-  "variant": "adv0",
-  "hex": "AI8051U_BenchRun_adv0.hex",
-  "bytes": 50011,
-  "sha256": "733606ba6d5c8845",
-  "code": "15231"
+  "variant": "hs45brake",
+  "hex": "AI8051U_BenchRun_hs45brake.hex",
+  "code": "15790",
+  "bytes": 51840,
+  "sha256": "3af75b51f562a536b32de6f8ba48d58d0c58e18e2241d9ebb43fa876329ce4fd",
+  "description": "profile high 900 -> low 200 -> brake 1500, 2000/2000/1500 ms, 3 cycles, stop below 65 us"
  },
  {
-  "variant": "adv1",
-  "hex": "AI8051U_BenchRun_adv1.hex",
-  "bytes": 50023,
-  "sha256": "a3d0df072c003ca4",
-  "code": "15237"
+  "variant": "hs45coast",
+  "hex": "AI8051U_BenchRun_hs45coast.hex",
+  "code": "15754",
+  "bytes": 51729,
+  "sha256": "7c25b08ef790c2450e7b34c4720b0cae075272a05ea024a1d0725f34aa4ebc64",
+  "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, stop below 65 us"
  },
  {
-  "variant": "adv3",
-  "hex": "AI8051U_BenchRun_adv3.hex",
-  "bytes": 50023,
-  "sha256": "6a1960e2bb66415d",
-  "code": "15237"
- },
- {
-  "variant": "thr15",
-  "hex": "AI8051U_BenchRun_thr15.hex",
-  "bytes": 50085,
-  "sha256": "82cc94115cf120bb",
-  "code": "15255"
- },
- {
-  "variant": "thr20",
-  "hex": "AI8051U_BenchRun_thr20.hex",
-  "bytes": 50085,
-  "sha256": "ee86ee8b36b71b4a",
-  "code": "15255"
+  "variant": "hs90brake",
+  "hex": "AI8051U_BenchRun_hs90brake.hex",
+  "code": "15790",
+  "bytes": 51840,
+  "sha256": "f172a8d61a3b9b55fc78dea5a43c704b86885b5b30f97296449d08ee2d78ba59",
+  "description": "profile high 1800 -> low 200 -> brake 1500, 2000/2000/1500 ms, 2 cycles, stop below 48 us"
  }
 ]

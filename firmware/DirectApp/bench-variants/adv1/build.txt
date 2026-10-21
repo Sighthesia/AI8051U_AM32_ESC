@@ -1,5 +1,0 @@
-variant: adv1
-description: 10 % throttle, 7.5 deg advance
-defines: DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,DIRECT_APP_BENCH_ADVANCE_LEVEL=1
-Program Size: data=26.7 edata+hdata=861 xdata=412 const=2538 code=15237
-".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 111 Warning(s).
