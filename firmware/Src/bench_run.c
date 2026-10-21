@@ -314,7 +314,6 @@
 #endif
 
 /* Coast gap between the brake and the next drive phase.
- *
  * Restarting while the rotor is still turning bounces it: startMotor() resets
  * commutation_interval to 10000 us and pushes the open-loop sequence from step
  * 0, so the kick lands out of phase and the rotor kicks back or reverses.
@@ -330,12 +329,41 @@
 #define BENCH_PROFILE_SETTLE_MS 2000
 #endif
 
+/* Soft start for the drive phases.
+ *
+ * A profile image used to publish HIGH (45 % / 90 %) on its very first tick.
+ * AM32's own ramp does not help: RAMP_SPEED_STARTUP is 2 counts per 20 kHz
+ * tick, so 30 -> 1800 takes ~44 ms, which a current-limited supply sees as a
+ * step and answers by tripping its over-current protection before the rotor
+ * has turned at all.
+ *
+ * The commanded throttle now ramps from BENCH_PROFILE_START_DUTY up to the
+ * phase target over BENCH_PROFILE_RAMP_MS.  It is a throttle ramp, not a
+ * duty_cycle ramp, so it does not fight AM32's own limiter.  It restarts after
+ * every brake, because a re-drive has the same inrush as the first start.
+ *
+ * START_DUTY should sit inside the range that was measured to start cleanly
+ * (11-15 %); the ramp then does the rest. */
+#ifndef BENCH_PROFILE_START_DUTY
+#define BENCH_PROFILE_START_DUTY 200    /* 10 % */
+#endif
+
+#ifndef BENCH_PROFILE_RAMP_MS
+#define BENCH_PROFILE_RAMP_MS 1500
+#endif
+
 /* 0 = repeat forever. */
 #ifndef BENCH_PROFILE_CYCLES
 #define BENCH_PROFILE_CYCLES 3
 #endif
 
 #if DIRECT_APP_BENCH_PROFILE
+#if BENCH_PROFILE_START_DUTY >= BENCH_PROFILE_HIGH_DUTY
+#error "BENCH_PROFILE_START_DUTY must be below BENCH_PROFILE_HIGH_DUTY"
+#endif
+#if BENCH_PROFILE_RAMP_MS < 200
+#error "BENCH_PROFILE_RAMP_MS below 200 ms cannot be observed on the bench"
+#endif
 #if BENCH_PROFILE_HIGH_DUTY > BENCH_DUTY_CEILING
 #error "BENCH_PROFILE_HIGH_DUTY must not exceed BENCH_DUTY_CEILING"
 #endif
@@ -680,6 +708,20 @@ static uint8_t  bench_profile_phase = 0;  /* 0 high, 1 low, 2 brake */
 static uint16_t bench_profile_cycles = 0;
 static uint8_t  bench_profile_done = 0;
 
+/* Soft-start ramp state for the drive phases. */
+static uint8_t  bench_ramp_active = 0;
+static uint16_t bench_ramp_steps = 0;
+
+/* Duty the current drive phase is heading for (0 in brake/settle). */
+static uint16_t benchProfileDutyTarget(void)
+{
+	switch (bench_profile_phase) {
+	case 0:  return (uint16_t)BENCH_PROFILE_HIGH_DUTY;
+	case 1:  return (uint16_t)BENCH_PROFILE_LOW_DUTY;
+	default: return 0;
+	}
+}
+
 static int32_t benchProfileThrottle(uint8_t phase)
 {
 	switch (phase) {
@@ -820,18 +862,20 @@ static void benchProfileTick(void)
 		}
 	}
 
-	/* Phase 2 brakes (or coasts), phase 3 is a settle gap, phase 0 drives.
-	 *
-	 * The gap exists because restarting immediately after a 90 % brake
-	 * produced a visible bounce: startMotor() resets commutation_interval to
-	 * 10000 us and the first duty is min_startup_duty, so the motor is kicked
-	 * again the instant the brake ends while the rotor may still be turning.
-	 * A short coast lets it slow down first, which is also what a real
-	 * controller does between brake and re-drive. */
+	/* Entering the brake/coast phase switches the bridge away from the normal
+	 * six-step map; leaving it has to switch back, or the next HIGH phase
+	 * publishes a throttle into a disabled bridge and the motor never spins
+	 * again. */
 	if (bench_profile_phase == 2) {
 		benchStartBrake();
 	} else if (bench_profile_phase == 3) {
 		benchEndBrake();        /* release the brake, but do not drive yet */
+	} else {
+		/* Entering a drive phase: restart the soft-start ramp.  A re-drive has
+		 * the same inrush as the first start, so it must not jump straight to
+		 * the phase target either. */
+		bench_ramp_active = 1;
+		bench_ramp_steps = 0;
 	}
 }
 #endif /* DIRECT_APP_BENCH_PROFILE */
@@ -1130,6 +1174,13 @@ void directAppBenchInit(void)
 	bench_sweep_cycles = 0;
 	bench_sweep_done = 0;
 	bench_sweep_high = 0;
+#elif DIRECT_APP_BENCH_PROFILE
+	/* Start at the soft-start duty, not at the phase target.  Publishing HIGH
+	 * on the first tick is what tripped the supply's over-current protection;
+	 * the ramp in directAppBenchTick() then climbs to the phase target. */
+	bench_active_throttle = benchDutyToThrottle((uint16_t)BENCH_PROFILE_START_DUTY);
+	bench_ramp_active = 1;
+	bench_ramp_steps = 0;
 #elif DIRECT_APP_BENCH_SOFT_START
 	/* Start on the duty that was measured to work, not on the target. */
 	bench_stage = 0;
@@ -1293,6 +1344,36 @@ void directAppBenchTick(void)
 		return;
 	}
 	bench_active_throttle = benchProfileThrottle(bench_profile_phase);
+
+	/* Soft start: never hand the target duty to the motor at t = 0.
+	 *
+	 * Profile images used to publish HIGH (45 % / 90 %) on the very first
+	 * tick.  AM32's own ramp does not help: RAMP_SPEED_STARTUP is 2 counts per
+	 * 20 kHz tick, so 30 -> 1800 takes ~44 ms, which a current-limited supply
+	 * sees as a step.  The supply then trips its over-current protection
+	 * before the motor has turned at all.
+	 *
+	 * The ramp is on the commanded throttle, not on duty_cycle, so it does not
+	 * fight AM32's own ramp.  It restarts after every brake, because each
+	 * re-drive has the same inrush as the first start. */
+	if (bench_ramp_active && (bench_profile_phase == 0 || bench_profile_phase == 1)) {
+		uint16_t target = benchProfileDutyTarget();
+		uint16_t steps = (uint16_t)((LOOP_FREQUENCY_HZ / 1000) * BENCH_PROFILE_RAMP_MS);
+
+		if (steps == 0) {
+			steps = 1;
+		}
+		if (bench_ramp_steps < steps) {
+			bench_ramp_steps++;
+			bench_active_throttle = benchDutyToThrottle(
+				(uint16_t)(BENCH_PROFILE_START_DUTY +
+				(((uint32_t)(target - BENCH_PROFILE_START_DUTY) * bench_ramp_steps)
+				 / steps)));
+		} else {
+			bench_ramp_active = 0;
+			bench_active_throttle = benchDutyToThrottle(target);
+		}
+	}
 
 	/* signaltimeout must be held down in every phase.
 	 *

@@ -158,7 +158,7 @@ def sweep_entry(step_ms: int, cycles: int, top: int = 400) -> tuple:
 
 def profile_entry(high: int, low: int, brake: int, high_ms: int,
                   low_ms: int, brake_ms: int, cycles: int,
-                  max_interval_us: int = 0) -> tuple:
+                  max_interval_us: int = 0, ramp_ms: int = 1500) -> tuple:
     """High -> low -> brake profile.  Needs the high-speed opt-in above 20 %.
 
     max_interval_us is the runaway backstop (commutation interval in us); 0
@@ -177,9 +177,10 @@ def profile_entry(high: int, low: int, brake: int, high_ms: int,
                "BENCH_PROFILE_LOW_MS=%d,"
                "BENCH_PROFILE_BRAKE_MS=%d,"
                "BENCH_PROFILE_CYCLES=%d,"
-               "BENCH_MAX_SPEED_INTERVAL_US=%d"
+               "BENCH_MAX_SPEED_INTERVAL_US=%d,"
+               "BENCH_PROFILE_RAMP_MS=%d"
                % (duty_to_throttle(high), high, high, low, brake,
-                  high_ms, low_ms, brake_ms, cycles, max_interval_us))
+                  high_ms, low_ms, brake_ms, cycles, max_interval_us, ramp_ms))
     brk = "coast" if brake == 0 else "brake %d" % brake
     guard = "no overspeed guard" if max_interval_us == 0 else "stop below %d us" % max_interval_us
     return (defines,
@@ -262,7 +263,7 @@ VARIANTS = {
     # 20 us corresponds to about 71000 rpm and cannot false-trip at 45 %.
     "hs45brake": profile_entry(900, 200, 1500, 2000, 2000, 1500, 3, 20),
     "hs45coast": profile_entry(900, 200, 0, 2000, 2000, 1500, 3, 20),
-    "hs90brake": profile_entry(1800, 200, 1500, 2000, 2000, 1500, 2, 12),
+    "hs90brake": profile_entry(1800, 200, 1500, 2000, 2000, 1500, 2, 12, 4000),
 }
 
 

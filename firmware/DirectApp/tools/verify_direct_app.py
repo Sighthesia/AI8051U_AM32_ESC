@@ -897,6 +897,15 @@ def check_bench_settings_consistency() -> None:
               end is not None and "allOff();" in end.group(1)
               and "comStep" not in end.group(1),
               "comStep in benchEndBrake energises a phase during the coast")
+        # Soft start: the drive phases must not publish their target duty on
+        # the first tick.  Doing so tripped the supply's over-current
+        # protection before the rotor turned.
+        check("AC-11", "profile drive phases ramp up from the start duty",
+              "bench_ramp_active" in tick and "BENCH_PROFILE_RAMP_MS" in code,
+              "no throttle ramp: the phase target is applied as a step")
+        check("AC-11", "ramp is restarted on entering a drive phase",
+              "bench_ramp_active = 1;\n\t\tbench_ramp_steps = 0;\n\t}" in code,
+              "a re-drive after the brake would jump straight to target")
 
 
     # The bench must never reset itself.  AM32 increments signaltimeout every

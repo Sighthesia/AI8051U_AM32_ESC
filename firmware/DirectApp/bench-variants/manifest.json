@@ -10,41 +10,41 @@
  {
   "variant": "hs45noguard",
   "hex": "AI8051U_BenchRun_hs45noguard.hex",
-  "code": "15780",
-  "bytes": 51807,
-  "sha256": "57634303e4abc7d2b5201cba93fbad8e00e457fce89bc190d4ca37fa4b22d991",
+  "code": "15909",
+  "bytes": 52204,
+  "sha256": "8f1a39e582b788db7753b6aa1f511ed2772a0c70c5b2ea7915d1b1fd1575e7c5",
   "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, no overspeed guard"
  },
  {
   "variant": "hs45hold",
   "hex": "AI8051U_BenchRun_hs45hold.hex",
-  "code": "15776",
-  "bytes": 51799,
-  "sha256": "8fd65caf3b62396bad3c6d7166bc2f77afdcd641a984a1e9e94e2a06d2c9b684",
+  "code": "15902",
+  "bytes": 52177,
+  "sha256": "5cb3b0a170813e67a79c9547599c49b2883de02fcd7232a952dfbcace36b88e8",
   "description": "profile high 900 -> low 900 -> coast, 2000/2000/1500 ms, 3 cycles, no overspeed guard"
  },
  {
   "variant": "hs45coast",
   "hex": "AI8051U_BenchRun_hs45coast.hex",
-  "code": "15827",
-  "bytes": 51952,
-  "sha256": "7cb8cdeea65ab92a5072f4cb07885d8a86cee55ff4f859f3307bc42a2a1a1b2f",
+  "code": "15956",
+  "bytes": 52349,
+  "sha256": "5250cfcab8900e73bae77242549edfc3c0779bd2555bd4106021cbebf2f6f6a3",
   "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, stop below 20 us"
  },
  {
   "variant": "hs45brake",
   "hex": "AI8051U_BenchRun_hs45brake.hex",
-  "code": "15897",
-  "bytes": 52157,
-  "sha256": "d40d48be0b4a75bcd9c5657af2892387b5264dc51778b6b50ebe561863096111",
+  "code": "16026",
+  "bytes": 52541,
+  "sha256": "42e0654a640044f3eeb5d9c9b0217a07b330cfbe025732e220bd1499cebd9174",
   "description": "profile high 900 -> low 200 -> brake 1500, 2000/2000/1500 ms, 3 cycles, stop below 20 us"
  },
  {
   "variant": "hs90brake",
   "hex": "AI8051U_BenchRun_hs90brake.hex",
-  "code": "15897",
-  "bytes": 52157,
-  "sha256": "6cde372c7cb4f14deae09cacd0bdf50c8ca333276d085eacd43db45ae3d0d92e",
+  "code": "16026",
+  "bytes": 52541,
+  "sha256": "34c0eb60dfc1a34da25a4d8370b6375ce21ec7f588372e1b2d60b44cd87653cc",
   "description": "profile high 1800 -> low 200 -> brake 1500, 2000/2000/1500 ms, 2 cycles, stop below 12 us"
  }
 ]
