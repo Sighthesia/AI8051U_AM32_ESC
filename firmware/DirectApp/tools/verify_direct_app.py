@@ -855,10 +855,9 @@ def check_bench_settings_consistency() -> None:
         tick = code_of(text[text.index("void directAppBenchTick"):
                             text.index("#endif /* DIRECT_APP_BENCH_RUN */")])
         # signaltimeout must be cleared unconditionally, i.e. before the
-        # "if (bench_profile_phase != 2)" branch.  Locate the branch by its
-        # distinctive substring rather than the full expression, which the
-        # compiler listing may wrap.
-        marker = "bench_profile_phase != 2"
+        # per-phase branch.  The branch now starts with the driving-phase test,
+        # which lists the phases that publish a throttle.
+        marker = "bench_profile_phase == 0"
         if marker in tick:
             before_branch = tick[:tick.index(marker)]
             check("AC-11", "profile clears signaltimeout in every phase",
@@ -878,6 +877,19 @@ def check_bench_settings_consistency() -> None:
               end is not None and "old_routine = 0" in end.group(1)
               and "running = 0" in end.group(1),
               "old_routine must be cleared and running forced to 0")
+        # The brake must be refreshed every tick: main.c rewrites the compare
+        # values from duty_cycle on every 20 kHz pass, so a one-shot write at
+        # the phase transition is gone ~50 us later.  And prop_brake_active has
+        # to be set, or main.c uses the normal duty instead of the brake level.
+        check("AC-11", "brake level is re-asserted every tick",
+              "benchHoldBrake();" in tick,
+              "the brake would be overwritten by the next 20 kHz pass")
+        check("AC-11", "brake sets prop_brake_active",
+              "prop_brake_active = 1" in code,
+              "main.c would use duty_cycle instead of the brake level")
+        check("AC-11", "brake is released before the next drive phase",
+              "prop_brake_active = 0" in code,
+              "the next HIGH phase would still be in brake mode")
 
 
     # The bench must never reset itself.  AM32 increments signaltimeout every

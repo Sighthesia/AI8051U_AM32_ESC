@@ -313,6 +313,14 @@
 #define BENCH_PROFILE_BRAKE_MS 1500
 #endif
 
+/* Coast gap between the brake and the next drive phase.  Without it the
+ * restart lands on a rotor that is still spinning: startMotor() resets the
+ * interval to 10000 us and kicks with min_startup_duty, which showed up on the
+ * bench as the motor bouncing after a successful brake. */
+#ifndef BENCH_PROFILE_SETTLE_MS
+#define BENCH_PROFILE_SETTLE_MS 500
+#endif
+
 /* 0 = repeat forever. */
 #ifndef BENCH_PROFILE_CYCLES
 #define BENCH_PROFILE_CYCLES 3
@@ -670,22 +678,40 @@ static int32_t benchProfileThrottle(uint8_t phase)
 		return benchDutyToThrottle((uint16_t)BENCH_PROFILE_HIGH_DUTY);
 	case 1:
 		return benchDutyToThrottle((uint16_t)BENCH_PROFILE_LOW_DUTY);
-	default:
+	case 2:
 		return benchDutyToThrottle((uint16_t)BENCH_PROFILE_BRAKE_DUTY);
+	default:
+		return 0;               /* settle: nothing driven */
 	}
 }
 
-/* Braking is not a duty on the normal six-step map: proportionalBrake() puts
- * all three low sides into PWM and switches the high sides off, so the phase
- * windings are shorted through the low-side FETs for a controllable part of
- * each PWM period.  AM32 reaches it only from the "input below 48" path, which
- * this bench never takes, so it has to be entered explicitly. */
+/* Enter the brake/coast phase.
+ *
+ * The brake must be re-applied every tick, not once on the transition.
+ * main.c recomputes SET_DUTY_CYCLE_ALL() and SET_AUTO_RELOAD_PWM() on every
+ * 20 kHz pass from duty_cycle / prop_brake_active, so a single write here is
+ * overwritten ~50 us later by the normal six-step duty.  That is why the
+ * brake "sometimes does not hold": it was only in effect until the next tick.
+ *
+ * prop_brake_active is what tells main.c to use prop_brake_duty_cycle instead
+ * of duty_cycle, so it has to be set for the brake to survive that pass.  It
+ * also stops commutate() from re-applying comStep[] (commutate.c:114-116),
+ * which would otherwise put the six-step CCER back over the brake CCER.
+ *
+ * duty_cycle is zeroed so that leaving the brake cannot resume at the last
+ * driving duty; without it the motor jumps back to full drive the instant the
+ * brake ends, which is the "bounces back" behaviour seen on the bench. */
 static void benchStartBrake(void)
 {
 	uint16_t arr = (uint16_t)PWM_MAX_ARR;
 	uint16_t duty = (uint16_t)BENCH_PROFILE_BRAKE_DUTY;
 
+	duty_cycle = 0;
+	last_duty_cycle = 0;
+	duty_cycle_setpoint = 0;
+
 	if (duty == 0) {
+		prop_brake_active = 0;
 		allOff();               /* coast, for the comparison run */
 		return;
 	}
@@ -694,29 +720,48 @@ static void benchStartBrake(void)
 	}
 	maskPhaseInterrupts();
 	proportionalBrake();
+	prop_brake_duty_cycle = duty;
+	prop_brake_active = 1;
+	SET_DUTY_CYCLE_ALL((uint16_t)(arr - ((duty * arr) / 2000)));
+}
+
+/* Refresh the brake compare value without touching the bridge configuration.
+ * Called every tick from the brake phase; see benchStartBrake() for why the
+ * value has to be re-asserted. */
+static void benchHoldBrake(void)
+{
+	uint16_t arr = (uint16_t)PWM_MAX_ARR;
+	uint16_t duty = (uint16_t)BENCH_PROFILE_BRAKE_DUTY;
+
+	if (duty == 0) {
+		return;                 /* coast: allOff() already left it floating */
+	}
+	if (duty > 1980) {
+		duty = 1980;
+	}
+	prop_brake_active = 1;
+	prop_brake_duty_cycle = duty;
 	SET_DUTY_CYCLE_ALL((uint16_t)(arr - ((duty * arr) / 2000)));
 }
 
 /* Leave the brake/coast phase and hand the bridge back to the six-step map.
  *
- * Without this, allOff() and proportionalBrake() left CCER configured their
- * way for ever: the next HIGH phase kept publishing a throttle while every
- * channel stayed disabled, so the motor coasted to a stop and never restarted.
+ * Clearing running makes setInput() take its normal start path on the next
+ * call (allOff(), startMotor(), running = 1), which is what a fresh start
+ * does.  Setting old_routine = 1 instead was wrong: input.c only calls
+ * startMotor() when running == 0 && !old_routine, so the motor ended up
+ * "running" with no commutation source.
  *
- * The estimator state must be reset, but NOT into a state that blocks a
- * restart.  Setting old_routine = 1 here was wrong: input.c only calls
- * startMotor() when running == 0 AND !old_routine, so with old_routine left
- * set, setInput() would raise running to 1 without ever installing TMR0 or
- * enabling the comparator -- a "running" motor with no commutation source.
- * The motor then only moved when the 45 ms timeout kicked it, and never
- * re-entered closed loop.
- *
- * Clearing running instead makes setInput() take its normal start path on the
- * next call: allOff(), startMotor(), running = 1.  That is what a fresh start
- * does, and it is what the next HIGH phase needs. */
+ * duty_cycle and prop_brake_active are cleared so main.c stops applying the
+ * brake level, and so the restart cannot inherit the last driving duty. */
 static void benchEndBrake(void)
 {
 	maskPhaseInterrupts();
+	prop_brake_active = 0;      /* main.c must go back to normal duty */
+	prop_brake_duty_cycle = 0;
+	duty_cycle = 0;
+	last_duty_cycle = 0;
+	duty_cycle_setpoint = 0;
 	(*comStep[step])();
 	SET_DUTY_CYCLE_ALL(0);
 	zero_crosses = 0;
@@ -730,7 +775,7 @@ static void benchEndBrake(void)
 static void benchProfileTick(void)
 {
 	uint16_t hold;
-	static const uint8_t phases = 3;
+	static const uint8_t phases = 4;
 
 	if (bench_profile_done) {
 		return;
@@ -739,7 +784,8 @@ static void benchProfileTick(void)
 	switch (bench_profile_phase) {
 	case 0:  hold = (uint16_t)((LOOP_FREQUENCY_HZ / 1000) * BENCH_PROFILE_HIGH_MS);  break;
 	case 1:  hold = (uint16_t)((LOOP_FREQUENCY_HZ / 1000) * BENCH_PROFILE_LOW_MS);   break;
-	default: hold = (uint16_t)((LOOP_FREQUENCY_HZ / 1000) * BENCH_PROFILE_BRAKE_MS); break;
+	case 2:  hold = (uint16_t)((LOOP_FREQUENCY_HZ / 1000) * BENCH_PROFILE_BRAKE_MS); break;
+	default: hold = (uint16_t)((LOOP_FREQUENCY_HZ / 1000) * BENCH_PROFILE_SETTLE_MS); break;
 	}
 
 	if (++bench_profile_tick < hold) {
@@ -756,14 +802,18 @@ static void benchProfileTick(void)
 		}
 	}
 
-	/* Entering the brake/coast phase switches the bridge away from the normal
-	 * six-step map; leaving it has to switch back, or the next HIGH phase
-	 * publishes a throttle into a disabled bridge and the motor never spins
-	 * again. */
+	/* Phase 2 brakes (or coasts), phase 3 is a settle gap, phase 0 drives.
+	 *
+	 * The gap exists because restarting immediately after a 90 % brake
+	 * produced a visible bounce: startMotor() resets commutation_interval to
+	 * 10000 us and the first duty is min_startup_duty, so the motor is kicked
+	 * again the instant the brake ends while the rotor may still be turning.
+	 * A short coast lets it slow down first, which is also what a real
+	 * controller does between brake and re-drive. */
 	if (bench_profile_phase == 2) {
 		benchStartBrake();
-	} else if (bench_profile_phase == 0) {
-		benchEndBrake();
+	} else if (bench_profile_phase == 3) {
+		benchEndBrake();        /* release the brake, but do not drive yet */
 	}
 }
 #endif /* DIRECT_APP_BENCH_PROFILE */
@@ -1237,9 +1287,8 @@ void directAppBenchTick(void)
 	armed = 1;
 	inputSet = 1;
 
-	if (bench_profile_phase != 2) {
-		/* Only the driving phases publish a throttle; the brake phase has
-		 * already reorganised the bridge and a duty here would fight it. */
+	if (bench_profile_phase == 0 || bench_profile_phase == 1) {
+		/* Driving phases publish a throttle. */
 		newinput = bench_active_throttle;
 		adjusted_input = bench_active_throttle;
 		input = bench_active_throttle;
@@ -1248,10 +1297,22 @@ void directAppBenchTick(void)
 			tick_divider = 0;
 			setInput();
 		}
-	} else {
+	} else if (bench_profile_phase == 2) {
 		/* Brake/coast: hold input below 47 so setInput() cannot take the
 		 * "armed and input >= 47" branch and restart the motor mid-brake.
 		 * running is left alone, so no startMotor() happens either. */
+		input = 0;
+		newinput = 0;
+		adjusted_input = 0;
+		/* Re-assert the brake level every tick.  main.c rewrites the compare
+		 * values from duty_cycle on every 20 kHz pass, so a one-shot write at
+		 * the phase transition only survives ~50 us.  Only the compare value
+		 * is refreshed here; the CCER and prop_brake_active were set once by
+		 * benchStartBrake() and are not touched by main.c. */
+		benchHoldBrake();
+	} else {
+		/* Settle: bridge released by benchEndBrake(), nothing driven.  Keeping
+		 * input at 0 stops setInput() from starting the motor during the gap. */
 		input = 0;
 		newinput = 0;
 		adjusted_input = 0;

@@ -917,6 +917,86 @@ profile 第一个 tick 就是 45 %）。如果 `hs45hold` 也失败，下一步�
 
 另外 **1 A 限流下 45 %/90 % 的观测不可信**，需要 5 A 或电池。
 
+## 7.17 刹车"偶尔刹不住"与"刹住后弹跳"（2026-10-21）
+
+`hs90brake` 已能跑完整 profile，但刹车有两个具体问题：
+**偶尔刹不住车滑行**、**刹住一会儿后重新弹跳**。
+
+### 刹不住：刹车值被下一拍覆盖
+
+`benchStartBrake()` 原来只在**进入刹车相位时调用一次**，但
+`main.c` 每个 20 kHz tick 都会重算并写入比较值：
+
+```c
+/* main.c:305-311 */
+if ((armed && running) && input > 47) {
+    adjusted_duty_cycle = ((duty_cycle * pwm_arr) / 2000) + 1;
+} else {
+    if (prop_brake_active) {
+        adjusted_duty_cycle = PWM_MAX_ARR - ((prop_brake_duty_cycle * pwm_arr) / 2000) + 1;
+    } else {
+        adjusted_duty_cycle = ((duty_cycle * pwm_arr) / 2000);
+    }
+}
+SET_DUTY_CYCLE_ALL(adjusted_duty_cycle);
+```
+
+而 `prop_brake_active` 之前**从未被置 1**，所以它走最后一条分支，
+用普通 `duty_cycle` 覆盖掉刹车值 —— 刹车只维持了约 50 µs。
+
+修复：`benchStartBrake()` 设 `prop_brake_active = 1` 和
+`prop_brake_duty_cycle`，并新增 `benchHoldBrake()` **每拍重设比较值**。
+
+> `prop_brake_active = 1` 还顺带阻止了 `commutate()` 重新应用
+> `comStep[]`（`commutate.c:114-116`），否则六步 CCER 会盖掉刹车 CCER。
+
+### 弹跳：刹车结束后立刻重启
+
+刹车结束时 `running` 被清 0，下一次 `setInput()` 调 `startMotor()`：
+
+```c
+void startMotor(void) {
+    commutate();
+    commutation_interval = 10000;   /* 重置为慢速 */
+    SET_INTERVAL_TIMER_COUNT(5000);
+    running = 1;
+}
+```
+
+而 `input.c:307` 又把 `last_duty_cycle = min_startup_duty`（120）。
+于是**转子还在转的时候就被重新踹一脚**，这就是"弹跳"。
+
+修复：加**相位 3（settle）**，刹车后先滑行 `BENCH_PROFILE_SETTLE_MS`
+（默认 500 ms）再进入下一轮驱动：
+
+| 相位 | 内容 |
+|---|---|
+| 0 | HIGH 驱动 |
+| 1 | LOW 驱动 |
+| 2 | 刹车 / 滑行 |
+| 3 | **settle 滑行**（新） |
+
+`benchEndBrake()` 在进入相位 3 时调用（释放刹车但不驱动），
+相位 3 期间 `input = 0`，不会触发 `startMotor()`。
+
+### 现在的相位表
+
+| 相位 | 时长 | 桥状态 |
+|---|---|---|
+| 0 HIGH | 2000 ms | 六步驱动 |
+| 1 LOW | 2000 ms | 六步驱动 |
+| 2 BRAKE | 1500 ms | 低边斩波（或滑行） |
+| 3 SETTLE | 500 ms | 悬空 |
+
+### 判读
+
+| 观察 | 含义 |
+|---|---|
+| 刹车能稳定停住且不弹跳 | 正常 |
+| 仍偶尔刹不住 | `BRAKE_DUTY` 偏低，或电源进入 CC 导致母线跌落 |
+| 刹车后仍弹跳 | settle 不够长，调大 `BENCH_PROFILE_SETTLE_MS` |
+| 刹车时 nFAULT 拉低 | 刹车电流过大，超过 VDS 门限（R19 悬空 = 0.60 V） |
+
 ## 8. 已知风险（务必先读）
 
 1. **B2 时钟未实测**：如果实际主频不是 40 MHz，24 kHz PWM、1 µs 时间基、
