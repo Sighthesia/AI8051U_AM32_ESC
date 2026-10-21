@@ -128,6 +128,37 @@ def sweep_entry(step_ms: int, cycles: int, top: int = 400) -> tuple:
             % (100.0 * top / 2000, step_ms, cycles))
 
 
+def profile_entry(high: int, low: int, brake: int, high_ms: int,
+                  low_ms: int, brake_ms: int, cycles: int,
+                  max_interval_us: int = 0) -> tuple:
+    """High -> low -> brake profile.  Needs the high-speed opt-in above 20 %.
+
+    max_interval_us is the runaway backstop (commutation interval in us); 0
+    disables it.  It is per-variant because the safe ceiling depends on the
+    duty: 45 % cannot exceed ~20k rpm, 90 % can exceed 40k.
+    """
+    defines = ("DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,"
+               "DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,"
+               "DIRECT_APP_BENCH_THROTTLE=%d,"
+               "BENCH_DUTY_CEILING=%d,"
+               "DIRECT_APP_BENCH_PROFILE=1,"
+               "BENCH_PROFILE_HIGH_DUTY=%d,"
+               "BENCH_PROFILE_LOW_DUTY=%d,"
+               "BENCH_PROFILE_BRAKE_DUTY=%d,"
+               "BENCH_PROFILE_HIGH_MS=%d,"
+               "BENCH_PROFILE_LOW_MS=%d,"
+               "BENCH_PROFILE_BRAKE_MS=%d,"
+               "BENCH_PROFILE_CYCLES=%d,"
+               "BENCH_MAX_SPEED_INTERVAL_US=%d"
+               % (duty_to_throttle(high), high, high, low, brake,
+                  high_ms, low_ms, brake_ms, cycles, max_interval_us))
+    brk = "coast" if brake == 0 else "brake %d" % brake
+    guard = "no overspeed guard" if max_interval_us == 0 else "stop below %d us" % max_interval_us
+    return (defines,
+            "profile high %d -> low %d -> %s, %d/%d/%d ms, %d cycles, %s"
+            % (high, low, brk, high_ms, low_ms, brake_ms, cycles, guard))
+
+
 # name -> extra defines, description
 VARIANTS = {
     # Baseline: identical to the image already on the board.  Kept so the
@@ -184,6 +215,14 @@ VARIANTS = {
     # instead of one flash per point.
     "sweep": sweep_entry(1000, 3),
     "sweepfast": sweep_entry(400, 1),
+
+    # High-speed experiments: high -> low -> brake, and the coast reference.
+    # 90 % of a 25.2 V bus is about 22.7 V of drive; on a prop-less 12N14P that
+    # is tens of thousands of rpm, so BENCH_MAX_SPEED_INTERVAL_US is set as a
+    # backstop and nFAULT stops the run.
+    "hs45brake": profile_entry(900, 200, 1500, 2000, 2000, 1500, 3, 65),
+    "hs45coast": profile_entry(900, 200, 0, 2000, 2000, 1500, 3, 65),
+    "hs90brake": profile_entry(1800, 200, 1500, 2000, 2000, 1500, 2, 48),
 }
 
 

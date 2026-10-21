@@ -114,6 +114,25 @@
 #define BENCH_DUTY_CEILING 200
 #endif
 
+/* High-speed experiments (90 % and the high->low / braking tests) need the
+ * ceiling above 20 %, and that ceiling is the only thing between the bench and
+ * an over-current event, so it gets its own opt-in.  Reaching 90 % therefore
+ * takes three separate defines, none of which is set by default:
+ *
+ *     DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1
+ *     DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1
+ *     BENCH_DUTY_CEILING=<up to 2000>
+ *
+ * Why a second gate rather than just raising the first limit: 90 % on a 25.2 V
+ * bus is about 22.7 V of drive, i.e. tens of thousands of rpm on this motor,
+ * and the bench firmware has no over-current, no stall protection and no
+ * temperature action.  Keeping it behind a named define means a build log
+ * states the intent.
+ */
+#ifndef DIRECT_APP_BENCH_ALLOW_HIGH_SPEED
+#define DIRECT_APP_BENCH_ALLOW_HIGH_SPEED 0
+#endif
+
 /* Two-stage throttle ("spin up on a known-good duty, then hand over to the
  * target").
  *
@@ -213,6 +232,89 @@
 #endif
 #endif
 
+/* Runaway guard.
+ *
+ * At 90 % the electrical period is about 90 us and a single missed zero cross
+ * costs torque, not safety -- but an unloaded motor on a 25.2 V bus with no
+ * load at all can keep accelerating past what the windings or the rotor will
+ * take.  This bench has no over-current, no stall protection and no
+ * temperature action, so the only thing that can stop it is the firmware
+ * noticing that the speed is beyond a limit.
+ *
+ * The limit is expressed in commutation interval, not rpm: that is the
+ * variable the firmware already has, and 1 us resolution.  Set to 0 to
+ * disable the guard.
+ *
+ * interval = 60e6 / (rpm * pole_pairs * 6) -> for 7 pole pairs, 40000 rpm is
+ * about 36 us.  The default is deliberately inside what 90 % could reach.
+ */
+#ifndef BENCH_MAX_SPEED_INTERVAL_US
+#define BENCH_MAX_SPEED_INTERVAL_US 0
+#endif
+
+/* Stop the run on nFAULT.
+ *
+ * The Direct App path only reads nFAULT before enabling the driver; nothing
+ * polls it while the bridge is switching.  A latched DRV8320 fault therefore
+ * leaves the firmware driving gate signals into a device that has shut its
+ * outputs off, which is exactly the "motor coasts, LED still blinking" state
+ * already seen on the bench.  When this is on, a low nFAULT stops the motor
+ * and leaves the bridge released so the fault is not driven into.
+ *
+ * Set to 0 to keep the old behaviour (useful when a known-good run should not
+ * be interrupted by a transient). */
+#ifndef BENCH_STOP_ON_NFAULT
+#define BENCH_STOP_ON_NFAULT 1
+#endif
+
+/* High/low duty profile with a brake window.
+ *
+ * Purpose: high -> low transition quality, and whether the active brake works.
+ * Nothing here is a fixed duty, so this is a separate mode from the sweep.
+ */
+#ifndef DIRECT_APP_BENCH_PROFILE
+#define DIRECT_APP_BENCH_PROFILE 0
+#endif
+
+#ifndef BENCH_PROFILE_HIGH_DUTY
+#define BENCH_PROFILE_HIGH_DUTY 900     /* 45 % */
+#endif
+
+#ifndef BENCH_PROFILE_LOW_DUTY
+#define BENCH_PROFILE_LOW_DUTY 200      /* 10 % */
+#endif
+
+/* 0 = coast in the third phase, which is the reference for the brake run. */
+#ifndef BENCH_PROFILE_BRAKE_DUTY
+#define BENCH_PROFILE_BRAKE_DUTY 1500   /* 75 % brake strength */
+#endif
+
+#ifndef BENCH_PROFILE_HIGH_MS
+#define BENCH_PROFILE_HIGH_MS 2000
+#endif
+
+#ifndef BENCH_PROFILE_LOW_MS
+#define BENCH_PROFILE_LOW_MS 2000
+#endif
+
+#ifndef BENCH_PROFILE_BRAKE_MS
+#define BENCH_PROFILE_BRAKE_MS 1500
+#endif
+
+/* 0 = repeat forever. */
+#ifndef BENCH_PROFILE_CYCLES
+#define BENCH_PROFILE_CYCLES 3
+#endif
+
+#if DIRECT_APP_BENCH_PROFILE
+#if BENCH_PROFILE_HIGH_DUTY > BENCH_DUTY_CEILING
+#error "BENCH_PROFILE_HIGH_DUTY must not exceed BENCH_DUTY_CEILING"
+#endif
+#if BENCH_PROFILE_HIGH_MS < 200 || BENCH_PROFILE_LOW_MS < 200 || BENCH_PROFILE_BRAKE_MS < 200
+#error "each profile phase needs at least 200 ms to be observable"
+#endif
+#endif
+
 /* Inverse of input.c's map(input, 47, 2047, minimum_duty_cycle, 2000).
  * minimum_duty_cycle is startup_power / 2, i.e. 30 for BENCH_STARTUP_POWER 60.
  * Used to turn a requested start duty into the throttle the state machine
@@ -266,12 +368,24 @@ static int32_t benchStartThrottle(void)
 #else
 /* 20 % travel is 423: map(423, 47, 2047, 30, 2000) = 400/2000.  The hard stop
  * is 20 %, not "whatever": the bench supply is the only protection on this
- * board and the prop-less 12N14P motor already draws ~0.4 A at 10 %. */
+ * board and the prop-less 12N14P motor already draws ~0.4 A at 10 %.
+ *
+ * With DIRECT_APP_BENCH_ALLOW_HIGH_SPEED the throttle range opens up to the
+ * full travel, because 90 % duty needs throttle 1843 and the 430 cap would
+ * reject it.  The ceiling check below still bounds the actual duty. */
+#if !DIRECT_APP_BENCH_ALLOW_HIGH_SPEED
 #if DIRECT_APP_BENCH_THROTTLE < 47 || DIRECT_APP_BENCH_THROTTLE > 430
-#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..430 (0..20 % travel)"
+#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..430 (0..20 % travel) unless DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1"
 #endif
-#if BENCH_DUTY_CEILING > 400
-#error "BENCH_DUTY_CEILING must stay <= 400 (20 %)"
+#endif
+#if DIRECT_APP_BENCH_THROTTLE < 47 || DIRECT_APP_BENCH_THROTTLE > 2047
+#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..2047"
+#endif
+#if !DIRECT_APP_BENCH_ALLOW_HIGH_SPEED && BENCH_DUTY_CEILING > 400
+#error "BENCH_DUTY_CEILING above 400 (20 %) needs DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1"
+#endif
+#if BENCH_DUTY_CEILING > 2000
+#error "BENCH_DUTY_CEILING must stay <= 2000"
 #endif
 #endif
 
@@ -499,6 +613,104 @@ static void benchSweepLed(void)
 	}
 }
 #endif
+
+#if DIRECT_APP_BENCH_PROFILE
+/* ------------------------------------------------------------------------- */
+/* High/low profile and braking test                                          */
+/* ------------------------------------------------------------------------- */
+
+/* A three-phase profile: hold HIGH for BENCH_PROFILE_HIGH_MS, drop to LOW for
+ * BENCH_PROFILE_LOW_MS, then brake for BENCH_PROFILE_BRAKE_MS, repeat.
+ *
+ * This exists to answer one question that no fixed-duty image can: does the
+ * drive stay in control when the duty is taken away at speed, and does the
+ * brake do what it claims.  The two failure modes look different and this
+ * separates them:
+ *
+ *   - dropping to LOW and losing sync (rattle, or a long recovery) is a
+ *     high->low control problem;
+ *   - braking instead of coasting shows up as a much shorter spin-down, and a
+ *     braking fault shows up as nFAULT during the brake window.
+ *
+ * Coast is offered as an alternative to brake (BENCH_PROFILE_BRAKE_DUTY = 0)
+ * so the same profile can measure the natural spin-down for comparison.  A
+ * brake figure without the coast figure next to it means nothing.
+ */
+static uint16_t bench_profile_tick = 0;
+static uint8_t  bench_profile_phase = 0;  /* 0 high, 1 low, 2 brake */
+static uint16_t bench_profile_cycles = 0;
+static uint8_t  bench_profile_done = 0;
+
+static int32_t benchProfileThrottle(uint8_t phase)
+{
+	switch (phase) {
+	case 0:
+		return benchDutyToThrottle((uint16_t)BENCH_PROFILE_HIGH_DUTY);
+	case 1:
+		return benchDutyToThrottle((uint16_t)BENCH_PROFILE_LOW_DUTY);
+	default:
+		return benchDutyToThrottle((uint16_t)BENCH_PROFILE_BRAKE_DUTY);
+	}
+}
+
+/* Braking is not a duty on the normal six-step map: proportionalBrake() puts
+ * all three low sides into PWM and switches the high sides off, so the phase
+ * windings are shorted through the low-side FETs for a controllable part of
+ * each PWM period.  AM32 reaches it only from the "input below 48" path, which
+ * this bench never takes, so it has to be entered explicitly. */
+static void benchStartBrake(void)
+{
+	uint16_t arr = (uint16_t)PWM_MAX_ARR;
+	uint16_t duty = (uint16_t)BENCH_PROFILE_BRAKE_DUTY;
+
+	if (duty == 0) {
+		allOff();               /* coast, for the comparison run */
+		return;
+	}
+	if (duty > 1980) {
+		duty = 1980;            /* 1980/2000 is the strongest brake AM32 uses */
+	}
+	maskPhaseInterrupts();
+	proportionalBrake();
+	SET_DUTY_CYCLE_ALL((uint16_t)(arr - ((duty * arr) / 2000)));
+}
+
+static void benchProfileTick(void)
+{
+	uint16_t hold;
+	static const uint8_t phases = 3;
+
+	if (bench_profile_done) {
+		return;
+	}
+
+	switch (bench_profile_phase) {
+	case 0:  hold = (uint16_t)((LOOP_FREQUENCY_HZ / 1000) * BENCH_PROFILE_HIGH_MS);  break;
+	case 1:  hold = (uint16_t)((LOOP_FREQUENCY_HZ / 1000) * BENCH_PROFILE_LOW_MS);   break;
+	default: hold = (uint16_t)((LOOP_FREQUENCY_HZ / 1000) * BENCH_PROFILE_BRAKE_MS); break;
+	}
+
+	if (++bench_profile_tick < hold) {
+		return;
+	}
+	bench_profile_tick = 0;
+
+	bench_profile_phase++;
+	if (bench_profile_phase >= phases) {
+		bench_profile_phase = 0;
+		bench_profile_cycles++;
+		if (BENCH_PROFILE_CYCLES != 0 && bench_profile_cycles >= BENCH_PROFILE_CYCLES) {
+			bench_profile_done = 1;
+		}
+	}
+
+	/* Entering the brake phase switches the bridge away from the normal
+	 * six-step map, so it has to be set up once, on the transition. */
+	if (bench_profile_phase == 2) {
+		benchStartBrake();
+	}
+}
+#endif /* DIRECT_APP_BENCH_PROFILE */
 
 /* ------------------------------------------------------------------------- */
 /* Settings bootstrap                                                         */
@@ -748,10 +960,69 @@ void directAppBenchTick(void)
 {
 	static uint16_t led_ticks = 0;
 	static uint8_t tick_divider = 0;
+	static uint8_t bench_stopped = 0;
 
 	if (!bench_ready) {
 		return;
 	}
+
+	/* Guards run before anything is published.  Order matters: a hardware
+	 * fault wins over everything, because continuing to drive a DRV8320 that
+	 * has shut its outputs off achieves nothing and hides the fault. */
+	if (bench_stopped) {
+		return;
+	}
+
+#if BENCH_STOP_ON_NFAULT
+	if (directAppFaultPinAsserted()) {
+		benchStopMotor();
+		bench_stopped = 1;
+		return;
+	}
+#endif
+
+#if BENCH_MAX_SPEED_INTERVAL_US
+	/* commutation_interval is in microseconds per commutation step and is
+	 * already maintained by AM32; no extra measurement is needed.  Only
+	 * meaningful while the loop is actually running. */
+	if (running && !old_routine && commutation_interval != 0 &&
+	    commutation_interval < BENCH_MAX_SPEED_INTERVAL_US) {
+		benchStopMotor();
+		bench_stopped = 1;
+		return;
+	}
+#endif
+
+#if DIRECT_APP_BENCH_PROFILE
+	/* The profile owns the throttle AND the bridge mode (the brake phase
+	 * reconfigures CCER), so it runs instead of, not alongside, the rest. */
+	if (DIRECT_APP_BENCH_ALLOW_OVER_10PCT && startup_max_duty_cycle < BENCH_DUTY_CEILING) {
+		startup_max_duty_cycle = BENCH_DUTY_CEILING;
+	}
+	benchProfileTick();
+	if (bench_profile_done) {
+		benchStopMotor();
+		bench_stopped = 1;
+		return;
+	}
+	bench_active_throttle = benchProfileThrottle(bench_profile_phase);
+	if (bench_profile_phase != 2) {
+		/* Only the driving phases publish a throttle; the brake phase has
+		 * already reorganised the bridge and a duty here would fight it. */
+		newinput = bench_active_throttle;
+		armed = 1;
+		inputSet = 1;
+		signaltimeout = 0;
+		adjusted_input = bench_active_throttle;
+		input = bench_active_throttle;
+		tick_divider++;
+		if (tick_divider >= 10) {
+			tick_divider = 0;
+			setInput();
+		}
+	}
+	return;
+#endif
 
 #if DIRECT_APP_BENCH_SWEEP
 	/* The sweep owns the throttle.  Make sure the AM32 clamps cannot trim it,

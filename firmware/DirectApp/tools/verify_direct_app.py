@@ -815,6 +815,34 @@ def check_bench_settings_consistency() -> None:
         check("AC-11", "sweep owns the status LED (no heartbeat collision)",
               "#if !DIRECT_APP_BENCH_SWEEP" in text)
 
+    # Guards that exist because the bench has no over-current, no stall
+    # protection and no temperature action.  Both must actually call the stop,
+    # not merely log.
+    if "BENCH_STOP_ON_NFAULT" in text:
+        tick = code_of(text[text.index("void directAppBenchTick"):
+                            text.index("#endif /* DIRECT_APP_BENCH_RUN */")])
+        # Require the stop to be inside the nFAULT branch itself.  Looking for
+        # "directAppFaultPinAsserted()" and "benchStopMotor();" anywhere in the
+        # function passes even when the branch only sets a flag, which is what
+        # the first post-fix run reported.
+        guard = re.search(
+            r"directAppFaultPinAsserted\(\)\s*\)\s*\{(.{0,200}?)\}",
+            tick, re.S)
+        check("AC-11", "nFAULT stops the run instead of being ignored",
+              guard is not None and "benchStopMotor" in guard.group(1),
+              "nFAULT branch does not stop the motor")
+    if "BENCH_MAX_SPEED_INTERVAL_US" in text:
+        tick = code_of(text[text.index("void directAppBenchTick"):
+                            text.index("#endif /* DIRECT_APP_BENCH_RUN */")])
+        check("AC-11", "overspeed guard uses commutation_interval",
+              "commutation_interval" in tick and "benchStopMotor();" in tick)
+    # The high-speed opt-in must gate both the throttle range and the ceiling;
+    # one gate alone let a 90 % build through in the first attempt.
+    if "DIRECT_APP_BENCH_ALLOW_HIGH_SPEED" in text:
+        check("AC-11", "high speed is gated behind its own opt-in",
+              text.count("!DIRECT_APP_BENCH_ALLOW_HIGH_SPEED") >= 2,
+              "expected both the throttle range and the ceiling to be gated")
+
 
 def check_main() -> None:
     text = read(MAIN_C)
