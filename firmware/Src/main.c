@@ -618,6 +618,20 @@ void main(void)
 		if (signaltimeout > (LOOP_FREQUENCY_HZ >> 1)) { // half second timeout when armed;
 			static uint8_t i;
 			if (armed) {
+#if DIRECT_APP_BENCH_RUN
+				/* The bench pins the throttle internally and must never reset
+				 * itself: a reset replays the tunes, hides why it stopped, and
+				 * looks like a boot loop on the bench.  directAppBenchTick()
+				 * holds signaltimeout at 0 while it is publishing, so reaching
+				 * here means the bench has deliberately stopped (nFAULT or a
+				 * guard).  Release the bridge and stay put instead. */
+				allOff();
+				armed = 0;
+				input = 0;
+				inputSet = 0;
+				signaltimeout = 0;
+				SET_DUTY_CYCLE_ALL(0);
+#else
 				allOff();
 				armed = 0;
 				input = 0;
@@ -629,8 +643,20 @@ void main(void)
 					dma_buffer[i] = 0;
 				}
 				NVIC_SystemReset();
+#endif
 			}
 			if (signaltimeout > LOOP_FREQUENCY_HZ << 1) { // 2 second when not armed
+#if DIRECT_APP_BENCH_RUN
+				/* Same reason as the armed branch above: the bench does not
+				 * reset itself.  It has no receiver, so signaltimeout would
+				 * otherwise always reach this branch. */
+				allOff();
+				armed = 0;
+				input = 0;
+				inputSet = 0;
+				signaltimeout = 0;
+				SET_DUTY_CYCLE_ALL(0);
+#else
 				allOff();
 				armed = 0;
 				input = 0;
@@ -642,6 +668,7 @@ void main(void)
 					dma_buffer[i] = 0;
 				}
 				NVIC_SystemReset();
+#endif
 			}
 		}
 #ifdef USE_CUSTOM_LED

@@ -816,10 +816,22 @@ def check_bench_settings_consistency() -> None:
         check("AC-11", "sweep owns the status LED (no heartbeat collision)",
               "#if !DIRECT_APP_BENCH_SWEEP" in text)
 
-    # The arming tune runs for ~300 ms after IWDG_Init(), but the watchdog
-    # period is only ~157 ms (WDT_PS = 4).  playInputTune() must therefore
-    # reload the watchdog per 100 ms step, otherwise the tune is cut short by
-    # a reset that replays the startup tune in a loop.
+    # The bench must never reset itself.  AM32 increments signaltimeout every
+    # 20 kHz tick and calls NVIC_SystemReset() when it passes 0.5 s armed (and
+    # 2 s unarmed).  The bench has no receiver, so it would always reach that
+    # branch; a stop caused by a single nFAULT glitch then looked like a boot
+    # loop half a second later.  Both reset sites must be compiled out for the
+    # bench, not merely avoided.
+    if "DIRECT_APP_BENCH_RUN" in text:
+        main_c = code_of(read(MAIN_C))
+        armed_guard = re.search(
+            r"signaltimeout > \(LOOP_FREQUENCY_HZ >> 1\).{0,1200}?NVIC_SystemReset",
+            main_c, re.S)
+        check("AC-11", "bench cannot reset itself on input timeout",
+              "DIRECT_APP_BENCH_RUN" in (armed_guard.group(0) if armed_guard else ""),
+              "the armed signaltimeout branch still reaches NVIC_SystemReset")
+
+
     if "playInputTune" in text:
         sounds = read(SOUNDS_C)
         start = sounds.index("void playInputTune(void)")
@@ -828,8 +840,7 @@ def check_bench_settings_consistency() -> None:
         feeds = body.count("RELOAD_WATCHDOG_COUNTER")
         check("AC-11", "arming tune reloads the watchdog per step",
               feeds >= delays,
-              "%d delayMillis vs %d reloads: 300 ms of tune against a ~157 ms watchdog"
-              % (delays, feeds))
+              "%d delayMillis vs %d reloads" % (delays, feeds))
     if "BENCH_STOP_ON_NFAULT" in text:
         tick = code_of(text[text.index("void directAppBenchTick"):
                             text.index("#endif /* DIRECT_APP_BENCH_RUN */")])

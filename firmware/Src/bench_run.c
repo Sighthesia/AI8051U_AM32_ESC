@@ -1046,6 +1046,18 @@ void directAppBenchTick(void)
 	 * fault wins over everything, because continuing to drive a DRV8320 that
 	 * has shut its outputs off achieves nothing and hides the fault. */
 	if (bench_stopped) {
+		/* Keep the input timeout suppressed while stopped.
+		 *
+		 * AM32 increments signaltimeout every 20 kHz tick (main.c, the
+		 * #else branch of tenKhzRoutine) and resets the part with
+		 * NVIC_SystemReset() once it passes 0.5 s while armed.  Returning
+		 * early here without clearing it meant that any stop -- including a
+		 * single nFAULT glitch -- turned into a software reset half a second
+		 * later, which replayed the tunes and looked like a boot loop.
+		 *
+		 * The bench must never reset itself: it is supposed to sit stopped
+		 * until power is removed, and a reset hides the reason it stopped. */
+		signaltimeout = 0;
 		return;
 	}
 

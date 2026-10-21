@@ -724,6 +724,71 @@ rpm = 60e6 / (interval_us × 7 × 6)
 > 注意 **LVDRSTF 上电默认就是 1**（手册 8.1.4），所以第一次上电几乎必然
 > 含 bit4。之后的复位如果只有 bit3，那才是真正的看门狗。
 
+## 7.15 提示音循环的真正根因：`signaltimeout` 软件复位
+
+### 灯码给出的答案
+
+台架实测（新编码）：`三下-四下` = `SWRSTF(bit2) + WDTRSTF(bit3)`。
+
+**SWRSTF 是软件复位**，不是看门狗自己溢出。顺着找，`main.c` 里有两处
+`NVIC_SystemReset()`，都由 `signaltimeout` 触发：
+
+```c
+/* tenKhzRoutine() 末尾，无条件自增 */
+signaltimeout++;
+
+/* 主循环 */
+if (signaltimeout > (LOOP_FREQUENCY_HZ >> 1)) {   // 0.5 s，armed
+    if (armed) { ... NVIC_SystemReset(); }
+}
+if (signaltimeout > LOOP_FREQUENCY_HZ << 1) {     // 2 s，not armed
+    ... NVIC_SystemReset();
+}
+```
+
+20 kHz 下 `signaltimeout` 每 50 µs 加 1，**0.5 秒就到 10000**。
+AM32 的设计是"armed 状态下收不到油门信号就复位"。
+
+台架没有接收机，靠 `directAppBenchTick()` 每拍把 `signaltimeout = 0` 压住。
+但原来的实现有个漏洞：
+
+```c
+if (bench_stopped) {
+    return;          /* 提前返回，不再清零 */
+}
+```
+
+**一旦停机就不再清零 → 0.5 秒后必然软件复位。** 而 nFAULT 检查
+（`BENCH_STOP_ON_NFAULT` 默认开）只要有一个毛刺就会进入这个状态。
+这正好解释"解锁音之后约半秒复位"。
+
+### 修复
+
+两处 `NVIC_SystemReset()` 都用 `#if DIRECT_APP_BENCH_RUN` 排除，
+台架只释放桥、保持停止，**永不复位**：
+
+```c
+#if DIRECT_APP_BENCH_RUN
+    allOff();
+    armed = 0; input = 0; inputSet = 0;
+    signaltimeout = 0;          /* 继续压住超时 */
+    SET_DUTY_CYCLE_ALL(0);
+#else
+    ... NVIC_SystemReset();
+#endif
+```
+
+另外 `bench_stopped` 的提前返回也补上了 `signaltimeout = 0`。
+
+> **为什么不干脆关掉 nFAULT 检查**：那会把"驱动器已关断"这个真实故障
+> 藏起来。正确做法是让停机**保持停机**，而不是停机后自杀。
+
+### 附带结论
+
+之前对看门狗周期算错过一次（157 ms，实际 314.6 ms），
+那次给 `sounds.c` 加的喂狗**不是修复**，但保留无害（3 段各喂一次，
+符合"每段不超过周期"的原则）。
+
 ## 8. 已知风险（务必先读）
 
 1. **B2 时钟未实测**：如果实际主频不是 40 MHz，24 kHz PWM、1 µs 时间基、
