@@ -15,6 +15,7 @@
 | 电机闸门 | 全关，`directAppSafeIdleLoop()` 永不返回 | 全部宏置 1，走正常 AM32 路径 |
 | PWM 输出 | `ENO=0`、`MOE=0`、计数器停 | 使能驱动器后释放给 PWMA |
 | 上电蜂鸣 | 不会（走不到） | **会**，`playStartupTune()` |
+| 解锁音 | 不会 | **会**，`playInputTune()`（`DIRECT_APP_BENCH_ARM_TONE`） |
 | 油门 | 无输入通路（B3） | `bench_run.c` 内部发布固定值 |
 | 复位后行为 | 心跳灯，桥臂静止 | 蜂鸣 → 解锁 → 开环启动 |
 
@@ -58,19 +59,23 @@ DIRECT_APP_B5_CN3_CLOSED=1
  ├─ directAppEnableDriver()          ENABLE(P3.5)=1，等 2 ms，复查 nFAULT
  ├─ directAppBenchReleasePwm()       ★ ENO=0x3F、BKR=0x88、CR1=0x81
  ├─ playStartupTune()                ★ AM32 三声上电蜂鸣（此刻驱动已醒，能出声）
- ├─ directAppBenchInit()             ★ 发布油门、置 armed（在蜂鸣之后，避免边鸣边转）
+ ├─ directAppBenchInit()             ★ 解锁三连音 → 发布油门、置 armed
  └─ while(1) 主循环
       └─ 20 kHz 中断 → tenKhzRoutine → directAppBenchTick
             └─ 每 10 拍（2 kHz）调一次 setInput()
                   └─ running==0 ⇒ allOff() → startMotor() ⇒ 开环第一步换相
 ```
 
-**两个“必须”的顺序原因**（顺序错了会静默失败）：
+**三个“必须”的顺序原因**（顺序错了会静默失败）：
 
 1. **蜂鸣必须在 `directAppEnableDriver()` 之后**。DRV8320H 在 shutdown 状态下栅极
    驱动关闭，此时驱动绕组不会响。
 2. **`armed` 必须在 `playStartupTune()` 之后置位**。音调函数会反复改写 PWM 预分频、
    自动重装和比较值；如果此时 20 kHz 主环已经在启动电机，两者会互相破坏。
+3. **解锁三连音必须在发布油门之前**（`directAppBenchInit()` 开头）。AM32 在
+   `armed = 1` 的那一刻调 `playInputTune()`；台架没有油门握手，所以由
+   `DIRECT_APP_BENCH_ARM_TONE`（默认 1）在 init 里补放。它同样会改写 PWM 寄存器
+   ~300 ms，发布油门后再响就会边响边起转。
 
 ---
 
@@ -168,11 +173,13 @@ DIRECT_APP_B5_CN3_CLOSED=1
 2. 烧 `Objects/BenchRun/AI8051U_BenchRun.hex`（HEX-386，基址 `0xFF0000`）；
 3. STC-ISP 的 EEPROM 区选 **2K，覆盖 `0xFFF800–0xFFFFFF`**，否则 IAP 会被拒绝、
    蜂鸣不会响；
-4. 上电后应该听到**三声上电蜂鸣**；
-5. 蜂鸣结束约几十毫秒内电机开始转（开环），P4.1 状态灯 1 Hz 闪；
-6. 观察电流表：空载应在几百 mA 量级。**明显偏高或抖动说明换相/极对数不对**，
+4. 上电后应该听到**三声上电蜂鸣**（`playStartupTune()`，每声 200 ms）；
+5. 紧接着是**三声短促解锁音**（`playInputTune()`，每声 100 ms，音调与上电音不同），
+   对应 AM32 解锁时的确认音。没有这声就是 `DIRECT_APP_BENCH_ARM_TONE=0`；
+6. 解锁音结束后电机开始转（开环），P4.1 状态灯 1 Hz 闪；
+7. 观察电流表：空载应在几百 mA 量级。**明显偏高或抖动说明换相/极对数不对**，
    立即断电；
-7. 要停只能断电（或用 STC-ISP 重新烧回 `DirectApp`）。
+8. 要停只能断电（或用 STC-ISP 重新烧回 `DirectApp`）。
 
 ---
 
@@ -531,11 +538,13 @@ WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
 | target | 结果 | Program Size |
 |---|---|---|
 | `DirectApp`（默认，回归） | `0 Error(s), 112 Warning(s)` | `data=26.7 edata+hdata=857 xdata=412 const=2522 **code=14166**` |
-| `BenchRun` | `0 Error(s), 111 Warning(s)` | `data=26.7 edata+hdata=861 xdata=412 const=2538 **code=15237**` |
+| `BenchRun` | `0 Error(s), 113 Warning(s)` | `data=26.7 edata+hdata=869 xdata=412 const=2562 **code=15271**` |
 
-> 上表为 2026-10-20 加入提前角 / 油门上限开关后重新编译的结果。
-> `BenchRun` 的 code 由 14732 增至 15237（+505 字节），来自
-> `benchSettingsMatch()` 的逐字段比对。`DirectApp` 为 14166。
+> 2026-10-21 加入解锁三连音（`DIRECT_APP_BENCH_ARM_TONE`，调用 `playInputTune()`）
+> 后重新编译：`BenchRun` code 15237 → 15271（+34 字节），引用 `sounds.c` 的
+> `?PR?PLAYINPUTTUNE`。`DirectApp` 不变（`bench_run.c` 整体被编译排除）。
+> 更早的 2026-10-20 记录：`BenchRun` 由 14732 增至 15237（+505 字节），来自
+> `benchSettingsMatch()` 的逐字段比对。
 
 `BenchRun` 的 map 关键项：
 
@@ -546,7 +555,7 @@ WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
 | 向量 41 | **不存在** |
 | 台架符号 | `DIRECTAPPBENCH{TICK,INIT,RELEASEPWM,ENSURESETTINGS}?_?BENCH_RUN` 均在 CODE 段 |
 
-`python3 firmware/DirectApp/tools/verify_direct_app.py`：**164 checks, 0 failure(s), 4 warning(s)**。
+`python3 firmware/DirectApp/tools/verify_direct_app.py`：**174 checks, 0 failure(s), 4 warning(s)**。
 校验脚本新增两条针对本构建的规则：
 
 - 默认 `DirectApp` target 的 `Define` 必须**为空**；

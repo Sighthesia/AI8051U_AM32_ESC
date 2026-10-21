@@ -37,7 +37,9 @@
  *     (ENO, MOE, counter).  The Direct App default never does this.
  *  4. main(): playStartupTune()       - the stock AM32 three note beep on the
  *     windings, unchanged.
- *  5. directAppBenchInit()            - publish the throttle and arm.
+ *  5. directAppBenchInit()            - play the AM32 arming confirmation
+ *     (playInputTune(), see DIRECT_APP_BENCH_ARM_TONE), then publish the
+ *     throttle and arm.
  *  6. directAppBenchTick() at 20 kHz  - keep throttle/armed pinned and run
  *     setInput(), which is the AM32 state machine entry point.  Without this
  *     the loop would never start the motor: the input capture unit is disabled
@@ -73,6 +75,7 @@
 #include "version.h"
 #include "peripherals.h"
 #include "functions.h"
+#include "sounds.h"
 
 #if DIRECT_APP_BENCH_RUN
 
@@ -190,6 +193,15 @@ static int32_t benchStartThrottle(void)
 
 #ifndef DIRECT_APP_BENCH_ALLOW_OVER_10PCT
 #define DIRECT_APP_BENCH_ALLOW_OVER_10PCT 0
+#endif
+
+/* AM32 plays a short three note confirmation (playInputTune()) at the moment it
+ * arms.  The bench has no throttle input, so main()'s arming handshake
+ * (!armed -> adjusted_input == 0 for 1 s) never runs and that tone would never
+ * be heard.  Play it from directAppBenchInit() instead so the bench sounds like
+ * AM32.  Set to 0 to start the motor ~300 ms earlier. */
+#ifndef DIRECT_APP_BENCH_ARM_TONE
+#define DIRECT_APP_BENCH_ARM_TONE 1
 #endif
 
 #if !DIRECT_APP_BENCH_ALLOW_OVER_10PCT
@@ -491,6 +503,21 @@ void directAppBenchInit(void)
 	eepromBuffer.eeppack.stuck_rotor_protection = 0;
 	eepromBuffer.eeppack.stall_protection = 0;
 	eepromBuffer.eeppack.brake_on_stop = 0;
+
+#if DIRECT_APP_BENCH_ARM_TONE
+	/* The AM32 arming confirmation, which the normal path cannot produce here
+	 * (see DIRECT_APP_BENCH_ARM_TONE).  It has to run BEFORE the throttle is
+	 * published and armed is set: playInputTune() reprograms the PWM
+	 * prescaler, auto reload and compare values for ~300 ms, and starting the
+	 * motor during that window would corrupt both the tune and the first
+	 * commutation.
+	 *
+	 * main() has already called directAppEnableDriver() and
+	 * directAppBenchReleasePwm(), so the bridge is awake and the tune is
+	 * audible on the windings. */
+	playInputTune();
+	RELOAD_WATCHDOG_COUNTER();
+#endif
 
 #if DIRECT_APP_BENCH_SOFT_START
 	/* Start on the duty that was measured to work, not on the target. */
