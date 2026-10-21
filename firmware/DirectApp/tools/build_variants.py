@@ -110,6 +110,24 @@ def stage_entry(start_duty: int, target_duty: int) -> tuple:
     return (defines, "start %s -> target %s" % (starts, targets))
 
 
+def sweep_entry(step_ms: int, cycles: int, top: int = 400) -> tuple:
+    """Full-range duty sweep from BENCH_SOFT_START_DUTY up to `top`.
+
+    `top` is capped by BENCH_DUTY_CEILING (400 = 20 %) because that #error is
+    the only thing standing between the bench and an over-current event.
+    """
+    defines = ("DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,"
+               "DIRECT_APP_BENCH_THROTTLE=%d,"
+               "BENCH_DUTY_CEILING=%d,"
+               "DIRECT_APP_BENCH_SWEEP=1,"
+               "BENCH_SWEEP_STEP_MS=%d,"
+               "BENCH_SWEEP_CYCLES=%d"
+               % (duty_to_throttle(top), top, step_ms, cycles))
+    return (defines,
+            "sweep 10%%..%.0f%% in 8 steps, %d ms/step, %d cycles"
+            % (100.0 * top / 2000, step_ms, cycles))
+
+
 # name -> extra defines, description
 VARIANTS = {
     # Baseline: identical to the image already on the board.  Kept so the
@@ -161,6 +179,11 @@ VARIANTS = {
 
     "ss20": stage_entry(298, 400),      # start 14.9 % -> hold 20 %
     "ss20s10": stage_entry(200, 400),   # start 10 % -> 20 %
+
+    # Sweep build.  One power-up walks the whole usable range up and back down
+    # instead of one flash per point.
+    "sweep": sweep_entry(1000, 3),
+    "sweepfast": sweep_entry(400, 1),
 }
 
 

@@ -800,6 +800,21 @@ def check_bench_settings_consistency() -> None:
               "BENCH_SOFT_START_DUTY == 200" not in code_of(text),
               "found a BENCH_SOFT_START_DUTY == 200 special case in code")
 
+    # Sweep build.  These are the invariants that keep an unattended sweep from
+    # running away: the ceiling is still enforced, the sweep is bounded, and it
+    # actually stops the bridge when finished.
+    if "DIRECT_APP_BENCH_SWEEP" in text:
+        check("AC-11", "sweep still respects BENCH_DUTY_CEILING",
+              "benchSweepDuty" in text and "uint16_t hi = BENCH_DUTY_CEILING;" in text)
+        check("AC-11", "sweep is bounded by BENCH_SWEEP_CYCLES",
+              "BENCH_SWEEP_CYCLES != 0" in code_of(text) and
+              "bench_sweep_cycles >= BENCH_SWEEP_CYCLES" in code_of(text),
+              "the cycle limit is not actually tested against")
+        check("AC-11", "finished sweep releases the bridge",
+              "benchStopMotor" in text and "allOff();" in text)
+        check("AC-11", "sweep owns the status LED (no heartbeat collision)",
+              "#if !DIRECT_APP_BENCH_SWEEP" in text)
+
 
 def check_main() -> None:
     text = read(MAIN_C)

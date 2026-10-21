@@ -149,8 +149,10 @@
 #endif
 
 /* How long the loop must stay closed before the target duty is applied.
- * 120 ms is about 100 electrical periods at the measured 541 us, i.e. well
- * past the point where the 1.8 s rattle used to appear. */
+ * 120 ms at the measured 541 us electrical period is about 222 commutations,
+ * i.e. roughly 37 electrical revolutions -- long enough that the duty is not
+ * being raised during the first few commutations, short enough that the bench
+ * does not wait seconds for every point. */
 #ifndef BENCH_SOFT_START_SETTLE_MS
 #define BENCH_SOFT_START_SETTLE_MS 120
 #endif
@@ -158,6 +160,56 @@
 #if DIRECT_APP_BENCH_SOFT_START
 #if BENCH_SOFT_START_DUTY > BENCH_DUTY_CEILING
 #error "BENCH_SOFT_START_DUTY must not exceed BENCH_DUTY_CEILING"
+#endif
+#endif
+
+/* Duty sweep.
+ *
+ * WHY: the bench is non-monotonic -- 10 % rattles, ~15 % runs, 20 % trips
+ * nFAULT -- and every point so far needed a separate flash.  A sweep walks the
+ * duty up and then back down on one image and logs where it trips, which turns
+ * a long flash-and-listen loop into one power-up.
+ *
+ * It is a linear sweep in eight steps, independent of the soft-start stage
+ * machine: the sweep owns bench_active_throttle while it runs, so
+ * DIRECT_APP_BENCH_SOFT_START is ignored in sweep builds.
+ *
+ * DOWN is deliberate, not an afterthought: drivetrain losses heat the board
+ * during the up-sweep, so a purely rising sweep cannot tell "this duty is
+ * unsafe" from "this duty is unsafe once warm".  The falling pass separates
+ * the two: a point that trips on the way up but not on the way down is a
+ * thermal or latch effect, not a duty limit.
+ *
+ * Every flash/variant so far has needed the operator to notice something on a
+ * bench test; keep BENCH_SWEEP_CYCLES small so a bad point cannot burn the
+ * bridge before power is removed. */
+#ifndef DIRECT_APP_BENCH_SWEEP
+#define DIRECT_APP_BENCH_SWEEP 0
+#endif
+
+/* Milliseconds held at each step, at both ends of the range. */
+#ifndef BENCH_SWEEP_STEP_MS
+#define BENCH_SWEEP_STEP_MS 1000
+#endif
+
+/* Number of steps in the ramp, 0..BENCH_SWEEP_STEPS inclusive. */
+#ifndef BENCH_SWEEP_STEPS
+#define BENCH_SWEEP_STEPS 8
+#endif
+
+/* 0 = sweep up then down forever; N = stop after N complete up+down cycles,
+ * leaving the bridge off.  A finite default is safer: an unattended board
+ * should not sit at the top of the range indefinitely. */
+#ifndef BENCH_SWEEP_CYCLES
+#define BENCH_SWEEP_CYCLES 3
+#endif
+
+#if DIRECT_APP_BENCH_SWEEP
+#if BENCH_SWEEP_STEPS < 1 || BENCH_SWEEP_STEPS > 32
+#error "BENCH_SWEEP_STEPS must stay within 1..32"
+#endif
+#if BENCH_SWEEP_STEP_MS < 200
+#error "BENCH_SWEEP_STEP_MS below 200 ms cannot be observed on the bench"
 #endif
 #endif
 
@@ -341,6 +393,114 @@ static uint8_t benchSettingsMatch(void)
 }
 
 /* ------------------------------------------------------------------------- */
+/* Duty sweep                                                                 */
+/* ------------------------------------------------------------------------- */
+
+/* Sweep state.  Separate from the soft-start stage machine on purpose: the two
+ * would fight over bench_active_throttle, and a sweep has to be a clean,
+ * monotonic statement about one variable. */
+static uint16_t bench_sweep_tick = 0;
+static uint8_t  bench_sweep_dir = 1;    /* 1 = up, 0 = down */
+static int8_t   bench_sweep_pt = 0;     /* 0..BENCH_SWEEP_STEPS */
+static uint16_t bench_sweep_cycles = 0;
+static uint8_t  bench_sweep_done = 0;   /* latched after BENCH_SWEEP_CYCLES */
+static uint8_t  bench_sweep_high = 0;   /* sets in the upper half of the range */
+
+/* Duty for one point of the sweep.
+ *
+ * The lower end is the start duty rather than 0: below it AM32 cannot start
+ * at all, so sweeping there would only produce a stopped motor and say nothing
+ * about the duty limit.  The upper end is BENCH_DUTY_CEILING. */
+static uint16_t benchSweepDuty(uint8_t point)
+{
+	uint16_t lo = BENCH_SOFT_START_DUTY;
+	uint16_t hi = BENCH_DUTY_CEILING;
+
+	if (hi <= lo) {
+		return lo;
+	}
+	return (uint16_t)(lo + ((uint32_t)(hi - lo) * point) / BENCH_SWEEP_STEPS);
+}
+
+/* One 20 kHz tick of the sweep.  Returns the throttle to publish. */
+static int32_t benchSweepTick(void)
+{
+	uint16_t hold = (uint16_t)((LOOP_FREQUENCY_HZ / 1000) * BENCH_SWEEP_STEP_MS);
+
+	if (bench_sweep_done) {
+		return 0;               /* 0 = leave the bridge off */
+	}
+
+	if (++bench_sweep_tick >= hold) {
+		bench_sweep_tick = 0;
+
+		if (bench_sweep_dir) {
+			if (bench_sweep_pt < BENCH_SWEEP_STEPS) {
+				bench_sweep_pt++;
+			} else {
+				/* Top of the range reached: turn round. */
+				bench_sweep_dir = 0;
+			}
+		} else {
+			if (bench_sweep_pt > 0) {
+				bench_sweep_pt--;
+			} else if (BENCH_SWEEP_CYCLES != 0) {
+				bench_sweep_cycles++;
+				if (bench_sweep_cycles >= BENCH_SWEEP_CYCLES) {
+					bench_sweep_done = 1;
+					return 0;
+				}
+				bench_sweep_dir = 1;
+			}
+		}
+	}
+
+	/* Latch "the sweep has been in its upper half" so the LED can show it. */
+	if (bench_sweep_pt * 2 >= BENCH_SWEEP_STEPS) {
+		bench_sweep_high = 1;
+	}
+
+	return benchDutyToThrottle(benchSweepDuty(bench_sweep_pt));
+}
+
+#if DIRECT_APP_BENCH_SWEEP
+/* Sweep read-out on the status LED, so the bench can tell roughly where the
+ * sweep is without a scope: N short flashes, then a pause, where N is the
+ * point index+1.  A rising count means the up-sweep, a falling one the
+ * down-sweep.  It is deliberately coarse -- the scope shows the duty exactly,
+ * this only prevents "which point is it on now" guesswork. */
+static void benchSweepLed(void)
+{
+	static uint8_t  flashes_left = 0;
+	static uint8_t  phase_ticks = 0;
+	/* 50 ms per half-phase: a flash is 50 ms on + 50 ms off. */
+	uint16_t half = (uint16_t)(LOOP_FREQUENCY_HZ / 40);
+
+	if (bench_sweep_done) {
+		STATUS_LED_PIN = 1;      /* solid on = sweep finished, bridge off */
+		return;
+	}
+
+	if (flashes_left == 0 && phase_ticks == 0) {
+		flashes_left = (uint8_t)(bench_sweep_pt + 1);
+	}
+
+	phase_ticks++;
+	if (phase_ticks < half) {
+		return;
+	}
+	phase_ticks = 0;
+
+	if (flashes_left) {
+		STATUS_LED_PIN = !STATUS_LED_PIN;
+		if (STATUS_LED_PIN == 0) {
+			flashes_left--;
+		}
+	}
+}
+#endif
+
+/* ------------------------------------------------------------------------- */
 /* Settings bootstrap                                                         */
 /* ------------------------------------------------------------------------- */
 
@@ -490,6 +650,26 @@ static uint8_t  bench_settle_done = 0;
  * macro directly, so the two stages cannot drift apart. */
 static int32_t bench_active_throttle = 0;
 
+/* Bring the motor to a controlled stop and leave the bridge idle.
+ *
+ * This is only reached at the end of a finite sweep.  It has to do more than
+ * publish a zero throttle: AM32 keeps commutating from its own timer, so a
+ * zero command alone would leave the bridge switching with no throttle
+ * reference.  Clearing running stops the state machine, allOff() releases the
+ * six CCER enables, and masking the commutation interrupts stops the timer
+ * from re-entering.  The driver stays enabled (ENABLE high) so nFAULT keeps
+ * reporting and a re-arm does not need the 1 ms wake-up again. */
+static void benchStopMotor(void)
+{
+	maskPhaseInterrupts();
+	running = 0;
+	old_routine = 1;
+	duty_cycle = 0;
+	duty_cycle_setpoint = 0;
+	last_duty_cycle = 0;
+	allOff();
+}
+
 void directAppBenchInit(void)
 {
 	if (!bench_ready) {
@@ -519,7 +699,18 @@ void directAppBenchInit(void)
 	RELOAD_WATCHDOG_COUNTER();
 #endif
 
-#if DIRECT_APP_BENCH_SOFT_START
+#if DIRECT_APP_BENCH_SWEEP
+	/* The sweep starts at the bottom of its range and owns the throttle from
+	 * the first tick; there is no separate start stage because the bottom of
+	 * the range IS the known-good start duty. */
+	bench_active_throttle = benchDutyToThrottle(benchSweepDuty(0));
+	bench_sweep_tick = 0;
+	bench_sweep_dir = 1;
+	bench_sweep_pt = 0;
+	bench_sweep_cycles = 0;
+	bench_sweep_done = 0;
+	bench_sweep_high = 0;
+#elif DIRECT_APP_BENCH_SOFT_START
 	/* Start on the duty that was measured to work, not on the target. */
 	bench_stage = 0;
 	bench_settle_ticks = 0;
@@ -562,6 +753,24 @@ void directAppBenchTick(void)
 		return;
 	}
 
+#if DIRECT_APP_BENCH_SWEEP
+	/* The sweep owns the throttle.  Make sure the AM32 clamps cannot trim it,
+	 * then step. */
+	if (DIRECT_APP_BENCH_ALLOW_OVER_10PCT && startup_max_duty_cycle < BENCH_DUTY_CEILING) {
+		startup_max_duty_cycle = BENCH_DUTY_CEILING;
+	}
+	bench_active_throttle = benchSweepTick();
+	if (bench_sweep_done) {
+		/* Finished: stop commanding and let the bridge go idle. */
+		armed = 0;
+		input = 0;
+		newinput = 0;
+		adjusted_input = 0;
+		benchStopMotor();
+		return;
+	}
+	benchSweepLed();
+#else
 	/* Advance the soft-start state machine before the throttle is published.
 	 *
 	 * Stage 0 -> 1 requires two things together: the AM32 state machine has
@@ -594,7 +803,8 @@ void directAppBenchTick(void)
 			bench_active_throttle = benchStartThrottle();
 		}
 	}
-#endif
+#endif	/* DIRECT_APP_BENCH_SOFT_START */
+#endif	/* DIRECT_APP_BENCH_SWEEP */
 
 	/* "Run until the power is removed": hold the throttle and the armed state
 	 * against anything that tries to drop them (desync, a cleared input, the
@@ -636,13 +846,19 @@ void directAppBenchTick(void)
 		duty_cycle_setpoint = BENCH_DUTY_CEILING;
 	}
 
+#if !DIRECT_APP_BENCH_SWEEP
 	/* 20 kHz / 20000 = 1 Hz heartbeat on the status LED while the bridge runs,
-	 * so the board does not look dead. */
+	 * so the board does not look dead.  A sweep build drives the same pin with
+	 * its own read-out (benchSweepLed), so the two must not both write it or
+	 * the flash count would be meaningless. */
 	led_ticks++;
 	if (led_ticks >= (LOOP_FREQUENCY_HZ)) {
 		led_ticks = 0;
 		STATUS_LED_PIN = !STATUS_LED_PIN;
 	}
+#else
+	(void)led_ticks;
+#endif
 }
 
 #endif /* DIRECT_APP_BENCH_RUN */
