@@ -111,6 +111,70 @@
 #define BENCH_DUTY_CEILING 200
 #endif
 
+/* Two-stage throttle ("spin up on a known-good duty, then hand over to the
+ * target").
+ *
+ * WHY: the bench is non-monotonic.  10 % rattles, 11.2-15 % starts cleanly on
+ * the first try, 20 % usually stalls at power-up and can pull the supply into
+ * CC.  A single fixed throttle therefore cannot both start the motor and test
+ * a high duty.  The observation is that the failure is in the *start*, not in
+ * the run, so the start is done at a duty that is known to work and the target
+ * duty is applied only after the loop is actually closed.
+ *
+ * This is not a ramp inside setInput(); it switches the value this module
+ * publishes, which is what the AM32 state machine reads.  AM32's own
+ * RAMP_SPEED_STARTUP still limits how fast duty_cycle itself may move.
+ *
+ * Stage 1 (spinning): throttle = BENCH_START_THROTTLE, i.e. base
+ *                     DIRECT_APP_BENCH_THROTTLE.
+ * Stage 2 (closed):   throttle = target, once the loop has been closed and
+ *                     stable for BENCH_SOFT_START_SETTLE_MS.
+ * Stage 3 (fault):    motor stopped or desynced -> back to stage 1, so a
+ *                     relapse does not leave the large duty applied.
+ *
+ * Set DIRECT_APP_BENCH_SOFT_START=0 to get the old single-value behaviour.
+ */
+#ifndef DIRECT_APP_BENCH_SOFT_START
+#define DIRECT_APP_BENCH_SOFT_START 0
+#endif
+
+/* Duty used for the start itself, in the same 0..2000 units.  The default is
+ * the base throttle (10 %); the sweep built this variant at 298 = 14.9 %,
+ * which is inside the window that was measured to start cleanly. */
+#ifndef BENCH_SOFT_START_DUTY
+#define BENCH_SOFT_START_DUTY 200
+#endif
+
+/* How long the loop must stay closed before the target duty is applied.
+ * 120 ms is about 100 electrical periods at the measured 541 us, i.e. well
+ * past the point where the 1.8 s rattle used to appear. */
+#ifndef BENCH_SOFT_START_SETTLE_MS
+#define BENCH_SOFT_START_SETTLE_MS 120
+#endif
+
+#if DIRECT_APP_BENCH_SOFT_START
+#if BENCH_SOFT_START_DUTY > BENCH_DUTY_CEILING
+#error "BENCH_SOFT_START_DUTY must not exceed BENCH_DUTY_CEILING"
+#endif
+#endif
+
+/* Inverse of input.c's map(input, 47, 2047, minimum_duty_cycle, 2000).
+ * minimum_duty_cycle is startup_power / 2, i.e. 30 for BENCH_STARTUP_POWER 60.
+ * Used to turn a requested start duty into the throttle the state machine
+ * expects.  Kept in the range map() is fed so the result is exact. */
+static int32_t benchDutyToThrottle(uint16_t duty)
+{
+	uint16_t out_lo = (uint16_t)minimum_duty_cycle;
+
+	if (duty <= out_lo) {
+		return 47;
+	}
+	if (duty >= 2000) {
+		return 2047;
+	}
+	return (int32_t)47 + ((int32_t)(duty - out_lo) * (2047 - 47)) / (2000 - out_lo);
+}
+
 #ifndef DIRECT_APP_BENCH_ALLOW_OVER_10PCT
 #define DIRECT_APP_BENCH_ALLOW_OVER_10PCT 0
 #endif
@@ -390,6 +454,17 @@ void directAppBenchReleasePwm(void)
 /* Arm + hold throttle                                                        */
 /* ------------------------------------------------------------------------- */
 
+/* Soft-start state.  Kept file-static so the 20 kHz tick can drive it without
+ * adding a public interface. */
+static uint8_t  bench_stage = 0;        /* 0 = starting, 1 = closed loop */
+static uint16_t bench_settle_ticks = 0;
+static uint8_t  bench_settle_done = 0;
+
+/* Throttle this module currently publishes.  Stage 1 uses the start duty and
+ * stage 2 uses the configured target; everything below reads this, never the
+ * macro directly, so the two stages cannot drift apart. */
+static int32_t bench_active_throttle = 0;
+
 void directAppBenchInit(void)
 {
 	if (!bench_ready) {
@@ -404,11 +479,23 @@ void directAppBenchInit(void)
 	eepromBuffer.eeppack.stall_protection = 0;
 	eepromBuffer.eeppack.brake_on_stop = 0;
 
+#if DIRECT_APP_BENCH_SOFT_START
+	/* Start on the duty that was measured to work, not on the target. */
+	bench_stage = 0;
+	bench_settle_ticks = 0;
+	bench_settle_done = 0;
+	bench_active_throttle = (BENCH_SOFT_START_DUTY == 200)
+	                        ? DIRECT_APP_BENCH_THROTTLE
+	                        : benchDutyToThrottle(BENCH_SOFT_START_DUTY);
+#else
+	bench_active_throttle = DIRECT_APP_BENCH_THROTTLE;
+#endif
+
 	/* bi_direction = 0 makes setInput() copy newinput into adjusted_input, so
 	 * the fixed throttle below is what the state machine sees. */
-	newinput = DIRECT_APP_BENCH_THROTTLE;
-	adjusted_input = DIRECT_APP_BENCH_THROTTLE;
-	input = DIRECT_APP_BENCH_THROTTLE;
+	newinput = bench_active_throttle;
+	adjusted_input = bench_active_throttle;
+	input = bench_active_throttle;
 	inputSet = 1;
 	signaltimeout = 0;
 	zero_input_count = 0;
@@ -437,12 +524,51 @@ void directAppBenchTick(void)
 		return;
 	}
 
+	/* Advance the soft-start state machine before the throttle is published.
+	 *
+	 * Stage 0 -> 1 requires two things together: the AM32 state machine has
+	 * actually left the polling (open loop) path, and it has stayed closed for
+	 * BENCH_SOFT_START_SETTLE_MS.  old_routine is what AM32 clears once
+	 * commutation_interval < 2000 us, so it is the closest thing to "the loop
+	 * is closed" that exists in this firmware.  zero_crosses alone is not
+	 * enough: it is also incremented while still desynced.
+	 *
+	 * Stage 1 -> 0 on a relapse.  If the motor stops or falls back into the
+	 * polling path, the large duty must not stay applied, or a single bad
+	 * start would sit stalled and pull the supply into CC.  Re-arming the
+	 * start stage also gives AM32 a fresh run at the start duty. */
+#if DIRECT_APP_BENCH_SOFT_START
+	if (bench_stage == 0) {
+		if (running && !old_routine && zero_crosses > 30) {
+			bench_settle_ticks++;
+			if (bench_settle_ticks >= (LOOP_FREQUENCY_HZ / 1000) * BENCH_SOFT_START_SETTLE_MS) {
+				bench_stage = 1;
+				bench_settle_done = 1;
+				bench_active_throttle = DIRECT_APP_BENCH_THROTTLE;
+			}
+		} else {
+			bench_settle_ticks = 0;
+		}
+	} else {
+		if (!running || old_routine) {
+			bench_stage = 0;
+			bench_settle_ticks = 0;
+			bench_active_throttle = (BENCH_SOFT_START_DUTY == 200)
+			                        ? DIRECT_APP_BENCH_THROTTLE
+			                        : benchDutyToThrottle(BENCH_SOFT_START_DUTY);
+		}
+	}
+#endif
+
 	/* "Run until the power is removed": hold the throttle and the armed state
 	 * against anything that tries to drop them (desync, a cleared input, the
-	 * 0.5 s armed signal timeout that would otherwise reset the part). */
-	if (newinput < DIRECT_APP_BENCH_THROTTLE) {
-		newinput = DIRECT_APP_BENCH_THROTTLE;
-	}
+	 * 0.5 s armed signal timeout that would otherwise reset the part).
+	 *
+	 * Assign, do not clamp.  A clamp only ever raises the value, so on the
+	 * 1 -> 0 transition of the soft-start state machine the throttle could
+	 * never come back down to the start duty.  This module owns these three
+	 * variables while the bench runs; nobody else writes them. */
+	newinput = bench_active_throttle;
 	armed = 1;
 	inputSet = 1;
 	signaltimeout = 0;
@@ -460,12 +586,11 @@ void directAppBenchTick(void)
 		setInput();
 	}
 
-	if (adjusted_input < DIRECT_APP_BENCH_THROTTLE) {
-		adjusted_input = DIRECT_APP_BENCH_THROTTLE;
-	}
-	if (input < DIRECT_APP_BENCH_THROTTLE) {
-		input = DIRECT_APP_BENCH_THROTTLE;
-	}
+	/* setInput() copies newinput through to input (bi_direction = 0), so these
+	 * are only a backstop for a path that lowers them again.  Assign for the
+	 * same reason as above: a clamp could never bring them back down. */
+	adjusted_input = bench_active_throttle;
+	input = bench_active_throttle;
 
 	/* Hard ceiling on the commanded duty as well as on the throttle.  With
 	 * startup_power 60 the map() above lands on 227/2000 = 11.4 %, so clamp it

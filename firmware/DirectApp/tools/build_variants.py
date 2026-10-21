@@ -53,7 +53,7 @@ def duty_variant(duty: int) -> str:
         return "DIRECT_APP_BENCH_THROTTLE=%d" % throttle
     return ("DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,"
             "DIRECT_APP_BENCH_THROTTLE=%d,"
-            "BENCH_DUTY_CEILING=%d" % (throttle, duty + 20))
+            "BENCH_DUTY_CEILING=%d" % (throttle, duty))
 
 
 def duty_entry(duty: int) -> tuple:
@@ -68,6 +68,27 @@ def duty_entry(duty: int) -> tuple:
     actual = 30 + (throttle - 47) * (2000 - 30) // (2047 - 47)
     return (duty_variant(duty),
             "%.1f %% duty (%d/2000), 15 deg advance" % (100.0 * actual / 2000, actual))
+
+
+def soft_start_entry(target_duty: int, start_duty: int = 298) -> tuple:
+    """Two-stage throttle: start on `start_duty`, move to `target_duty` once closed.
+
+    This is the bench request that a single fixed duty cannot express.  The
+    start duty is the middle of the window that was measured to start cleanly
+    (11.2-15 %); the target is whatever is being characterised.
+    """
+    throttle = duty_to_throttle(target_duty)
+    actual_t = 30 + (throttle - 47) * (2000 - 30) // (2047 - 47)
+    actual_s = start_duty
+    defines = ("DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,"
+               "DIRECT_APP_BENCH_THROTTLE=%d,"
+               "BENCH_DUTY_CEILING=%d,"
+               "DIRECT_APP_BENCH_SOFT_START=1,"
+               "BENCH_SOFT_START_DUTY=%d"
+               % (throttle, max(target_duty, start_duty), start_duty))
+    return (defines,
+            "soft start %.1f%% then %.1f%% (target %d/2000)"
+            % (100.0 * actual_s / 2000, 100.0 * actual_t / 2000, actual_t))
 
 # name -> extra defines, description
 VARIANTS = {
@@ -106,6 +127,13 @@ VARIANTS = {
     "d325": duty_entry(325),
     "d350": duty_entry(350),
     "d375": duty_entry(375),
+
+    # Plan A: spin up on a duty known to work, then hand over to the target.
+    # These are the bench's first images where the start and the run use
+    # different throttles, so they directly test whether the failure is in the
+    # start or in the run.
+    "ss20": soft_start_entry(400, 298),   # start 14.9 %, then 20 %
+    "ss20s10": soft_start_entry(400, 200),  # start 10 %, then 20 %
 }
 
 

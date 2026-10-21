@@ -771,6 +771,29 @@ def check_bench_settings_consistency() -> None:
           "DIRECT_APP_BENCH_ALLOW_OVER_10PCT" in text and
           "#if !DIRECT_APP_BENCH_ALLOW_OVER_10PCT" in text)
 
+    # Soft start publishes two different throttles.  A clamp (if x < y) would
+    # only ever raise the value, so the start->target transition could happen
+    # but the target->start fallback could not, leaving a large duty applied
+    # after a relapse.  Require direct assignment of the stage throttle.
+    if "DIRECT_APP_BENCH_SOFT_START" in text:
+        tick = text[text.index("void directAppBenchTick"):
+                    text.index("#endif /* DIRECT_APP_BENCH_RUN */")]
+        assigns = ("newinput = bench_active_throttle;" in tick and
+                   "input = bench_active_throttle;" in tick and
+                   "adjusted_input = bench_active_throttle;" in tick)
+        # A clamp anywhere in the tick would let the target->start fallback
+        # silently keep the larger value.
+        clamps = ("if (newinput < bench_active_throttle)" in tick or
+                  "if (input < bench_active_throttle)" in tick or
+                  "if (adjusted_input < bench_active_throttle)" in tick)
+        check("AC-11", "soft start assigns the stage throttle instead of clamping",
+              assigns and not clamps,
+              "clamp present: %s" % clamps)
+        check("AC-11", "soft start can fall back to the start duty",
+              "bench_stage = 0" in tick and "bench_settle_ticks = 0" in tick)
+        check("AC-11", "soft start requires the loop to actually close",
+              "!old_routine" in tick and "zero_crosses" in tick)
+
 
 def check_main() -> None:
     text = read(MAIN_C)
