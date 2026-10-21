@@ -854,6 +854,15 @@ def check_bench_settings_consistency() -> None:
         check("AC-11", "nFAULT stops the run instead of being ignored",
               guard is not None and "benchStopMotor" in guard.group(1),
               "nFAULT branch does not stop the motor")
+        # The guard must not run before the driver is enabled: bench_ready is
+        # set during EEPROM provisioning, long before directAppEnableDriver(),
+        # and nFAULT is not meaningful while the DRV8320 is asleep.  Gating on
+        # bench_ready alone latched a stop on the first tick and the motor
+        # never started.
+        early = tick[:tick.index("directAppFaultPinAsserted")]
+        check("AC-11", "bench tick waits for directAppBenchInit before guarding",
+              "bench_started" in early,
+              "the nFAULT guard can run before the driver is enabled")
     if "BENCH_MAX_SPEED_INTERVAL_US" in text:
         tick = code_of(text[text.index("void directAppBenchTick"):
                             text.index("#endif /* DIRECT_APP_BENCH_RUN */")])

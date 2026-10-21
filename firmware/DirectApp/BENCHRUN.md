@@ -762,7 +762,9 @@ if (bench_stopped) {
 （`BENCH_STOP_ON_NFAULT` 默认开）只要有一个毛刺就会进入这个状态。
 这正好解释"解锁音之后约半秒复位"。
 
-### 修复
+### 修复（三处，缺一不可）
+
+**1. `signaltimeout` 软件复位**
 
 两处 `NVIC_SystemReset()` 都用 `#if DIRECT_APP_BENCH_RUN` 排除，
 台架只释放桥、保持停止，**永不复位**：
@@ -778,7 +780,35 @@ if (bench_stopped) {
 #endif
 ```
 
-另外 `bench_stopped` 的提前返回也补上了 `signaltimeout = 0`。
+`bench_stopped` 的提前返回也补上了 `signaltimeout = 0`。
+
+**2. 灯码编码改成按位计数**
+
+第一版"置位就闪 3 次"，两个相邻位置位时连成一串"六下"，
+无法分辨是哪两位。改成**第 N 位闪 N+1 次**，位间 600 ms。
+
+**3. guard 必须在驱动使能之后才生效**
+
+这一条是修完前两条之后才暴露的：**电机完全不转**。
+
+`bench_ready` 在 `directAppBenchEnsureSettings()`（main.c:376）就置 1，
+而 `directAppEnableDriver()` 在 main.c:472 才把 ENABLE 拉高。
+中间这段时间 DRV8320 还在 sleep，**nFAULT 不是可靠的"无故障"指示**，
+nFAULT guard 在第一拍就锁死，电机永远不转。
+
+改用独立标志 `bench_started`，只在 `directAppBenchInit()` 全部完成后置位。
+不用"油门==0"判据，因为扫描模式起始油门非零。
+
+### 现在可用的诊断灯码
+
+| 现象 | 含义 |
+|---|---|
+| 复位后按位闪（1/2/3/4/5 下） | 上次复位原因，见上表 |
+| **慢闪 5 次后熄灭** | `directAppEnableDriver()` 唤醒时 nFAULT 就低，桥被拒绝使能 |
+| 正常转动 | 桥已使能、起转成功 |
+
+第二条是这次新加的：`directAppEnableDriver()` 在 2 ms 唤醒后若 nFAULT 仍低，
+会静默退回安全态，**没有任何其他可见症状**。不报出来就会误判成"固件卡死"。
 
 > **为什么不干脆关掉 nFAULT 检查**：那会把"驱动器已关断"这个真实故障
 > 藏起来。正确做法是让停机**保持停机**，而不是停机后自杀。
