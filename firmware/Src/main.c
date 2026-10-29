@@ -354,6 +354,9 @@ void main(void)
 #endif
 
 	initCorePeripherals();
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagInit();
+#endif
 
 	// enableCorePeripherals();
 
@@ -367,6 +370,9 @@ void main(void)
 #endif
 
 	loadEEpromSettings();
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagStage("eeprom_read");
+#endif
 
 #if DIRECT_APP_BENCH_RUN
 	/* Bench run mode (firmware/Src/bench_run.c): a blank part would otherwise
@@ -375,8 +381,14 @@ void main(void)
 	 * This never runs with DIRECT_APP_BENCH_RUN=0. */
 	directAppBenchEnsureSettings();
 	loadEEpromSettings();
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagStage("eeprom_ready");
+#endif
 #endif
 
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagStage("pre_gate");
+#endif
 
     if (VERSION_MAJOR != eepromBuffer.eeppack.version.major ||
 		VERSION_MINOR != eepromBuffer.eeppack.version.minor ||
@@ -413,10 +425,20 @@ void main(void)
 	 * off, so "armed" can never be set and no commutation can start.  See
 	 * firmware/DirectApp/README.md.
 	 */
+#if DIRECT_APP_BENCH_DIAG
+	/* Report the gate decision without disturbing the guard below, whose three
+	 * statements must stay adjacent for the static check. */
+	if (!directAppMotorEnablePermitted()) {
+		directAppBenchDiagStage("gate_closed");
+	}
+#endif
 	if (!directAppMotorEnablePermitted()) {
 		directAppSafeOutputs();
 		directAppSafeIdleLoop();
 	}
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagStage("gate_open");
+#endif
 
 	/* Only an explicitly armed build reaches here. */
 #if defined(AI8051U_DIRECT_APP) && DIRECT_APP_B1_COMPARATOR_CLOSED
@@ -470,6 +492,9 @@ void main(void)
      * the Direct App safety gate: it does nothing, and re-asserts the safe
      * state instead, while any blocker is open or nFAULT is asserted. */
     directAppEnableDriver();
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagStage("driver_wake");
+#endif
 #if DIRECT_APP_BENCH_RUN
     /* The driver is awake, so the gate pins can now reach the MOSFETs.  Hand
      * them back to PWMA: the Direct App default leaves ENO=0, MOE=0 and the
@@ -515,6 +540,9 @@ void main(void)
     play_tone_flag = 5;
 #else
     playStartupTune();
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagStage("tune_done");
+#endif
 #endif
 #endif
 	zero_input_count = 0;
@@ -567,10 +595,16 @@ void main(void)
 	 * needs.  Arming earlier would let the 20 kHz loop start the motor while
 	 * playStartupTune() was still reconfiguring PWMA. */
 	directAppBenchInit();
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagStage("bench_init_done");
+#endif
 #endif
 
 	while (1)
 	{
+#if DIRECT_APP_BENCH_DIAG
+		directAppBenchDiagPoll();
+#endif
 		e_com_time = (commutation_intervals[0] + commutation_intervals[1] +
 					  commutation_intervals[2] + commutation_intervals[3] +
 					  commutation_intervals[4] + commutation_intervals[5] + 4) >> 1;

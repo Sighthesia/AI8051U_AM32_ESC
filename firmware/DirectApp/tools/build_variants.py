@@ -193,6 +193,7 @@ VARIANTS = {
     # Baseline: identical to the image already on the board.  Kept so the
     # comparison has a control built by the same toolchain in the same session.
     "base": ("", "10 % throttle, 15 deg advance (control)"),
+    "base_diag": ("DIRECT_APP_BENCH_DIAG=1", "10 % throttle, foreground UART state diagnostics (115200 8N1)"),
 
     # Advance sweep.  7.5 deg per step: 0 / 7.5 / 15 / 22.5.
     "adv0": ("DIRECT_APP_BENCH_ADVANCE_LEVEL=0", "10 % throttle, 0 deg advance"),

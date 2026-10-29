@@ -18,6 +18,10 @@
 #define DIRECT_APP_BENCH_RUN 0
 #endif
 
+#ifndef DIRECT_APP_BENCH_DIAG
+#define DIRECT_APP_BENCH_DIAG 0
+#endif
+
 #if DIRECT_APP_BENCH_RUN
 
 /* Write a minimal settings block if (and only if) the EEPROM sector is blank.
@@ -42,6 +46,19 @@ void directAppBenchTick(void);
  * without a debugger. */
 void directAppBenchReportResetCause(void);
 
+#if DIRECT_APP_BENCH_DIAG
+uint8_t directAppBenchReady(void);
+uint8_t directAppBenchStarted(void);
+uint8_t directAppBenchStopped(void);
+void directAppBenchDiagInit(void);
+void directAppBenchDiagStage(const char *stage);
+void directAppBenchDiagPoll(void);
+void directAppBenchDiagReportNow(void);
+void directAppBenchDiagStartMotor(void);
+void directAppBenchDiagCommutate(void);
+void directAppBenchDiagComparatorIsr(void);
+void directAppBenchDiagTimer0Isr(void);
+#endif
 #endif /* DIRECT_APP_BENCH_RUN */
 
 #endif /* INC_BENCH_RUN_H_ */

@@ -10,6 +10,7 @@
 #include "phaseouts.h"
 #include "commutate.h"
 #include "peripherals.h"
+#include "bench_run.h"
 
 // Flags
 bool forward = 1; // 正转
@@ -95,6 +96,9 @@ void changeCompInput(void)
 	}
 }
 void commutate(void){
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagCommutate();
+#endif
 	if (forward) {
 		step++;
 		if (step > 5) {
@@ -137,6 +141,9 @@ void commutate(void){
 
 void interruptRoutine(void) {
 	static uint8_t i;
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagComparatorIsr();
+#endif
 	if (average_interval > 125) {
 		if ((INTERVAL_TIMER_COUNT() < 125) && (duty_cycle < 600)&& (zero_crosses < 500)) { // should be impossible, desync?exit anyway
 			return;
@@ -169,6 +176,9 @@ void interruptRoutine(void) {
 
 
 void PeriodElapsedCallback(void) {
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagTimer0Isr();
+#endif
 	DISABLE_COM_TIMER_INT(); // disable interrupt
 	commutate();
 	commutation_interval = ((commutation_interval) + ((lastzctime + thiszctime) >> 1))>>1;
@@ -316,6 +326,9 @@ void advanceincrement(void) {
 }
 
 void startMotor(void) {
+#if DIRECT_APP_BENCH_DIAG
+	directAppBenchDiagStartMotor();
+#endif
 	if (running == 0) {
 		commutate();
 		commutation_interval = 10000;

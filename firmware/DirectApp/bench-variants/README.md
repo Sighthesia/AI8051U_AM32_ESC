@@ -7,6 +7,7 @@
 | 变体 | 内容 | code | sha256(前16) |
 |---|---|---|---|
 | `base` | 10 % 油门（对照组，正常转动） | 15451 | `30c058d28ea6c711` |
+| `base_diag` | 同一 10 % 油门；115200 8N1 TX-only 状态诊断 | 16657 | `9d312e4db2d157c2` |
 | `hs45noguard` | 45 % → 10 % → 滑行，**无守卫** | 15909 | `8f1a39e582b788db` |
 | `hs45hold` | 45 % → 45 % → 滑行，无守卫 | 15902 | `5cb3b0a170813e67` |
 | `hs45coast` | 45 % → 10 % → 滑行，守卫 20 µs | 15956 | `5250cfcab8900e73` |
@@ -37,6 +38,33 @@
 | `d225`–`d375` | 10–20 % 细扫，已被 profile 取代 |
 | `ss10hold` `ss15hold` `ss20` `ss20s10` | 软启动自检已完成，起转/运行分离已并入 profile |
 | `sweep` `sweepfast` | 粗扫被 profile 取代 |
+
+## `base_diag` 状态行
+
+`base_diag` 保持 `base` 的油门和保护配置，仅启用低频 UART 状态报告。TX 为 P3.1/U4.4，
+接 USB-TTL RX；U4.2 接地；PC 端设 115200 8N1。不得连接适配器 TX 或 U4 的 5V。
+事件计数在中断中只递增，完整状态行由前台循环输出，约每秒一行：
+
+```text
+BENCHDIAG base10 115200 8N1 TX=P3.1
+stage=periph enable=1 nfault=1
+stage=eeprom_read
+stage=eeprom_ready
+stage=pre_gate
+stage=driver_wake
+stage=tune_done
+stage=bench_init_done
+state ready=1 started=1 stopped=0 armed=1 running=0 old=1 step=1 nfault=1 zc=0 ci=12500 wt=0 sp=141 dc=0 start=0 com=0 cmp=0 t0=0 stop=0 nh=0 nl=0 eno=3F ccer1=00 ccer2=00 bkr=88
+```
+
+`stop` 值：`0` 无停止、`1` nFAULT、`2` 超速保护、`3` profile 完成、`4` sweep 完成。
+`start/com/cmp/t0` 分别是 `startMotor()`、`commutate()`、比较器 ISR 和 Timer0 回调的累计次数。
+`nh` 是 20 kHz 采样中 nFAULT 被拉低的累计次数，`nl` 是最长连续拉低长度（单位 tick，50 µs）。
+`nfault` 字段打印的是反相值：`1` 表示 nFAULT 引脚为高（无故障），`0` 表示正在拉低。
+
+该镜像把 nFAULT 停止条件做了 1 ms 消抖（`BENCH_DIAG_NFAULT_CONFIRM_TICKS=20`）：
+`directAppFaultPinAsserted()` 每次调用都会重配引脚，单个 20 kHz 采样不足以证明真实故障。
+`base` 及其它变体仍是单次采样即停，HEX 与本改动前逐位一致。
 
 ## 编译
 

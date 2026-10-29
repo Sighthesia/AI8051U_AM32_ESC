@@ -100,6 +100,115 @@
 #error "DIRECT_APP_BENCH_RUN needs every blocker closed, otherwise directAppEnableDriver() refuses"
 #endif
 
+#if DIRECT_APP_BENCH_DIAG
+/* The normal UART1 target uses 9-bit odd parity.  This opt-in image switches
+ * only UART1 to ordinary PC-friendly 115200 8N1 after the peripherals have
+ * been initialised; the base image remains byte-for-byte unaffected. */
+#define BENCH_DIAG_UART_BAUD 115200UL
+static volatile uint16_t bench_diag_tmr0_count = 0;
+static volatile uint16_t bench_diag_cmp_count = 0;
+static volatile uint16_t bench_diag_commutate_count = 0;
+static volatile uint16_t bench_diag_start_count = 0;
+static volatile uint8_t bench_diag_stop_reason = 0;
+static volatile uint16_t bench_diag_nfault_hits = 0;
+static volatile uint16_t bench_diag_nfault_streak = 0;
+static uint16_t bench_diag_nfault_longest = 0;
+
+/* nFAULT must stay low for this many 20 kHz ticks (1 ms) before the run is
+ * aborted.  directAppFaultPinAsserted() reconfigures the pin on every call,
+ * so one sample is not trustworthy evidence of a real driver fault. */
+#ifndef BENCH_DIAG_NFAULT_CONFIRM_TICKS
+#define BENCH_DIAG_NFAULT_CONFIRM_TICKS 20
+#endif
+static uint16_t bench_diag_last_report_tick = 0;
+static uint8_t bench_diag_uart_ready = 0;
+
+static void bench_diag_putc(char c)
+{
+	uint32_t guard = 100000UL;
+	SBUF = c;
+	while (!TI && guard != 0UL) {
+		guard--;
+	}
+	TI = 0;
+}
+
+static void bench_diag_puts(const char *s)
+{
+	while (*s != '\0') {
+		bench_diag_putc(*s++);
+	}
+}
+
+static void bench_diag_u16(uint16_t v)
+{
+	char d[5];
+	uint8_t n = 0;
+	if (v == 0) { bench_diag_putc('0'); return; }
+	while (v != 0 && n < 5) { d[n++] = (char)('0' + (v % 10)); v /= 10; }
+	while (n != 0) { bench_diag_putc(d[--n]); }
+}
+
+static void bench_diag_hex8(uint8_t v)
+{
+	static const char h[] = "0123456789ABCDEF";
+	bench_diag_putc(h[(v >> 4) & 0x0F]);
+	bench_diag_putc(h[v & 0x0F]);
+}
+
+static void bench_diag_pair(const char *name, uint16_t v)
+{
+	bench_diag_puts(name);
+	bench_diag_u16(v);
+}
+
+static void bench_diag_uart_init(void)
+{
+	uint16_t reload = (uint16_t)(65536UL -
+		((uint32_t)CPU_FREQUENCY_MHZ * 1000000UL / 4UL / BENCH_DIAG_UART_BAUD));
+	/* P3.1 is UART1 TX on the local U4 header; Timer2 remains the baud source. */
+	P3 |= 0x03U;
+	P3M0 = (P3M0 & (uint8_t)~0x03U) | 0x02U; /* TX push-pull, RX high-Z */
+	P3M1 = (P3M1 & (uint8_t)~0x03U) | 0x01U;
+	P_SW1 &= (uint8_t)~0xC0U;    /* UART1 on P3.0/P3.1 */
+	SCON = 0x40U;                 /* mode 1, 8 data bits, TX only */
+	USARTCR2 = 0x00U;             /* disable parity extension: 115200 8N1 */
+	AUXR |= 0x01U | 0x04U;
+	AUXR &= (uint8_t)~0x10U;
+	T2H = (uint8_t)(reload >> 8);
+	T2L = (uint8_t)reload;
+	TI = 0;
+	RI = 0;
+	AUXR |= 0x10U;
+	bench_diag_uart_ready = 1;
+}
+
+void directAppBenchDiagStage(const char *stage)
+{
+	if (bench_diag_uart_ready != 0) {
+		bench_diag_puts("stage=");
+		bench_diag_puts(stage);
+		bench_diag_puts("\r\n");
+	}
+}
+
+void directAppBenchDiagInit(void)
+{
+	bench_diag_uart_init();
+	bench_diag_puts("BENCHDIAG base10 115200 8N1 TX=P3.1\r\n");
+	bench_diag_puts("stage=periph enable=");
+	bench_diag_putc(P35 ? '1' : '0');
+	bench_diag_puts(" nfault=");
+	bench_diag_putc(directAppFaultPinAsserted() ? '0' : '1');
+	bench_diag_puts("\r\n");
+}
+
+void directAppBenchDiagStartMotor(void) { bench_diag_start_count++; }
+void directAppBenchDiagCommutate(void) { bench_diag_commutate_count++; }
+void directAppBenchDiagComparatorIsr(void) { bench_diag_cmp_count++; }
+void directAppBenchDiagTimer0Isr(void) { bench_diag_tmr0_count++; }
+#endif
+
 /* 10 % of the AM32 throttle travel.  AM32 maps input 47..2047 onto
  * minimum_duty_cycle..2000, so 247 lands on 227/2000 and the ceiling below
  * trims that to exactly 200.  Clamped here, next to the code that uses it, so
@@ -500,12 +609,105 @@ static int32_t benchStartThrottle(void)
 #define BENCH_SETTINGS_REV        2
 
 static uint8_t bench_ready = 0;
+static uint8_t bench_started = 0;
+#if DIRECT_APP_BENCH_DIAG
+static uint8_t bench_stopped_diag = 0;
+
+uint8_t directAppBenchReady(void)
+{
+	return bench_ready;
+}
+
+uint8_t directAppBenchStarted(void)
+{
+	return bench_started;
+}
+
+uint8_t directAppBenchStopped(void)
+{
+	return bench_stopped_diag;
+}
+
+/* Record the reason, then stop.  Only the diagnostic image carries a reason
+ * code; the production call sites expand to a plain benchStopMotor() so the
+ * base HEX stays byte-identical. */
+#define BENCH_STOP_MOTOR(reason) do { bench_diag_stop_reason = (reason); benchStopMotor(); } while (0)
+#else
+#define BENCH_STOP_MOTOR(reason) benchStopMotor()
+#endif
+
+#if DIRECT_APP_BENCH_DIAG
+void directAppBenchDiagReportNow(void)
+{
+	uint16_t tmr0;
+	uint16_t cmp;
+	uint16_t comm;
+	uint16_t start;
+	uint8_t reason;
+
+	__disable_irq();
+	tmr0 = bench_diag_tmr0_count;
+	cmp = bench_diag_cmp_count;
+	comm = bench_diag_commutate_count;
+	start = bench_diag_start_count;
+	reason = bench_diag_stop_reason;
+	__enable_irq();
+
+	/* Leading CRLF resynchronises the terminal: the first byte of a report can
+	 * otherwise be lost while the previous line is still draining. */
+	bench_diag_puts("\r\nstate ready=");
+	bench_diag_putc(bench_ready ? '1' : '0');
+	bench_diag_puts(" started=");
+	bench_diag_putc(bench_started ? '1' : '0');
+	bench_diag_puts(" stopped=");
+	bench_diag_putc(bench_stopped_diag ? '1' : '0');
+	bench_diag_puts(" armed=");
+	bench_diag_putc(armed ? '1' : '0');
+	bench_diag_puts(" running=");
+	bench_diag_putc(running ? '1' : '0');
+	bench_diag_puts(" old=");
+	bench_diag_putc(old_routine ? '1' : '0');
+	bench_diag_pair(" step=", (uint16_t)(step + 1));
+	bench_diag_pair(" zc=", zero_crosses);
+	bench_diag_pair(" ci=", commutation_interval);
+	bench_diag_pair(" wt=", waitTime);
+	bench_diag_pair(" sp=", (uint16_t)duty_cycle_setpoint);
+	bench_diag_pair(" dc=", (uint16_t)duty_cycle);
+	bench_diag_pair(" start=", start);
+	bench_diag_pair(" com=", comm);
+	bench_diag_pair(" cmp=", cmp);
+	bench_diag_pair(" t0=", tmr0);
+	bench_diag_pair(" stop=", reason);
+	bench_diag_pair(" nh=", bench_diag_nfault_hits);
+	bench_diag_pair(" nl=", bench_diag_nfault_longest);
+	bench_diag_puts(" nfault=");
+	bench_diag_putc(directAppFaultPinAsserted() ? '0' : '1');
+	bench_diag_puts(" eno=");
+	bench_diag_hex8(PWMA_ENO);
+	bench_diag_puts(" ccer1=");
+	bench_diag_hex8(PWMA_CCER1);
+	bench_diag_puts(" ccer2=");
+	bench_diag_hex8(PWMA_CCER2);
+	bench_diag_puts(" bkr=");
+	bench_diag_hex8(PWMA_BKR);
+	bench_diag_puts("\r\n");
+}
+
+void directAppBenchDiagPoll(void)
+{
+	uint16_t now = tenkhzcounter;
+	if ((uint16_t)(now - bench_diag_last_report_tick) < 10000U) {
+		return;
+	}
+	bench_diag_last_report_tick = now;
+	directAppBenchDiagReportNow();
+}
+#endif
 
 /* Set at the very end of directAppBenchInit(), i.e. once the DRV8320 has been
  * enabled and the tunes have finished.  directAppBenchTick() does nothing
  * before this, so the nFAULT guard cannot latch a stop while the driver is
  * still asleep. */
-static uint8_t bench_started = 0;
 
 /* Compare the stored block against the values this build wants.  The revision
  * byte alone is not enough: if somebody changes a BENCH_* macro and forgets to
@@ -1118,6 +1320,9 @@ static int32_t bench_active_throttle = 0;
  * reporting and a re-arm does not need the 1 ms wake-up again. */
 static void benchStopMotor(void)
 {
+#if DIRECT_APP_BENCH_DIAG
+	bench_stopped_diag = 1;
+#endif
 	maskPhaseInterrupts();
 	running = 0;
 	old_routine = 1;
@@ -1291,11 +1496,37 @@ void directAppBenchTick(void)
 	}
 
 #if BENCH_STOP_ON_NFAULT
+#if !DIRECT_APP_BENCH_DIAG
 	if (directAppFaultPinAsserted()) {
 		benchStopMotor();
 		bench_stopped = 1;
 		return;
 	}
+#else
+	/* Diagnostic variant: measure how long nFAULT is really low instead of
+	 * aborting on the first sample.  directAppFaultPinAsserted() reconfigures
+	 * the pin on every call, so one 20 kHz sample is not trustworthy evidence
+	 * of a real driver fault.  The production branch above keeps its
+	 * single-sample behaviour and its HEX unchanged. */
+	if (directAppFaultPinAsserted()) {
+		if (bench_diag_nfault_streak < 0xFFFFU) {
+			bench_diag_nfault_streak++;
+		}
+		if (bench_diag_nfault_hits < 0xFFFFU) {
+			bench_diag_nfault_hits++;
+		}
+		if (bench_diag_nfault_streak > bench_diag_nfault_longest) {
+			bench_diag_nfault_longest = bench_diag_nfault_streak;
+		}
+	} else {
+		bench_diag_nfault_streak = 0;
+	}
+	if (bench_diag_nfault_streak >= BENCH_DIAG_NFAULT_CONFIRM_TICKS) {
+		BENCH_STOP_MOTOR(1U);
+		bench_stopped = 1;
+		return;
+	}
+#endif
 #endif
 
 #if BENCH_MAX_SPEED_INTERVAL_US
@@ -1322,7 +1553,7 @@ void directAppBenchTick(void)
 	if (running && !old_routine && commutation_interval != 0 &&
 	    commutation_interval < BENCH_MAX_SPEED_INTERVAL_US) {
 		if (++bench_overspeed_ticks >= BENCH_OVERSPEED_DEBOUNCE_TICKS) {
-			benchStopMotor();
+			BENCH_STOP_MOTOR(2U);
 			bench_stopped = 1;
 			return;
 		}
@@ -1339,7 +1570,7 @@ void directAppBenchTick(void)
 	}
 	benchProfileTick();
 	if (bench_profile_done) {
-		benchStopMotor();
+		BENCH_STOP_MOTOR(3U);
 		bench_stopped = 1;
 		return;
 	}
@@ -1448,7 +1679,7 @@ void directAppBenchTick(void)
 		input = 0;
 		newinput = 0;
 		adjusted_input = 0;
-		benchStopMotor();
+		BENCH_STOP_MOTOR(4U);
 		return;
 	}
 	benchSweepLed();

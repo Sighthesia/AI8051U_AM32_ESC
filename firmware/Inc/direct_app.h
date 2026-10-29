@@ -70,6 +70,12 @@
 #define DIRECT_APP_MOTOR_ENABLE_ACK 0
 #endif
 
+/* Optional UART status reporting for the 10% BenchRun diagnostic variant.
+ * Default builds compile all reporting hooks out. */
+#ifndef DIRECT_APP_BENCH_DIAG
+#define DIRECT_APP_BENCH_DIAG 0
+#endif
+
 /* Runtime blocker report, also used for diagnostics. */
 #define DIRECT_APP_BLOCKER_B1 0x01
 #define DIRECT_APP_BLOCKER_B2 0x02
