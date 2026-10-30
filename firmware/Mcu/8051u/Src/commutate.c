@@ -29,7 +29,26 @@ uint8_t comp_edge_rising = 0; // 1 = 上升沿
 
 // Counters
 int8_t step = 0; // 换相步骤
-uint8_t filter_level = 0; // 滤波等级
+
+/* Zero-cross confirmation depth used by the loop in interruptRoutine().
+ *
+ * interruptRoutine() runs `for (i = 0; i < filter_level; i++)` and returns
+ * early when the comparator level no longer matches the expected edge.  With
+ * filter_level = 0 that loop never executes, so the first comparator edge was
+ * accepted with no confirmation at all -- only the 1.075 us CMPCR2 digital
+ * filter stood between PWM dv/dt and a commutation step.  AM32 2.21 drives the
+ * same variable adaptively (3 below 100 zero crosses, 6 above, mapped 3..12 at
+ * high speed; see the DirectAPP port-compat/Src/main.c), and bench_run.c's own
+ * high-speed comment assumes "filter_level is only 3", so 0 was never the
+ * intended value here.
+ *
+ * Overridable from the Keil Define field.  The default stays 0 so the already
+ * validated `base` image keeps its exact bytes; the experiment lives in the
+ * `base_diag_f3` variant (DIRECT_APP_BENCH_FILTER_LEVEL=3). */
+#ifndef DIRECT_APP_BENCH_FILTER_LEVEL
+#define DIRECT_APP_BENCH_FILTER_LEVEL 0
+#endif
+uint8_t filter_level = DIRECT_APP_BENCH_FILTER_LEVEL; // 滤波等级
 uint8_t stuckcounter = 0; // 卡住计数器
 uint8_t bemfcounter = 0; // BEMF计数器
 uint8_t min_bemf_counts_up = TARGET_MIN_BEMF_COUNTS;
