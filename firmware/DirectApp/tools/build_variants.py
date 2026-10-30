@@ -195,13 +195,6 @@ VARIANTS = {
     "base": ("", "10 % throttle, 15 deg advance (control)"),
     "base_diag": ("DIRECT_APP_BENCH_DIAG=1", "10 % throttle, foreground UART state diagnostics (115200 8N1)"),
 
-    # A/B for the zero-cross confirmation depth.  `base_diag` leaves
-    # filter_level at 0 (no software confirmation, the original behaviour);
-    # this variant is the only difference and answers whether the jitter comes
-    # from accepting the first comparator edge after PWM dv/dt.
-    "base_diag_f3": ("DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_FILTER_LEVEL=3",
-                     "base_diag + filter_level=3 (zero-cross confirmation)"),
-
     # Advance sweep.  7.5 deg per step: 0 / 7.5 / 15 / 22.5.
     "adv0": ("DIRECT_APP_BENCH_ADVANCE_LEVEL=0", "10 % throttle, 0 deg advance"),
     "adv1": ("DIRECT_APP_BENCH_ADVANCE_LEVEL=1", "10 % throttle, 7.5 deg advance"),

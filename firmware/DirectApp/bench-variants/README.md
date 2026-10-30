@@ -8,7 +8,6 @@
 |---|---|---|---|
 | `base` | 10 % 油门（对照组，正常转动） | 15451 | `30c058d28ea6c711` |
 | `base_diag` | 同一 10 % 油门；115200 8N1 TX-only 状态诊断 | 16657 | `9d312e4db2d157c2` |
-| `base_diag_f3` | `base_diag` + `filter_level=3`（过零确认） | 16657 | `81e7444c10722b4a` |
 | `hs45noguard` | 45 % → 10 % → 滑行，**无守卫** | 15909 | `8f1a39e582b788db` |
 | `hs45hold` | 45 % → 45 % → 滑行，无守卫 | 15902 | `5cb3b0a170813e67` |
 | `hs45coast` | 45 % → 10 % → 滑行，守卫 20 µs | 15956 | `5250cfcab8900e73` |
@@ -67,19 +66,22 @@ state ready=1 started=1 stopped=0 armed=1 running=0 old=1 step=1 nfault=1 zc=0 c
 `directAppFaultPinAsserted()` 每次调用都会重配引脚，单个 20 kHz 采样不足以证明真实故障。
 `base` 及其它变体仍是单次采样即停，HEX 与本改动前逐位一致。
 
-## `base_diag_f3`：过零确认深度 A/B
+## `filter_level = 0`：已实测的负结果，不要再挖
 
-与 `base_diag` 的唯一差别是 `filter_level` 从 0 改为 3。
-`interruptRoutine()` 里的 `for (i = 0; i < filter_level; i++)` 在 `filter_level = 0` 时
-一次都不执行，等于过零中断没有任何软件确认，只靠 CMPCR2 的 1.075 µs 硬件滤波。
-AM32 2.21 对同一变量是自适应的（3/6/3..12），`bench_run.c` 的高速段注释也写着
-「filter_level is only 3」，所以 0 不是本意值。
+参考工程 `interruptRoutine()` 的确认循环是 `for (i = 0; i < filter_level; i++)`，
+而 `filter_level` 固定为 0，因此这个循环一次也不执行：PWM dv/dt 之后的第一个比较器
+边沿就被直接接受，前面只有 CMPCR2 的 1.075 µs 硬件数字滤波。AM32 2.21 对同一变量
+是自适应的（3 / 6 / `map(average_interval,100,500,3,12)`），`bench_run.c` 的高速段
+注释也写着「filter_level is only 3」。
 
-判读方式：同一台电机、同一 10 % 油门，对比两镜像的 `ci` 抖动幅度与 `zc` 归零频率。
-若 `base_diag_f3` 的 `ci` 明显更稳、`zc` 不再频繁归零，则抖动来自「PWM dv/dt 后的首个
-比较器边沿被直接接受」。可用 `DIRECT_APP_BENCH_FILTER_LEVEL=5` 继续加深验证。
+该值已做成 Keil 可覆盖的 `DIRECT_APP_BENCH_FILTER_LEVEL`（默认 0，所以 `base` 与
+`base_diag` 的 HEX 逐位未变）。2026-10-30 用 `=3` 的临时变体在会抖动的板子上实测：
+**`ci` 抖动与 `zc` 归零频率均无改善**；随后更换 PCB，抖动消失。结论是那次的抖动来自
+该块板子的硬件，不是过零确认深度。`=3`/`=5` 的变体已删除，勿再重复该实验。
 
-`DIRECT_APP_BENCH_FILTER_LEVEL` 默认 0，因此 `base` 与 `base_diag` 的 HEX 逐位未变。
+`filter_level = 0` 本身仍是事实，但它是「参考固件缺少 AM32 的自适应滤波」，属于固件
+成熟度问题，与本次抖动无关。要把参考镜像做稳，应移植 AM32 的自适应取值，而不是
+写死一个常数。
 
 ## 编译
 
