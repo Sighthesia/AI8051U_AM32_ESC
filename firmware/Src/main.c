@@ -398,7 +398,7 @@ void main(void)
          * automatic save could damage application flash. */
         eepromBuffer.eeppack.version.major = VERSION_MAJOR;
         eepromBuffer.eeppack.version.minor = VERSION_MINOR;
-	strncpy(eepromBuffer.eeppack.firmware_name, FIRMWARE_NAME, 12);
+	strncpy(eepromBuffer.eeppack.name.firmware_name, FIRMWARE_NAME, 12);
         eepromBuffer.eeppack.input_type = 255; /* invalid => disarmed */
     }
 

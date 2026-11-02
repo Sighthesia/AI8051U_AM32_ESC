@@ -1,0 +1,45 @@
+# AM32 provenance manifest for the AI8051U reference project.
+# Format: <sha256 of ref/AM32/source>  <sha256 of firmware/AM32Core/target>
+#         <ref/AM32 source path> -> <firmware target path>
+# Upstream: https://github.com/am32-firmware/AM32
+# Upstream commit: a47e94c20c19e3b399b131d87499d2bc53b6ce3c
+# Version: 2.21 (ref/AM32/Inc/version.h VERSION_MAJOR/VERSION_MINOR)
+# Regenerate/verify with: python3 tools/am32_provenance.py --check
+# firmware/Mcu/8051u/ is the LOCAL hardware layer, not AM32: out of scope.
+
+f5059ce3d63bf3512bef992f642fab428c1746536898eab0db0ab7fc6de66f8b  f5059ce3d63bf3512bef992f642fab428c1746536898eab0db0ab7fc6de66f8b  ref/AM32/Inc/common.h -> firmware/AM32Core/upstream/Inc/common.h
+301f34b1513c45a9611a77ae7785b59c0a02cc5873736312eb99744cacb80e95  301f34b1513c45a9611a77ae7785b59c0a02cc5873736312eb99744cacb80e95  ref/AM32/Inc/dshot.h -> firmware/AM32Core/upstream/Inc/dshot.h
+007015f14a3af1091bbc7a576c6305fc9f17eaa24698a93fad48296edba6a0e7  007015f14a3af1091bbc7a576c6305fc9f17eaa24698a93fad48296edba6a0e7  ref/AM32/Inc/eeprom.h -> firmware/AM32Core/upstream/Inc/eeprom.h
+703e42136e9d0ad962a7dc82037e7f41df3116cf207f7873ed5d72a3cdbae42b  703e42136e9d0ad962a7dc82037e7f41df3116cf207f7873ed5d72a3cdbae42b  ref/AM32/Inc/firmwareversion.h -> firmware/AM32Core/upstream/Inc/firmwareversion.h
+e13943f3640b201528ef8d007b1edaa2eacf0d51680b6f5b953bf4e9c7f2df7d  e13943f3640b201528ef8d007b1edaa2eacf0d51680b6f5b953bf4e9c7f2df7d  ref/AM32/Inc/functions.h -> firmware/AM32Core/upstream/Inc/functions.h
+4a583a0c8f36df748ef6aed038c72f3aab5f39d3a7a8df27a219c00e9e71585a  4a583a0c8f36df748ef6aed038c72f3aab5f39d3a7a8df27a219c00e9e71585a  ref/AM32/Inc/kiss_telemetry.h -> firmware/AM32Core/upstream/Inc/kiss_telemetry.h
+84ea399b7a3e380b3fb338ed1a5ab399da8bba5eaa7894606c784df7582a5701  84ea399b7a3e380b3fb338ed1a5ab399da8bba5eaa7894606c784df7582a5701  ref/AM32/Inc/ntc_tables.h -> firmware/AM32Core/upstream/Inc/ntc_tables.h
+f6bb084ee1960c1e8838959961d68ed79dbda315272f6737597f953ec88282de  f6bb084ee1960c1e8838959961d68ed79dbda315272f6737597f953ec88282de  ref/AM32/Inc/signal.h -> firmware/AM32Core/upstream/Inc/signal.h
+5266b02f001e2d0c45004624185f8edd3a9be0ebef62860780c53858c8360da9  5266b02f001e2d0c45004624185f8edd3a9be0ebef62860780c53858c8360da9  ref/AM32/Inc/sounds.h -> firmware/AM32Core/upstream/Inc/sounds.h
+dd47284f9db1968a8212297ed8dda21a5531295751163ff4de82dbca2a03e442  dd47284f9db1968a8212297ed8dda21a5531295751163ff4de82dbca2a03e442  ref/AM32/Inc/targets.h -> firmware/AM32Core/upstream/Inc/targets.h
+d51f9f5c8b37356f44f53d2baf2db5518a0b18a085c058103dc166017e49778d  d51f9f5c8b37356f44f53d2baf2db5518a0b18a085c058103dc166017e49778d  ref/AM32/Inc/version.h -> firmware/AM32Core/upstream/Inc/version.h
+cb78f145cab02c1b52101c48155fa63ac9ee57d45cb968abf29c8292c5e69a7b  cb78f145cab02c1b52101c48155fa63ac9ee57d45cb968abf29c8292c5e69a7b  ref/AM32/Src/dshot.c -> firmware/AM32Core/upstream/Src/dshot.c
+9fbc7738bf2d3fb9e5c111350bcb56ed6d9580a0a2da996c6091034054f7cb9c  9fbc7738bf2d3fb9e5c111350bcb56ed6d9580a0a2da996c6091034054f7cb9c  ref/AM32/Src/firmwareversion.c -> firmware/AM32Core/upstream/Src/firmwareversion.c
+3eeef003abda7438ba6cfbc1201e61ea79a4e55d2eb6cca12d486cca877209c3  3eeef003abda7438ba6cfbc1201e61ea79a4e55d2eb6cca12d486cca877209c3  ref/AM32/Src/functions.c -> firmware/AM32Core/upstream/Src/functions.c
+cd07cd93359f8ac04fdb445752f58f66e8aa242d502ebaccf10a105adf38ef08  cd07cd93359f8ac04fdb445752f58f66e8aa242d502ebaccf10a105adf38ef08  ref/AM32/Src/kiss_telemetry.c -> firmware/AM32Core/upstream/Src/kiss_telemetry.c
+60851ed574a4da01ac91d087aecef3cf2e8215663763848061dbe50b15401c1e  60851ed574a4da01ac91d087aecef3cf2e8215663763848061dbe50b15401c1e  ref/AM32/Src/main.c -> firmware/AM32Core/upstream/Src/main.c
+d715004e43b81dbdd7790ad103af34eed60ca89d6e09ab9a4a8bc19c50cce733  d715004e43b81dbdd7790ad103af34eed60ca89d6e09ab9a4a8bc19c50cce733  ref/AM32/Src/signal.c -> firmware/AM32Core/upstream/Src/signal.c
+52a738e5be300a32037eb103a522276fdeb507dde21442fd29a519173c5a193c  52a738e5be300a32037eb103a522276fdeb507dde21442fd29a519173c5a193c  ref/AM32/Src/sounds.c -> firmware/AM32Core/upstream/Src/sounds.c
+1bc64fe37b882c8bef925e4eb365520e41f70ec51d95d3ce584b6de069bd5bcc  1bc64fe37b882c8bef925e4eb365520e41f70ec51d95d3ce584b6de069bd5bcc  ref/AM32/Mcu/f051/Inc/ADC.h -> firmware/AM32Core/upstream/Mcu/f051/Inc/ADC.h
+a00cc533244277d5c1b0abff665de6227abd27da21d4443a8eb9efbc6488c07a  a00cc533244277d5c1b0abff665de6227abd27da21d4443a8eb9efbc6488c07a  ref/AM32/Mcu/f051/Inc/IO.h -> firmware/AM32Core/upstream/Mcu/f051/Inc/IO.h
+4d2631ee555ca4c4ba83e8e655677bf5e99050d4ca93598ada33012edf8952d3  4d2631ee555ca4c4ba83e8e655677bf5e99050d4ca93598ada33012edf8952d3  ref/AM32/Mcu/f051/Inc/comparator.h -> firmware/AM32Core/upstream/Mcu/f051/Inc/comparator.h
+f1ef1caf8e32f3c3bbd2e95b08e02ba7f4351c3a7721b770267d6259dd55b855  f1ef1caf8e32f3c3bbd2e95b08e02ba7f4351c3a7721b770267d6259dd55b855  ref/AM32/Mcu/f051/Inc/main.h -> firmware/AM32Core/upstream/Mcu/f051/Inc/main.h
+8aad60f23b649830a614910c62d7bc8182e8f1ab165b3ba1e81bbbf867da5bad  8aad60f23b649830a614910c62d7bc8182e8f1ab165b3ba1e81bbbf867da5bad  ref/AM32/Mcu/f051/Inc/peripherals.h -> firmware/AM32Core/upstream/Mcu/f051/Inc/peripherals.h
+a15cea874add3d2b20e926ca81327d3c26b5a00f668bec6069a63ea24e5e5c82  a15cea874add3d2b20e926ca81327d3c26b5a00f668bec6069a63ea24e5e5c82  ref/AM32/Mcu/f051/Inc/phaseouts.h -> firmware/AM32Core/upstream/Mcu/f051/Inc/phaseouts.h
+449cb243d86a9877f06dea69376d26ce7283f6222fe3ac4f447d8411655f1766  449cb243d86a9877f06dea69376d26ce7283f6222fe3ac4f447d8411655f1766  ref/AM32/Mcu/f051/Inc/serial_telemetry.h -> firmware/AM32Core/upstream/Mcu/f051/Inc/serial_telemetry.h
+2179b518e0adbd12bfffd2f9a6bb45c428efcff143e7dccafb9605da2ed81099  2179b518e0adbd12bfffd2f9a6bb45c428efcff143e7dccafb9605da2ed81099  ref/AM32/Mcu/f051/Inc/stm32_assert.h -> firmware/AM32Core/upstream/Mcu/f051/Inc/stm32_assert.h
+54808e1d4d4ea2d9ad82b8da1933aa09ecbe46a77ce09ea61e2f7c4490585023  54808e1d4d4ea2d9ad82b8da1933aa09ecbe46a77ce09ea61e2f7c4490585023  ref/AM32/Mcu/f051/Inc/stm32f0xx_it.h -> firmware/AM32Core/upstream/Mcu/f051/Inc/stm32f0xx_it.h
+12bd93fbeb1aa0cce7ee0971a018d6cadc125dcd1cb6c52b25ecd1a78d9fbf39  12bd93fbeb1aa0cce7ee0971a018d6cadc125dcd1cb6c52b25ecd1a78d9fbf39  ref/AM32/Mcu/f051/Src/ADC.c -> firmware/AM32Core/upstream/Mcu/f051/Src/ADC.c
+1f7c0c8cb23c3f0f42ba81735ce21bcf216fc5a9bdadb461dc79f3fbe58f3535  1f7c0c8cb23c3f0f42ba81735ce21bcf216fc5a9bdadb461dc79f3fbe58f3535  ref/AM32/Mcu/f051/Src/IO.c -> firmware/AM32Core/upstream/Mcu/f051/Src/IO.c
+3d66ec187aea1cc882f23d4d47d5e6f8491efdb140fb9f00c0b0ce4eeff06cac  3d66ec187aea1cc882f23d4d47d5e6f8491efdb140fb9f00c0b0ce4eeff06cac  ref/AM32/Mcu/f051/Src/comparator.c -> firmware/AM32Core/upstream/Mcu/f051/Src/comparator.c
+f1c6d88ecc94d0d5a86a4af12b0228554218e6213ebdf1494b160b61952b35fb  f1c6d88ecc94d0d5a86a4af12b0228554218e6213ebdf1494b160b61952b35fb  ref/AM32/Mcu/f051/Src/eeprom.c -> firmware/AM32Core/upstream/Mcu/f051/Src/eeprom.c
+3fe67f7dec3ea35a27f9760b5959fa06e9fceda4ede396a8aeb62243e6fa0161  3fe67f7dec3ea35a27f9760b5959fa06e9fceda4ede396a8aeb62243e6fa0161  ref/AM32/Mcu/f051/Src/peripherals.c -> firmware/AM32Core/upstream/Mcu/f051/Src/peripherals.c
+c98858339b77b273c063095bcac8e31fb94475142757ed14fe65a1caf53a4537  c98858339b77b273c063095bcac8e31fb94475142757ed14fe65a1caf53a4537  ref/AM32/Mcu/f051/Src/phaseouts.c -> firmware/AM32Core/upstream/Mcu/f051/Src/phaseouts.c
+49f062ae8808e985d34d8278f7222f76ea0b3dd357ba35fea1dbcc0ea4665f5d  49f062ae8808e985d34d8278f7222f76ea0b3dd357ba35fea1dbcc0ea4665f5d  ref/AM32/Mcu/f051/Src/serial_telemetry.c -> firmware/AM32Core/upstream/Mcu/f051/Src/serial_telemetry.c
+4b5aa3f98c90a888ceec7bd54176950314a963eddc314fc1b48f9e4aa9d5e876  4b5aa3f98c90a888ceec7bd54176950314a963eddc314fc1b48f9e4aa9d5e876  ref/AM32/Mcu/f051/Src/stm32f0xx_it.c -> firmware/AM32Core/upstream/Mcu/f051/Src/stm32f0xx_it.c
+3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986  ref/AM32/LICENSE -> firmware/AM32Core/LICENSE

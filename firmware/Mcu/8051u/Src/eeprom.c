@@ -155,6 +155,49 @@ void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len) {
 void loadEEpromSettings(void) {
 	read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
 
+	/* AM32 2.21 carries two format migrations here that this port does NOT apply.
+	 * Both are recorded because the byte layout below was changed to 2.21's, so
+	 * the question "why is there no migration?" has to be answerable.
+	 *
+	 * (1) bytes 5-16 (upstream/Src/main.c:605-617): when eeprom_version < 3,
+	 *     2.21 overwrites the whole block (max_ramp, minimum_duty_cycle,
+	 *     disable_stick_calibration, absolute_voltage_cutoff, current_P/I/D,
+	 *     active_brake_power, brake_on_zero_throttle, reserved_eeprom_3) with
+	 *     defaults, because those bytes used to hold the ASCII firmware name.
+	 *     2.21 also sanitises brake_on_zero_throttle when it looks like a name
+	 *     character (main.c:619-621).
+	 *
+	 *     Not applied, for two concrete reasons:
+	 *     a) nothing in this firmware reads those fields yet -- every consumer in
+	 *        2.21's main.c (max_ramp in the duty ramp, current_P/I/D in the
+	 *        current PID, active_brake_power, brake_on_zero_throttle) has no
+	 *        counterpart in this 2.18-derived main.c.  There is nothing to
+	 *        migrate for, only bytes to overwrite.
+	 *     b) it would corrupt the bench marker.  firmware/Src/bench_run.c writes
+	 *        the ASCII string "BENCH" into bytes 5-9 of its provisioned sector
+	 *        (with eeprom_version = BENCH_EEPROM_VERSION = 1), and
+	 *        directAppBenchEnsureSettings() identifies its own sector by exactly
+	 *        that string.  A 5-16 rewrite on the "eeprom_version < 3" condition
+	 *        would replace it with max_ramp=160/... in RAM before the
+	 *        identification runs, the bench image would decide the sector is
+	 *        "not ours", and it would silently stop provisioning instead of
+	 *        rewriting a stale block.  That is a real regression of a validated
+	 *        image, not a hypothetical.
+	 *     The migration belongs to the change that adopts 2.21's main.c, where
+	 *     the consumers and the bench-marker collision both have to be solved
+	 *     together.
+	 *
+	 * (2) advance_level (upstream/Src/main.c:622-634): 2.18 stores 0..3 (7.5 deg
+	 *     per unit), 2.21 stores 10..42 (0.9375 deg per unit, temp_advance =
+	 *     level - 10), and 2.21 converts `level < 4` as level = (level << 3) + 10.
+	 *     Not applied because this port still runs the 2.18 advance formula
+	 *     (commutate.c PeriodElapsedCallback: `advance = (commutation_interval
+	 *     >> 3) * temp_advance`) and main.c still assigns
+	 *     `temp_advance = eepromBuffer.eeppack.advance_level` directly.  Writing
+	 *     the converted 10..42 value into the byte would multiply the advance
+	 *     angle by ~5 with no formula change to match it.  Converting is only
+	 *     correct together with the advance formula, i.e. in stage B.
+	 *     The 2.18 clamp below therefore stays exactly as it was. */
 	if (eepromBuffer.eeppack.advance_level > 3) {
         eepromBuffer.eeppack.advance_level = 2;
     }
@@ -345,6 +388,12 @@ void loadEEpromSettings(void) {
         high_rpm_level = motor_kv / 12 / (32 / eepromBuffer.eeppack.motor_poles);
     }
 	reverse_speed_threshold = map(motor_kv, 300, 3000, 1000, 500);
+
+	/* AM32 2.21 does this at the end of loadEEpromSettings()
+	 * (upstream/Src/main.c:812).  phaseouts.c reads temp_comp_pwm instead of the
+	 * setting now, so it has to be seeded here or every phase output would see
+	 * the BSS zero.  Same value, same point in time as the old direct read. */
+	temp_comp_pwm = eepromBuffer.eeppack.comp_pwm;
 }
 
 void saveEEpromSettings(void) {
