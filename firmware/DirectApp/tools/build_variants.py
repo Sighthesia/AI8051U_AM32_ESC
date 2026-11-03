@@ -9,6 +9,8 @@ usage:
     python3 build_variants.py                 # build every variant
     python3 build_variants.py adv0 adv3       # build selected ones
 """
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -23,6 +25,7 @@ WINE_PREFIX = "/home/Sighthesia/.local/share/c251-wine"
 UV4 = (WINE_PREFIX + "/drive_c/users/Sighthesia/AppData/Local"
        "/Keil_v5/UV4/UV4.exe")
 OUTROOT = os.path.join(PROJ_DIR, "bench-variants")
+MANIFEST = os.path.join(OUTROOT, "manifest.json")
 
 # Variants that are no longer needed for the current line of investigation.
 #
@@ -355,6 +358,61 @@ def prune_retired() -> None:
         print("\nremoved retired images: %s" % ", ".join(removed))
 
 
+def _read_build_txt(name: str) -> dict:
+    """Fields of one variant's build.txt, as written by build()."""
+    path = os.path.join(OUTROOT, name, "build.txt")
+    out = {"variant": name, "hex": None, "code": None,
+           "bytes": None, "sha256": None, "description": None}
+    try:
+        txt = open(path, encoding="utf-8").read()
+    except OSError:
+        return out
+    m = re.search(r"^description: (.+)$", txt, re.M)
+    if m:
+        out["description"] = m.group(1).strip()
+    m = re.search(r"code=(\d+)", txt)
+    if m:
+        out["code"] = m.group(1)
+    try:
+        hexes = sorted(f for f in os.listdir(os.path.join(OUTROOT, name))
+                       if f.endswith(".hex"))
+    except OSError:
+        hexes = []
+    if hexes:
+        out["hex"] = hexes[0]
+        data = open(os.path.join(OUTROOT, name, hexes[0]), "rb").read()
+        out["bytes"] = len(data)
+        out["sha256"] = hashlib.sha256(data).hexdigest()
+    return out
+
+
+def write_manifest() -> None:
+    """Recompute bench-variants/manifest.json from the hex files on disk.
+
+    The manifest used to be maintained by hand, so every rebuild that produced
+    a different image left it quoting stale code sizes and hashes.  A record
+    that disagrees with the artefact it describes is worse than no record: it
+    makes "is this the image I flash-tested" unanswerable.  Only images that
+    are actually present are listed, which also keeps retired variants (their
+    directories are pruned) out of it.
+    """
+    entries = []
+    for name in sorted(os.listdir(OUTROOT)):
+        if not os.path.isdir(os.path.join(OUTROOT, name)):
+            continue
+        entry = _read_build_txt(name)
+        if entry["sha256"] is None:
+            print("  manifest: skip %s (no hex)" % name)
+            continue
+        entries.append(entry)
+    with open(MANIFEST, "w", encoding="utf-8") as f:
+        f.write(json.dumps(entries, indent=1, ensure_ascii=False))
+    print("\nmanifest: %d image(s) in %s" % (len(entries), MANIFEST))
+    for e in entries:
+        print("  %-12s code=%-6s bytes=%-6d %s"
+              % (e["variant"], e["code"], e["bytes"], e["sha256"][:16]))
+
+
 def main() -> int:
     explicit = sys.argv[1:]
     # Default builds only the active set; retired variants need an explicit name.
@@ -384,6 +442,10 @@ def main() -> int:
     for name in wanted:
         print("%-10s %-6s %s" % (name, "OK" if results[name] else "FAIL",
                                  VARIANTS[name][1]))
+
+    # Recompute after pruning so a fully-passing default run leaves a manifest
+    # that matches the directory exactly.
+    write_manifest()
     print("\nhex files in %s" % OUTROOT)
     return 0 if all(results.values()) else 1
 

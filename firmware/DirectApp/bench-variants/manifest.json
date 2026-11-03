@@ -2,49 +2,57 @@
  {
   "variant": "base",
   "hex": "AI8051U_BenchRun_base.hex",
-  "code": "15451",
-  "bytes": 50817,
-  "sha256": "30c058d28ea6c711853a42ee68bea9d84cb4ff6a8c360aa067fdd1ec4e346d5e",
+  "code": "15462",
+  "bytes": 50852,
+  "sha256": "115ad289eb4e914b0dc63931357e3f53b73d97f7fb18fc13d22943c78aa862a1",
   "description": "10 % throttle, 15 deg advance (control)"
  },
  {
-  "variant": "hs45noguard",
-  "hex": "AI8051U_BenchRun_hs45noguard.hex",
-  "code": "15909",
-  "bytes": 52204,
-  "sha256": "8f1a39e582b788db7753b6aa1f511ed2772a0c70c5b2ea7915d1b1fd1575e7c5",
-  "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, no overspeed guard"
- },
- {
-  "variant": "hs45hold",
-  "hex": "AI8051U_BenchRun_hs45hold.hex",
-  "code": "15902",
-  "bytes": 52177,
-  "sha256": "5cb3b0a170813e67a79c9547599c49b2883de02fcd7232a952dfbcace36b88e8",
-  "description": "profile high 900 -> low 900 -> coast, 2000/2000/1500 ms, 3 cycles, no overspeed guard"
- },
- {
-  "variant": "hs45coast",
-  "hex": "AI8051U_BenchRun_hs45coast.hex",
-  "code": "15956",
-  "bytes": 52349,
-  "sha256": "5250cfcab8900e73bae77242549edfc3c0779bd2555bd4106021cbebf2f6f6a3",
-  "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, stop below 20 us"
+  "variant": "base_diag",
+  "hex": "AI8051U_BenchRun_base_diag.hex",
+  "code": "16668",
+  "bytes": 55403,
+  "sha256": "52f38098dbcf8660f7f6703fa5049eb5e24d4a58361bb1ae49f6f8ea7cb56657",
+  "description": "10 % throttle, foreground UART state diagnostics (115200 8N1)"
  },
  {
   "variant": "hs45brake",
   "hex": "AI8051U_BenchRun_hs45brake.hex",
-  "code": "16026",
-  "bytes": 52541,
-  "sha256": "42e0654a640044f3eeb5d9c9b0217a07b330cfbe025732e220bd1499cebd9174",
+  "code": "16037",
+  "bytes": 52576,
+  "sha256": "40f07af945a1c9e2001b29bf0c12c4fbf0d7587cc6eecd75ed80b7728de810b5",
   "description": "profile high 900 -> low 200 -> brake 1500, 2000/2000/1500 ms, 3 cycles, stop below 20 us"
+ },
+ {
+  "variant": "hs45coast",
+  "hex": "AI8051U_BenchRun_hs45coast.hex",
+  "code": "15967",
+  "bytes": 52384,
+  "sha256": "ef4a49bfe186304b055bb88e766eb62be28dd9fa539efe53202076a0acec1919",
+  "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, stop below 20 us"
+ },
+ {
+  "variant": "hs45hold",
+  "hex": "AI8051U_BenchRun_hs45hold.hex",
+  "code": "15913",
+  "bytes": 52212,
+  "sha256": "e172da76710fa5000a67add17596da39dc8c32c6d76cfffd1c01c94b49d11646",
+  "description": "profile high 900 -> low 900 -> coast, 2000/2000/1500 ms, 3 cycles, no overspeed guard"
+ },
+ {
+  "variant": "hs45noguard",
+  "hex": "AI8051U_BenchRun_hs45noguard.hex",
+  "code": "15920",
+  "bytes": 52226,
+  "sha256": "5afff646e17ed9f0461c55b7ef20511778aaa411662a164a36159676ee08eab4",
+  "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, no overspeed guard"
  },
  {
   "variant": "hs90brake",
   "hex": "AI8051U_BenchRun_hs90brake.hex",
-  "code": "15979",
-  "bytes": 52396,
-  "sha256": "678e387731649090626f4141f755cc3d258a10f3a2d67016b2ae1f8517a82cf3",
+  "code": "15990",
+  "bytes": 52431,
+  "sha256": "8f94e014949741d293a9246563fd36da706456e8e9a1f03cb5284e887238412d",
   "description": "profile high 1800 -> low 200 -> brake 1500, 2000/2000/1500 ms, 2 cycles, no overspeed guard"
  }
 ]

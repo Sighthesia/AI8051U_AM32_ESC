@@ -16,6 +16,7 @@ Exit:   0 = every check passed (warnings allowed), 1 = at least one failure
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sys
@@ -153,6 +154,58 @@ def check_ref_tree() -> None:
             "changed: %s" % changed[:5] if changed else "",
         ]))
     check("C-01", "ref/ unmodified (hash manifest)", not (missing or added or changed), detail)
+
+
+# --------------------------------------------------------------------------
+# C-07 : bench-variants/manifest.json describes the hex files on disk
+# --------------------------------------------------------------------------
+def check_variant_manifest() -> None:
+    """C-07 : bench-variants/manifest.json must describe the hex files on disk.
+
+    This file was maintained by hand until 2026-11 and silently drifted by 11
+    bytes of code plus every hash, so "which image did the bench run use" could
+    not be answered from the repository.  build_variants.py now rewrites it
+    after every run; this check is what makes a stale one fail instead of
+    passing unnoticed.
+    """
+    root = os.path.join(PROJ_DIR, "bench-variants")
+    manifest = os.path.join(root, "manifest.json")
+    if not os.path.isfile(manifest):
+        check("C-07", "bench-variants manifest present", None, "no manifest.json")
+        return
+    try:
+        entries = json.loads(read(manifest))
+    except (ValueError, TypeError) as exc:
+        check("C-07", "bench-variants manifest is valid JSON", False, str(exc))
+        return
+    recorded = {e.get("variant"): e for e in entries if isinstance(e, dict)}
+    present = {d for d in os.listdir(root)
+               if os.path.isdir(os.path.join(root, d))}
+    only_record = sorted(set(recorded) - present)
+    only_disk = sorted(present - set(recorded))
+    check("C-07", "every recorded variant is still on disk", not only_record,
+          ", ".join(only_record))
+    check("C-07", "every variant on disk is recorded", not only_disk,
+          ", ".join(only_disk))
+
+    stale = []
+    for name, entry in sorted(recorded.items()):
+        hexname = entry.get("hex")
+        if not hexname or name not in present:
+            continue
+        path = os.path.join(root, name, hexname)
+        if not os.path.isfile(path):
+            stale.append("%s: %s missing" % (name, hexname))
+            continue
+        with open(path, "rb") as handle:
+            data = handle.read()
+        if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+            stale.append("%s: sha256 differs" % name)
+        if len(data) != entry.get("bytes"):
+            stale.append("%s: %d bytes on disk vs %s"
+                         % (name, len(data), entry.get("bytes")))
+    check("C-07", "recorded hashes match the hex files", not stale,
+          "; ".join(stale[:5]))
 
 
 # --------------------------------------------------------------------------
@@ -1176,6 +1229,7 @@ def check_comparator_zero_cross() -> None:
 
 def main() -> int:
     check_ref_tree()
+    check_variant_manifest()
     check_project()
     check_targets()
     check_clock()

@@ -97,22 +97,27 @@ if (average_interval > 125) {
 
 2.21 的 `upstream/Src/main.c` 是通用上游代码，**假定平台层自行处理电机使能与安全**。
 
-而本工程的 `main()` 内嵌 **27 处 `directApp*` 安全逻辑**：
+而本工程的 `main()` 内嵌 **29 处 `directApp*` 调用，涉 14 个符号**（`grep -c directApp firmware/Src/main.c`）：
 
 ```
-directAppInit                       ×2    初始化安全门禁
-directAppMotorEnablePermitted       ×2    电机使能判定
-directAppSafeOutputs                ×3    强制安全输出
-directAppSafeIdleLoop               ×2    安全空闲循环
-directAppEnableDriver               ×1    DRV8320H 唤醒
-directAppEnableComparatorZeroCross  ×1
-directAppBenchReleasePwm            ×1    驱动唤醒后才放行 PWM
-directAppBenchEnsureSettings        ×1
-directAppBenchReportResetCause      ×1
-directAppBenchTick                  ×1
-directAppBenchInit                  ×1
 directAppBenchDiagStage             ×8    诊断分阶段标记
+directAppSafeOutputs                ×3    强制安全输出
+directAppMotorEnablePermitted       ×3    电机使能判定
+directAppSafeIdleLoop               ×2    安全空闲循环
+directAppInit                       ×2    初始化安全门禁
+directAppBenchTick                  ×2    20 kHz 台架油门/armed 保持
+directAppEnableDriver               ×1    DRV8320H 唤醒
+directAppEnableComparatorZeroCross  ×1    过零比较器使能
+directAppBenchReportResetCause      ×1
+directAppBenchEnsureSettings        ×1
+directAppBenchReleasePwm            ×1    驱动唤醒后才放行 PWM
+directAppBenchInit                  ×1
+directAppBenchDiagInit              ×1
+directAppBenchDiagPoll              ×1
 ```
+
+（早先这里记作「27 处」，是漏了 `directAppBenchTick` 与 `directAppBenchDiagPoll`
+两处，且 `directAppMotorEnablePermitted` 记成 ×2；以 `grep` 结果为准。）
 
 直接替换 `main.c` 会**丢失整个安全链**：上电即可能驱动电机、复位/故障路径不再强制关断、
 DRV8320H 唤醒时序丢失、PWM 可能在驱动未唤醒时输出。
@@ -172,7 +177,7 @@ commit `a47e94c20c19e3b399b131d87499d2bc53b6ce3c`），由
 1. 把 2.21 的 `upstream/Src/main.c` 整个接入，替换现有 `main.c`
 2. 把 `Mcu/8051u/Src/commutate.c` 里的八个核心函数移出（2.21 的 `main.c` 已包含）
 3. `Mcu/8051u/` 只保留纯硬件层：`phaseouts`、`peripherals`、`adc`、`eeprom`、`input`、`mcu`、`uart`
-4. 把 27 处 `directApp*` 安全逻辑改造成 2.21 `main.c` 可调用的钩子
+4. 把 29 处 `directApp*` 安全逻辑改造成 2.21 `main.c` 可调用的钩子
 5. **重新验证整个安全链**（这一步无法省略，且必须台架）
 
 第 4 步会破坏 2.21 的逐字节一致性，需要在 `AM32_CHANGELOG.md` 记录这份补丁的每一处改动。

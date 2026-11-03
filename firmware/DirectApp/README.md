@@ -726,14 +726,14 @@ delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常
 | AC-01 | 隔离 Keil C251 工程与文档 | ✅ 静态+构建 | 工程 XML 有效、仅 DirectApp target、输出留在 target 目录；Keil C251 构建 0 error |
 | AC-02 | reset/vector 地址 0，无 `INTVECTOR(0x1000)`/`0xFF1000` | ✅ 构建验证 | `IROM(0xFF0000-0xFFFFFF)`、`CLOCK(40000000)`；`configSystemClock()` 用 `CHIPID18/24` 把 HIRC 固定到 40 MHz；map：`?CO?start251?4 @FF0000` = `02 27 10` → `?C_C51STARTUP @FF2710`；向量 1(TMR0)/20(TMR4)/21(CMP)，无 41（见 §4.1.2）；HEX 带 `:0200000400FFFB` 基址 |
 | AC-03 | 删除 bootloader device-info probing 与跳转初始化 | ✅ 静态 | `checkDeviceInfo()` 已删；`initAfterReset()` 无 RSTFLAG 握手 |
-| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 162 项，0 fail）；map 确认镜像止于 `0xFF40F3`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
+| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 198 项，0 fail）；map 确认镜像止于 `0xFF40F3`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
 | AC-05 | 板级映射：PWM/BEMF/neutral/ENABLE/nFAULT/ADC/CN3/UART1 | ✅ 静态 | 网表引脚与 `targets.h` 映射一致；硬件上电仍需验证 |
 | AC-06 | ADC 通道/索引/换算 | ⚠️ 静态 | CH0=P1.0、CH14=P0.6、CHSW0/1、slot 0/1、`adc_layout_ok`；缩放未标定，电流采样异步，不声明保护；map 证实 DMA buffer 在 `0x10000+`，DMA 路径继续禁用 |
 | AC-07 | 安全栅极/PWM/驱动初始化 | ⚠️ 仅静态 Fail-safe | `directAppInit()`/`directAppSafeOutputs()` 与 nFAULT 检查已实现；PWM/CMP/EXIT3/P3.7 安全初始化已修正；初始化安全改动已加，但未测硬件 |
 | AC-08 | throttle/config/telemetry 接口分离 | ✅ 静态 | `THROTTLE_PWM_INPUT_WIRED=0`；P1.6/P1.7 高阻；UART1 P3.0/P3.1 单独使用 |
 | AC-09 | 未支持功能与分级验证清单 | ✅ | README §6 B1-B5 与 §7 已记录 |
 | AC-10 | 独立审查与阻塞记录 | ⚠️ 未完成 | 本报告记录 blocker；B2–B5、时钟、GPIO/CMP 初始化窗口未解决，需硬件补证（B1 已于 2026-10-19 上机判定通过）。DMA 地址模型已由 map **证实为不兼容**（见 §4.1.1）；B1 的比较器过零路径已实现且由 map 证实向量 21 可链接/向量 41 不出现（§4.1.2），但时序未上机标定 |
-| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：162 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 112 warning |
+| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：198 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 112 warning |
 
 ---
 
@@ -817,6 +817,6 @@ EEPROM 保留区与 IAP 范围校验是否存在，以及 B1 比较器过零路�
 `PIE`/`NIE`/`CMPIF`、`CMPOE` 保持 0、map 中必须出现 `?PR?IV?21` 且不得出现 `?PR?IV?41`），
 外加中断优先级（`PT0`/`PCMP`）与 TMR0/TMR1 时间基的回归检查。
 **它不能替代编译与上机验证。**
-最近一次运行结果：`162 checks, 0 failure(s), 4 warning(s)`（默认构建，B1 已关闭；
+最近一次运行结果：`198 checks, 0 failure(s), 4 warning(s)`（默认构建，B1 已关闭；
 警告均为已证实的 DMA XDATA/16-bit 地址映射及风险提示，待 Keil map 和
 C251 指针模型复核）。

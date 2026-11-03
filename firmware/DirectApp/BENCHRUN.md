@@ -377,33 +377,27 @@ BENCH_DUTY_CEILING=400             ; 上限同步放到 20 %
 
 ## 7.9 已编译好的变体（直接烧写，不用改工程）
 
-`firmware/DirectApp/bench-variants/` 下有 6 个已经编译好的 hex，
-`0 Error(s)`，每个只改一个自变量：
+> **本节已于 2026-11 重写，旧内容作废。** 旧版列的是 `adv0/adv1/adv3/thr15/thr20`
+> 5 个变体，它们均已退役（定义仍保留在 `tools/build_variants.py`，镜像不在目录里）。
+> 当前镜像清单、code 与 sha256 以 `bench-variants/manifest.json` 和
+> `bench-variants/README.md` 为准，本文不再重复抄写（两处抄写正是上次漂移的原因）。
+>
+> 变体按自变量分三类：
+>
+> - `base` / `base_diag`：10 % 油门对照组；`base_diag` 额外开 115200 8N1 状态行。
+> - `hs45*` / `hs90brake`：profile 模式（高 → 低 → 滑行/刹车），每个只改一个自变量
+>   （HIGH/LOW/BRAKE 占空比、周期数、超速守卫）。
+> - 已退役的提前角扫描（`adv0/adv1/adv3`）与占空比细扫（`d*`、`thr15/thr20`）、
+>   软启动自检（`ss*`）、粗扫（`sweep*`）：结论已记录在 §7.10 及 `bench-variants/README.md`。
+>
+> 宏是否真的进了镜像，用**镜像字节比对**确认，不是只看 code 大小。
+> 生成命令：`python3 tools/build_variants.py [变体名...]`（构建结束自动重算 manifest）。
 
-| 变体 | 占空比 | 提前角 |
-|---|---|---|
-| `base` | 10 % | 15°（对照组，等同改动前） |
-| `adv0` | 10 % | **0°** |
-| `adv1` | 10 % | **7.5°** |
-| `adv3` | 10 % | **22.5°** |
-| `thr15` | **14.9 %** | 15° |
-| `thr20` | **20 %** | 15° |
+### 已作废的仪表读数预期
 
-宏是否真的进了镜像，已用**镜像字节比对**确认（不是只看 code 大小）：
-`adv1` 与 `base` 只差 2 字节（`02→01`），`adv3` 只差 2 字节（`02→03`），
-位置正好在 `benchSettingsMatch` 与写入路径各一处。
-详见 `bench-variants/README.md`。
-
-**烧写后必须先看示波器 C4 高电平宽度**：
-
-| 变体 | 期望高电平 |
-|---|---|
-| `base` / `adv*` | 4.18 µs |
-| `thr15` | 6.2 µs |
-| `thr20` | 8.3 µs |
-
-若 `thr20` 烧完仍是 4.18 µs，说明宏或 EEPROM 没生效，
-**此时的"无改善"是假阴性，不能当结论**。
+旧版的「烧写后必须看 C4 高电平宽度」表（`base` 4.18 µs / `thr15` 6.2 µs / `thr20` 8.3 µs）
+属于 `thr15/thr20` 实验，这两个变体已退役，表一并作废。
+占空比非单调的结论见 §7.10，仍然有效。
 
 重新生成：`python3 tools/build_variants.py`
 
@@ -657,7 +651,17 @@ rpm = 60e6 / (interval_us × 7 × 6)
  36 us = 40 000 rpm
 ```
 
-默认 0（关闭）；`hs45*` 设 65，`hs90brake` 设 48。
+默认 0（关闭）。**当前镜像的实际取值以上表的 `build.txt` 为准，本节曾写错过：**
+
+| 变体 | `BENCH_MAX_SPEED_INTERVAL_US` |
+|---|---|
+| `base` / `base_diag` | 0（关） |
+| `hs45noguard` / `hs45hold` | 0（关，就是这两份镜像的变量） |
+| `hs45coast` / `hs45brake` | 20 |
+| `hs90brake` | 0（关，见 §7.19） |
+
+早期版本曾把 `hs45*` 设为 65、`hs90brake` 设为 48，两者都已因误触发而修改；
+经过见 §7.16 与 §7.19。
 
 ### 电源
 
@@ -898,8 +902,9 @@ old_routine = 1;      /* ← 错 */
 
 1. 守卫加去抖：连续 `BENCH_OVERSPEED_DEBOUNCE_TICKS`（默认 200 = 10 ms）
    满足才停机；
-2. 守卫阈值按实测转速重设：`hs45*` 用 **20 µs**（≈71 000 rpm，
-   45 % 下不可能误触发），`hs90brake` 用 **12 µs**；
+2. 守卫阈值按实测转速重设：`hs45coast`/`hs45brake` 用 **20 µs**（≈71 000 rpm，
+   45 % 下不可能误触发）；`hs90brake` 当时用 12 µs，后来在 §7.19 进一步关闭为 0。
+   `hs45noguard`/`hs45hold` 从一开始就是 0（就是它们的自变量）。
 3. `benchEndBrake()` 改为可重启状态。
 
 ### 新增的两个诊断镜像
@@ -1199,14 +1204,21 @@ WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
 
 | target | 结果 | Program Size |
 |---|---|---|
-| `DirectApp`（默认，回归） | `0 Error(s), 112 Warning(s)` | `data=26.7 edata+hdata=857 xdata=412 const=2522 **code=14166**` |
-| `BenchRun` | `0 Error(s), 113 Warning(s)` | `data=26.7 edata+hdata=869 xdata=412 const=2562 **code=15271**` |
+| `DirectApp`（默认，回归） | `0 Error(s), 112 Warning(s)` | `data=26.7 edata+hdata=857 xdata=412 const=2522 **code=14172**` |
+| `BenchRun` | `0 Error(s), 124 Warning(s)` | `data=26.7 edata+hdata=880 xdata=412 const=2604 **code=15508**` |
 
-> 2026-10-21 加入解锁三连音（`DIRECT_APP_BENCH_ARM_TONE`，调用 `playInputTune()`）
-> 后重新编译：`BenchRun` code 15237 → 15271（+34 字节），引用 `sounds.c` 的
-> `?PR?PLAYINPUTTUNE`。`DirectApp` 不变（`bench_run.c` 整体被编译排除）。
-> 更早的 2026-10-20 记录：`BenchRun` 由 14732 增至 15237（+505 字节），来自
-> `benchSettingsMatch()` 的逐字段比对。
+> 上表取自 `Objects/AI8051U_DirectApp.build_log.htm` 与
+> `Objects/BenchRun/AI8051U_BenchRun.build_log.htm`（2026-11-03 核对）。
+> 此前这里的数字（DirectApp 14166 / BenchRun 15271 / 113 warning）已过期：
+> 阶段 C 的 `am32_221_contract.c` + EEPROM 双视图让两个 target 的 code、const、
+> edata 都长了一截。下面保留的历史增量叙事只用于说明各次改动的**相对代价**，
+> 绝对值不要与上表相加：
+>
+> - 2026-10-21 加入解锁三连音（`DIRECT_APP_BENCH_ARM_TONE`，调用 `playInputTune()`）：
+>   `BenchRun` code 15237 → 15271（+34 字节），引用 `sounds.c` 的 `?PR?PLAYINPUTTUNE`。
+>   `DirectApp` 不变（`bench_run.c` 整体被编译排除）。
+> - 更早的 2026-10-20：`BenchRun` 由 14732 增至 15237（+505 字节），来自
+>   `benchSettingsMatch()` 的逐字段比对。
 
 `BenchRun` 的 map 关键项：
 
@@ -1217,7 +1229,7 @@ WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
 | 向量 41 | **不存在** |
 | 台架符号 | `DIRECTAPPBENCH{TICK,INIT,RELEASEPWM,ENSURESETTINGS}?_?BENCH_RUN` 均在 CODE 段 |
 
-`python3 firmware/DirectApp/tools/verify_direct_app.py`：**174 checks, 0 failure(s), 4 warning(s)**。
+`python3 firmware/DirectApp/tools/verify_direct_app.py`：**198 checks, 0 failure(s), 4 warning(s)**。
 校验脚本新增两条针对本构建的规则：
 
 - 默认 `DirectApp` target 的 `Define` 必须**为空**；

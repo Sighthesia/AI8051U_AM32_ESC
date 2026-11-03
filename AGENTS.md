@@ -39,9 +39,12 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader，在自�
 
 ## 静态校验
 - `python3 firmware/DirectApp/tools/verify_direct_app.py`，期望 `0 failure(s)`（4 条 warning 是已确认的 DMA 地址问题）。
-  它检查工程/引脚/EEPROM/向量/闸门，但**不能替代编译与上机验证**。
+  它检查工程/引脚/EEPROM/向量/闸门，但**不能替代编译与上机验证**。当前 198 checks。
 - 其中 `C-01` 校验 `ref/` 未被动过，依据 `firmware/DirectApp/tools/ref_manifest.sha256`（3480 个文件）。
   往 `ref/` 里增删任何文件后必须重算该 manifest（按路径排序、`<sha256>  <path>` 两列），否则校验恒为 FAIL。
+- `C-07` 校验 `bench-variants/manifest.json` 与目录里的 hex 一致（sha256/字节数/成员）。
+  该文件由 `tools/build_variants.py` 在每次构建结束时自动重算，**不要手改**；
+  它一旦漂移，`C-07` 会 FAIL，而不是像 2026-11 之前那样默默引用旧镜像。
 - **已知的 `ref/` 与文档不一致**：`ref/AI8051U_BLDC_Project` 已从 `ref/` 删除，
   `README.md` §6 B1 第 3 条证据仍指向它（同族内容仍可在 `ref/Icey7122_AM32_AI8051U/AM32_AI8051U_2.18/Mcu/8051u/` 找到）。
   B1 的判定结论由 2026-10-19 上机实验支撑，不依赖该目录，重开 B1 时才需要修这段引用。
@@ -72,7 +75,7 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader，在自�
 是本平台需要的算法改进：三项是 STM32 专属，一项（提前角公式）台架实测无改善，
 一项（`interruptRoutine`）是**删掉卡死保护**，三项等价。
 
-真正的障碍是结构性的：本工程 `main()` 内嵌 27 处 `directApp*` 安全逻辑，2.21 的
+真正的障碍是结构性的：本工程 `main()` 内嵌 29 处 `directApp*` 调用（14 个符号），2.21 的
 `main.c` 完全没有这些调用点。接入 2.21 = 重做适配层 + 重验整条安全链，属于重做工程。
 
 阶段 C 的准备工作已保留并继续有效：`Mcu/8051u/Src/am32_221_contract.c`（契约符号）、
