@@ -40,3 +40,58 @@
 ## 烧录前提
 - STC-ISP：IRC 频率 40 MHz（固件用 `CHIPID18/24` 自行校准 HIRC，`targets.h` 对 `CPU_FREQUENCY_MHZ != 40` 有 `#error`）。
 - EEPROM 区必须覆盖 `0xFFF800–0xFFFFFF`（2K），否则 IAP 被拒、台架蜂鸣不响；镜像不得侵入该保留区。
+
+#### 2026-11-02 — 阶段 B2 评估：8 个核心函数无可移植的算法改进，方案不执行
+
+阶段 C 完成后评估 B2（把 2.18 的 8 个核心函数实现替换为 2.21 版本，
+保留参考工程 `main()` 与安全链）。逐函数对比 2.18 与 2.21 的实际差异：
+
+| 函数 | 差异 | 判定 |
+|---|---|---|
+| `commutate` | `INVERTED_EXTI` 宏、`RPM_PULSE_PORT` 引脚（均 STM32 专属）；`polling_mode_changeover + 500` vs 硬编码 2500 | **等价**：2.21 默认 `POLLING_MODE_THRESHOLD=2000`，故条件同为 `> 2500` |
+| `interruptRoutine` | **2.21 把卡死保护整段注释掉了**（`average_interval > 125` 的 stuckcounter 逻辑） | **退化**：移植等于删掉保护 |
+| `PeriodElapsedCallback` | 提前角公式 `(ci>>3)*temp` vs `(ci*temp)>>6` | **已实测无改善**（2026-11-02 台架） |
+| `zcfoundroutine` | 同上公式差异 + 删死代码 + `#ifdef NXP` 分支 | **无可移植改进** |
+| `getBemfState` | 只差一行注释 | **等价** |
+| `advanceincrement` | 完全相同 | **等价** |
+| `startMotor` | 完全相同 | **等价** |
+| `changeCompInput` | 平台实现不同（已在七点对照中核实语义等价） | **等价** |
+
+**结论：2.18 → 2.21 在这 8 个核心函数上，没有任何一处是 AI8051U 需要的算法改进。**
+
+执行 B2 只会：引入已实测无改善的提前角公式、删掉卡死保护、失去参考工程已验证可用的代码。
+**因此不执行 B2。**
+
+### 阶段 B 的真正障碍（记录，供将来决策）
+
+参考工程 `main()` 内嵌 **27 处 `directApp*` 安全逻辑**：
+
+```
+directAppInit                ×2   directAppMotorEnablePermitted ×2
+directAppSafeOutputs          ×3   directAppSafeIdleLoop         ×2
+directAppEnableDriver         ×1   directAppBenchReleasePwm      ×1
+directAppBenchEnsureSettings  ×1   directAppBenchDiagStage      ×8
+... 共 27 处
+```
+
+2.21 的 `upstream/Src/main.c` 完全没有这些。直接替换会**丢失整个安全链**
+（电机使能门禁、故障强制关断、DRV8320H 唤醒时序、PWM 放行时机）。
+
+将来若要做真正的 2.21 接入（方案 B1），必须：
+1. 把这 27 处改造成 2.21 `main.c` 可调用的钩子
+2. 但 2.21 原版里**没有这些钩子的调用点**，仍需修改 2.21 的 `main.c`，
+   从而失去逐字节一致性
+3. 或维护一份 2.21 的补丁版本
+4. 且必须重新验证整个安全链
+
+**这是重做工程级别的工作，不是升级。**
+
+### 阶段 C 的成果（保留，有效）
+
+- `firmware/Mcu/8051u/Src/am32_221_contract.c`：2.21 契约符号就绪
+- EEPROM 布局对齐 2.21（字节 5-16 命名 union 双视图），`EEPROM_VERSION 4`
+- `firmware/AM32Core/upstream/`：2.21 逐字节原版，`tools/am32_provenance.py` 保护
+- `docs/AM32_CHANGELOG.md`：来源与许可记录
+- 8 个 bench 变体全部构建通过（0 Error）
+
+**2.21 原版已在仓库内，随时可用于对照或将来接入。**
