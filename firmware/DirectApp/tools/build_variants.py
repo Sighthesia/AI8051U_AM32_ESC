@@ -53,6 +53,14 @@ RETIRED = {
 
     # Coarse duty sweep: replaced by the profile for high->low and braking.
     "sweep", "sweepfast",
+
+    # Profile images from the 2026-10-21 high-speed / brake investigation.
+    # Every question they answered is recorded in BENCHRUN.md 7.16-7.19, and
+    # the rattle they were chasing turned out to be the board (see
+    # bench-variants/README.md).  Keeping seven near-identical 50 kB hex files
+    # around is how the wrong one gets flashed.  Rebuild explicitly if a new
+    # board needs the comparison again: build_variants.py hs45coast
+    "hs45noguard", "hs45hold", "hs45coast", "hs45brake", "hs90brake",
 }
 
 BASE = ("DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,"

@@ -4,34 +4,27 @@
 本节数字与 `manifest.json` 由脚本在每次构建结束时自动重算，不要手改
 （2026-11 之前这两个文件是手工维护的，因此一度与其描述的 hex 差了 +11 字节 code 并引用了错误的 sha256）。
 
-## 当前镜像（7 个）
+## 当前镜像（2 个）
 
 | 变体 | 内容 | code | sha256(前16) |
 |---|---|---|---|
 | `base` | 10 % 油门（对照组，正常转动） | 15462 | `115ad289eb4e914b` |
 | `base_diag` | 同一 10 % 油门；115200 8N1 TX-only 状态诊断 | 16668 | `52f38098dbcf8660` |
-| `hs45noguard` | 45 % → 10 % → 滑行，**无守卫** | 15920 | `5afff646e17ed9f0` |
-| `hs45hold` | 45 % → 45 % → 滑行，无守卫 | 15913 | `e172da76710fa500` |
-| `hs45coast` | 45 % → 10 % → 滑行，守卫 20 µs | 15967 | `ef4a49bfe186304b` |
-| `hs45brake` | 45 % → 10 % → 75 % 刹车，守卫 20 µs | 16037 | `40f07af945a1c9e2` |
-| `hs90brake` | 90 % → 10 % → 75 % 刹车，**无守卫** | 15990 | `8f94e014949741d2` |
 
-七个镜像 SHA256 全部唯一。参数逐个核对 `build.txt`：
+两个镜像都带 `DIRECT_APP_BENCH_RUN=1` + ACK + B2..B5 全 `=1`，
+**会真正驱动电桥**：只能无桨、限流电源上测。
 
-| 变体 | THROTTLE | HIGH | LOW | BRAKE | 周期数 | 守卫 |
-|---|---|---|---|---|---|---|
-| `base` / `base_diag` | 247（默认） | — | — | — | — | 无 |
-| `hs45noguard` | 930 | 900 | 200 | 0 | 3 | 关 |
-| `hs45hold` | 930 | 900 | **900** | 0 | 3 | 关 |
-| `hs45coast` | 930 | 900 | 200 | 0 | 3 | 20 µs |
-| `hs45brake` | 930 | 900 | 200 | 1500 | 3 | 20 µs |
-| `hs90brake` | 1844 | 1800 | 200 | 1500 | **2** | 关 |
+参数：
 
-> **已作废的旧结论**：本文曾写「`hs45brake` 与 `hs90brake` 的 code 相同（16026）」。
-> 当前两者为 16037 / 15990，不同。当时相同是因为两者编译于同一版源码且
-> 参数不改变 code 段长度；重编后 code 已分别变化，不要再用 code 相等来推断参数相同。
-> 参数一律以 `build.txt` 为准。
-> 同理，旧表把 `hs90brake` 记为「守卫 12 µs」，实际 `BENCH_MAX_SPEED_INTERVAL_US=0`（守卫关闭）。
+| 变体 | THROTTLE | 说明 |
+|---|---|---|
+| `base` | 247（默认） | 10 % 占空比，15° 提前角 |
+| `base_diag` | 247（默认） | 同上 + P3.1 每秒一行状态，不改变保护配置 |
+
+> 2026-11 之前本目录有 7 个镜像，另 5 个（`hs45*` / `hs90brake`）属于
+> 2026-10-21 的高速与刹车调查，结论已全部写入 `BENCHRUN.md` §7.16–7.19。
+> 它们已退役：定义仍在 `tools/build_variants.py`，需要对比时显式重建
+> （`python3 tools/build_variants.py hs45coast`）。
 
 ## 已退役的变体
 
@@ -46,6 +39,7 @@
 | `d225`–`d375` | 10–20 % 细扫，已被 profile 取代。`d275` 曾在本目录残留一份镜像（与 `Objects/BenchRun` 逐字节相同），2026-11 已删除 |
 | `ss10hold` `ss15hold` `ss20` `ss20s10` | 软启动自检已完成，起转/运行分离已并入 profile |
 | `sweep` `sweepfast` | 粗扫被 profile 取代 |
+| `hs45noguard` `hs45hold` `hs45coast` `hs45brake` `hs90brake` | 2026-10-21 高速/刹车调查已完成（BENCHRUN.md §7.16–7.19）；抖动已归因硬件，无需再保留 5 份 50 kB 近似镜像 |
 
 ## `base_diag` 状态行
 
@@ -95,9 +89,9 @@ state ready=1 started=1 stopped=0 armed=1 running=0 old=1 step=1 nfault=1 zc=0 c
 
 ```fish
 cd firmware/DirectApp
-python3 tools/build_variants.py                 # 只编译上面 7 个活跃变体
-python3 tools/build_variants.py base hs45coast  # 指定变体
-python3 tools/build_variants.py adv0            # 复现已退役变体
+python3 tools/build_variants.py                 # 只编译上面 2 个活跃变体
+python3 tools/build_variants.py base base_diag  # 指定变体
+python3 tools/build_variants.py hs45coast       # 复现已退役变体
 ```
 
 不带参数时会**自动删除**已退役变体的目录，避免旧镜像堆积；
