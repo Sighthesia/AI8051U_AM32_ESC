@@ -170,16 +170,19 @@ DIRECT_APP_B5_CN3_CLOSED=1
 
 1. **无桨**、电机可自由旋转、母线经限流电源（先设 **5 V / 0.5 A** 试蜂鸣，再升到
    你的目标电压 / 5 A）；
-2. 烧 `Objects/BenchRun/AI8051U_BenchRun.hex`（HEX-386，基址 `0xFF0000`）；
-3. STC-ISP 的 EEPROM 区选 **2K，覆盖 `0xFFF800–0xFFFFFF`**，否则 IAP 会被拒绝、
-   蜂鸣不会响；
-4. 上电后应该听到**三声上电蜂鸣**（`playStartupTune()`，每声 200 ms）；
-5. 紧接着是**三声短促解锁音**（`playInputTune()`，每声 100 ms，音调与上电音不同），
+2. 烧 `bench-variants/base/AI8051U_BenchRun_base.hex`：
+   `python3 tools/flash/stcgal_flash.py --image base --run`（详见 `docs/FLASHING.md`）。
+   命令里**必带 `--skip-options`**（脚本已内置）：写选项字节会让芯片不再启动。
+   **不要用 STC-ISP 手动改 EEPROM 区**，同一个原因，详见 `docs/FLASHING.md` §5；
+3. 上电后应该听到**三声上电蜂鸣**（`playStartupTune()`，每声 200 ms）；
+   听不到就先换 `--image base_diag` 看 P3.1 的 `stage=eeprom_read`（§7.15），
+   卡在那里就是 IAP 被拒，不是固件卡死；
+4. 紧接着是**三声短促解锁音**（`playInputTune()`，每声 100 ms，音调与上电音不同），
    对应 AM32 解锁时的确认音。没有这声就是 `DIRECT_APP_BENCH_ARM_TONE=0`；
-6. 解锁音结束后电机开始转（开环），P4.1 状态灯 1 Hz 闪；
-7. 观察电流表：空载应在几百 mA 量级。**明显偏高或抖动说明换相/极对数不对**，
+5. 解锁音结束后电机开始转（开环），P4.1 状态灯 1 Hz 闪；
+6. 观察电流表：空载应在几百 mA 量级。**明显偏高或抖动说明换相/极对数不对**，
    立即断电；
-8. 要停只能断电（或用 STC-ISP 重新烧回 `DirectApp`）。
+7. 要停只能断电（或重新烧回 `--image directapp`）。
 
 ---
 

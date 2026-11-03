@@ -202,7 +202,8 @@ waitTime  = (commutation_interval >> 1) - advance;        // -> interval/4
 ## 11. 复现
 
 - 母线 25.2 V / **1 A 限流**，无桨；
-- 烧 `firmware/DirectApp/bench-variants/<variant>/` 下的 hex
-  （已编译好 12 个变体：`base`、`adv0/1/3`、`thr15/thr20`、`d225/d250/d275/d325/d350/d375`）；
-- STC-ISP 的 EEPROM 区需覆盖 `0xFFF800–0xFFFFFF`；
+- 烧 `python3 tools/flash/stcgal_flash.py --image base --run`
+  （`base` = 10 % 对照组，`base_diag` = 带 P3.1 状态行的排查版；其余变体已退役，
+  需要时 `python3 tools/build_variants.py <名字>` 重建，见 `bench-variants/README.md`）；
+- **不要**用 STC-ISP 改 EEPROM 区，会写坏选项字节导致不启动（`docs/FLASHING.md` §5）；
 - 上电应有三声蜂鸣，随后自动起转。

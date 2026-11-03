@@ -15,3 +15,6 @@ ref/
 
 # Codegraph index cache
 .codegraph/
+
+# Vendored flash tool: Python bytecode is regenerated on import
+tools/flash/vendor/**/__pycache__/

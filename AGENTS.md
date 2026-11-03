@@ -14,6 +14,8 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader，在自�
 - `docs/DIRECTAPP_PORT_LESSONS.md` — 姊妹工程 DirectAPP 的移植经验（栅极判定方法、延时回绕、闭环抖动 11 项排除记录、安全链设计教训）。
 - `docs/DIRECTAPP_ADAPTER_ARCHITECTURE.md` — DirectAPP `AM32Port/` 适配层的结构记录（5294 行，10 个模块）。含可直接复用的契约：两个安全输出函数的分离、驱动使能握手、`CEN` 永不清除的不变式、六步角色表、P4.1 诊断通道互斥设计。**若将来要重做适配层，先读这份。**
 - `docs/AM32_CHANGELOG.md` — AM32 来源、commit、许可证与本地硬件层边界。
+- `docs/FLASHING.md` — stcgal 烧录手册（接线、三个必选参数、为什么不能用 STC-ISP 改 EEPROM 区）。
+- `tools/flash/stcgal_flash.py` — 烧录入口，依赖已 vendored 在 `tools/flash/vendor/`，无需 pip/venv。
 - `tools/am32_provenance.py` — `--sync` 从 `ref/AM32` 复制到 `firmware/AM32Core/upstream/`，`--check` 用 `docs/AM32_MANIFEST.sha256` 白名单校验（当前 PASS，36 文件）。
 - `tools/mcu_symbol_audit.py` — 比对 AM32 2.21 上游 `main.c` 期望的符号与 `Mcu/8051u/` 实际导出。**当前 `--check` 退出码 1**：唯一缺口是 `comStep` 形状不一致（`main.c` 要函数，`phaseouts.h` 给 fnptr_array）；接 2.21 前必须补 `void comStep(char)` 包装。
 
@@ -65,9 +67,16 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader，在自�
 - **抖动问题已归因于硬件**：2026-10-30 换板后抖动消失，`filter_level=3` 实验无改善、变体已删。不要再往过零确认深度方向挖（`bench-variants/README.md`）。
 - `HANDOVER-起转失败.md` 是当前对外交接文档；`HANDOVER-低速抖动.md` 已被它取代，其提前角假设已作废，只作过程记录。
 
-## 烧录前提
-- STC-ISP：IRC 频率 40 MHz（固件用 `CHIPID18/24` 自行校准 HIRC，`targets.h` 对 `CPU_FREQUENCY_MHZ != 40` 有 `#error`）。
-- EEPROM 区必须覆盖 `0xFFF800–0xFFFFFF`（2K），否则 IAP 被拒、台架蜂鸣不响；镜像不得侵入该保留区。
+## 烧录（stcgal，不用 STC-ISP）
+- 工具在 `tools/flash/`，依赖已 vendored（`vendor/stcgal` + `tqdm` + `pyserial`），**不需要 pip/venv/联网**。
+  `python3 tools/flash/stcgal_flash.py --selftest` 自检，`--list` 看镜像，`--image base --run` 烧录。
+  详细接线与参数理由见 `docs/FLASHING.md`。
+- **每次都必须带 `--skip-options`**（脚本已内置）：写选项字节会让芯片不再启动，姊妹工程已踩过。
+  **不要用 STC-ISP 手动改 EEPROM 区**，同一个原因。
+- `-P stc8d -t 24000` 也不可省：芯片报未校准时钟，不给 trim 值 stcgal 直接中止。
+- 固件在启动后用 `CHIPID18/24` 自行校准 HIRC 到 40 MHz（`targets.h` 对 `CPU_FREQUENCY_MHZ != 40` 有 `#error`）。
+- 设置页在 `0xFFF800`（`EEPROM_START_ADD`），镜像不得侵入该保留区；`stcgal_flash.py` 会校验这一点。
+- 板上**无复位引脚**，ISP 只在复位时进入：先跑命令，等 `Waiting for MCU`，再上电。
 
 ## 停在 AM32 2.18 的决定（结论，细节见 `docs/AM32_221_UPGRADE_ASSESSMENT.md`）
 8 个核心函数（`commutate`/`interruptRoutine`/`PeriodElapsedCallback`/`zcfoundroutine`/

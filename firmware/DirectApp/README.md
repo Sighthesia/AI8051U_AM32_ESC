@@ -392,12 +392,15 @@ HEX-386。此前输出以 `:10000000...` 开头（无扩展基址记录），烧
   近乎吃满 CPU，同级且查询次序最后的 TMR0/CMP 只能抢到缝隙 ⇒ 换相抖动/失步。**必须用空闲
   GPIO 翻转实测**（见 `VALIDATION_CHECKLIST.md` D 节）。
 
-### 4.2 STC-ISP 下载设置（必须与固件一致）
+### 4.2 烧录设置（必须与固件一致）
+
+**用 `tools/flash/stcgal_flash.py`，不要用 STC-ISP**。完整接线、参数与原因见
+`docs/FLASHING.md`。下表只记与固件一致性的要求：
 
 | 选项 | 要求 | 原因 |
 |---|---|---|
-| IRC 频率 | 任意（建议仍选 40 MHz） | `configSystemClock()` 在复位后用 `CHIPID18/CHIPID24` 自行把 HIRC 校准到 40 MHz，不再依赖 ISP 写入的 `IRTRIM`。ISP 值只影响复位到 `configSystemClock()` 执行前的极短窗口（B2） |
-| 数据闪存/EEPROM 区 | 必须让 `0xFFF800–0xFFF9FF` 落在 EEPROM 区内（本 64K 器件参考实现用 2K，即 `0xFFF800–0xFFFFFF`） | `eeprom_address = 0xFFF800`；若 EEPROM 基址不是 `0xFFF800`，IAP 擦除会被硬件拒绝（见 §5.4） |
+| IRC 频率 | 任意（脚本固定告诉 BSL `-t 24000`） | `configSystemClock()` 在复位后用 `CHIPID18/CHIPID24` 自行把 HIRC 校准到 40 MHz，不依赖 ISP 写入的 `IRTRIM`。ISP 值只影响复位到 `configSystemClock()` 执行前的极短窗口（B2） |
+| 选项字节 / 数据闪存区 | **不写**（`--skip-options`） | 写选项字节已实测会让芯片不再启动（`docs/FLASHING.md` §5）。出厂 `program_eeprom_split=65024` 下 `0xFFF800` 在程序区，`saveEEpromSettings()` 的 IAP 擦除会被拒，台架镜像会静默退回安全待机 |
 | 上电启动看门狗 | 任意 | `directAppSafeIdleLoop()` 每轮喂狗 |
 | 外部晶振 | 不使用 | 固件从不使能 XOSC（详见 B2） |
 

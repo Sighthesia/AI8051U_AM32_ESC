@@ -299,7 +299,7 @@ waitTime  = (commutation_interval >> 1) - advance;         // -> interval/4
 ## 10. 复现条件
 
 - 母线 25.2 V / 1 A 限流，无桨；
-- 烧 `firmware/DirectApp/Objects/BenchRun/AI8051U_BenchRun.hex`；
-- STC-ISP 的 EEPROM 区需覆盖 `0xFFF800–0xFFFFFF`；
+- 烧 `python3 tools/flash/stcgal_flash.py --image base --run`（见 `docs/FLASHING.md`）；
+- **不要**用 STC-ISP 改 EEPROM 区，会写坏选项字节导致不启动（`docs/FLASHING.md` §5）；
 - 上电后应听到三声蜂鸣，随后自动起转；
 - 抖动在起转后约 1.8–3.6 s 内出现，之后自行消失。
