@@ -1242,7 +1242,7 @@ WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
 | 向量 41 | **不存在** |
 | 台架符号 | `DIRECTAPPBENCH{TICK,INIT,RELEASEPWM,ENSURESETTINGS}?_?BENCH_RUN` 均在 CODE 段 |
 
-`python3 firmware/DirectApp/tools/verify_direct_app.py`：**198 checks, 0 failure(s), 4 warning(s)**。
+`python3 firmware/DirectApp/tools/verify_direct_app.py`：**201 checks, 0 failure(s), 4 warning(s)**。
 校验脚本新增两条针对本构建的规则：
 
 - 默认 `DirectApp` target 的 `Define` 必须**为空**；

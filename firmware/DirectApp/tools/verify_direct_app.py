@@ -670,6 +670,36 @@ def check_gate() -> None:
     lows = len(re.findall(r"gpio_clear\(P0,\s*P0[0-5]\)", c_code))
     check("AC-07", "all six gate inputs are driven low", lows >= 6, "%d/6" % min(lows, 6))
 
+    # Order, not just presence.  In PWM mode 1 OCiREF is `CNT < CCR`, so
+    # clearing CEN while a channel is still enabled can latch a phase output
+    # at static high and short the half bridge (measured on the sibling
+    # DirectAPP project: 45.4 ms with no edge on the high side).  The safe
+    # state is only safe because CCER is cleared first.
+    safe_body = re.search(r"void directAppSafeOutputs\(void\)\s*\{(.*?)\n\}",
+                          c_code, re.S)
+    body = safe_body.group(1) if safe_body else ""
+    ccer = body.find("CCER1")
+    cen = body.find("CR1")
+    check("AC-07", "channels are disabled before the counter is stopped",
+          ccer != -1 and cen != -1 and ccer < cen,
+          "CCER1 at %s, CR1 at %s" % (ccer, cen))
+    moe = body.find("BKR")
+    check("AC-07", "MOE is cleared after the counter stops",
+          cen != -1 and moe != -1 and cen < moe,
+          "CR1 at %s, BKR at %s" % (cen, moe))
+
+    # No other function may clear CEN.  One writer means one place to get the
+    # order right; a second site would be unguarded by the check above.
+    cen_writers = []
+    for path, text in ((DIRECT_C, c_code), (PERIPH_C, read(PERIPH_C))):
+        for m in re.finditer(r"PWMA->CR1\s*&=\s*~0x01", text):
+            fn = re.findall(r"\nvoid\s+(\w+)\s*\(void\)", text[:m.start()])
+            cen_writers.append("%s:%s" % (os.path.basename(path),
+                                           fn[-1] if fn else "?"))
+    check("AC-07", "CEN is only cleared inside directAppSafeOutputs",
+          cen_writers == ["direct_app.c:directAppSafeOutputs"],
+          ", ".join(cen_writers) or "none")
+
     check("AC-07", "enable path is gated",
           re.search(r"void directAppEnableDriver\(void\)\s*\{\s*if \(!directAppMotorEnablePermitted\(\)\)",
                     c_code) is not None)

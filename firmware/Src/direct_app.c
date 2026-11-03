@@ -96,11 +96,22 @@ void directAppSafeOutputs(void)
 {
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
 
-	/* 1. Take the PWM away from the six gate drive pins and hold them low. */
+	/* 1. Take the PWM away from the six gate drive pins and hold them low.
+	 *
+	 * ORDER MATTERS, and only the order makes this safe:
+	 * CCER (all channels off) must be written BEFORE CR1.CEN is cleared.
+	 * In PWM mode 1 OCiREF is `CNT < CCR`, so clearing CEN while a channel is
+	 * still enabled and CNT happens to be below CCR leaves OCiREF permanently
+	 * true and the phase output latched at static high -- the high side
+	 * conducts continuously while the low side keeps being pulsed.  The
+	 * sibling DirectAPP project measured exactly that: 45.4 ms with no edge on
+	 * A high side, 12 us pulses on the low side, and DRV8320H asserting
+	 * nFAULT (docs/DIRECTAPP_ADAPTER_ARCHITECTURE.md section 6).
+	 * verify_direct_app.py asserts this order; do not reorder these writes. */
 	PWMA_ENO = 0x00;        /* pins are GPIO again */
-	PWMA->CCER1 = 0x00;     /* all channels disabled */
+	PWMA->CCER1 = 0x00;     /* all channels disabled ... */
 	PWMA->CCER2 = 0x00;
-	PWMA->CR1 &= ~0x01;     /* stop the counter */
+	PWMA->CR1 &= ~0x01;     /* ... only now may the counter stop */
 	PWMA->BKR = 0x00;       /* MOE = 0: outputs forced to the idle level */
 	PWMA->OISR = 0x00;      /* ... and the idle level is low on both sides */
 	directAppGatePinsLow();

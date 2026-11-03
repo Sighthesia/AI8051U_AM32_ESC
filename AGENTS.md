@@ -41,7 +41,7 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader，在自�
 
 ## 静态校验
 - `python3 firmware/DirectApp/tools/verify_direct_app.py`，期望 `0 failure(s)`（4 条 warning 是已确认的 DMA 地址问题）。
-  它检查工程/引脚/EEPROM/向量/闸门，但**不能替代编译与上机验证**。当前 198 checks。
+  它检查工程/引脚/EEPROM/向量/闸门，但**不能替代编译与上机验证**。当前 201 checks。
 - 其中 `C-01` 校验 `ref/` 未被动过，依据 `firmware/DirectApp/tools/ref_manifest.sha256`（3480 个文件）。
   往 `ref/` 里增删任何文件后必须重算该 manifest（按路径排序、`<sha256>  <path>` 两列），否则校验恒为 FAIL。
 - `C-07` 校验 `bench-variants/manifest.json` 与目录里的 hex 一致（sha256/字节数/成员）。
