@@ -1210,15 +1210,19 @@ WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
 
 | target | 结果 | Program Size |
 |---|---|---|
-| `DirectApp`（默认，回归） | `0 Error(s), 112 Warning(s)` | `data=26.7 edata+hdata=857 xdata=412 const=2522 **code=14172**` |
-| `BenchRun` | `0 Error(s), 124 Warning(s)` | `data=26.7 edata+hdata=880 xdata=412 const=2604 **code=15508**` |
+| `DirectApp`（默认，回归） | `0 Error(s), 118 Warning(s)` | `data=26.7 edata+hdata=858 xdata=412 const=2522 **code=14183**` |
+| `BenchRun`（`base`，10 %） | `0 Error(s), 126 Warning(s)` | `data=26.7 edata+hdata=880 xdata=412 const=2604 **code=15462**` |
+| `BenchRun`（`base_diag`） | `0 Error(s), 130 Warning(s)` | `data=26.7 edata+hdata=899 xdata=412 const=3017 **code=16668**` |
 
-> 上表取自 `Objects/AI8051U_DirectApp.build_log.htm` 与
-> `Objects/BenchRun/AI8051U_BenchRun.build_log.htm`（2026-11-03 核对）。
-> 此前这里的数字（DirectApp 14166 / BenchRun 15271 / 113 warning）已过期：
-> 阶段 C 的 `am32_221_contract.c` + EEPROM 双视图让两个 target 的 code、const、
-> edata 都长了一截。下面保留的历史增量叙事只用于说明各次改动的**相对代价**，
-> 绝对值不要与上表相加：
+> **这两行必须自己重编一次再读，不要抄 `Objects/BenchRun/*.build_log.htm`。**
+> 那个日志是**最后一次** `BenchRun` 构建的结果，而 `build_variants.py` 会把不同
+> Define 的变体依次编到同一个 `Objects/BenchRun` 目录，所以日志记录的是**最后一个
+> 变体**，不是你要的那个。2026-11 就因此把 `d275` 的 `15508 / 124` 当成了
+> `BenchRun` 的记录值（正确的 `base` 是 `15462 / 126`）。
+> 变体的真实数字一律看 `bench-variants/<变体>/build.txt`，它与 hex 由同一次
+> 构建写出。
+>
+> 下面保留的历史增量叙事只用于说明各次改动的**相对代价**，绝对值不要与上表相加：
 >
 > - 2026-10-21 加入解锁三连音（`DIRECT_APP_BENCH_ARM_TONE`，调用 `playInputTune()`）：
 >   `BenchRun` code 15237 → 15271（+34 字节），引用 `sounds.c` 的 `?PR?PLAYINPUTTUNE`。

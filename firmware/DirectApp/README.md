@@ -204,11 +204,12 @@ WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
 
 ```
 Program Size: data=... code=...
-".\Objects\AI8051U_DirectApp" - 0 Error(s), 112 Warning(s).
+".\Objects\AI8051U_DirectApp" - 0 Error(s), 118 Warning(s).
 ```
 
-结果：`0 Error(s), 112 Warning(s)`（C 编译告警 + 链接告警，绝大多数为
-`register` 关键字被 C251 忽略与未调用段的 `L16/L57` 提示），产物：
+结果（2026-11-03 实测）：`0 Error(s), 118 Warning(s)`，
+`data=26.7 edata+hdata=858 xdata=412 const=2522 code=14183`。
+告警绝大多数为 `register` 关键字被 C251 忽略与未调用段的 `L16/L57` 提示，产物：
 
 | 产物 | 位置 |
 |---|---|
@@ -733,7 +734,7 @@ delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常
 | AC-08 | throttle/config/telemetry 接口分离 | ✅ 静态 | `THROTTLE_PWM_INPUT_WIRED=0`；P1.6/P1.7 高阻；UART1 P3.0/P3.1 单独使用 |
 | AC-09 | 未支持功能与分级验证清单 | ✅ | README §6 B1-B5 与 §7 已记录 |
 | AC-10 | 独立审查与阻塞记录 | ⚠️ 未完成 | 本报告记录 blocker；B2–B5、时钟、GPIO/CMP 初始化窗口未解决，需硬件补证（B1 已于 2026-10-19 上机判定通过）。DMA 地址模型已由 map **证实为不兼容**（见 §4.1.1）；B1 的比较器过零路径已实现且由 map 证实向量 21 可链接/向量 41 不出现（§4.1.2），但时序未上机标定 |
-| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：198 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 112 warning |
+| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：198 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 118 warning |
 
 ---
 
