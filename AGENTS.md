@@ -6,6 +6,18 @@
 - `ref/` — 只读上游参考（约 926 MB：AM32、Icey7122 移植、SeekFree 例程、网表）。**禁止修改、暂存或提交**（`.gitignore` 已忽略）。
 - `.specs/2026-10-18-ai8051u-am32-direct-app-migration.md` — 验收契约 AC-01..AC-11，动代码/文档前先对照。
 - `.agents/skills/siglent-sds800xhd-control/` — 台架示波器（Siglent SDS824X HD，TCP 5025）操作技能。
+- `firmware/AM32Core/upstream/` — AM32 **2.21 逐字节原版**（只读参照，不参与构建），由 `tools/am32_provenance.py --check` 校验。
+- `docs/AM32_221_UPGRADE_ASSESSMENT.md` — **为什么本工程停在 2.18 而不升级 2.21** 的逐函数对比与结论。动 AM32 相关代码前先读。
+- `docs/DIRECTAPP_PORT_LESSONS.md` — 姊妹工程 DirectAPP 的移植经验（栅极判定方法、延时回绕、闭环抖动 11 项排除记录、安全链设计教训）。
+- `docs/AM32_CHANGELOG.md` — AM32 来源、commit、许可证与本地硬件层边界。
+- `tools/mcu_symbol_audit.py` — 比对 AM32 上游 `main.c` 期望的符号与 `Mcu/8051u/` 实际导出（`--check` 有缺口时退出码 1）。
+
+## 与姊妹工程的关系
+`AI8051U_AM32_ESC_DirectAPP` 是同一硬件的另一条路线（AM32 2.21 原版 + 自研 `AM32Port/` 适配层）。
+它**能起转但闭环换相抖动未解决**（CV 0.759），本工程**实测可正常运行**。
+两工程的差异已系统对照并记录在 `docs/DIRECTAPP_PORT_LESSONS.md`；
+不要因为 DirectAPP 用了 2.21 就认为它更"新"——逐函数对比表明 2.21 在核心算法上
+没有本平台需要的改进。
 
 ## 构建（Wine + Keil C251）
 - Wine prefix：`~/.local/share/c251-wine`
