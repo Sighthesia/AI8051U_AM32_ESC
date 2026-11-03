@@ -87,6 +87,45 @@ static uint8_t eeprom_range_ok(uint32_t add, uint32_t length) {
 	return 1;
 }
 
+/* Address for the IAP registers: the offset **inside the EEPROM area**.
+ *
+ * Manual 21.4.1: when the part has an EEPROM area, IAP_ADDRE/ADDRH/ADDRL hold
+ * the offset counted from the start of that area, not the absolute code-flash
+ * address.  The area always ends at FF:FFFFh, so for an EEPROM of N bytes it
+ * spans 0x1000000-N .. 0xFFFFFF and the offset of absolute address A is
+ * A - (0x1000000 - N).
+ *
+ * This board has never had its option bytes rewritten -- every flash went
+ * through stcgal with --skip-options -- so the factory value stands.  The
+ * status packet reports program_eeprom_split = 64512, i.e. N = 1024 bytes at
+ * 0xFFFC00-0xFFFFFF.  The settings page at 0xFFF800 is therefore **program
+ * flash**, and passing it verbatim to the IAP registers is out of range: erase
+ * and program do nothing, saveEEpromSettings() reports failure, bench_ready
+ * stays 0 and the image sits silent after its start-up beep.
+ *
+ * The settings page is defined as the first sector of the EEPROM area, so its
+ * offset is 0.  Expressing it as `absolute - EEPROM_START_ADD` documents that
+ * intent and keeps working if the area is ever configured to start exactly at
+ * EEPROM_START_ADD (a 2 KB area), where the offset would also be 0.
+ *
+ * read_flash_bin() is deliberately NOT changed to match: it reads through a
+ * normal far MOV, which addresses physical flash, so it keeps using the
+ * absolute address.  The two functions therefore describe the same page in two
+ * different address spaces, and that asymmetry is correct.  What must not
+ * happen is converting only one of them and leaving the pair inconsistent --
+ * an earlier revision did exactly that and every provisioning looked like a
+ * failure while the flash was being written to the other address.
+ *
+ * Verified on hardware: this is the configuration in which the bench image
+ * spins (see bench-variants/README.md). */
+static void iap_set_address(uint32_t absolute) {
+	uint32_t offset = absolute - (uint32_t)EEPROM_START_ADD;
+
+	IAP_ADDRE = (uint8_t) (offset >> 16);
+	IAP_ADDRH = (uint8_t) (offset >> 8);
+	IAP_ADDRL = (uint8_t) offset;
+}
+
 bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add) {
 	static uint32_t i;
 
@@ -102,9 +141,7 @@ bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add) {
 
 		IAP_ERASE();
 
-		IAP_ADDRE = (uint8_t) (add >> 16);
-		IAP_ADDRH = (uint8_t) (add >> 8);
-		IAP_ADDRL = (uint8_t) add;
+		iap_set_address(add);
 
 		IAP_TRIG = 0x5A;
 		IAP_TRIG = 0xA5;
@@ -124,9 +161,7 @@ bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add) {
 	for (i = 0; i < length; i++) {
 		CMD_FAIL = 0;
 
-		IAP_ADDRE = (uint8_t) ((add + i) >> 16);
-		IAP_ADDRH = (uint8_t) ((add + i) >> 8);
-		IAP_ADDRL = (uint8_t) (add + i);
+		iap_set_address(add + i);
 		IAP_DATA = *(dat + i);
 
 		IAP_TRIG = 0x5A;
@@ -396,16 +431,31 @@ void loadEEpromSettings(void) {
 	temp_comp_pwm = eepromBuffer.eeppack.comp_pwm;
 }
 
-void saveEEpromSettings(void) {
+/* Last IAP write result: 1 = the block was written and read back identical,
+ * 0 = the write was refused or failed.
+ *
+ * saveEEpromSettings() used to return void and drop save_flash_nolib()'s bool,
+ * so an IAP refusal left no trace anywhere: the bench image then failed its own
+ * read-back check and fell back to safe idle, which on the bench looks exactly
+ * like "the firmware hangs after the beeps".  Three separate causes (EEPROM
+ * version drift, an out-of-range IAP address, and this silent drop) all
+ * presented that way.  Keep the result readable. */
+uint8_t eeprom_last_write_ok = 0;
+
+uint8_t saveEEpromSettings(void) {
     eepromBuffer.eeppack.eeprom_version = eeprom_layout_version;
+    eeprom_last_write_ok = 0;
     /* Never write flash outside the reserved EEPROM sector: the reference port
      * relied on the bootloader's device info and this build must not be able to
      * erase application code. */
     if (sizeof(eepromBuffer.buffer) > EEPROM_RESERVED_SIZE) {
-        return;
+        return 0;
     }
     if (!eeprom_range_ok(eeprom_address, sizeof(eepromBuffer.buffer))) {
-        return;
+        return 0;
     }
-    save_flash_nolib(eepromBuffer.buffer, sizeof(eepromBuffer.buffer), eeprom_address);
+    eeprom_last_write_ok =
+        save_flash_nolib(eepromBuffer.buffer, sizeof(eepromBuffer.buffer),
+                         eeprom_address) ? 1 : 0;
+    return eeprom_last_write_ok;
 }

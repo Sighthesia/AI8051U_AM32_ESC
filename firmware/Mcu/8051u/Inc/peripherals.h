@@ -57,7 +57,7 @@ extern void EXIT3_Init(void);
  * getSmoothedCurrent() is deliberately absent: 2.21 defines it in Src/main.c
  * itself, so providing it here would be a duplicate symbol at link time.
  * -------------------------------------------------------------------------- */
-extern uint8_t temp_comp_pwm; /* 2.21 Src/main.c:335; runtime comp_pwm copy */
+extern volatile uint8_t temp_comp_pwm; /* 2.21 Src/main.c:335; runtime comp_pwm copy */
 extern void initAfterJump(void);         /* 2.21 peripherals.c:39  (no-op)  */
 extern void enableCorePeripherals(void); /* 2.21 peripherals.c:563 (no-op)  */
 extern void setIndividualRGBLed(uint8_t red, uint8_t green, uint8_t blue);

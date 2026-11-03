@@ -114,13 +114,14 @@ stcgal。**用 `tools/flash/stcgal_flash.py` 就不用管这个。**
 
 ---
 
-## 5. 为什么不用 STC-ISP 开 EEPROM 区
+## 5. EEPROM 区必须设为 0
 
-这一条是本文件的重点，因为它已经踩过一次。
+**硬件实测结论：下载时 EEPROM 区设为「0」时固件正常；一旦分配 EEPROM 区，
+设置页写入失败、固件上电卡死。**
 
-### 5.1 固件对 EEPROM 的硬要求
+### 5.1 固件的假设
 
-`firmware/Inc/targets.h` 把设置页钉在：
+`firmware/Inc/targets.h` 把设置页钉在绝对地址 `0xFFF800`：
 
 ```c
 #define EEPROM_START_ADD      (uint32_t)0xFFF800
@@ -128,50 +129,64 @@ stcgal。**用 `tools/flash/stcgal_flash.py` 就不用管这个。**
 ```
 
 `firmware/Mcu/8051u/Src/eeprom.c` 的 `eeprom_range_ok()` 拒绝任何
-`< 0xFFF800` 的写入；链接器保留 `0xFFF800–0xFFFFFF` 整段。
+`< 0xFFF800` 的写入，`iap_set_address()` 把这个**绝对**地址直接送进
+`IAP_ADDRE/ADDRH/ADDRL`，`read_flash_bin()` 也从同一个绝对地址 `memcpy` 读。
 
-### 5.2 出厂的 EEPROM 区不覆盖它
+这条路径只有在 **EEPROM 区为 0 字节、整个 64 KB 都是程序区** 时才成立：
+此时 IAP 寻址的就是绝对代码地址。
 
-芯片出厂 `program_eeprom_split = 65024`，即 EEPROM 区是
-`0xFFFE00–0xFFFFFF`（512 B）。也就是说 **`0xFFF800` 在程序区里**，
-固件的 IAP 擦除会被硬件拒绝。
+### 5.2 分配了 EEPROM 区会怎样
 
-### 5.3 用 STC-ISP 改 EEPROM 区会发生什么
+手册 21.4.1 规定：一旦存在 EEPROM 区，`IAP_ADDRE/ADDRH/ADDRL` 里要放的是
+**区内偏移**，而不是绝对地址。此时：
 
-把 EEPROM 区设成 2K（`0xFFF800–0xFFFFFF`）会让
-`program_eeprom_split = 63488`。但：
+- 写 `0xFFF800` 会被判越界（它在程序区，不在 EEPROM 区内）
+- 擦除与写入失败，`saveEEpromSettings()` 返回 0
+- `directAppBenchEnsureSettings()` 的校验失败，`bench_ready = 0`
+- 固件退回安全待机：**三声蜂鸣后不转，P4.1 不亮**
 
-- **`eeprom_erase_enabled` 出厂为 `True`**，意味着**每次下载都会擦掉整个
-  EEPROM 区**——正好是固件自己的设置页
-- 更关键的是：姊妹工程 `AI8051U_AM32_ESC_DirectAPP` 在 2026-10-25 做过同样的
-  选项写入，回读得到 `msr = fd bf ff f5 f8` 而不是期望的 `fd bf 3e f5 f8`
-  ——**byte 2 被写成了 `FF`**，尽管 stcgal 只改 byte 0 和 byte 4。
-  **芯片随后不再启动**，直到把出厂值写回
-  （`-o program_eeprom_split=65024 -o eeprom_erase_enabled=True
-  -o low_voltage_reset=True -o low_voltage_threshold=1`）才恢复。
-- 结论：**AI8051U 的选项字节布局与 STC8D 的解码不一致**，其含义未经验证。
+现象与「固件卡死」无法区分，这也是本文件要写清这一条的原因。
 
-### 5.4 所以
+### 5.3 踩过的两个坑
 
-- **每次烧录都带 `--skip-options`**，选项字节保持出厂状态
-- 不要用 STC-ISP 手动改 EEPROM 区
-- 如果确实需要更大的设置区，那属于要单独验证的改动，不是烧录步骤
+1. **曾试图用区内偏移修这个问题**（`offset = absolute - EEPROM_START_ADD`），
+   但那只是把写入搬到 EEPROM 区基址，而 `read_flash_bin()` 仍读绝对地址
+   ——写一处、验另一处，永远校验失败。而且本板配置是「无 EEPROM 区」，
+   根本没有「区」可以相对。
+   **正确做法是保持绝对地址不变，把 EEPROM 区设为 0。**
+   静态检查 `IAP write and flash read use the same address space` 会拒绝
+   两者不一致的写法。
 
-### 5.5 那 `base` 还能跑吗
+2. **用 stc-isp 写选项字节本身是危险操作**。姊妹工程
+   `AI8051U_AM32_ESC_DirectAPP` 在 2026-10-25 写入后回读得到
+   `msr = fd bf ff f5 f8` 而不是期望的 `fd bf 3e f5 f8`：**byte 2 被写成
+   `FF`**，尽管 stcgal 只改 byte 0 和 byte 4，**芯片随后不再启动**，直到写回
+   出厂值才恢复。AI8051U 的选项字节布局与 STC8D 解码不一致，含义未验证。
 
-能。`directAppBenchEnsureSettings()`（`firmware/Src/bench_run.c:1101`）
-会先读一次设置页：
+   因此**不要用 stc-isp 或 `-o` 去「试试看」改选项字节**。EEPROM 区设为 0
+   是这套固件要求的配置，应当由板子的既定下载流程保证，而不是每次烧录临时改。
 
-- 读到合法且匹配本构建的块 → 直接用，**不写 flash**
-- 读到空白 → 尝试写；写失败（IAP 被拒）则返回 0，
-  固件退回安全待机（**没有蜂鸣、没有转动**，只有心跳灯）
+### 5.4 烧录时的规则
 
-所以「烧完没反应」有两个可能：IAP 被拒，或者别的问题。
-用 `base_diag` 镜像可以直接分辨——它会在 P3.1 打印
-`stage=eeprom_read` / `stage=eeprom_ready`，卡在 `eeprom_read`
-就是 IAP 被拒。
+- **每次烧录带 `--skip-options`**（`stcgal_flash.py` 已内置），选项字节不被改写
+- 烧前确认芯片的 EEPROM 区是 **0**；已分配过 EEPROM 区的芯片，先恢复为 0
+- 不要在烧录步骤里混淆两件事：`--skip-options` 是「不碰选项字节」，
+  EEPROM 区 = 0 是「板子本来的配置」，两者互不替代
 
-**先确认现象，再决定要不要动 EEPROM 区。** 不要靠改选项字节来「试试看」。
+### 5.5 判断「烧完不转」是哪一步
+
+`directAppBenchInit()` 会用 P4.1 闪一个**状态码**（120 ms 亮 / 120 ms 灭）：
+
+| 闪几次 | 含义 |
+|---|---|
+| 1 | `input < 47`，油门映射没到启动带 |
+| 2 | `!armed`，被守卫清了 |
+| 3 | `!running`，`startMotor()` 没被调用 |
+| 4 | `running`，在换相（若转子仍不动，问题在驱动或 PWM 输出） |
+| 5 | 驱动唤醒时 nFAULT 就是低，桥臂从未交付 |
+
+设置页写入失败（5.2）不会走到这里——那条路径在 `bench_ready == 0` 时就返回了，
+表现为三声蜂鸣后完全无闪、无转。
 
 ---
 

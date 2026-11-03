@@ -69,6 +69,11 @@ void directAppBenchInit(void);
  * Called from tenKhzRoutine(). */
 void directAppBenchTick(void);
 
+/* Incremented on every directAppBenchTick() entry, i.e. once per 20 kHz
+ * interrupt.  Read from main() to tell "the interrupt never ran" apart from
+ * "the interrupt ran but did nothing".  Always compiled, not diag-only. */
+extern volatile uint16_t bench_tick_count;
+
 /* Blink the reset cause (RSTFLAG) on the status LED, once, at the top of
  * main().  Used to tell a watchdog reset from a low-voltage or software one
  * without a debugger. */

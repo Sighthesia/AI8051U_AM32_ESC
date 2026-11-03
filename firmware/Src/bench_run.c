@@ -100,26 +100,92 @@
 #error "DIRECT_APP_BENCH_RUN needs every blocker closed, otherwise directAppEnableDriver() refuses"
 #endif
 
+#ifndef BENCH_DIAG_NFAULT_CONFIRM_TICKS
+#define BENCH_DIAG_NFAULT_CONFIRM_TICKS 20
+#endif
+
+/* A/B control for the nFAULT debounce above.
+ *
+ * 0 = require BENCH_DIAG_NFAULT_CONFIRM_TICKS (20 = 1 ms) of continuous low
+ *     before the run is stopped.  Default; a reconfiguration glitch is 1-2
+ *     samples and must not end the power cycle.
+ * 1 = stop on the first low sample, i.e. the behaviour before the debounce
+ *     existed.  Only for the comparison experiment. */
+#ifndef BENCH_NFAULT_SINGLE_SAMPLE
+#define BENCH_NFAULT_SINGLE_SAMPLE 0
+#endif
+
+
+/* nFAULT debounce state.  Unconditional, not diag-only: the debounce itself is
+ * what the default bench image needs, see the guard in directAppBenchTick(). */
+static uint16_t bench_nfault_streak = 0;
+static uint16_t bench_nfault_longest = 0;
+
 #if DIRECT_APP_BENCH_DIAG
-/* The normal UART1 target uses 9-bit odd parity.  This opt-in image switches
- * only UART1 to ordinary PC-friendly 115200 8N1 after the peripherals have
- * been initialised; the base image remains byte-for-byte unaffected. */
-#define BENCH_DIAG_UART_BAUD 115200UL
+/* The normal UART1 target uses 9-bit odd parity at 500 kBd.  This opt-in image
+ * reconfigures only UART1 to PC-friendly 8N1 after the peripherals have been
+ * initialised; the base image remains byte-for-byte unaffected. */
+/* 460800 Bd.  40 MHz / 4 / 460800 = 21.70 -> Timer2 reload 65514 (0xFFEA),
+ * which gives 454545 Bd, i.e. -1.36%.  Close to the 8N1 tolerance, but the
+ * receiver re-synchronises on every start bit so it works in practice; still
+ * unverified on this board (see docs/SERIAL_DEBUG_RATIONALE.md).
+ *
+ * Why not stay at 115200: one byte takes 86.8 us there, longer than the whole
+ * 20 kHz period (50 us).  At 460800 it is 22.0 us, so a foreground
+ * transmission still lets every interrupt through.  Nothing may transmit from
+ * an ISR either way. */
+#ifndef BENCH_DIAG_UART_BAUD
+#define BENCH_DIAG_UART_BAUD 460800UL
+#endif
+
+/* Output format.  0 = binary frames (default), 1 = the original text line.
+ *
+ * The text line costs about 1.1 kB of code (base_diag minus base) because of
+ * the string literals and the decimal formatter.  The binary frame carries the
+ * same fields at fixed offsets, which the host decodes without parsing.  Text
+ * is kept because BENCHRUN.md and bench-variants/README.md quote the text
+ * format in recorded bench sessions, and a sample that cannot be reproduced is
+ * worse than no sample. */
+#ifndef BENCH_DIAG_TEXT_MODE
+#define BENCH_DIAG_TEXT_MODE 0
+#endif
+
+/* Binary frame layout.  Fixed length, little endian, so the host indexes it
+ * instead of parsing it.  Field table (offsets in bytes):
+ *
+ *    0  2  magic 0xA5 0xC3
+ *    2  1  version (BENCH_DIAG_FRAME_VERSION)
+ *    3  1  flags: bit0 ready, bit1 started, bit2 stopped, bit3 armed,
+ *                  bit4 running, bit5 old_routine, bit6 nfault released
+ *    4  1  step + 1
+ *    5  1  PWMA_ENO
+ *    6  1  PWMA_CCER1
+ *    7  1  PWMA_CCER2
+ *    8  1  PWMA_BKR
+ *    9  1  stop reason
+ *   10  2  zero_crosses
+ *   12  2  commutation_interval
+ *   14  2  waitTime
+ *   16  2  duty_cycle_setpoint
+ *   18  2  duty_cycle
+ *   20  2  start count
+ *   22  2  commutate count
+ *   24  2  comparator ISR count
+ *   26  2  TMR0 ISR count
+ *   28  2  nfault longest streak
+ *   30  2  reserved (0)
+ *   32  1  CRC-8 over bytes 0..31 (poly 0x07, seed 0)
+ *
+ * 33 bytes at 454545 Bd is 726 us of foreground blocking per frame, which is
+ * why the poll interval is ~0.5 s rather than "as fast as possible". */
+#define BENCH_DIAG_FRAME_VERSION 1
+#define BENCH_DIAG_FRAME_LEN 33
 static volatile uint16_t bench_diag_tmr0_count = 0;
 static volatile uint16_t bench_diag_cmp_count = 0;
 static volatile uint16_t bench_diag_commutate_count = 0;
 static volatile uint16_t bench_diag_start_count = 0;
 static volatile uint8_t bench_diag_stop_reason = 0;
-static volatile uint16_t bench_diag_nfault_hits = 0;
-static volatile uint16_t bench_diag_nfault_streak = 0;
-static uint16_t bench_diag_nfault_longest = 0;
 
-/* nFAULT must stay low for this many 20 kHz ticks (1 ms) before the run is
- * aborted.  directAppFaultPinAsserted() reconfigures the pin on every call,
- * so one sample is not trustworthy evidence of a real driver fault. */
-#ifndef BENCH_DIAG_NFAULT_CONFIRM_TICKS
-#define BENCH_DIAG_NFAULT_CONFIRM_TICKS 20
-#endif
 static uint16_t bench_diag_last_report_tick = 0;
 static uint8_t bench_diag_uart_ready = 0;
 
@@ -195,8 +261,15 @@ void directAppBenchDiagStage(const char *stage)
 void directAppBenchDiagInit(void)
 {
 	bench_diag_uart_init();
-	bench_diag_puts("BENCHDIAG base10 115200 8N1 TX=P3.1\r\n");
-	bench_diag_puts("stage=periph enable=");
+	/* Banner stays text on purpose: it is the one line a human reads before a
+	 * capture starts, and it tells the operator which baud rate to configure.
+	 * Everything after it is either a stage line or a binary frame. */
+	bench_diag_puts("BENCHDIAG base10 460800 8N1 TX=P3.1");
+#if !BENCH_DIAG_TEXT_MODE
+	bench_diag_puts(" binary v");
+	bench_diag_putc((char)('0' + BENCH_DIAG_FRAME_VERSION));
+#endif
+	bench_diag_puts("\r\nstage=periph enable=");
 	bench_diag_putc(P35 ? '1' : '0');
 	bench_diag_puts(" nfault=");
 	bench_diag_putc(directAppFaultPinAsserted() ? '0' : '1');
@@ -560,7 +633,18 @@ static int32_t benchStartThrottle(void)
 #endif
 
 /* Values written on a blank part.  A bench configuration, not a flight one. */
-#define BENCH_EEPROM_VERSION      1
+/* MUST track firmware/Inc/version.h's EEPROM_VERSION.
+ *
+ * main.c disarms when `eeprom_layout_version > eepromBuffer.eeppack.eeprom_version`,
+ * so a block written with a lower version is rejected on the next boot and the
+ * motor path is closed.  Stage C raised EEPROM_VERSION 2 -> 4 when the settings
+ * struct adopted the 2.21 field layout but left this at 1, which disarmed every
+ * bench image: three startup beeps, then no heartbeat and no motor, because
+ * directAppBenchTick() returns early on bench_ready == 0.
+ *
+ * Spelled as EEPROM_VERSION rather than a literal so the two cannot drift
+ * apart again; verify_direct_app.py asserts they agree. */
+#define BENCH_EEPROM_VERSION      EEPROM_VERSION
 #define BENCH_INPUT_TYPE          AUTO_IN
 #define BENCH_MOTOR_POLES         14   /* 12N14P = 7 pole pairs */
 /* 1700 KV, 12N14P.  loadEEpromSettings() computes
@@ -610,6 +694,37 @@ static int32_t benchStartThrottle(void)
 
 static uint8_t bench_ready = 0;
 static uint8_t bench_started = 0;
+
+
+/* delayMillis() with the watchdog fed along the way.
+ *
+ * The watchdog period here is 12 * 32768 * 2^(WDT_PS+1) / 40 MHz = 314.6 ms
+ * for WDT_PS = 4, so any single delayMillis() longer than about 300 ms resets
+ * the part.  The diagnostic blink patterns below use 700 ms on-times, which
+ * silently turned a "4 flashes" report into "one ~300 ms flash, then reboot"
+ * and made the answer unreadable.  Feed the dog every 100 ms instead of
+ * remembering to keep every delay short. */
+static void benchDelayMs(uint16_t ms)
+{
+	while (ms > 100) {
+		delayMillis(100);
+		RELOAD_WATCHDOG_COUNTER();
+		ms = (uint16_t)(ms - 100);
+	}
+	if (ms != 0) {
+		delayMillis(ms);
+		RELOAD_WATCHDOG_COUNTER();
+	}
+}
+/* Counts every entry into directAppBenchTick(), i.e. every 20 kHz interrupt.
+ * Not behind DIRECT_APP_BENCH_DIAG on purpose: "did the interrupt run at all"
+ * is the first question on a board whose only output is one LED, and the diag
+ * build is a whole extra flash cycle. */
+volatile uint16_t bench_tick_count = 0;
+/* Failure blink state for the `!bench_ready` path in directAppBenchTick().
+ * Counts half-periods (100 ms each) so the pattern needs no timer of its own. */
+static uint8_t bench_diag_blink_left = 0;
+static uint8_t bench_diag_blink_pause = 0;
 #if DIRECT_APP_BENCH_DIAG
 static uint8_t bench_stopped_diag = 0;
 
@@ -637,6 +752,103 @@ uint8_t directAppBenchStopped(void)
 #endif
 
 #if DIRECT_APP_BENCH_DIAG
+#if !BENCH_DIAG_TEXT_MODE
+/* Binary frame transmitter.
+ *
+ * Fixed 33 byte layout so the host can index it without parsing; see the
+ * BENCH_DIAG_FRAME_LEN comment block above for the field table.  Built in a
+ * local buffer first, because the CRC covers the whole frame and cannot be
+ * computed while streaming.
+ *
+ * Called from the foreground only.  33 bytes at 454545 Bd is 726 us of blocking
+ * time; putting that in an ISR would destroy the 20 kHz loop, which is why this
+ * is a foreground function and why the poll interval is ~0.5 s. */
+static void bench_diag_send_frame(void)
+{
+	uint8_t f[BENCH_DIAG_FRAME_LEN];
+	uint8_t i;
+	uint8_t flags;
+	uint16_t tmr0;
+	uint16_t cmp;
+	uint16_t comm;
+	uint16_t start;
+	uint8_t reason;
+
+	/* Snapshot the ISR counters with interrupts masked: each is 16 bit and is
+	 * incremented from an ISR, so an unmasked read can tear. */
+	__disable_irq();
+	tmr0 = bench_diag_tmr0_count;
+	cmp = bench_diag_cmp_count;
+	comm = bench_diag_commutate_count;
+	start = bench_diag_start_count;
+	reason = bench_diag_stop_reason;
+	__enable_irq();
+
+	flags = 0;
+	if (bench_ready) {
+		flags |= 0x01U;
+	}
+	if (bench_started) {
+		flags |= 0x02U;
+	}
+	if (bench_stopped_diag) {
+		flags |= 0x04U;
+	}
+	if (armed) {
+		flags |= 0x08U;
+	}
+	if (running) {
+		flags |= 0x10U;
+	}
+	if (old_routine) {
+		flags |= 0x20U;
+	}
+	if (!directAppFaultPinAsserted()) {
+		flags |= 0x40U;   /* 1 = released, i.e. no fault */
+	}
+
+	f[0] = 0xA5U;
+	f[1] = 0xC3U;
+	f[2] = BENCH_DIAG_FRAME_VERSION;
+	f[3] = flags;
+	f[4] = (uint8_t)(step + 1);
+	f[5] = PWMA_ENO;
+	f[6] = PWMA_CCER1;
+	f[7] = PWMA_CCER2;
+	f[8] = PWMA_BKR;
+	f[9] = reason;
+	f[10] = (uint8_t)zero_crosses;
+	f[11] = (uint8_t)(zero_crosses >> 8);
+	f[12] = (uint8_t)commutation_interval;
+	f[13] = (uint8_t)(commutation_interval >> 8);
+	f[14] = (uint8_t)waitTime;
+	f[15] = (uint8_t)(waitTime >> 8);
+	f[16] = (uint8_t)duty_cycle_setpoint;
+	f[17] = (uint8_t)(duty_cycle_setpoint >> 8);
+	f[18] = (uint8_t)duty_cycle;
+	f[19] = (uint8_t)(duty_cycle >> 8);
+	f[20] = (uint8_t)start;
+	f[21] = (uint8_t)(start >> 8);
+	f[22] = (uint8_t)comm;
+	f[23] = (uint8_t)(comm >> 8);
+	f[24] = (uint8_t)cmp;
+	f[25] = (uint8_t)(cmp >> 8);
+	f[26] = (uint8_t)tmr0;
+	f[27] = (uint8_t)(tmr0 >> 8);
+	f[28] = (uint8_t)bench_nfault_longest;
+	f[29] = (uint8_t)(bench_nfault_longest >> 8);
+	f[30] = 0U;
+	f[31] = 0U;
+
+	f[BENCH_DIAG_FRAME_LEN - 1] = get_crc8(f, BENCH_DIAG_FRAME_LEN - 1);
+
+	for (i = 0; i < BENCH_DIAG_FRAME_LEN; i++) {
+		bench_diag_putc((char)f[i]);
+	}
+}
+
+#endif /* !BENCH_DIAG_TEXT_MODE */
+
 void directAppBenchDiagReportNow(void)
 {
 	uint16_t tmr0;
@@ -645,6 +857,12 @@ void directAppBenchDiagReportNow(void)
 	uint16_t start;
 	uint8_t reason;
 
+#if !BENCH_DIAG_TEXT_MODE
+	/* Binary is the default: same fields, fixed offsets, 33 bytes, and no
+	 * string literals or decimal formatter in the image. */
+	bench_diag_send_frame();
+	return;
+#else
 	__disable_irq();
 	tmr0 = bench_diag_tmr0_count;
 	cmp = bench_diag_cmp_count;
@@ -678,8 +896,7 @@ void directAppBenchDiagReportNow(void)
 	bench_diag_pair(" cmp=", cmp);
 	bench_diag_pair(" t0=", tmr0);
 	bench_diag_pair(" stop=", reason);
-	bench_diag_pair(" nh=", bench_diag_nfault_hits);
-	bench_diag_pair(" nl=", bench_diag_nfault_longest);
+	bench_diag_pair(" nl=", bench_nfault_longest);
 	bench_diag_puts(" nfault=");
 	bench_diag_putc(directAppFaultPinAsserted() ? '0' : '1');
 	bench_diag_puts(" eno=");
@@ -691,6 +908,7 @@ void directAppBenchDiagReportNow(void)
 	bench_diag_puts(" bkr=");
 	bench_diag_hex8(PWMA_BKR);
 	bench_diag_puts("\r\n");
+#endif /* BENCH_DIAG_TEXT_MODE */
 }
 
 void directAppBenchDiagPoll(void)
@@ -1183,7 +1401,10 @@ uint8_t directAppBenchEnsureSettings(void)
 		eepromBuffer.eeppack.tune[i] = 0xFF;
 	}
 
-	saveEEpromSettings();
+	/* Record whether the IAP write itself was accepted.  The read-back below
+	 * cannot tell "IAP refused" from "wrote something else", and the two need
+	 * different fixes, so keep the transport's own verdict. */
+	eeprom_last_write_ok = saveEEpromSettings();
 
 	/* Prove it landed.  A rejected IAP leaves the sector blank (or at the old
 	 * revision), and then loadEEpromSettings() disarms and this build falls
@@ -1334,6 +1555,8 @@ static void benchStopMotor(void)
 
 void directAppBenchInit(void)
 {
+	uint8_t i;
+
 	if (!bench_ready) {
 		return;     /* no settings block: leave the image disarmed */
 	}
@@ -1431,19 +1654,59 @@ void directAppBenchInit(void)
 	 * never handed to us", which is a different problem from "the motor
 	 * refused to start". */
 	if (directAppFaultPinAsserted()) {
-		/* Five slow flashes, then stay off: nFAULT was low after wake-up. */
+		/* nFAULT was already low after the driver wake-up, so the bridge was
+		 * never handed over.  Use the same 120 ms cadence as the state code
+		 * below and give it a distinct count: 5 flashes.  Every other pattern
+		 * on this pin is 1-4 flashes at this speed, so this cannot be mistaken
+		 * for a start-sequence state. */
 		uint8_t k;
 		for (k = 0; k < 5; k++) {
 			STATUS_LED_PIN = 1;
-			delayMillis(200);
-			RELOAD_WATCHDOG_COUNTER();
+			benchDelayMs(120);
 			STATUS_LED_PIN = 0;
-			delayMillis(200);
-			RELOAD_WATCHDOG_COUNTER();
+			benchDelayMs(120);
 		}
 		bench_started = 0;
 		return;
 	}
+
+	/* One compact state code, three short flashes per digit, then a pause.
+	 *
+	 * Everything before this point has already been checked: settings block
+	 * provisioned, nFAULT released after the driver wake-up.  What is left is
+	 * whether the AM32 start sequence actually armed, and the four states are
+	 * mutually exclusive:
+	 *
+	 *   1 flash  input < 47     throttle mapping never reaches the start band
+	 *   2 flashes !armed        main() or a guard cleared it
+	 *   3 flashes !running      startMotor() was never reached
+	 *   4 flashes running       commutating; if the rotor is still, the fault
+	 *                           is downstream (driver or PWM output)
+	 *
+	 * Deliberately short: a report that blocks for seconds while the 20 kHz
+	 * loop publishes a throttle changes the thing it is measuring, and the
+	 * previous version's 700 ms on-times made the count impossible to read.
+	 * 120 ms per half period is unambiguous and costs under a second.
+	 */
+	{
+		uint8_t state = 4;
+		benchDelayMs(50);          /* let setInput() run at least five times */
+		if (input < 47) {
+			state = 1;
+		} else if (!armed) {
+			state = 2;
+		} else if (!running) {
+			state = 3;
+		}
+		for (i = 0; i < state; i++) {
+			STATUS_LED_PIN = 1;
+			benchDelayMs(120);
+			STATUS_LED_PIN = 0;
+			benchDelayMs(120);
+		}
+		benchDelayMs(600);
+	}
+
 }
 
 void directAppBenchTick(void)
@@ -1455,7 +1718,37 @@ void directAppBenchTick(void)
 	static uint16_t bench_overspeed_ticks = 0;
 #endif
 
+	bench_tick_count++;
+
 	if (!bench_ready) {
+		/* Settings provisioning failed, so the motor path stays closed.  Until
+		 * now this was a silent `return`, and the image looked identical to a
+		 * hang: three startup beeps, then nothing.  Blink the failure on P4.1
+		 * instead, because on the bench the LED is the only output and a
+		 * diagnosis that needs a UART image is one flash cycle too expensive
+		 * when the answer is already known.
+		 *
+		 * Code: N short flashes, 1 s gap, repeat.  N counts the reason.
+		 *   1  saveEEpromSettings() was refused by the IAP transport
+		 *      (EEPROM area is not where the firmware thinks it is)
+		 *   2  the write was accepted but the read-back differs
+		 *      (page not blank and not ours, or the marker did not land)
+		 * Meanwhile the 20 kHz loop keeps running, so the watchdog is fed
+		 * elsewhere; nothing here blocks. */
+		led_ticks++;
+		if (led_ticks >= 2000) {          /* 100 ms at 20 kHz */
+			led_ticks = 0;
+			if (bench_diag_blink_left) {
+				STATUS_LED_PIN = !STATUS_LED_PIN;
+				bench_diag_blink_left--;
+			} else if (bench_diag_blink_pause) {
+				bench_diag_blink_pause--;
+			} else {
+				uint8_t reason = eeprom_last_write_ok ? 2 : 1;
+				bench_diag_blink_left = (uint8_t)(reason * 2 - 1);
+				bench_diag_blink_pause = 20;   /* 2 s between groups */
+			}
+		}
 		return;
 	}
 
@@ -1496,37 +1789,48 @@ void directAppBenchTick(void)
 	}
 
 #if BENCH_STOP_ON_NFAULT
-#if !DIRECT_APP_BENCH_DIAG
+	/* nFAULT has to be debounced, not sampled once.
+	 *
+	 * directAppFaultPinAsserted() reconfigures the pin mode on every call, and
+	 * it is called from this 20 kHz interrupt.  A single sample taken while the
+	 * pin is being reconfigured, or while the DRV8320H briefly re-asserts its
+	 * open-drain output, is not evidence of a real fault -- and stopping on it
+	 * is permanent: benchStopMotor() sets old_routine = 1, and setInput() only
+	 * calls startMotor() while old_routine is clear.  One glitch therefore ends
+	 * the whole power cycle.
+	 *
+	 * That is exactly what happened on the bench: the image reported "3 flashes"
+	 * (!running) and "1 flash" (bench_stopped) and then sat silent forever.
+	 *
+	 * BENCH_DIAG_NFAULT_CONFIRM_TICKS at 20 kHz is 20 ticks = 1 ms of
+	 * *continuous* low.  A real DRV8320H fault holds nFAULT low until it is
+	 * cleared, so 1 ms cannot hide one; a reconfiguration glitch is one or two
+	 * samples.  bench_nfault_longest records the worst streak seen, so a run
+	 * that survived can still report how close it came. */
 	if (directAppFaultPinAsserted()) {
-		benchStopMotor();
-		bench_stopped = 1;
-		return;
-	}
-#else
-	/* Diagnostic variant: measure how long nFAULT is really low instead of
-	 * aborting on the first sample.  directAppFaultPinAsserted() reconfigures
-	 * the pin on every call, so one 20 kHz sample is not trustworthy evidence
-	 * of a real driver fault.  The production branch above keeps its
-	 * single-sample behaviour and its HEX unchanged. */
-	if (directAppFaultPinAsserted()) {
-		if (bench_diag_nfault_streak < 0xFFFFU) {
-			bench_diag_nfault_streak++;
+		if (bench_nfault_streak < 0xFFFFU) {
+			bench_nfault_streak++;
 		}
-		if (bench_diag_nfault_hits < 0xFFFFU) {
-			bench_diag_nfault_hits++;
-		}
-		if (bench_diag_nfault_streak > bench_diag_nfault_longest) {
-			bench_diag_nfault_longest = bench_diag_nfault_streak;
+		if (bench_nfault_streak > bench_nfault_longest) {
+			bench_nfault_longest = bench_nfault_streak;
 		}
 	} else {
-		bench_diag_nfault_streak = 0;
+		bench_nfault_streak = 0;
 	}
-	if (bench_diag_nfault_streak >= BENCH_DIAG_NFAULT_CONFIRM_TICKS) {
+#if BENCH_NFAULT_SINGLE_SAMPLE
+	/* Reference behaviour: stop on the first low sample.
+	 *
+	 * Kept as an A/B control, not as a defensible default.  Comparing the two
+	 * is how "did the debounce change how the loop behaves" gets answered
+	 * without guessing: same image contents, one macro apart. */
+	if (bench_nfault_streak >= 1) {
+#else
+	if (bench_nfault_streak >= BENCH_DIAG_NFAULT_CONFIRM_TICKS) {
+#endif
 		BENCH_STOP_MOTOR(1U);
 		bench_stopped = 1;
 		return;
 	}
-#endif
 #endif
 
 #if BENCH_MAX_SPEED_INTERVAL_US

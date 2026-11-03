@@ -173,6 +173,11 @@ extern uint8_t servo_dead_band; // 舵机死区
 bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add);
 void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len);
 void loadEEpromSettings(void);
-void saveEEpromSettings(void);
+/* Returns 1 only when the block was written and read back identical.  A 0 means
+ * the IAP erase/write was refused (EEPROM area not where the firmware expects
+ * it) or the read-back differed.  Callers that need to know must check it. */
+uint8_t saveEEpromSettings(void);
+/* Result of the most recent saveEEpromSettings() call. */
+extern uint8_t eeprom_last_write_ok;
 
 #endif /* INC_EEPROM_H_ */

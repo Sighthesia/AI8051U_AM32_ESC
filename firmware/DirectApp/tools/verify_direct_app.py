@@ -34,6 +34,7 @@ DIRECT_C = os.path.join(FW, "Src", "direct_app.c")
 MAIN_C = os.path.join(FW, "Src", "main.c")
 BENCH_C = os.path.join(FW, "Src", "bench_run.c")
 SOUNDS_C = os.path.join(FW, "Src", "sounds.c")
+VERSION_H = os.path.join(FW, "Inc", "version.h")
 COMMUTATE_H = os.path.join(FW, "Mcu", "8051u", "Inc", "commutate.h")
 COMMUTATE_C = os.path.join(FW, "Mcu", "8051u", "Src", "commutate.c")
 IT_H = os.path.join(FW, "Mcu", "8051u", "Inc", "stc8051u_it.h")
@@ -1016,6 +1017,21 @@ def check_bench_settings_consistency() -> None:
         check("AC-11", "arming tune reloads the watchdog per step",
               feeds >= delays,
               "%d delayMillis vs %d reloads" % (delays, feeds))
+
+    # The watchdog period is 12 * 32768 * 2^(WDT_PS+1) / 40 MHz = 314.6 ms at
+    # WDT_PS = 4, so any bare delayMillis() longer than ~300 ms resets the part
+    # before the next RELOAD_WATCHDOG_COUNTER().  The stage-report blink used a
+    # 700 ms on-time and turned "4 flashes" into "one ~300 ms flash, then
+    # reboot", which read as a completely different answer.  Bench code must go
+    # through benchDelayMs(), which feeds the dog every 100 ms.
+    bench_start = text.index("void directAppBenchInit(void)")
+    bench_body = text[bench_start:text.index("\n}\n", bench_start)]
+    long_delays = re.findall(r"delayMillis\(\s*(\d+)\s*\)", bench_body)
+    too_long = [d for d in long_delays if int(d) > 300]
+    check("AC-11", "bench delays longer than the watchdog period feed the dog",
+          not too_long,
+          "bare delayMillis(%s)" % ", ".join(too_long) if too_long
+          else "all long delays use benchDelayMs()")
     if "BENCH_STOP_ON_NFAULT" in text:
         tick = code_of(text[text.index("void directAppBenchTick"):
                             text.index("#endif /* DIRECT_APP_BENCH_RUN */")])
@@ -1026,9 +1042,75 @@ def check_bench_settings_consistency() -> None:
         guard = re.search(
             r"directAppFaultPinAsserted\(\)\s*\)\s*\{(.{0,200}?)\}",
             tick, re.S)
+        # Look at the whole debounce block rather than trying to match a brace
+        # pair: the guard now contains a nested if/else, so a non-greedy
+        # \{...\} stops at the first inner brace.
+        at = tick.find("directAppFaultPinAsserted")
+        window = tick[at:at + 900] if at != -1 else ""
         check("AC-11", "nFAULT stops the run instead of being ignored",
-              guard is not None and "benchStopMotor" in guard.group(1),
+              "bench_nfault_streak" in window
+              and ("benchStopMotor" in window or "BENCH_STOP_MOTOR" in window),
               "nFAULT branch does not stop the motor")
+
+        # A single nFAULT sample must not stop the run.
+        #
+        # directAppFaultPinAsserted() reconfigures the pin mode on every call and
+        # runs inside the 20 kHz interrupt, so one sample can read low while the
+        # pin is being reconfigured.  Stopping on it is permanent:
+        # benchStopMotor() sets old_routine = 1 and setInput() only calls
+        # startMotor() while old_routine is clear.  On the bench this produced
+        # "reports 3 flashes (!running) and 1 flash (bench_stopped), then silent
+        # forever".
+        check("AC-11", "nFAULT is debounced before it stops the run",
+              "bench_nfault_streak" in tick
+              and "BENCH_DIAG_NFAULT_CONFIRM_TICKS" in tick,
+              "a single low sample stops the run permanently")
+
+        # The boot report is a diagnostic, not part of a running image.
+        # It blocks for about six seconds at the top of directAppBenchInit()
+        # while the 20 kHz loop is already publishing a throttle; left on, the
+        # motor rattles through the report and can be stopped by it.  It must
+        # default to 0 and be reachable only by an explicit Define.
+        # No multi-second diagnostic block may sit on the boot path.
+        #
+        # An earlier revision put a six-second flash report at the top of
+        # directAppBenchInit(), while the 20 kHz loop was already publishing a
+        # throttle.  It changed the thing it was measuring -- a spinning motor
+        # rattled through it and was stopped by its own report -- and the
+        # 700 ms on-times were longer than the 314 ms watchdog period, so the
+        # count was unreadable.  The state code that replaced it uses 120 ms
+        # halves and runs after the arm decision.
+        check("AC-11", "no long blocking report on the boot path",
+              "DIRECT_APP_BENCH_BOOT_REPORT" not in text,
+              "a multi-second diagnostic block is back in directAppBenchInit()")
+
+        # The report must not contain the arming path.
+        #
+        # Wrapping the whole of directAppBenchInit() in the report guard is an
+        # easy edit to make and it compiles cleanly, because the function then
+        # only declares a variable.  The image beeps and then does nothing --
+        # no arm, no throttle, no bench_started -- which looks like a hardware
+        # fault.  It happened once already.  Check that the three statements
+        # that make the bench run are outside every conditional block.
+        init_start = text.index("void directAppBenchInit(void)")
+        init_body = text[init_start:text.index("\nvoid directAppBenchTick(void)",
+                                               init_start)]
+        depth = 0
+        buried = []
+        for line in init_body.splitlines():
+            st = line.strip()
+            if st.startswith("#if"):
+                depth += 1
+            elif st.startswith("#endif"):
+                depth = max(0, depth - 1)
+            elif depth > 0:
+                for need in ("bench_started = 1", "armed = 1",
+                             "newinput = bench_active_throttle"):
+                    if need in line:
+                        buried.append(need)
+        check("AC-11", "the arming path is not inside a diagnostic guard",
+              not buried,
+              "unconditional: %s" % ", ".join(sorted(set(buried))))
         # The guard must not run before the driver is enabled: bench_ready is
         # set during EEPROM provisioning, long before directAppEnableDriver(),
         # and nFAULT is not meaningful while the DRV8320 is asleep.  Gating on
@@ -1042,13 +1124,81 @@ def check_bench_settings_consistency() -> None:
         tick = code_of(text[text.index("void directAppBenchTick"):
                             text.index("#endif /* DIRECT_APP_BENCH_RUN */")])
         check("AC-11", "overspeed guard uses commutation_interval",
-              "commutation_interval" in tick and "benchStopMotor();" in tick)
+              "commutation_interval" in tick
+              and ("benchStopMotor();" in tick or "BENCH_STOP_MOTOR" in tick))
     # The high-speed opt-in must gate both the throttle range and the ceiling;
     # one gate alone let a 90 % build through in the first attempt.
     if "DIRECT_APP_BENCH_ALLOW_HIGH_SPEED" in text:
         check("AC-11", "high speed is gated behind its own opt-in",
               text.count("!DIRECT_APP_BENCH_ALLOW_HIGH_SPEED") >= 2,
               "expected both the throttle range and the ceiling to be gated")
+
+
+def check_serial_debug() -> None:
+    """Contract for the binary diagnostic stream (tools/dbg/decode_frames.py).
+
+    The frame magic has to be two bytes that cannot appear as the first bytes
+    of an interleaved ASCII text line, and the host decoder and the firmware
+    have to agree on it.  The first attempt used 0xA5 0x5A, where 0x5A is 'Z':
+    the decoder's "printable means text" rule swallowed the second magic byte
+    and every frame was silently lost.  These checks make that class of mistake
+    fail here instead of on the bench.
+    """
+    bench = read(BENCH_C)
+    tool = os.path.join(REPO, "tools", "dbg", "decode_frames.py")
+    if not os.path.isfile(tool):
+        check("S-01", "host frame decoder present", False, tool)
+        return
+    check("S-01", "host frame decoder present", True,
+          os.path.relpath(tool, REPO))
+    tool_text = read(tool)
+
+    def magic_from(text: str, pattern: str):
+        m = re.search(pattern, text)
+        return (int(m.group(1), 16), int(m.group(2), 16)) if m else None
+
+    fw = magic_from(bench, r"f\[0\]\s*=\s*0x([0-9A-Fa-f]+)U?;\s*\n\s*f\[1\]\s*=\s*0x([0-9A-Fa-f]+)U?;")
+    host = magic_from(tool_text, r'MAGIC\s*=\s*b"\\x([0-9A-Fa-f]{2})\\x([0-9A-Fa-f]{2})"')
+    check("S-01", "frame magic is defined in both places", fw is not None and host is not None,
+          "firmware=%s host=%s" % (fw, host))
+    check("S-01", "firmware and host agree on the frame magic", fw == host,
+          "firmware=%s host=%s" % (fw, host))
+
+    # A magic byte that is printable ASCII (or CR/LF) can be produced by a text
+    # line, which makes resynchronisation ambiguous.
+    def printable(b: int) -> bool:
+        return 0x20 <= b <= 0x7E or b in (0x0D, 0x0A)
+
+    bad = [b for b in (fw or ()) if printable(b)]
+    check("S-01", "no magic byte collides with printable ASCII", not bad,
+          "printable magic byte(s): %s" % [hex(b) for b in bad])
+
+    # The frame length must agree, or the host will slice mid-frame.
+    fw_len = macro(bench, "BENCH_DIAG_FRAME_LEN")
+    host_len = re.search(r"FRAME_LEN\s*=\s*(\d+)", tool_text)
+    check("S-01", "frame length agrees", fw_len is not None
+          and host_len is not None and fw_len.strip() == host_len.group(1),
+          "firmware=%s host=%s" % (fw_len, host_len.group(1) if host_len else None))
+
+    # The CRC must be over the same span on both sides.
+    check("S-01", "host CRC matches the firmware polynomial",
+          "0x07" in tool_text and "crc8(frame[:-1])" in tool_text,
+          "poly 0x07 over bytes 0..N-2")
+
+    # Nothing may transmit from an ISR: one byte is 22 us at 460800 and the
+    # 20 kHz period is 50 us, so an ISR transmit destroys the control loop.
+    for name, body in (
+        ("comparator ISR", re.search(r"void interruptRoutine\(void\).*?\n\}",
+                                     read(COMMUTATE_C), re.S)),
+        ("commutation callback", re.search(r"void PeriodElapsedCallback\(void\).*?\n\}",
+                                           read(COMMUTATE_C), re.S)),
+        ("20 kHz loop", re.search(r"void tenKhzRoutine\(void\).*?\n\}",
+                                  read(MAIN_C), re.S)),
+    ):
+        text = body.group(0) if body else ""
+        check("S-01", "%s never transmits" % name,
+              "SBUF" not in text and "bench_diag_putc" not in text,
+              "an ISR must not block for 22 us per byte")
 
 
 def check_main() -> None:
@@ -1091,9 +1241,38 @@ def check_eeprom() -> None:
     check("AC-04", "writes are restricted to the reserved sector",
           "eeprom_range_ok" in code and "EEPROM_START_ADD" in code and "EEPROM_END_ADD" in code)
     check("AC-04", "settings save checks size and range before writing",
-          re.search(r"void saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S) is not None
+          re.search(r"uint8_t saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S) is not None
           and "eeprom_range_ok" in re.search(
-              r"void saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S).group(1))
+              r"uint8_t saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S).group(1))
+
+    # The IAP transport must be given an EEPROM-relative address (manual
+    # 21.4.1), not the absolute code-flash address.  Passing the absolute
+    # address only works when the EEPROM area happens to be 512 B at 0xFFF800,
+    # because then the offset really is 0.  This board reports
+    # program_eeprom_split 64512, i.e. 1 KB at 0xFFFC00, so 0xFFF800 is program
+    # flash and every erase was refused -- which is why the bench image beeped
+    # and then sat disarmed.
+    # IAP writes use the offset inside the EEPROM area; read_flash_bin() uses
+    # the physical address.  That asymmetry is required by manual 21.4.1 and is
+    # the configuration verified to spin on this board:
+    #
+    #   factory program_eeprom_split = 64512  ->  EEPROM 1 KB at 0xFFFC00
+    #   settings page 0xFFF800 is program flash, so a verbatim absolute address
+    #   is out of range and every erase is refused.
+    #
+    # The bug to guard against is not "they differ" -- it is converting one and
+    # forgetting the other, which writes one page and verifies another.
+    iap_body = re.search(r"static void iap_set_address\(uint32_t absolute\)\s*\{"
+                         r"(.*?)\n\}", code, re.S)
+    iap_body = iap_body.group(1) if iap_body else ""
+    read_body = re.search(r"void read_flash_bin\(uint8_t \*dat.*?\n\}", code, re.S)
+    read_body = read_body.group(0) if read_body else ""
+    iap_relative = "EEPROM_START_ADD" in iap_body
+    read_absolute = "(uint8_t volatile far*)add" in read_body
+    check("AC-04", "IAP writes use the EEPROM-area offset", iap_relative,
+          "manual 21.4.1: the settings page is the area's first sector, offset 0")
+    check("AC-04", "flash reads use the physical address", read_absolute,
+          "read_flash_bin() is a far MOV, not an IAP operation")
     check("AC-04", "blank EEPROM (all 0xFF) is detected",
           "_blank" in code and "0xFF" in code)
     check("AC-04", "invalid input type clears disarm flags",
@@ -1271,6 +1450,7 @@ def main() -> int:
     check_peripherals()
     check_dma()
     check_comparator_zero_cross()
+    check_serial_debug()
     check_build_artifacts()
 
     width = max(len(cid) for cid, _, _, _ in results)

@@ -2,17 +2,17 @@
  {
   "variant": "base",
   "hex": "AI8051U_BenchRun_base.hex",
-  "code": "15462",
-  "bytes": 50852,
-  "sha256": "115ad289eb4e914b0dc63931357e3f53b73d97f7fb18fc13d22943c78aa862a1",
+  "code": "15751",
+  "bytes": 51756,
+  "sha256": "342f1f66bc01f8b32eb535e7a06886f7ebb636fe29d1f2cd8c4933c81fe249dd",
   "description": "10 % throttle, 15 deg advance (control)"
  },
  {
   "variant": "base_diag",
   "hex": "AI8051U_BenchRun_base_diag.hex",
-  "code": "16668",
-  "bytes": 55403,
-  "sha256": "52f38098dbcf8660f7f6703fa5049eb5e24d4a58361bb1ae49f6f8ea7cb56657",
-  "description": "10 % throttle, foreground UART state diagnostics (115200 8N1)"
+  "code": "16733",
+  "bytes": 55196,
+  "sha256": "58b052425e3cf77e3ff3549d321b1c79407d668d8462f4a4a9bf2902c14ccac0",
+  "description": "10 % throttle, binary UART state frames at 460800 8N1 (tools/dbg/decode_frames.py)"
  }
 ]

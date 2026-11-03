@@ -62,20 +62,18 @@
  * the variable is seeded once from the setting in loadEEpromSettings(), so the
  * sampling time and the value are identical to before.
  *
- * Type note: 2.21 declares it `volatile`.  It is not qualified volatile here
- * because this port's only writers are loadEEpromSettings() (foreground, before
- * the 20 kHz loop is enabled) and -- in stage B -- the 2.21 main.c itself; no
- * ISR assigns it while phaseouts.c reads it in the commutation ISR.  Adding
- * `volatile` would only cost code size in the six phase functions.  If a later
- * change makes an ISR write it, the qualifier has to be restored on both the
- * definition and the extern, not just here.
- *
- * UNVERIFIED: that `volatile` is unnecessary on this port is a static reading
- * of the current call graph.  The six-phase PWM waveform has not been
- * re-measured with the variable in place; the only evidence for "no behaviour
- * change" is that the value is the same and the read happens at the same point.
+ * Type note: declared `volatile`, matching AM32 2.21
+ * (upstream/Src/main.c:335).  The first version of this port dropped the
+ * qualifier on the argument that only loadEEpromSettings() writes it
+ * (foreground, before the 20 kHz loop runs).  That reading holds today but
+ * is exactly the invariant that rots silently: phaseouts.c reads this
+ * variable from the six-step functions, which run inside the commutator
+ * ISR, so the moment anything writes it from a slower context the
+ * unqualified version is a lost update with no compiler warning.  The cost
+ * is a handful of instructions in the phase functions, and matching
+ * upstream keeps a future 2.21 adoption from rediscovering this.
  */
-uint8_t temp_comp_pwm;
+volatile uint8_t temp_comp_pwm;
 
 /* ========================================================================= */
 /* initAfterJump                                                             */

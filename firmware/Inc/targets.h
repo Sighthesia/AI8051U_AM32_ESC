@@ -216,9 +216,14 @@
  * relocation.  The old APPLICATION_ADDRESS define is gone on purpose. */
 #define EEPROM_START_ADD			(uint32_t)0xFFF800
 /* One 512 byte flash page, reserved at the top of the code flash.  The Keil
- * project must reserve 0xFFF800-0xFFFFFF (see DirectApp/AI8051U_DirectApp.uvproj)
- * and the STC-ISP download must place the data flash (EEPROM) region so that it
- * covers 0xFFF800..0xFFF9FF, otherwise IAP erases fail. */
+ * project must reserve 0xFFF800-0xFFFFFF (see DirectApp/AI8051U_DirectApp.uvproj).
+ *
+ * The download must leave the EEPROM area at **0 bytes**, so the whole 64 KB is
+ * program flash and IAP addresses the absolute code address directly.  If an
+ * EEPROM area is allocated instead, manual 21.4.1 switches IAP_ADDRE/ADDRH/ADDRL
+ * to an area-relative offset, the 0xFFF800 write is then out of range, the
+ * settings block never lands and the bench image stops after its start-up beep.
+ * Measured on hardware (docs/FLASHING.md section 5). */
 #define EEPROM_RESERVED_SIZE		512
 #define EEPROM_END_ADD				(uint32_t)(EEPROM_START_ADD + EEPROM_RESERVED_SIZE - 1)
 #define PWM_CLOCK_MHZ				CPU_FREQUENCY_MHZ

@@ -56,13 +56,35 @@ CODE_BASE = 0xFF0000
 SETTINGS_BASE = 0xFFF800
 
 # name -> path relative to the repository root.
-IMAGES = {
-    "base": VARIANTS / "base" / "AI8051U_BenchRun_base.hex",
-    "base_diag": VARIANTS / "base_diag" / "AI8051U_BenchRun_base_diag.hex",
-    "directapp": PROJ / "Objects" / "AI8051U_DirectApp.hex",
-}
+def _discover_variants() -> dict:
+    """Every bench-variants/<name>/ directory that holds a hex.
 
-BENCH_IMAGES = {"base", "base_diag"}
+    Scanning instead of listing names: build_variants.py adds variants over
+    time (base_nfault_raw was added for an A/B experiment and this script
+    rejected it), and a hardcoded table silently drifts from the directory it
+    is supposed to describe.  The directory is the source of truth.
+    """
+    found = {}
+    if VARIANTS.is_dir():
+        for entry in sorted(VARIANTS.iterdir()):
+            if not entry.is_dir():
+                continue
+            hexes = sorted(entry.glob("*.hex"))
+            if hexes:
+                found[entry.name] = hexes[0]
+    return found
+
+
+def images() -> dict:
+    """name -> hex path, including the non-bench DirectApp safety image."""
+    found = _discover_variants()
+    found["directapp"] = PROJ / "Objects" / "AI8051U_DirectApp.hex"
+    return found
+
+
+# Every bench-variants image enables the gate driver and spins the motor.
+# `directapp` is the only image here that cannot.
+SAFE_IMAGES = {"directapp"}
 
 
 # --------------------------------------------------------------------------
@@ -205,8 +227,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--selftest", action="store_true",
                     help="only verify the vendored tool and the image map")
     ap.add_argument("--list", action="store_true", help="list known images")
-    ap.add_argument("--image", choices=sorted(IMAGES),
-                    help="image to flash (default: probe only)")
+    ap.add_argument("--image",
+                    help="image to flash: any bench-variants name, or "
+                         "directapp (default: probe only).  See --list.")
     ap.add_argument("--hex", type=Path, help="explicit HEX to flash")
     ap.add_argument("--port", default="/dev/ttyUSB0",
                     help="USB-serial device (default: /dev/ttyUSB0)")
@@ -217,20 +240,29 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     if args.list:
-        for name in sorted(IMAGES):
-            path = IMAGES[name]
+        table = images()
+        for name in sorted(table):
+            path = table[name]
             state = "present" if path.is_file() else "MISSING"
-            kind = "bench (spins the motor)" if name in BENCH_IMAGES else "safe"
-            print("%-11s %-8s %-26s %s"
-                  % (name, state, kind, path.relative_to(REPO)))
+            kind = "safe" if name in SAFE_IMAGES else "bench (spins the motor)"
+            print("%-18s %-8s %-26s %s"
+                  % (name, state, kind, _rel(path)))
         return 0
+
+    # Validate the image name before printing anything else: a typo should be a
+    # one-line error, not a wall of PASS lines followed by a failure.
+    table = images()
+    if args.image is not None and args.image not in table:
+        print("unknown image %r; available: %s"
+              % (args.image, ", ".join(sorted(table))), file=sys.stderr)
+        return 2
 
     ok = _print_checks("vendored stcgal:", _vendor_ready())
     if not ok:
         print("\nThe vendored stcgal is incomplete; refusing to flash.")
         return 1
 
-    image = args.hex or (IMAGES[args.image] if args.image else None)
+    image = args.hex or (table[args.image] if args.image else None)
     if image is not None:
         ok = _print_checks("\nimage:", check_image(image)) and ok
         if not ok:
@@ -248,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     print("\nThe board has no reset pin: start the command, wait for")
     print("  'Waiting for MCU, please cycle power'")
     print("then power-cycle the board.  ISP is entered on power-on reset only.")
-    if args.image in BENCH_IMAGES:
+    if args.image is not None and args.image not in SAFE_IMAGES:
         print("\n!! %s is a BENCH image: it enables the gate driver and spins"
               % args.image)
         print("!! the motor.  No propeller, motor free to turn, current-limited")
