@@ -117,10 +117,12 @@
  * P4.4 (compare: the pin table for this package lists P4.4 together with P4.5
  * and CMP- on one pin, and the shipping SeekFree AI8051U34K ESC uses exactly
  * that pin as the comparator negative input).  DIRECT_APP_B1_PROBE=1 builds a
- * firmware that decides this on the board: the comparator runs with
- * CMP+ = DIRECT_APP_B1_PROBE_CMPPS and CMP- = P4.4, its output drives P4.1,
- * which on this board is LED1, while the bridge stays disabled.  See
- * firmware/DirectApp/README.md section 6 (B1) for the measurement procedure.
+ * firmware that decides this on the board: the comparator runs with CMP- = P4.4
+ * and CMP+ cycled over all three phase inputs (P4.6 / P5.0 / P5.1), its output
+ * drives P4.1, which on this board is LED1, while the bridge stays disabled.
+ * The probe sweeps CMPPS itself rather than taking it from a macro, so a wrong
+ * per-phase mapping cannot hide the signal.  See firmware/DirectApp/README.md
+ * section 6 (B1) for the measurement procedure.
  *
  * A probe build must never be shipped: it is mutually exclusive with motor
  * operation (directAppMotorEnablePermitted() returns 0) and it stops driving
@@ -128,10 +130,6 @@
  * ------------------------------------------------------------------------ */
 #ifndef DIRECT_APP_B1_PROBE
 #define DIRECT_APP_B1_PROBE 0
-#endif
-/* CMPPS[1:0]: 0 = P4.6 (A_BMEF_1), 1 = P5.0 (C_BMEF_1), 2 = P5.1 (B_BMEF_1). */
-#ifndef DIRECT_APP_B1_PROBE_CMPPS
-#define DIRECT_APP_B1_PROBE_CMPPS 0
 #endif
 
 extern uint8_t direct_app_blockers;        /* DIRECT_APP_BLOCKERS_OPEN */
