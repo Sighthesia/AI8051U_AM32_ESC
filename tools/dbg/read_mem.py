@@ -32,6 +32,7 @@ directAppBenchDiagRxPoll() in firmware/Src/bench_run.c.
 from __future__ import annotations
 
 import argparse
+import collections
 import sys
 import time
 from pathlib import Path
@@ -52,8 +53,10 @@ DEFAULT_MAP = (REPO / "firmware" / "DirectApp" / "Listings" / "BenchRun"
                / "AI8051U_BenchRun.map")
 # Longest response is 5+64+1 = 70 bytes; at 232558 Bd that is ~3.0 ms on the
 # wire, so 200 ms is a very generous timeout for one round trip.
-RESPONSE_TIMEOUT_S = 0.05   # 26 bytes per round trip is 1.12 ms
-                            # at 232558 Bd; 50 ms is a 45x margin
+RESPONSE_TIMEOUT_S = 0.012  # 26 bytes per round trip is 1.12 ms at
+                            # 232558 Bd; 12 ms is a 10x margin.  This
+                            # is the per-attempt cap, so it also bounds
+                            # how long a miss costs before the retry.
 RETRIES = 2
 
 
@@ -197,24 +200,29 @@ def decode_value(raw: bytes) -> int:
 
 
 def resolve(map_path: str, name: str):
-    """(space, addr, size) for a symbol, or None."""
+    """(space, addr, size) for a symbol, or None.
+
+    The size comes from the map's type column, so a caller that does not pass an
+    explicit --width gets the symbol's real width instead of a global guess.
+    """
     seg = mapfile.find(map_path, name)
     if seg is None:
         return None
-    segment, addr = seg
+    segment, addr, size = seg
     high, _max = mapfile.space_base(segment)
     if high is None:
         return None                       # CODE / BIT: not readable this way
-    return high, addr
+    return high, addr, size
 
 
 def cmd_list(map_path: str) -> int:
     table = mapfile.load(map_path)
     for name in sorted(table):
-        segment, addr = table[name]
+        segment, addr, size = table[name]
         high, _ = mapfile.space_base(segment)
         mark = " " if high is None else "*"
-        print("%s %-6s 0x%04X  %s" % (mark, segment, addr, name))
+        print("%s %-6s 0x%04X  %-5s %s"
+              % (mark, segment, addr, size if size else "-", name))
     print("\n* = readable with --watch / --read "
           "(DATA/EDATA/HDATA/XDATA; CODE and BIT are not)")
     return 0
@@ -225,10 +233,11 @@ def cmd_find(map_path: str, needle: str) -> int:
     if not hits:
         print("no symbol contains %r" % needle, file=sys.stderr)
         return 1
-    for name, segment, addr in hits:
+    for name, segment, addr, size in hits:
         high, _ = mapfile.space_base(segment)
         mark = " " if high is None else "*"
-        print("%s %-6s 0x%04X  %s" % (mark, segment, addr, name))
+        print("%s %-6s 0x%04X  %-5s %s"
+              % (mark, segment, addr, size if size else "-", name))
     return 0
 
 
@@ -298,7 +307,9 @@ def plan_reads(targets):
 
 def cmd_watch(port: str, map_path: str, names, width, interval: float,
               verbose: bool, duration: float = 0.0,
-              csv_path: str | None = None) -> int:
+              csv_path: str | None = None,
+              buffer_s: float = 0.0,
+              start_when: str = "") -> int:
     """Sample immediately, retrying silently until the target answers.
 
     There is deliberately no "wait for power-on" gate.  Gating on PING did not
@@ -322,8 +333,8 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
             print("symbol %r not found, or it lives in CODE/BIT" % name,
                   file=sys.stderr)
             return 1
-        space, addr = sym
-        targets.append((name, space, addr, width if width else DEFAULT_WIDTH))
+        space, addr, size = sym
+        targets.append((name, space, addr, width if width else (size or DEFAULT_WIDTH)))
 
     plan = plan_reads(targets)
     reader = Reader(port, verbose=verbose)
@@ -353,13 +364,33 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
     print("%-8s  %s" % ("t(s)", header))
 
     t0 = time.monotonic()
-    samples = 0
+    samples = 0          # recorded samples (what --duration counts)
+    sweeps = 0           # every successful sweep, recorded or not
     misses = 0
     last_status = -1.0
+    need_flush = True
+    recorded = not start_when
+    ring = collections.deque()
+    rec_t0 = None
+    event_at = None
+
+    def emit(t_rel, values):
+        nonlocal samples
+        cells = ["%-14s" % ("-" if values.get(n) is None else "%d" % values[n])
+                 for n in names]
+        print("%-8.3f  %s" % (t_rel, "  ".join(cells)), flush=True)
+        if csv_file:
+            csv_file.write("%.4f," % t_rel
+                           + ",".join(str(values.get(n, "")) for n in names)
+                           + "\n")
+            csv_file.flush()
+        samples += 1
+
     try:
         while True:
             now = time.monotonic() - t0
-            if duration > 0 and now >= duration:
+            if recorded and rec_t0 is not None and duration > 0 \
+                    and (time.monotonic() - rec_t0) >= duration:
                 print("\ncaptured %.2f s, %d sample(s), %d miss(es)"
                       % (duration, samples, misses))
                 return 0
@@ -367,45 +398,67 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
             sweep_start = time.monotonic()
             values = {}
             try:
-                # Drop banner text and power-up noise before asking.  The
-                # parser resynchronises on the magic regardless, but a stale
-                # burst would otherwise consume the response window.
-                reader.flush_input()
+                # Flush only when the link was just (re)acquired, not every
+                # sweep.  reset_input_buffer() costs a tcdrain round trip on
+                # Linux, which dominated the sample interval (measured 10.5 ms
+                # median instead of the ~1.5 ms the wire allows).
+                if need_flush:
+                    reader.flush_input()
+                    need_flush = False
                 for space, base, length, members in plan:
                     blob = reader.read_mem(space, base, length)
                     for name, off, ln in members:
                         values[name] = decode_value(blob[off:off + ln])
             except RuntimeError:
-                # Target not up yet (or a dropped response).  Discard the sweep
-                # and keep going: this is the normal state before power-on.
                 misses += 1
+                need_flush = True
                 if now - last_status >= 1.0:
                     print("%-8.2f  ... waiting for the target (%d miss(es))"
                           % (now, misses), flush=True)
                     last_status = now
-                time.sleep(0.02)
+                time.sleep(0.005)
                 continue
             except Exception:                                     # noqa: BLE001
-                # The adapter itself went away (USB re-enumeration on power-up).
+                need_flush = True
                 if not reader.reopen():
-                    time.sleep(0.1)
+                    time.sleep(0.05)
                 continue
 
+            sweeps += 1
             elapsed = time.monotonic() - t0
-            samples += 1
-            cells = ["%-14s" % ("-" if values.get(n) is None else "%d" % values[n])
-                     for n in names]
-            # A successful sweep after a gap is worth marking: it is the
-            # moment the board came up, which is the event being chased.
-            mark = "  <- target answered" if misses else ""
-            print("%-8.3f  %s%s" % (elapsed, "  ".join(cells), mark))
-            if csv_file:
-                csv_file.write("%.4f," % elapsed
-                               + ",".join(str(values.get(n, "")) for n in names)
-                               + "\n")
-                csv_file.flush()
             misses = 0
             last_status = -1.0
+
+            if not recorded:
+                # Sampling already runs; decide whether this sweep starts the
+                # record.  The trigger is evaluated against live values, so a
+                # condition like `zero_crosses>100` fires on the crossing sweep
+                # itself, not one sample later.
+                fired = False
+                try:
+                    fired = bool(eval(start_when, {"__builtins__": {}}, dict(values)))
+                except Exception:                                # noqa: BLE001
+                    pass
+                if fired:
+                    recorded = True
+                    rec_t0 = time.monotonic()
+                    event_at = elapsed
+                    print("\n*** start-when fired at t=%.3f s: %s\n"
+                          % (elapsed, start_when), flush=True)
+                    # Replay the ring so the moments before the event survive.
+                    for t_ring, v_ring in ring:
+                        emit(t_ring, v_ring)
+                    ring.clear()
+                else:
+                    ring.append((elapsed, dict(values)))
+                    while ring and (elapsed - ring[0][0]) > buffer_s:
+                        ring.popleft()
+                    continue
+
+            if recorded:
+                if rec_t0 is None:
+                    rec_t0 = time.monotonic()
+                emit(elapsed, values)
 
             if interval > 0:
                 spent = time.monotonic() - sweep_start
@@ -442,7 +495,20 @@ def main(argv: list[str] | None = None) -> int:
                          "26 bytes = 1.12 ms at 232558 Bd.")
     ap.add_argument("--csv", help="also write samples to this CSV file")
     ap.add_argument("--duration", type=float, default=0.0,
-                    help="stop after N seconds (0 = run until Ctrl-C)")
+                    help="stop after N seconds of RECORDED samples (0 = run "
+                         "until Ctrl-C).  Time spent waiting for the target "
+                         "does not count.")
+    ap.add_argument("--buffer", type=float, default=0.0,
+                    help="keep this many seconds of samples in a ring buffer "
+                         "BEFORE the first recorded sample is due, so the "
+                         "moments just before an event are not lost.  Sampling "
+                         "starts immediately either way; this only controls "
+                         "what gets kept.")
+    ap.add_argument("--start-when", default="",
+                    help="record only once this expression first becomes true, "
+                         "e.g. 'zero_crosses>100' or 'commutation_interval<200'. "
+                         "Sampling runs continuously from the first reply, so "
+                         "the transition itself is captured (with --buffer).")
     ap.add_argument("--length", type=int, default=1,
                     help="bytes for --read (default 1)")
     ap.add_argument("--ping", action="store_true", help="check the link")
@@ -500,7 +566,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return cmd_watch(args.port, args.map, names, args.width,
                              args.interval, args.verbose, args.duration,
-                             args.csv)
+                             args.csv, args.buffer, args.start_when)
         except RuntimeError as exc:
             print("FAILED: %s" % exc, file=sys.stderr)
             return 1

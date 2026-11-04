@@ -266,6 +266,31 @@ python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 \
 默认间隔为 0 是有意的：一次往返 26 字节 = 1.12 ms，理论可达 ~890 Hz；限制它的
 应该是链路，而不是脚本里的 `sleep`。需要降低频率时显式给 `--interval`。
 
+### 抓住瞬时事件：`--start-when` 与 `--buffer`
+
+默认行为是「第一条成功采样才开始计时」，这在追瞬时事件时会**漏掉事件本身**：
+实测首次样本出现在脚本启动后 **4.1 秒**，力矩突变就在这段盲区里。
+
+`--start-when` 让采样从第一次应答就开始，只在表达式首次为真时**才开始记录**，
+`--buffer` 保留事件前 N 秒的环形缓冲：
+
+```fish
+python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 \
+    --start-when 'zero_crosses>100' --buffer 3 --duration 10 \
+    --csv /tmp/event.csv \
+    --watch running,filter_level,zero_crosses,average_interval,commutation_interval
+```
+
+- 表达式对**当前采样值**求值，所以 `zero_crosses>100` 在跨越那一刻的样本上就触发
+- 触发时先回放环形缓冲，再继续实时记录，事件前后连续
+- `--duration` 只计**已记录**的样本，等待目标的时间不计
+
+### 采样间隔
+
+`flush_input()` 每轮调用会触发 Linux 的 `tcdrain` 往返，实测把中位间隔拖到
+**10.5 ms**（链路理论值约 1.5 ms）。现在只在链路刚建立或出错后才 flush，
+`RESPONSE_TIMEOUT_S` 也从 50 ms 收到 12 ms。
+
 ### 多变量读取会自动合并
 
 `--watch` 不是每个变量发一次请求，而是先按地址排序、把相邻的合并成一次
