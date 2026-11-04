@@ -18,17 +18,25 @@
  {
   "variant": "base_rx",
   "hex": "AI8051U_BenchRun_base_rx.hex",
-  "code": "17389",
-  "bytes": 57076,
-  "sha256": "de7b14609a90fffc70dd60249985407b74eb4dd7d56536ac4b5a5f50163a9eca",
+  "code": "17392",
+  "bytes": 57082,
+  "sha256": "b563a4770e48e73ad513fa51ea561266f449383ab7c4e90101d8385ad37f7af0",
   "description": "base_diag without periodic frames; RX read-memory only (tools/dbg/read_mem.py)"
+ },
+ {
+  "variant": "rx_cmpo",
+  "hex": "AI8051U_BenchRun_rx_cmpo.hex",
+  "code": "17392",
+  "bytes": 57082,
+  "sha256": "a4d63c5dc342780ff39908bf40e77d98246744e5e4afa0924274184e40764598",
+  "description": "base_rx with the comparator output on P4.1 (no heartbeat) for scope timing of CMPCR2"
  },
  {
   "variant": "rx_f10",
   "hex": "AI8051U_BenchRun_rx_f10.hex",
-  "code": "17389",
-  "bytes": 57076,
-  "sha256": "e15689034b919bdb64cee1519f196920a717c042a4ea6cb5d018919fc59ec9db",
+  "code": "17392",
+  "bytes": 57082,
+  "sha256": "1e03a735b47fb909229e480054065080118f2b6ae0e5bcd48b530660a2288956",
   "description": "base_rx with filter_level starting at 10 instead of 0"
  }
 ]

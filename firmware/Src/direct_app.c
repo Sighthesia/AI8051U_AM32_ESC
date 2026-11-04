@@ -199,11 +199,15 @@ void directAppEnableComparatorZeroCross(void)
 	 *
 	 * CMP- is P4.4 (shares pin 30 with P4.5, where the board's virtual
 	 * neutral network goes) and CMP+ is selected per commutation step by
-	 * phaseouts.c.  CMPOE stays 0, so the comparator output never drives
-	 * P4.1: LED1 keeps working as the status LED and the P4.1 port
+	 * phaseouts.c.  Normally CMPOE stays 0, so the comparator output never
+	 * drives P4.1: LED1 keeps working as the status LED and the P4.1 port
 	 * interrupt (vector 41) is never enabled.  Zero crosses arrive on the
 	 * comparator's own interrupt (vector 21); the edge is armed later by
 	 * PeriodElapsedCallback() -> enableCompInterrupts(), not here.
+	 *
+	 * DIRECT_APP_CMPO_ON_P41 is the one exception: a bench build that hands
+	 * P4.1 to the comparator so a scope can time the flip.  See
+	 * direct_app.h for why that is a diagnostic-only option.
 	 *
 	 * CMPCR2 = 41 matches the reference port: analog filter on (DISFLT=0)
 	 * plus LCDTY=41 digital filter ticks.  The delay this adds relative to
@@ -212,7 +216,22 @@ void directAppEnableComparatorZeroCross(void)
 	P4INTE &= ~0x02;      /* vector 41 (P4.1 port) stays masked forever */
 	CMPCR1 = 0x00;        /* full reset: CMPEN=0, CMPIF=0, PIE=NIE=0, CMPOE=0 */
 	CMPCR2 = 41;          /* LCDTY=41, DISFLT=0, INVCMPO=0 */
-	CMPO_S = 1;           /* CMPOE=0, so this does not touch P4.1 */
+	/* CMPO_S (P_SW2^3) selects which pin carries the comparator output; it is
+	 * NOT the enable.  CMPOE (CMPCR1^1) is the enable.  The two are easy to
+	 * confuse -- setting CMPO_S alone changes nothing observable, which is
+	 * exactly the trap this comment exists to avoid. */
+	CMPO_S = 1;           /* output routed to P4.1 (LED1) */
+#if DIRECT_APP_CMPO_ON_P41
+	/* Diagnostic build: enable the output so a probe can measure when the
+	 * comparator actually flips.  This takes P4.1 away from the heartbeat, so
+	 * a dark LED1 is expected -- not a fault.  Only directAppSafeIdleLoop()
+	 * blinks it, and that loop never runs once the motor path is permitted.
+	 * Vector 41 (P4.1 port) stays masked, so enabling the pin does not also
+	 * enable the port interrupt. */
+	CMPOE = 1;
+#else
+	CMPOE = 0;            /* P4.1 stays the heartbeat LED */
+#endif
 	CMPEXCFG = 0x00;      /* CMP+ = P4.6 until commutate() picks a phase */
 	CMPIF = 0;            /* clear before enabling */
 	/* Zero cross = priority 2: above the 20 kHz loop (Timer4 is fixed at the

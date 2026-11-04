@@ -1311,6 +1311,23 @@ def check_serial_debug() -> None:
         m = re.search(r"if\s*\(commutation_interval\s*<\s*50\)\s*\{\s*"
                       r"filter_level\s*=\s*(\d+)\s*;", mc)
         runaway_level = int(m.group(1)) if m else None
+        # CMPO_S is P_SW2^3 (which pin carries the output); CMPOE is CMPCR1^1
+        # (whether it is driven at all).  Setting only CMPO_S produces no
+        # observable change, which makes it an easy and silent mistake when
+        # someone tries to put the comparator on P4.1 for a scope.
+        hdr = read(os.path.join(REPO, "firmware", "Mcu", "8051u", "Inc", "STC8051U.H"))
+        check("S-02", "CMPO_S is the pin mux bit, CMPOE is the output enable",
+              re.search(r"sbit\s+CMPO_S\s*=\s*P_SW2\^3", hdr) is not None
+              and re.search(r"sbit\s+CMPOE\s*=\s*CMPCR1\^1", hdr) is not None,
+              "the diagnostic P4.1 path must drive CMPOE, not just CMPO_S")
+
+        # And direct_app.c must actually enable CMPOE in that build.
+        da = code_of(read(os.path.join(REPO, "firmware", "Src", "direct_app.c")))
+        check("S-02", "the P4.1 comparator diagnostic drives CMPOE",
+              re.search(r"DIRECT_APP_CMPO_ON_P41[\s\S]{0,600}?CMPOE\s*=\s*1", da)
+              is not None,
+              "CMPO_S alone leaves P4.1 as the heartbeat")
+
         check("S-02", "runaway commutation interval raises filter_level, not lowers it",
               runaway_level is not None and runaway_level >= 6,
               "commutation_interval < 50 gives filter_level = %s; a value below "
@@ -1575,12 +1592,21 @@ def check_comparator_zero_cross() -> None:
         r"#if\s+defined\(AI8051U_DIRECT_APP\)\s*&&\s*DIRECT_APP_B1_COMPARATOR_CLOSED\s*\n"
         r"void\s+directAppEnableComparatorZeroCross\(void\)\s*\{(.*?)\n\}", direct_c, re.S)
     enable_body = enable.group(1) if enable else ""
+    # CMPOE belongs in here only behind DIRECT_APP_CMPO_ON_P41 (the scope
+    # diagnostic).  Any other assignment would hand P4.1 to the comparator in
+    # a normal build and silently kill the status LED.
+    cmpoe_guarded = re.search(
+        r"#if\s+DIRECT_APP_CMPO_ON_P41[\s\S]{0,400}?CMPOE\s*=\s*1[\s\S]{0,400}?#else"
+        r"[\s\S]{0,200}?CMPOE\s*=\s*0", enable_body)
+    cmpoe_unguarded = re.sub(
+        r"#if\s+DIRECT_APP_CMPO_ON_P41[\s\S]*?#endif", "", enable_body)
     check("B1", "the comparator is enabled but its output stays away from P4.1",
-          enable_body != "" and "CMPOE" not in enable_body
+          enable_body != "" and cmpoe_guarded is not None
+          and "CMPOE" not in cmpoe_unguarded
           and re.search(r"CMPEN\s*=\s*1", enable_body) is not None
           and re.search(r"CMPIF\s*=\s*0", enable_body) is not None
           and re.search(r"P4INTE\s*&=\s*~0x02", enable_body) is not None,
-          "CMPOE = 0 keeps P4.1 as the status LED")
+          "CMPOE must be 0 outside the DIRECT_APP_CMPO_ON_P41 diagnostic")
     check("B1", "the comparator interrupt is priority 2 (below TMR0, above the loop)",
           re.search(r"PCMPH\s*=\s*1\s*;\s*PCMP\s*=\s*0\s*;", enable_body) is not None,
           "PINIPH/PINIPL only cover the P4 port interrupt, not vector 21")

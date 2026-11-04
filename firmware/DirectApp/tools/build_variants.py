@@ -216,6 +216,12 @@ VARIANTS = {
     "rx_f10": ("DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_DIAG_NO_FRAMES=1,"
                "DIRECT_APP_BENCH_FILTER_LEVEL=10",
                "base_rx with filter_level starting at 10 instead of 0"),
+    # Comparator output on P4.1 instead of the heartbeat, so a scope can time
+    # the flip and calibrate CMPCR2's digital-filter delay.  LED1 goes dark.
+    "rx_cmpo": ("DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_DIAG_NO_FRAMES=1,"
+                "DIRECT_APP_CMPO_ON_P41=1",
+                "base_rx with the comparator output on P4.1 (no heartbeat) for "
+                "scope timing of CMPCR2"),
 
 
     # Advance sweep.  7.5 deg per step: 0 / 7.5 / 15 / 22.5.

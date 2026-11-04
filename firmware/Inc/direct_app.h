@@ -158,6 +158,29 @@ extern void directAppDisableDriver(void);
  * encoded by C251, so the zero cross uses the comparator's own vector 21.
  * CMPCR2 (LCDTY digital filter, analog filter) is not calibrated yet, see
  * firmware/DirectApp/README.md section 4.1.2. */
+/* Route the comparator output to P4.1 (CMPOE=1) instead of the heartbeat.
+ *
+ * Diagnostic builds only.  On this board P4.1 is LED1, and the safe-idle loop
+ * blinks it as a heartbeat -- so the comparator output and "the MCU is alive"
+ * cannot share the pin.  That is why the skill's channel map lists C4 as
+ * P4.1/CMP while a normal build shows a 1 Hz square wave there, not a zero
+ * cross.
+ *
+ * With this on, CMPOE=1 and the scope can measure the comparator's actual
+ * transition time, which is what calibrating CMPCR2's digital-filter delay
+ * needs.  The heartbeat stops, so a dark LED is expected; the watchdog and the
+ * safe-output re-assertion are unaffected.
+ *
+ * 0 = heartbeat on P4.1, comparator stays on vector 21 (default)
+ * 1 = comparator output on P4.1, heartbeat off */
+#ifndef DIRECT_APP_CMPO_ON_P41
+#define DIRECT_APP_CMPO_ON_P41 0
+#endif
+
+#if DIRECT_APP_CMPO_ON_P41 && !DIRECT_APP_BENCH_DIAG
+#error "DIRECT_APP_CMPO_ON_P41 needs DIRECT_APP_BENCH_DIAG: it is a bench instrument, not a flight build."
+#endif
+
 extern void directAppEnableComparatorZeroCross(void);
 #endif
 /* Never returns. Keeps the bridge disabled, services the watchdog, and blinks
