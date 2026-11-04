@@ -603,6 +603,7 @@ void main(void)
 	while (1)
 	{
 #if DIRECT_APP_BENCH_DIAG
+		directAppBenchDiagRxPoll();
 		directAppBenchDiagPoll();
 #endif
 		e_com_time = (commutation_intervals[0] + commutation_intervals[1] +

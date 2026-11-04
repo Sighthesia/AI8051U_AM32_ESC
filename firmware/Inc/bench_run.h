@@ -42,6 +42,9 @@ uint8_t directAppBenchStarted(void);
 uint8_t directAppBenchStopped(void);
 void directAppBenchDiagInit(void);
 void directAppBenchDiagStage(const char *stage);
+/* Poll one RX byte if available.  Never blocks, never enables the UART
+ * interrupt; call once per main-loop pass. */
+void directAppBenchDiagRxPoll(void);
 void directAppBenchDiagPoll(void);
 void directAppBenchDiagReportNow(void);
 void directAppBenchDiagStartMotor(void);

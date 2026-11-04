@@ -1213,7 +1213,50 @@ def check_serial_debug() -> None:
               "banner=%s configured=%d"
               % (banner.group(1) if banner else "missing", want))
 
-    # Nothing may transmit from an ISR: one byte is 22 us at 460800 and the
+    # ---- RX command channel (L2) -------------------------------------------
+    #
+    # The firmware parser and the host encoder have to agree on every field, or
+    # the tool silently reads the wrong bytes.  The first draft of the task
+    # description got the READ_MEM length wrong (7 instead of 8) and put the
+    # space selector in the wrong byte; these checks pin the layout that
+    # tools/dbg/protocol.py actually emits.
+    proto = os.path.join(REPO, "tools", "dbg", "protocol.py")
+    if os.path.isfile(proto):
+        proto_text = read(proto)
+        fw0 = re.search(r"BENCH_RX_REQ_MAGIC0\s+0x([0-9A-Fa-f]+)U", bench)
+        fw1 = re.search(r"BENCH_RX_REQ_MAGIC1\s+0x([0-9A-Fa-f]+)U", bench)
+        ho = re.search(r'REQ_MAGIC\s*=\s*b"\\x([0-9A-Fa-f]{2})\\x([0-9A-Fa-f]{2})"',
+                       proto_text)
+        fw_pair = (int(fw0.group(1), 16), int(fw1.group(1), 16)) if fw0 and fw1 else None
+        ho_pair = (int(ho.group(1), 16), int(ho.group(2), 16)) if ho else None
+        check("S-02", "RX request magic agrees between firmware and host",
+              fw_pair is not None and fw_pair == ho_pair,
+              "firmware=%s host=%s" % (fw_pair, ho_pair))
+
+        # READ_MEM is 8 bytes: magic 2 + cmd 1 + len 1 + addr 3 + crc 1.
+        req_len = (macro(bench, "BENCH_RX_READ_REQ_LEN") or "").rstrip("UuLl")
+        check("S-02", "READ_MEM request is 8 bytes", req_len == "8",
+              "BENCH_RX_READ_REQ_LEN=%s" % req_len)
+
+        rx = re.search(r"void directAppBenchDiagRxPoll\(void\)\s*\{(.*?)\n\}",
+                       bench, re.S)
+        rx_body = rx.group(1) if rx else ""
+        check("S-02", "RX parser reads len/space/addr from the documented offsets",
+              re.search(r"len\s*=\s*bench_rx_buf\[3\]", rx_body) is not None
+              and re.search(r"space\s*=\s*bench_rx_buf\[4\]", rx_body) is not None
+              and "bench_rx_buf[5]" in rx_body and "bench_rx_buf[6]" in rx_body,
+              "len=byte3, space=byte4, addr=byte5..6")
+        check("S-02", "RX poll contains no busy wait",
+              "while" not in rx_body and "do {" not in rx_body,
+              "a spinning poll would stall the 20 kHz loop")
+        check("S-02", "RX poll does not enable the UART interrupt",
+              re.search(r"\bES\s*=\s*1", rx_body) is None,
+              "polling only; ES stays 0")
+        cmds = sorted(set(re.findall(r"BENCH_RX_CMD_\w+\s+0x([0-9A-Fa-f]+)U", bench)))
+        check("S-02", "RX command set is read-only",
+              cmds == ["01", "02"], "commands found: %s" % cmds)
+
+    # Nothing may transmit from an ISR: one byte is 43 us at 230400 and the
     # 20 kHz period is 50 us, so an ISR transmit destroys the control loop.
     for name, body in (
         ("comparator ISR", re.search(r"void interruptRoutine\(void\).*?\n\}",

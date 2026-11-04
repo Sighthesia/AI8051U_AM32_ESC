@@ -249,7 +249,10 @@ static void bench_diag_uart_init(void)
 	P3M0 = (P3M0 & (uint8_t)~0x03U) | 0x02U; /* TX push-pull, RX high-Z */
 	P3M1 = (P3M1 & (uint8_t)~0x03U) | 0x01U;
 	P_SW1 &= (uint8_t)~0xC0U;    /* UART1 on P3.0/P3.1 */
-	SCON = 0x40U;                 /* mode 1, 8 data bits, TX only */
+	/* REN=1 so the RX command channel (directAppBenchDiagRxPoll) can read
+	 * requests.  Polled only: ES stays 0, so a received byte can never
+	 * preempt the 20 kHz loop.  The RX pin is already a high-Z input above. */
+	SCON = 0x50U;                 /* mode 1, 8 data bits, RX enabled (polled) */
 	USARTCR2 = 0x00U;             /* disable parity extension: 8N1 */
 	AUXR |= 0x01U | 0x04U;
 	AUXR &= (uint8_t)~0x10U;
@@ -921,6 +924,213 @@ void directAppBenchDiagReportNow(void)
 	bench_diag_hex8(PWMA_BKR);
 	bench_diag_puts("\r\n");
 #endif /* BENCH_DIAG_TEXT_MODE */
+}
+
+/* RX command channel: read memory only.  No writes, no pause, no breakpoints.
+ *
+ * Frame format matches tools/dbg/protocol.py and the space selection matches
+ * tools/dbg/mapfile.py space_base(): the address is 24-bit A23..A0 and its
+ * highest byte doubles as the space selector, so no extra field is needed.
+ *
+ *   READ_MEM request, 8 bytes: 3C C5 01 len space addrH addrL crc
+ *   PING     request, 5 bytes: 3C C5 02 00 crc
+ *   response:                  A5 C3 cmd status len data... crc
+ *
+ * CRC-8 covers every byte before the CRC itself (poly 0x07, seed 0), the same
+ * update_crc8() the rest of the firmware uses. */
+#define BENCH_RX_REQ_MAGIC0  0x3CU
+#define BENCH_RX_REQ_MAGIC1  0xC5U
+#define BENCH_RX_RSP_MAGIC0  0xA5U
+#define BENCH_RX_RSP_MAGIC1  0xC3U
+#define BENCH_RX_CMD_READ    0x01U
+#define BENCH_RX_CMD_PING    0x02U
+#define BENCH_RX_ST_OK       0x00U
+#define BENCH_RX_ST_RANGE    0x01U
+#define BENCH_RX_ST_UNKNOWN  0x02U
+#define BENCH_RX_ST_BADARG   0x03U
+#define BENCH_RX_MAX_LEN     64U
+#define BENCH_RX_READ_REQ_LEN 8U
+#define BENCH_RX_PING_REQ_LEN 5U
+#define BENCH_RX_TIMEOUT_TICKS 2000U   /* 2000 x 50us = 100 ms */
+
+/* Space selector values, i.e. the high byte of the 24-bit address.  These are
+ * also the DATA/EDATA/XDATA limits the range check enforces. */
+#define BENCH_RX_SPACE_DATA  0x00U
+#define BENCH_RX_SPACE_EDATA 0x01U
+#define BENCH_RX_SPACE_XDATA 0x02U
+#define BENCH_RX_DATA_MAX    0x007FU
+#define BENCH_RX_EDATA_MAX   0x07FFU
+#define BENCH_RX_XDATA_MAX   0xFFFFU
+
+static uint8_t bench_rx_buf[BENCH_RX_READ_REQ_LEN];
+static uint8_t bench_rx_len = 0;
+static uint16_t bench_rx_start_tick = 0;
+
+/* Read one byte out of the requested space.  The caller has already checked
+ * that the space is valid and that the whole run fits, so no bounds test here. */
+static uint8_t bench_rx_read_byte(uint8_t space, uint16_t addr)
+{
+	if (space == BENCH_RX_SPACE_DATA) {
+		return *(uint8_t data *)(addr);
+	}
+	if (space == BENCH_RX_SPACE_EDATA) {
+		return *(uint8_t edata *)(addr);
+	}
+	return *(uint8_t xdata *)(addr);
+}
+
+/* Send one response frame.  Streaming instead of building the frame in a
+ * buffer keeps 70 bytes of stack out of a 20 kHz loop that has none to spare.
+ *
+ * BLOCKING BUDGET: worst case 5+64+1 = 70 bytes @ 232558 Bd (the rate the
+ * integer divisor actually produces for 230400) is about 3.0 ms of foreground
+ * blocking.  bench_diag_putc() is bounded, so a stuck TX pin cannot hang the
+ * loop.  3.0 ms is accepted because the request only arrives when a host asks
+ * for it; nothing in this path runs on its own. */
+static void bench_rx_send_frame(uint8_t cmd, uint8_t status, uint8_t space,
+	uint16_t addr, uint8_t len)
+{
+	uint8_t crc = 0;
+	uint8_t i;
+	uint8_t b;
+
+	crc = update_crc8(BENCH_RX_RSP_MAGIC0, crc);
+	bench_diag_putc((char)BENCH_RX_RSP_MAGIC0);
+	crc = update_crc8(BENCH_RX_RSP_MAGIC1, crc);
+	bench_diag_putc((char)BENCH_RX_RSP_MAGIC1);
+	crc = update_crc8(cmd, crc);
+	bench_diag_putc((char)cmd);
+	crc = update_crc8(status, crc);
+	bench_diag_putc((char)status);
+	crc = update_crc8(len, crc);
+	bench_diag_putc((char)len);
+	for (i = 0; i < len; i++) {
+		b = bench_rx_read_byte(space, (uint16_t)(addr + i));
+		crc = update_crc8(b, crc);
+		bench_diag_putc((char)b);
+	}
+	bench_diag_putc((char)crc);
+}
+
+/* Poll one RX byte if one is waiting.  Never blocks and never enables the UART
+ * interrupt, so this cannot disturb the 20 kHz loop: it costs a couple of
+ * instructions per pass when the line is idle. */
+void directAppBenchDiagRxPoll(void)
+{
+	uint8_t c;
+	uint8_t cmd;
+	uint8_t len;
+	uint8_t space;
+	uint8_t crc;
+	uint8_t i;
+	uint16_t addr;
+	uint16_t max_addr;
+
+	/* A partial frame must not sit in the buffer forever: a host that is
+	 * unplugged mid-request would otherwise leave the parser wedged and the
+	 * next request would be spliced onto the stale prefix. */
+	if (bench_rx_len != 0U &&
+	    (uint16_t)(tenkhzcounter - bench_rx_start_tick) > BENCH_RX_TIMEOUT_TICKS) {
+		bench_rx_len = 0U;
+	}
+
+	/* One byte per pass, never a spin on the flag: an idle line costs one
+	 * test here and the function returns. */
+	if (!RI) {
+		return;
+	}
+	c = SBUF;
+	RI = 0;
+
+	if (bench_rx_len == 0U) {
+		if (c == BENCH_RX_REQ_MAGIC0) {
+			bench_rx_buf[0] = c;
+			bench_rx_len = 1U;
+			bench_rx_start_tick = tenkhzcounter;
+		}
+		return;
+	}
+
+	if (bench_rx_len == 1U) {
+		if (c == BENCH_RX_REQ_MAGIC1) {
+			bench_rx_buf[1] = c;
+			bench_rx_len = 2U;
+		} else {
+			bench_rx_len = 0U;      /* not a magic pair: start over */
+		}
+		return;
+	}
+
+	bench_rx_buf[bench_rx_len] = c;
+	bench_rx_len++;
+	cmd = bench_rx_buf[2];
+
+	if (cmd == BENCH_RX_CMD_READ) {
+		if (bench_rx_len < BENCH_RX_READ_REQ_LEN) {
+			return;
+		}
+		crc = 0U;
+		for (i = 0; i < BENCH_RX_READ_REQ_LEN - 1U; i++) {
+			crc = update_crc8(bench_rx_buf[i], crc);
+		}
+		if (crc != bench_rx_buf[BENCH_RX_READ_REQ_LEN - 1U]) {
+			bench_rx_len = 0U;      /* bad CRC: drop silently */
+			return;
+		}
+
+		len = bench_rx_buf[3];
+		space = bench_rx_buf[4];
+		addr = (uint16_t)(((uint16_t)bench_rx_buf[5] << 8) | bench_rx_buf[6]);
+
+		if (len < 1U || len > BENCH_RX_MAX_LEN) {
+			bench_rx_send_frame(cmd, BENCH_RX_ST_BADARG, space, addr, 0U);
+		} else if (space == BENCH_RX_SPACE_DATA) {
+			max_addr = BENCH_RX_DATA_MAX;
+		} else if (space == BENCH_RX_SPACE_EDATA) {
+			max_addr = BENCH_RX_EDATA_MAX;
+		} else if (space == BENCH_RX_SPACE_XDATA) {
+			max_addr = BENCH_RX_XDATA_MAX;
+		} else {
+			bench_rx_send_frame(cmd, BENCH_RX_ST_RANGE, space, addr, 0U);
+			bench_rx_len = 0U;
+			return;
+		}
+
+		/* addr + len - 1 has to stay inside the space.  Subtracting instead
+		 * of adding keeps this in 16 bits, so a request near 0xFFFF cannot
+		 * wrap past the limit. */
+		if (addr > max_addr ||
+		    (uint16_t)(max_addr - addr) < (uint16_t)(len - 1U)) {
+			bench_rx_send_frame(cmd, BENCH_RX_ST_RANGE, space, addr, 0U);
+		} else {
+			bench_rx_send_frame(cmd, BENCH_RX_ST_OK, space, addr, len);
+		}
+		bench_rx_len = 0U;
+		return;
+	}
+
+	if (cmd == BENCH_RX_CMD_PING) {
+		if (bench_rx_len < BENCH_RX_PING_REQ_LEN) {
+			return;
+		}
+		crc = 0U;
+		for (i = 0; i < BENCH_RX_PING_REQ_LEN - 1U; i++) {
+			crc = update_crc8(bench_rx_buf[i], crc);
+		}
+		if (crc != bench_rx_buf[BENCH_RX_PING_REQ_LEN - 1U]) {
+			bench_rx_len = 0U;
+			return;
+		}
+		bench_rx_send_frame(cmd, BENCH_RX_ST_OK, 0U, 0U, 0U);
+		bench_rx_len = 0U;
+		return;
+	}
+
+	/* Unknown command: answer as soon as the command byte is in, so an
+	 * unsupported request cannot wedge the parser.  Whatever bytes follow are
+	 * discarded by the magic resync above. */
+	bench_rx_send_frame(cmd, BENCH_RX_ST_UNKNOWN, 0U, 0U, 0U);
+	bench_rx_len = 0U;
 }
 
 void directAppBenchDiagPoll(void)
