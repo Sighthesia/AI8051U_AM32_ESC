@@ -32,7 +32,10 @@ Read firmware/DirectApp/BENCHRUN.md before flashing one.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -152,6 +155,47 @@ def check_image(path: Path) -> list[tuple[str, bool, str]]:
     if not path.is_file():
         return [("image present", False, "%s missing" % path)]
     checks.append(("image present", True, _rel(path)))
+
+    # Identity of the image, always printed.
+    #
+    # The bench flashed a stale image for several rounds because the tool only
+    # reported the path: "base" pointed at a directory whose contents had been
+    # rebuilt from different source, so the operator had no way to tell which
+    # build was on the chip.  A hash and a code size on every run makes the
+    # question answerable without reading build.txt.
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    checks.append(("sha256", True, digest))
+    size = None
+    build_txt = path.parent / "build.txt"
+    if build_txt.is_file():
+        m = re.search(r"code=(\d+)", build_txt.read_text(encoding="utf-8",
+                                                          errors="replace"))
+        if m:
+            size = m.group(1)
+    checks.append(("code size", size is not None,
+                   ("%s bytes" % size) if size else "no code= in build.txt"))
+
+    # Cross-check against bench-variants/manifest.json.  A mismatch means the
+    # directory was edited without regenerating the manifest, which is exactly
+    # how a stale image gets flashed.
+    manifest = VARIANTS / "manifest.json"
+    if manifest.is_file():
+        try:
+            entries = json.loads(manifest.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            entries = []
+        want = {e.get("variant"): e for e in entries if isinstance(e, dict)}
+        name = path.parent.name
+        rec = want.get(name)
+        if rec is None:
+            checks.append(("manifest entry", None,
+                           "%s is not in manifest.json" % name))
+        else:
+            ok = rec.get("sha256") == digest and str(rec.get("bytes")) == str(len(data))
+            checks.append(("manifest matches disk", ok,
+                           "manifest says %s..., %s bytes"
+                           % (str(rec.get("sha256"))[:16], rec.get("bytes"))))
 
     _import_vendored()
     from stcgal.ihex import IHex

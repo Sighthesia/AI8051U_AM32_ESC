@@ -2,9 +2,9 @@
  {
   "variant": "base",
   "hex": "AI8051U_BenchRun_base.hex",
-  "code": "15751",
-  "bytes": 51756,
-  "sha256": "342f1f66bc01f8b32eb535e7a06886f7ebb636fe29d1f2cd8c4933c81fe249dd",
+  "code": "15451",
+  "bytes": 50817,
+  "sha256": "30c058d28ea6c711853a42ee68bea9d84cb4ff6a8c360aa067fdd1ec4e346d5e",
   "description": "10 % throttle, 15 deg advance (control)"
  },
  {

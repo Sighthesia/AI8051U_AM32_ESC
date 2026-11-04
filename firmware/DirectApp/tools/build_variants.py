@@ -309,7 +309,15 @@ def read_defines() -> str:
 def build(name: str, extra: str, desc: str) -> bool:
     defines = BASE + ("," + extra if extra else "")
     set_defines(defines)
-    log = "/tmp/opencode/build_%s.log" % name
+    # UV4 writes its log with fopen(); if the directory does not exist the open
+    # fails, no Program Size line appears, and this function used to report
+    # BUILD FAILED even though the link had succeeded and Objects/BenchRun held
+    # the correct hex.  That cost a full re-diagnosis once (the hex was right,
+    # the report was wrong).  Create the directory instead of depending on the
+    # caller having done it.
+    logdir = "/tmp/opencode"
+    os.makedirs(logdir, exist_ok=True)
+    log = os.path.join(logdir, "build_%s.log" % name)
     cmd = ["wine", UV4, "-r", "AI8051U_DirectApp.uvproj",
            "-t", "BenchRun", "-j0", "-o", log]
     env = dict(os.environ, WINEPREFIX=WINE_PREFIX)
@@ -326,7 +334,23 @@ def build(name: str, extra: str, desc: str) -> bool:
             if "Error(s)" in line:
                 err = line.strip()
     except OSError:
-        pass
+        # No log at all is not the same as a failed build.  Fall back to the
+        # build_log.htm that UV4 writes next to the objects, so a missing -o
+        # file cannot masquerade as a compile error.
+        alt = os.path.join(PROJ_DIR, "Objects", "BenchRun",
+                           "AI8051U_BenchRun.build_log.htm")
+        try:
+            txt = open(alt, encoding="utf-8", errors="replace").read()
+            txt = re.sub(r"<[^>]+>", " ", txt)
+            for line in txt.splitlines():
+                if "Program Size:" in line:
+                    size = line.strip()
+                if "Error(s)" in line:
+                    err = line.strip()
+            print("    note: %s missing, read %s instead"
+                  % (log, os.path.basename(alt)))
+        except OSError:
+            pass
     ok = bool(err) and "0 Error(s)" in err
     print("    %s" % (size or "no Program Size line"))
     print("    %s" % (err or "no Error(s) line"))
