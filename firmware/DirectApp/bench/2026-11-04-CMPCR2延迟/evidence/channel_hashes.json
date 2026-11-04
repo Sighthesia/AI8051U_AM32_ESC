@@ -1,0 +1,30 @@
+[
+  {
+    "channel": "C1",
+    "points": 20000000,
+    "sha256": "9104c5316a5dcb1ed9bf2f0c10793832917a7665f141c19ec1a38d90154befd7",
+    "min": -944,
+    "max": 11280
+  },
+  {
+    "channel": "C2",
+    "points": 20000000,
+    "sha256": "7469a01e0a1322fd7c0a20a25769391857f2b4a10bf07ffc56bd5e3790f9df13",
+    "min": -384,
+    "max": 9696
+  },
+  {
+    "channel": "C3",
+    "points": 20000000,
+    "sha256": "06558f2482b944ade1a27b0e413a634168c048a5416dad9982f8238e6c776105",
+    "min": -816,
+    "max": 11296
+  },
+  {
+    "channel": "C4",
+    "points": 20000000,
+    "sha256": "dbca0bfb12c7bc45b1d33dd82881f24759dbcd8a1ed2858d22e965891e8b06f4",
+    "min": -1472,
+    "max": 20528
+  }
+]

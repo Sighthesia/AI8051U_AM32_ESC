@@ -24,6 +24,22 @@
   "description": "base_diag without periodic frames; RX read-memory only (tools/dbg/read_mem.py)"
  },
  {
+  "variant": "rx_cmp52",
+  "hex": "AI8051U_BenchRun_rx_cmp52.hex",
+  "code": "17392",
+  "bytes": 57082,
+  "sha256": "a96c39ae20e39d6b3b09b5b2e7ae9730f60482e9dfe985d194aeca50a520a444",
+  "description": "rx_cmpo with CMPCR2 LCDTY=52 (window 1.300 us, just clears the measured self-oscillation)"
+ },
+ {
+  "variant": "rx_cmp63",
+  "hex": "AI8051U_BenchRun_rx_cmp63.hex",
+  "code": "17392",
+  "bytes": 57082,
+  "sha256": "28ab83435e1d6a2bd086da5599ba5bceeb14cd85125d9eae8ed06c66dcbd765d",
+  "description": "rx_cmpo with CMPCR2 LCDTY=63 (window 1.575 us, 6-bit maximum)"
+ },
+ {
   "variant": "rx_cmpo",
   "hex": "AI8051U_BenchRun_rx_cmpo.hex",
   "code": "17392",

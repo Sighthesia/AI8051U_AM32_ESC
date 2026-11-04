@@ -222,6 +222,18 @@ VARIANTS = {
                 "DIRECT_APP_CMPO_ON_P41=1",
                 "base_rx with the comparator output on P4.1 (no heartbeat) for "
                 "scope timing of CMPCR2"),
+    # CMPCR2 LCDTY sweep.  The measured comparator self-oscillation has a
+    # 1.30 us half period and the 41-step window is only 1.025 us, so 41 cannot
+    # reject it.  52 is the first value that clears the measured half period,
+    # 63 is the 6-bit maximum.  All three keep the comparator on P4.1 so the
+    # same scope channel can confirm whether the oscillation is gone.
+    "rx_cmp52": ("DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_DIAG_NO_FRAMES=1,"
+                 "DIRECT_APP_CMPO_ON_P41=1,DIRECT_APP_CMPCR2_LCDTY=52",
+                 "rx_cmpo with CMPCR2 LCDTY=52 (window 1.300 us, just clears the "
+                 "measured self-oscillation)"),
+    "rx_cmp63": ("DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_DIAG_NO_FRAMES=1,"
+                 "DIRECT_APP_CMPO_ON_P41=1,DIRECT_APP_CMPCR2_LCDTY=63",
+                 "rx_cmpo with CMPCR2 LCDTY=63 (window 1.575 us, 6-bit maximum)"),
 
 
     # Advance sweep.  7.5 deg per step: 0 / 7.5 / 15 / 22.5.

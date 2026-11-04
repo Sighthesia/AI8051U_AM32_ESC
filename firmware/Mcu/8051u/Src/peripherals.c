@@ -173,7 +173,7 @@ void CMP_Init(void)
 #else
 	CMPEN = CMPOE = 1;
 #endif
-	CMPCR2 = 41;			//improtant
+	CMPCR2 = DIRECT_APP_CMPCR2_LCDTY;	//LCDTY digital filter length
 	DISFLT = 0;
     // CMPCR2 &= ~(DISFLT);
 

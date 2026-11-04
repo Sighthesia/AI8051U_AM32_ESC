@@ -215,7 +215,7 @@ void directAppEnableComparatorZeroCross(void)
 	 * calibrated yet; it is a bench item (README section 4.1.2). */
 	P4INTE &= ~0x02;      /* vector 41 (P4.1 port) stays masked forever */
 	CMPCR1 = 0x00;        /* full reset: CMPEN=0, CMPIF=0, PIE=NIE=0, CMPOE=0 */
-	CMPCR2 = 41;          /* LCDTY=41, DISFLT=0, INVCMPO=0 */
+	CMPCR2 = DIRECT_APP_CMPCR2_LCDTY;  /* LCDTY, DISFLT=0 (analog filter on) */
 	/* CMPO_S (P_SW2^3) selects which pin carries the comparator output; it is
 	 * NOT the enable.  CMPOE (CMPCR1^1) is the enable.  The two are easy to
 	 * confuse -- setting CMPO_S alone changes nothing observable, which is

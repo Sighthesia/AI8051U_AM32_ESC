@@ -177,6 +177,26 @@ extern void directAppDisableDriver(void);
 #define DIRECT_APP_CMPO_ON_P41 0
 #endif
 
+/* LCDTY digital-filter length written to CMPCR2.
+ *
+ * The comparator output is sampled on SYSclk (40 MHz, 25 ns/step) and a
+ * transition is accepted only after LCDTY consecutive samples agree.  The
+ * window is therefore LCDTY * 25 ns.
+ *
+ * 41 (the reference-port value) gives 1.025 us.  Measured on this board with
+ * the comparator routed to P4.1 (2026-11-04), the output self-oscillates with a
+ * 1.30 us half period, which is LONGER than the window, so the hardware filter
+ * cannot reject it and the same 1.3 us oscillation arrives at the zero-cross
+ * interrupt.  Suppressing it needs LCDTY >= 52; 63 is the maximum.
+ *
+ * Bench calibration item: see README 4.1.2 / 4.1.4. */
+#ifndef DIRECT_APP_CMPCR2_LCDTY
+#define DIRECT_APP_CMPCR2_LCDTY 41
+#endif
+#if DIRECT_APP_CMPCR2_LCDTY > 63
+#error "CMPCR2 LCDTY is 6 bits: 0..63"
+#endif
+
 #if DIRECT_APP_CMPO_ON_P41 && !DIRECT_APP_BENCH_DIAG
 #error "DIRECT_APP_CMPO_ON_P41 needs DIRECT_APP_BENCH_DIAG: it is a bench instrument, not a flight build."
 #endif

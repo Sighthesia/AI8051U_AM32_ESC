@@ -1316,6 +1316,16 @@ def check_serial_debug() -> None:
         # observable change, which makes it an easy and silent mistake when
         # someone tries to put the comparator on P4.1 for a scope.
         hdr = read(os.path.join(REPO, "firmware", "Mcu", "8051u", "Inc", "STC8051U.H"))
+        # CMPCR2 must be written through the macro, not a literal.  A literal
+        # makes the LCDTY sweep impossible to build as a variant, and the sweep
+        # is what calibrates the comparator's digital filter.
+        per = code_of(read(os.path.join(REPO, "firmware", "Mcu", "8051u", "Src",
+                                        "peripherals.c")))
+        check("S-02", "CMPCR2 written through DIRECT_APP_CMPCR2_LCDTY",
+              re.search(r"CMPCR2\s*=\s*(?!DIRECT_APP_CMPCR2_LCDTY)[0-9]", per) is None
+              and "DIRECT_APP_CMPCR2_LCDTY" in per,
+              "a literal CMPCR2 makes the LCDTY sweep unbuildable")
+
         check("S-02", "CMPO_S is the pin mux bit, CMPOE is the output enable",
               re.search(r"sbit\s+CMPO_S\s*=\s*P_SW2\^3", hdr) is not None
               and re.search(r"sbit\s+CMPOE\s*=\s*CMPCR1\^1", hdr) is not None,
