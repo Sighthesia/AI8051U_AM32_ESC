@@ -179,17 +179,25 @@ extern void directAppDisableDriver(void);
 
 /* LCDTY digital-filter length written to CMPCR2.
  *
- * The comparator output is sampled on SYSclk (40 MHz, 25 ns/step) and a
- * transition is accepted only after LCDTY consecutive samples agree.  The
- * window is therefore LCDTY * 25 ns.
+ * The STC manual states the filter time is (n+2) system clocks for n != 0, and
+ * n = 0 disables the filter.  At 40 MHz that makes 41 -> 1.075 us, 52 -> 1.35 us
+ * and 63 -> 1.625 us.
  *
- * 41 (the reference-port value) gives 1.025 us.  Measured on this board with
- * the comparator routed to P4.1 (2026-11-04), the output self-oscillates with a
- * 1.30 us half period, which is LONGER than the window, so the hardware filter
- * cannot reject it and the same 1.3 us oscillation arrives at the zero-cross
- * interrupt.  Suppressing it needs LCDTY >= 52; 63 is the maximum.
+ * Measured on this board with the comparator routed to P4.1 (2026-11-04), the
+ * output self-oscillates with a 1.30 us half period.  Raising LCDTY to 52 and
+ * then to 63 -- a window longer than that half period -- did NOT change the
+ * waveform on the pin at all.
  *
- * Bench calibration item: see README 4.1.2 / 4.1.4. */
+ * That is the open question this macro exists to settle, not something already
+ * answered: if the pin carried the filtered result, 1.625 us would have frozen a
+ * 1.3 us toggle.  So the pin most likely carries the comparator's raw output and
+ * the digital filter only feeds CMPRES and the interrupt.  Under that reading
+ * "the oscillation is still on the pin" says nothing about whether the filter
+ * works, and the thing to measure is the zero-cross interrupt rate over the
+ * serial link, not the pin.
+ *
+ * Bench calibration item: see README 4.1.2 / 4.1.4 and
+ * bench/2026-11-04-CMPCR2延迟/README.md. */
 #ifndef DIRECT_APP_CMPCR2_LCDTY
 #define DIRECT_APP_CMPCR2_LCDTY 41
 #endif
