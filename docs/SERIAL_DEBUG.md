@@ -192,12 +192,15 @@ build_read_mem(0x01, 0x1E5, 4) -> 3c c5 01 04 01 01 e5 0b
 
 ### 用法
 
+`--map` 默认指向 `firmware/DirectApp/Listings/BenchRun/AI8051U_BenchRun.map`
+（与 `base_diag` 对应的那份），通常不用写。
+
 ```fish
 # 列符号
-python3 tools/dbg/read_mem.py --map firmware/DirectApp/Listings/BenchRun/AI8051U_BenchRun.map --list
+python3 tools/dbg/read_mem.py --list
 
 # 找符号地址
-python3 tools/dbg/read_mem.py --map <map> --find zero_crosses
+python3 tools/dbg/read_mem.py --find zero_crosses
 
 # 检查链路
 python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 --ping

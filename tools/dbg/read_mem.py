@@ -45,6 +45,11 @@ import mapfile                                                    # noqa: E402
 import protocol                                                   # noqa: E402
 
 BAUD = 230400
+# The BenchRun map is the one that matches base_diag, which is the image that
+# has the RX channel.  Defaulting it means a watch command is one line instead
+# of two, which matters when the thing being debugged is a spinning motor.
+DEFAULT_MAP = (REPO / "firmware" / "DirectApp" / "Listings" / "BenchRun"
+               / "AI8051U_BenchRun.map")
 # Longest response is 5+64+1 = 70 bytes; at 232558 Bd that is ~3.0 ms on the
 # wire, so 200 ms is a very generous timeout for one round trip.
 RESPONSE_TIMEOUT_S = 0.2
@@ -280,7 +285,9 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Read AI8051U memory over the bench RX command channel.")
-    ap.add_argument("--map", help="Keil .map file for symbol lookup")
+    ap.add_argument("--map", default=str(DEFAULT_MAP),
+                    help="Keil .map file for symbol lookup "
+                         "(default: %(default)s)")
     ap.add_argument("--port", help="serial device, e.g. /dev/ttyUSB0")
     ap.add_argument("--baud", type=int, default=BAUD)
     ap.add_argument("--list", action="store_true", help="list symbols")
@@ -337,8 +344,13 @@ def main(argv: list[str] | None = None) -> int:
             print("FAILED: %s" % exc, file=sys.stderr)
             return 1
     if args.watch:
-        if not args.port or not args.map:
-            ap.error("--watch needs --port and --map")
+        if not args.port:
+            ap.error("--watch needs --port")
+        if not Path(args.map).is_file():
+            ap.error("map file not found: %s\n"
+                     "Build first (cd firmware/DirectApp && "
+                     "python3 tools/build_variants.py base_diag) or pass --map."
+                     % args.map)
         names = [n.strip() for n in args.watch.split(",") if n.strip()]
         if not names:
             ap.error("--watch needs at least one symbol name")
