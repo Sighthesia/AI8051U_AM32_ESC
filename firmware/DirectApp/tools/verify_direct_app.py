@@ -1240,15 +1240,33 @@ def check_serial_debug() -> None:
 
         rx = re.search(r"void directAppBenchDiagRxPoll\(void\)\s*\{(.*?)\n\}",
                        bench, re.S)
-        rx_body = rx.group(1) if rx else ""
+        # Strip comments: the body explains why an unbounded wait is avoided, and
+        # matching that prose made this check fail on its own documentation.
+        rx_body = code_of(rx.group(1)) if rx else ""
         check("S-02", "RX parser reads len/space/addr from the documented offsets",
               re.search(r"len\s*=\s*bench_rx_buf\[3\]", rx_body) is not None
               and re.search(r"space\s*=\s*bench_rx_buf\[4\]", rx_body) is not None
               and "bench_rx_buf[5]" in rx_body and "bench_rx_buf[6]" in rx_body,
               "len=byte3, space=byte4, addr=byte5..6")
-        check("S-02", "RX poll contains no busy wait",
+        # A bounded for-loop over already-received bytes is fine; an unbounded
+        # while/do waiting for a byte that has not arrived is not.  Only the
+        # latter can stall the 20 kHz loop.
+        check("S-02", "RX poll has no unbounded wait",
               "while" not in rx_body and "do {" not in rx_body,
               "a spinning poll would stall the 20 kHz loop")
+
+        # The poll has to drain the receiver, not take one byte per pass.
+        #
+        # A READ_MEM request is 8 bytes.  Consuming one per call meant the host
+        # waited for the main loop to come round eight times, and every pass
+        # also runs the AM32 state machine, so the sample rate collapsed far
+        # below what the wire allows (26 bytes per round trip = 1.12 ms).
+        # Draining is still non-blocking because the loop only continues while
+        # RI is set, and BENCH_RX_DRAIN_MAX bounds it.
+        check("S-02", "RX poll drains the receiver instead of one byte per call",
+              re.search(r"for\s*\(\s*drain\s*=", rx_body) is not None
+              and "BENCH_RX_DRAIN_MAX" in rx_body,
+              "one byte per main-loop pass caps the sample rate")
         check("S-02", "RX poll does not enable the UART interrupt",
               re.search(r"\bES\s*=\s*1", rx_body) is None,
               "polling only; ES stays 0")

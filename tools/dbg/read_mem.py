@@ -52,7 +52,8 @@ DEFAULT_MAP = (REPO / "firmware" / "DirectApp" / "Listings" / "BenchRun"
                / "AI8051U_BenchRun.map")
 # Longest response is 5+64+1 = 70 bytes; at 232558 Bd that is ~3.0 ms on the
 # wire, so 200 ms is a very generous timeout for one round trip.
-RESPONSE_TIMEOUT_S = 0.2
+RESPONSE_TIMEOUT_S = 0.05   # 26 bytes per round trip is 1.12 ms
+                            # at 232558 Bd; 50 ms is a 45x margin
 RETRIES = 2
 
 
@@ -62,7 +63,7 @@ class Reader:
     def __init__(self, port: str, baud: int = BAUD, verbose: bool = False):
         sys.path.insert(0, str(VENDOR))
         import serial                                             # noqa: F401
-        self.ser = serial.Serial(port, baud, timeout=0.02)
+        self.ser = serial.Serial(port, baud, timeout=0.005)
         self.parser = protocol.ResponseParser()
         self.verbose = verbose
 
@@ -233,8 +234,39 @@ def plan_reads(targets):
     return plan
 
 
+def wait_for_target(reader: Reader, timeout: float, quiet: bool = False) -> bool:
+    """Block until the target answers PING, or `timeout` expires.
+
+    Needed because the interesting event is the power-on sequence: the operator
+    cannot both start the script and cycle power within the few hundred
+    milliseconds before start-up fails.  Starting the script first and powering
+    the board second is the only ordering that works, so the script has to be
+    able to sit and wait.
+
+    PING is used rather than the first frame because base_rx emits no periodic
+    frames; silence there is indistinguishable from "not yet booted".
+    """
+    deadline = time.monotonic() + timeout if timeout > 0 else None
+    if not quiet:
+        print("waiting for the target (power-cycle the board now), "
+              "Ctrl-C to give up", flush=True)
+    while True:
+        try:
+            reader.ping()
+            if not quiet:
+                print("target is up\n", flush=True)
+            return True
+        except RuntimeError:
+            pass
+        if deadline is not None and time.monotonic() >= deadline:
+            print("no response within %.1f s" % timeout, file=sys.stderr)
+            return False
+        time.sleep(0.05)
+
+
 def cmd_watch(port: str, map_path: str, names, width, interval: float,
-              verbose: bool, duration: float = 0.0) -> int:
+              verbose: bool, duration: float = 0.0,
+              wait: float = 0.0, csv_path: str | None = None) -> int:
     """Watch one or more variables.  All samples in a row come from one sweep."""
     targets = []
     for name in names:
@@ -249,39 +281,69 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
     plan = plan_reads(targets)
     reader = Reader(port, verbose=verbose)
 
+    if wait > 0 and not wait_for_target(reader, wait):
+        reader.close()
+        return 1
+
     print("watching %d symbol(s) in %d read(s) per sample, Ctrl-C to stop"
           % (len(targets), len(plan)))
     for space, base, length, members in plan:
         print("  read space=0x%02X base=0x%04X len=%d -> %s"
               % (space, base, length,
                  ", ".join("%s@+%d(%dB)" % (n, off, ln) for n, off, ln in members)))
+    if interval > 0:
+        print("  interval %.3f s (%.1f Hz)" % (interval, 1.0 / interval))
+    else:
+        print("  interval as fast as the link allows")
     print()
+
+    csv_file = None
+    if csv_path:
+        csv_file = open(csv_path, "w", encoding="utf-8")
+        csv_file.write("t_s," + ",".join(names) + "\n")
+        print("  recording to %s" % csv_path)
 
     header = "  ".join("%-14s" % n for n in names)
     print("%-8s  %s" % ("t(s)", header))
 
     t0 = time.monotonic()
+    samples = 0
     try:
         while True:
-            if duration > 0 and (time.monotonic() - t0) >= duration:
-                print("\ncaptured %.1f s" % duration)
+            now = time.monotonic() - t0
+            if duration > 0 and now >= duration:
+                print("\ncaptured %.2f s, %d sample(s)" % (duration, samples))
                 return 0
             values = {}
+            sweep_start = time.monotonic()
             for space, base, length, members in plan:
                 blob = reader.read_mem(space, base, length)
                 for name, off, ln in members:
                     values[name] = decode_value(blob[off:off + ln])
             elapsed = time.monotonic() - t0
+            samples += 1
             cells = []
             for name in names:
                 v = values.get(name)
                 cells.append("%-14s" % ("-" if v is None else "%d" % v))
-            print("%-8.1f  %s" % (elapsed, "  ".join(cells)))
-            time.sleep(interval)
+            print("%-8.3f  %s" % (elapsed, "  ".join(cells)))
+            if csv_file:
+                csv_file.write("%.4f," % elapsed
+                               + ",".join(str(values.get(n, "")) for n in names)
+                               + "\n")
+                csv_file.flush()
+            if interval > 0:
+                # Sleep the remainder, not a fixed interval: the round trip
+                # itself takes ~1.1 ms and would otherwise add to every sample.
+                spent = time.monotonic() - sweep_start
+                if spent < interval:
+                    time.sleep(interval - spent)
     except KeyboardInterrupt:
-        print("\nstopped")
+        print("\nstopped after %d sample(s)" % samples)
         return 0
     finally:
+        if csv_file:
+            csv_file.close()
         reader.close()
 
 
@@ -301,10 +363,16 @@ def main(argv: list[str] | None = None) -> int:
                     help="repeat-read one or more variables (comma separated)")
     ap.add_argument("--width", type=int,
                     help="bytes to read in --watch (default 2)")
-    ap.add_argument("--interval", type=float, default=0.1,
-                    help="seconds between --watch reads (default 0.1).  The "
-                         "start-up failure happens in a fraction of a second, "
-                         "so 0.5 s missed it entirely.")
+    ap.add_argument("--interval", type=float, default=0.0,
+                    help="seconds between samples in --watch (default 0 = as "
+                         "fast as the link allows, ~600 Hz).  A round trip is "
+                         "26 bytes = 1.12 ms at 232558 Bd.")
+    ap.add_argument("--wait", type=float, default=0.0,
+                    help="wait up to N seconds for the target to answer PING "
+                         "before sampling.  Use this to start the script first "
+                         "and power-cycle the board second, which is the only "
+                         "ordering that catches the start-up sequence.")
+    ap.add_argument("--csv", help="also write samples to this CSV file")
     ap.add_argument("--duration", type=float, default=0.0,
                     help="stop after N seconds (0 = run until Ctrl-C)")
     ap.add_argument("--length", type=int, default=1,
@@ -363,7 +431,8 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("--watch needs at least one symbol name")
         try:
             return cmd_watch(args.port, args.map, names, args.width,
-                             args.interval, args.verbose, args.duration)
+                             args.interval, args.verbose, args.duration,
+                             args.wait, args.csv)
         except RuntimeError as exc:
             print("FAILED: %s" % exc, file=sys.stderr)
             return 1

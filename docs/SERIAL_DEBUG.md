@@ -222,15 +222,32 @@ python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 \
 `base_rx` 是同一个镜像但**关掉了周期帧**（`DIRECT_APP_BENCH_DIAG_NO_FRAMES=1`），
 链路完全交给 RX 通道。
 
+**先启动脚本，再给板上电** —— 这是唯一能抓到起转过程的顺序。`--wait` 让脚本
+停在 PING 重试上等待，板子上电后立刻开始采样：
+
 ```fish
+# 1) 烧录
 python3 tools/flash/stcgal_flash.py --image base_rx --run
-python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 --ping
-python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 --duration 20 \
+
+# 2) 先跑这一条（会打印 "waiting for the target"，这时还不采样）
+python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 \
+    --wait 30 --duration 20 --csv /tmp/startup.csv \
     --watch zero_crosses,average_interval,commutation_interval
+
+# 3) 看到 "waiting for the target" 后再给板上电
 ```
 
-默认采样间隔 **0.1 s**。起转失败发生在零点几秒内，0.5 s 的间隔会整个漏掉转折点。
-`--duration N` 到时间自动停，不用手动 Ctrl-C。
+参数说明：
+
+| 参数 | 作用 |
+|---|---|
+| `--wait N` | 最多等 N 秒让目标回答 PING；上电即开始采样 |
+| `--duration N` | 采满 N 秒自动停，不用手动 Ctrl-C |
+| `--interval S` | 采样间隔，**默认 0 = 尽可能快**（约 600 Hz） |
+| `--csv PATH` | 同时写 CSV，便于事后画图 |
+
+默认间隔为 0 是有意的：一次往返 26 字节 = 1.12 ms，理论可达 ~890 Hz；限制它的
+应该是链路，而不是脚本里的 `sleep`。需要降低频率时显式给 `--interval`。
 
 开机横幅和 `stage=` 行仍然打印，所以「EEPROM 有没有过」依然可判断。
 

@@ -18,9 +18,9 @@
  {
   "variant": "base_rx",
   "hex": "AI8051U_BenchRun_base_rx.hex",
-  "code": "17340",
-  "bytes": 56939,
-  "sha256": "210a301d25f2d05a448f2e515100c65e1cae4fc28fb095b1bae0e5287241fbe0",
+  "code": "17389",
+  "bytes": 57076,
+  "sha256": "bceb1c2f5892d9ba84192cc0ae0446e1381a0e0304b2331fd40493cb37116507",
   "description": "base_diag without periodic frames; RX read-memory only (tools/dbg/read_mem.py)"
  }
 ]

@@ -978,6 +978,10 @@ void directAppBenchDiagReportNow(void)
 #define BENCH_RX_ST_UNKNOWN  0x02U
 #define BENCH_RX_ST_BADARG   0x03U
 #define BENCH_RX_MAX_LEN     64U
+/* Upper bound on bytes consumed per poll.  A full READ_MEM request is 8 bytes
+ * and a PING is 5, so 16 drains any request that arrives between two passes
+ * while still guaranteeing the function returns. */
+#define BENCH_RX_DRAIN_MAX   16U
 #define BENCH_RX_READ_REQ_LEN 8U
 #define BENCH_RX_PING_REQ_LEN 5U
 #define BENCH_RX_TIMEOUT_TICKS 2000U   /* 2000 x 50us = 100 ms */
@@ -1054,6 +1058,7 @@ void directAppBenchDiagRxPoll(void)
 	uint8_t i;
 	uint16_t addr;
 	uint16_t max_addr;
+	uint8_t drain;
 
 	/* A partial frame must not sit in the buffer forever: a host that is
 	 * unplugged mid-request would otherwise leave the parser wedged and the
@@ -1063,13 +1068,22 @@ void directAppBenchDiagRxPoll(void)
 		bench_rx_len = 0U;
 	}
 
-	/* One byte per pass, never a spin on the flag: an idle line costs one
-	 * test here and the function returns. */
-	if (!RI) {
-		return;
-	}
-	c = SBUF;
-	RI = 0;
+	/* Drain whatever is already in the receiver, then return.
+	 *
+	 * This used to consume exactly one byte per call.  A READ_MEM request is
+	 * 8 bytes, so the host had to wait for the main loop to come round eight
+	 * times -- and each pass also runs the AM32 state machine.  That capped
+	 * the achievable sample rate far below what the wire allows (26 bytes per
+	 * round trip is 1.12 ms at 232558 Bd, i.e. ~890 Hz).  Draining is still
+	 * non-blocking: the loop only runs while RI is set, which means a byte is
+	 * already there, and the bound stops a stuck RI from spinning.
+	 */
+	for (drain = 0U; drain < BENCH_RX_DRAIN_MAX; drain++) {
+		if (!RI) {
+			return;
+		}
+		c = SBUF;
+		RI = 0;
 
 	if (bench_rx_len == 0U) {
 		if (c == BENCH_RX_REQ_MAGIC0) {
@@ -1160,6 +1174,7 @@ void directAppBenchDiagRxPoll(void)
 	 * discarded by the magic resync above. */
 	bench_rx_send_frame(cmd, BENCH_RX_ST_UNKNOWN, 0U, 0U, 0U);
 	bench_rx_len = 0U;
+	}
 }
 
 void directAppBenchDiagPoll(void)

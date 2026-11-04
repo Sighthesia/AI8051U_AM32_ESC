@@ -1,5 +1,5 @@
 variant: base_rx
 description: base_diag without periodic frames; RX read-memory only (tools/dbg/read_mem.py)
 defines: DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_DIAG_NO_FRAMES=1
-Program Size: data=26.7 edata+hdata=913 xdata=412 const=2892 code=17340
-".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 144 Warning(s).
+Program Size: data=26.7 edata+hdata=913 xdata=412 const=2892 code=17389
+".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 142 Warning(s).
