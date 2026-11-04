@@ -68,10 +68,16 @@ void directAppInit(void)
 	directAppFaultPinAsserted(); /* configures nFAULT as an input */
 
 	/* Status LED, P4.1 = CMPO_2 in the reference design.  The comparator stays
-	 * disabled (blocker B1), so the pin is a plain output. */
+	 * disabled (blocker B1), so the pin is a plain output.
+	 *
+	 * In a DIRECT_APP_CMPO_ON_P41 build the comparator owns this pad instead:
+	 * do not reconfigure it as an output and do not drive it, or the firmware
+	 * overrides the comparator's hardware driver. */
+#if DIRECT_APP_STATUS_LED
 	gpio_mode_set(STATUS_LED_PORT, STATUS_LED_MODE_PIN, GPIO_Mode_Out_PP);
 	gpio_mode_set(STATUS_LED_PORT, STATUS_LED_MODE_PIN, GPIO_Mode_Out_FAST);
 	gpio_clear(STATUS_LED_PORT, STATUS_LED_PIN);
+#endif
 
 	/* Board notes, so that the pin modes are intentional and not accidental:
 	 *  - P3.7 (pin 14) is unused in the netlist; keep it high impedance.
@@ -278,7 +284,7 @@ void directAppSafeIdleLoop(void)
 		 * wait is derived from CPU_FREQUENCY_MHZ, so a measured period that
 		 * differs from 2 x DIRECT_APP_LED_BLINK_MS by more than the crystal /
 		 * calibration tolerance means the real clock differs. */
-		STATUS_LED_PIN = !STATUS_LED_PIN;
+		STATUS_LED_TOGGLE();
 	}
 }
 
@@ -344,9 +350,9 @@ void directAppB1ProbeLoop(void)
 
 	/* Three quick blinks at power up: the probe is running. */
 	for (chunk = 0; chunk < 3; chunk++) {
-		STATUS_LED_PIN = 1;
+		STATUS_LED_SET(1);
 		probeDelayMs(80);
-		STATUS_LED_PIN = 0;
+		STATUS_LED_SET(0);
 		probeDelayMs(80);
 	}
 
@@ -389,13 +395,13 @@ void directAppB1ProbeLoop(void)
 		 * that only picks up noise reads "solid" while the motor is still, a
 		 * real back EMF reads "solid" only while the rotor turns. */
 		if (best_edges >= 4) {
-			STATUS_LED_PIN = 1;
+			STATUS_LED_SET(1);
 		} else {
-			STATUS_LED_PIN = 0;
+			STATUS_LED_SET(0);
 			probeDelayMs(60);
-			STATUS_LED_PIN = 1;
+			STATUS_LED_SET(1);
 			probeDelayMs(40);
-			STATUS_LED_PIN = 0;
+			STATUS_LED_SET(0);
 			probeDelayMs(400);
 		}
 	}

@@ -762,8 +762,12 @@ def check_gate() -> None:
           re.search(r"CMPCR1\s*=\s*0x80\s*;", probe_body) is not None
           and "CMPCR1 = 0x82" not in probe_body,
           "CMPOE = 1 would let the comparator drive the pad")
+    # The probe drives the LED through STATUS_LED_SET now, so that a
+    # DIRECT_APP_CMPO_ON_P41 build can compile the writes out.  What the check
+    # actually guards is unchanged: the probe must show visible edges, not a
+    # dark gap (invisible when CMPRES is 0).
     check("AC-09", "B1 probe marks liveness with visible edges, not a dark gap",
-          "STATUS_LED_PIN = 1;" in probe_body
+          re.search(r"STATUS_LED_SET\(\s*1\s*\)", probe_body) is not None
           and re.search(r"probeDelayMs\(", probe_body) is not None,
           "a dark gap is invisible when CMPRES is 0")
     # The IWDG timeout is about 315 ms at 40 MHz: any single unfed wait longer
@@ -1325,6 +1329,30 @@ def check_serial_debug() -> None:
               re.search(r"CMPCR2\s*=\s*(?!DIRECT_APP_CMPCR2_LCDTY)[0-9]", per) is None
               and "DIRECT_APP_CMPCR2_LCDTY" in per,
               "a literal CMPCR2 makes the LCDTY sweep unbuildable")
+
+        # In a CMPO_ON_P41 build no firmware write may touch P4.1.
+        #
+        # The first CMPCR2 experiment was invalid because bench_run.c kept
+        # driving STATUS_LED_PIN from the 20 kHz loop while CMPOE=1 handed the
+        # same pad to the comparator.  "The LED blinks and the probe matches"
+        # was then read as the comparator reaching the pin, when it was the
+        # firmware's own heartbeat.
+        tg = code_of(read(os.path.join(REPO, "firmware", "Inc", "targets.h")))
+        check("S-02", "CMPO_ON_P41 compiles out every firmware write to P4.1",
+              re.search(r"#if\s+DIRECT_APP_CMPO_ON_P41\s*\n"
+                        r"#define\s+DIRECT_APP_STATUS_LED\s+0", tg) is not None
+              and "STATUS_LED_SET" in tg and "STATUS_LED_TOGGLE" in tg,
+              "without this the scope measures the heartbeat, not the comparator")
+
+        # No source file may assign STATUS_LED_PIN directly: the macro is what
+        # carries the gating, and a bare assignment silently bypasses it.
+        bare = []
+        for name in ("bench_run.c", "direct_app.c"):
+            src = code_of(read(os.path.join(REPO, "firmware", "Src", name)))
+            if re.search(r"STATUS_LED_PIN\s*=[^=]", src):
+                bare.append(name)
+        check("S-02", "no direct STATUS_LED_PIN assignment outside the macro",
+              not bare, "direct writes bypass DIRECT_APP_STATUS_LED: %s" % bare)
 
         check("S-02", "CMPO_S is the pin mux bit, CMPOE is the output enable",
               re.search(r"sbit\s+CMPO_S\s*=\s*P_SW2\^3", hdr) is not None

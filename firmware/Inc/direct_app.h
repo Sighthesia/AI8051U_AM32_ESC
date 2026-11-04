@@ -209,6 +209,22 @@ extern void directAppDisableDriver(void);
 #error "DIRECT_APP_CMPO_ON_P41 needs DIRECT_APP_BENCH_DIAG: it is a bench instrument, not a flight build."
 #endif
 
+/* DIRECT_APP_CMPO_ON_P41 also compiles out every firmware write to P4.1.
+ *
+ * This is not a style preference.  bench_run.c drives STATUS_LED_PIN from the
+ * 20 kHz loop (1 Hz heartbeat), from the start-sequence and fault flashes, from
+ * the sweep read-out and from the EEPROM-failure blink.  CMPOE=1 hands the pad
+ * to the comparator's hardware output driver, so each of those writes fights
+ * it: a scope on P4.1 then shows firmware toggling with the comparator on top,
+ * and the measurement is meaningless.
+ *
+ * The first CMPCR2 experiment was invalid for exactly this reason -- "the LED
+ * blinks and the probe matches it" was read as proof the comparator reached the
+ * pin, when it was the firmware's own heartbeat.  The gating lives in targets.h
+ * (see DIRECT_APP_STATUS_LED) because this header is included after it.  With
+ * the diagnostic on, LED1 is dark by design; use the serial link to tell
+ * whether the board is alive. */
+
 extern void directAppEnableComparatorZeroCross(void);
 #endif
 /* Never returns. Keeps the bridge disabled, services the watchdog, and blinks

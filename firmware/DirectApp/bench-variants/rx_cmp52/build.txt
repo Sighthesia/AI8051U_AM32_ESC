@@ -1,5 +1,5 @@
 variant: rx_cmp52
 description: rx_cmpo with CMPCR2 LCDTY=52 (window 1.300 us, just clears the measured self-oscillation)
 defines: DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_DIAG_NO_FRAMES=1,DIRECT_APP_CMPO_ON_P41=1,DIRECT_APP_CMPCR2_LCDTY=52
-Program Size: data=26.7 edata+hdata=913 xdata=412 const=2892 code=17392
+Program Size: data=26.7 edata+hdata=913 xdata=412 const=2892 code=17313
 ".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 142 Warning(s).

@@ -1352,7 +1352,7 @@ static void benchSweepLed(void)
 	uint16_t half = (uint16_t)(LOOP_FREQUENCY_HZ / 40);
 
 	if (bench_sweep_done) {
-		STATUS_LED_PIN = 1;      /* solid on = sweep finished, bridge off */
+		STATUS_LED_SET(1);      /* solid on = sweep finished, bridge off */
 		return;
 	}
 
@@ -1367,9 +1367,9 @@ static void benchSweepLed(void)
 	phase_ticks = 0;
 
 	if (flashes_left) {
-		STATUS_LED_PIN = !STATUS_LED_PIN;
-		if (STATUS_LED_PIN == 0) {
-			flashes_left--;
+		STATUS_LED_TOGGLE();
+		if (STATUS_LED_SET(= 0) {
+			flashes_left--);
 		}
 	}
 }
@@ -1763,10 +1763,10 @@ void directAppBenchReportResetCause(void)
 	while (mask != 0x20) {
 		if (flags & mask) {
 			for (i = 0; i < flashes; i++) {
-				STATUS_LED_PIN = 1;
+				STATUS_LED_SET(1);
 				delayMillis(120);
 				RELOAD_WATCHDOG_COUNTER();
-				STATUS_LED_PIN = 0;
+				STATUS_LED_SET(0);
 				delayMillis(120);
 				RELOAD_WATCHDOG_COUNTER();
 			}
@@ -1935,9 +1935,9 @@ void directAppBenchInit(void)
 		 * for a start-sequence state. */
 		uint8_t k;
 		for (k = 0; k < 5; k++) {
-			STATUS_LED_PIN = 1;
+			STATUS_LED_SET(1);
 			benchDelayMs(120);
-			STATUS_LED_PIN = 0;
+			STATUS_LED_SET(0);
 			benchDelayMs(120);
 		}
 		bench_started = 0;
@@ -1973,9 +1973,9 @@ void directAppBenchInit(void)
 			state = 3;
 		}
 		for (i = 0; i < state; i++) {
-			STATUS_LED_PIN = 1;
+			STATUS_LED_SET(1);
 			benchDelayMs(120);
-			STATUS_LED_PIN = 0;
+			STATUS_LED_SET(0);
 			benchDelayMs(120);
 		}
 		benchDelayMs(600);
@@ -2013,7 +2013,7 @@ void directAppBenchTick(void)
 		if (led_ticks >= 2000) {          /* 100 ms at 20 kHz */
 			led_ticks = 0;
 			if (bench_diag_blink_left) {
-				STATUS_LED_PIN = !STATUS_LED_PIN;
+				STATUS_LED_TOGGLE();
 				bench_diag_blink_left--;
 			} else if (bench_diag_blink_pause) {
 				bench_diag_blink_pause--;
@@ -2345,7 +2345,7 @@ void directAppBenchTick(void)
 	led_ticks++;
 	if (led_ticks >= (LOOP_FREQUENCY_HZ)) {
 		led_ticks = 0;
-		STATUS_LED_PIN = !STATUS_LED_PIN;
+		STATUS_LED_TOGGLE();
 	}
 #else
 	(void)led_ticks;

@@ -254,8 +254,36 @@
 #define DRV_NFAULT_MODE_PIN			GPIO_ModePin_3
 /* P4.1 = CMPO_2 in the reference design, wired to LED1 via R25 to GND.
  * With the comparator disabled (see README blocker B1) it is a plain GPIO. */
+/* Status LED on P4.1.
+ *
+ * DIRECT_APP_CMPO_ON_P41 hands this pin to the comparator's hardware output.
+ * In that build every firmware write must be compiled out, or the scope sees
+ * firmware and comparator fighting over the same pad.  LED_SET/LED_TOGGLE are
+ * the only sanctioned way to drive it -- never write P41 directly. */
+/* The comparator-output diagnostic is defined in direct_app.h, but that header
+ * includes this one, so it cannot be consulted here by name.  Read the raw
+ * compile-time symbol instead: build_variants.py passes it on the command line,
+ * which is visible everywhere. */
+#ifndef DIRECT_APP_CMPO_ON_P41
+#define DIRECT_APP_CMPO_ON_P41 0
+#endif
+
+#if DIRECT_APP_CMPO_ON_P41
+#define DIRECT_APP_STATUS_LED 0
+#else
+#define DIRECT_APP_STATUS_LED 1
+#endif
+
+#if DIRECT_APP_STATUS_LED
 #define STATUS_LED_PIN				P41
 #define STATUS_LED_PORT			P4
+#define STATUS_LED_SET(v)		(STATUS_LED_PIN = (v))
+#define STATUS_LED_TOGGLE()		(STATUS_LED_PIN = !STATUS_LED_PIN)
+#else
+/* Comparator owns P4.1: compile the writes out entirely. */
+#define STATUS_LED_SET(v)		do { } while (0)
+#define STATUS_LED_TOGGLE()		do { } while (0)
+#endif
 #define STATUS_LED_MODE_PIN			GPIO_ModePin_1
 
 #endif
