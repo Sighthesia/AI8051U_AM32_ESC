@@ -196,9 +196,32 @@ build_read_mem(0x01, 0x1E5, 4) -> 3c c5 01 04 01 01 e5 0b
 # 列符号
 python3 tools/dbg/read_mem.py --map firmware/DirectApp/Listings/BenchRun/AI8051U_BenchRun.map --list
 
-# 按变量名周期读
+# 找符号地址
+python3 tools/dbg/read_mem.py --map <map> --find zero_crosses
+
+# 检查链路
+python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 --ping
+
+# 监视单个变量
 python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 --watch zero_crosses
+
+# 一次监视多个变量（逗号分隔，同一行输出，采样几乎同时）
+python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 \
+    --watch zero_crosses,average_interval,commutation_interval
 ```
+
+### 多变量读取会自动合并
+
+`--watch` 不是每个变量发一次请求，而是先按地址排序、把相邻的合并成一次
+`READ_MEM`。上面那三个变量在 EDATA 里是 `0x01E5 / 0x01EB / 0x01EF`，
+所以合成**一次 12 字节读**而不是三次往返。
+
+这不只是省时间：三个值来自同一次采样，`commutation_interval` 与
+`average_interval` 的对比才有意义（分三次读的话，电机在两次读之间已经转过几圈了）。
+合并时受 `BENCH_RX_MAX_LEN = 64` 约束，超出的会拆成多次。
+
+默认每次读 2 字节（`--width` 可改）。`.map` 只带段名和地址、不带 C 类型，
+所以宽度只能猜；对本台架关心的计数器/间隔/占空比，2 字节是对的。
 
 符号表在 PC 端解析，固件只提供通用「读内存」。这样 watch 任意变量固件零成本，
 且符号随编译自动更新，不会像手写地址表那样漂移。

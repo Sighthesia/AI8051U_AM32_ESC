@@ -177,24 +177,98 @@ def cmd_read(port: str, space: int, addr: int, length: int,
     return 0
 
 
-def cmd_watch(port: str, map_path: str, name: str, width: int | None,
-              interval: float, verbose: bool) -> int:
-    sym = resolve(map_path, name)
-    if sym is None:
-        print("symbol %r not found, or it lives in CODE/BIT" % name,
-              file=sys.stderr)
-        return 1
-    space, addr = sym
-    length = width if width else 2
+# Default widths for symbols whose .map type is known to be wider than a byte.
+# The map only carries the segment and the address, not the C type, so a width
+# guess is unavoidable for --watch.  Two bytes is the right default for the
+# values this bench cares about (counters, intervals, duties); --width overrides
+# it for the rare byte-sized flag.
+DEFAULT_WIDTH = 2
+MAX_CHUNK = 64          # BENCH_RX_MAX_LEN in firmware/Src/bench_run.c
 
+
+def plan_reads(targets):
+    """Merge targets into as few READ_MEM requests as possible.
+
+    targets: [(name, space, addr, length), ...]
+
+    One request per variable is simplest but wasteful: the bench values of
+    interest sit next to each other in EDATA, so three 2-byte reads become one
+    8-byte read.  Fewer round trips also means the samples are closer together
+    in time, which matters when comparing commutation_interval against
+    average_interval during a desync.
+
+    Returns [(space, base, length, [(name, offset, length), ...]), ...].
+    A target is merged only when it shares the space and starts within the
+    current span, and the span never exceeds MAX_CHUNK.
+    """
+    by_space = {}
+    for name, space, addr, length in targets:
+        by_space.setdefault(space, []).append((addr, length, name))
+
+    plan = []
+    for space, items in sorted(by_space.items()):
+        items.sort()
+        cur_base = None
+        cur_end = 0
+        members = []
+        for addr, length, name in items:
+            if cur_base is not None and addr + length <= cur_base + MAX_CHUNK \
+                    and addr >= cur_base:
+                # extends the current span
+                members.append((name, addr - cur_base, length))
+                cur_end = max(cur_end, addr + length)
+                continue
+            if members:
+                plan.append((space, cur_base, cur_end - cur_base, members))
+            cur_base = addr
+            cur_end = addr + length
+            members = [(name, 0, length)]
+        if members:
+            plan.append((space, cur_base, cur_end - cur_base, members))
+    return plan
+
+
+def cmd_watch(port: str, map_path: str, names, width, interval: float,
+              verbose: bool) -> int:
+    """Watch one or more variables.  All samples in a row come from one sweep."""
+    targets = []
+    for name in names:
+        sym = resolve(map_path, name)
+        if sym is None:
+            print("symbol %r not found, or it lives in CODE/BIT" % name,
+                  file=sys.stderr)
+            return 1
+        space, addr = sym
+        targets.append((name, space, addr, width if width else DEFAULT_WIDTH))
+
+    plan = plan_reads(targets)
     reader = Reader(port, verbose=verbose)
-    print("watching %s at 0x%04X (%d byte%s), Ctrl-C to stop"
-          % (name, addr, length, "" if length == 1 else "s"))
+
+    print("watching %d symbol(s) in %d read(s) per sample, Ctrl-C to stop"
+          % (len(targets), len(plan)))
+    for space, base, length, members in plan:
+        print("  read space=0x%02X base=0x%04X len=%d -> %s"
+              % (space, base, length,
+                 ", ".join("%s@+%d(%dB)" % (n, off, ln) for n, off, ln in members)))
+    print()
+
+    header = "  ".join("%-14s" % n for n in names)
+    print("%-8s  %s" % ("t(s)", header))
+
+    t0 = time.monotonic()
     try:
         while True:
-            data = reader.read_mem(space, addr, length)
-            value = decode_value(data)
-            print("%-24s %6d  0x%0*X" % (name, value, length * 2, value))
+            values = {}
+            for space, base, length, members in plan:
+                blob = reader.read_mem(space, base, length)
+                for name, off, ln in members:
+                    values[name] = decode_value(blob[off:off + ln])
+            elapsed = time.monotonic() - t0
+            cells = []
+            for name in names:
+                v = values.get(name)
+                cells.append("%-14s" % ("-" if v is None else "%d" % v))
+            print("%-8.1f  %s" % (elapsed, "  ".join(cells)))
             time.sleep(interval)
     except KeyboardInterrupt:
         print("\nstopped")
@@ -213,7 +287,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--find", metavar="SUBSTR", help="search symbol names")
     ap.add_argument("--read", metavar="ADDR",
                     help="raw read; address like 0x011E5 (space in the top byte)")
-    ap.add_argument("--watch", metavar="SYMBOL", help="repeat-read a variable")
+    ap.add_argument("--watch", metavar="SYM[,SYM...]",
+                    help="repeat-read one or more variables (comma separated)")
     ap.add_argument("--width", type=int,
                     help="bytes to read in --watch (default 2)")
     ap.add_argument("--interval", type=float, default=0.5,
@@ -264,8 +339,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.watch:
         if not args.port or not args.map:
             ap.error("--watch needs --port and --map")
+        names = [n.strip() for n in args.watch.split(",") if n.strip()]
+        if not names:
+            ap.error("--watch needs at least one symbol name")
         try:
-            return cmd_watch(args.port, args.map, args.watch, args.width,
+            return cmd_watch(args.port, args.map, names, args.width,
                              args.interval, args.verbose)
         except RuntimeError as exc:
             print("FAILED: %s" % exc, file=sys.stderr)
