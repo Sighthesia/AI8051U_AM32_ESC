@@ -281,9 +281,13 @@ python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 \
     --watch running,filter_level,zero_crosses,average_interval,commutation_interval
 ```
 
-- 表达式对**当前采样值**求值，所以 `zero_crosses>100` 在跨越那一刻的样本上就触发
-- 触发时先回放环形缓冲，再继续实时记录，事件前后连续
+- 表达式对**当前采样值**求值，所以条件在跨越那一刻的样本上就触发
+- 触发时先回放环形缓冲（只写 CSV，不刷屏，避免把后续实时样本挤掉），
+  再继续实时记录，事件前后连续
 - `--duration` 只计**已记录**的样本，等待目标的时间不计
+- **CSV 每行都 fsync**：运行结束时通常是给板子断电，只 `flush()` 会留在页缓存里丢失
+- 记录期响应超时放宽到 150 ms：故障期间固件错过换相截止、主循环被占满，
+  串口轮询跟着变慢，用 12 ms 会让最需要的数据全部超时
 
 ### 采样间隔
 

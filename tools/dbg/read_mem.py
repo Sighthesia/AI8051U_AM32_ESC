@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import os
 import sys
 import time
 from pathlib import Path
@@ -53,6 +54,9 @@ DEFAULT_MAP = (REPO / "firmware" / "DirectApp" / "Listings" / "BenchRun"
                / "AI8051U_BenchRun.map")
 # Longest response is 5+64+1 = 70 bytes; at 232558 Bd that is ~3.0 ms on the
 # wire, so 200 ms is a very generous timeout for one round trip.
+# 触发后固件可能正处在换相超时兜底状态，主循环被占满，响应会明显变慢。
+# 记录期用一个更宽松的超时，否则最需要的数据全部超时丢失。
+RESPONSE_TIMEOUT_AFTER_TRIGGER_S = 0.15
 RESPONSE_TIMEOUT_S = 0.012  # 26 bytes per round trip is 1.12 ms at
                             # 232558 Bd; 12 ms is a 10x margin.  This
                             # is the per-attempt cap, so it also bounds
@@ -124,14 +128,15 @@ class Reader:
             pass
         self.ser = None
 
-    def _transact(self, request: bytes, want_cmd: int):
+    def _transact(self, request: bytes, want_cmd: int, timeout: float = None):
         """Send one request and return the matching response dict, or None."""
         if self.ser is None:
             raise RuntimeError("port %s is not open" % self.port)
         self.parser = protocol.ResponseParser()   # drop any stale partial frame
         self.ser.write(request)
         self.ser.flush()
-        deadline = time.monotonic() + RESPONSE_TIMEOUT_S
+        deadline = time.monotonic() + (RESPONSE_TIMEOUT_S if timeout is None
+                                       else timeout)
         while time.monotonic() < deadline:
             chunk = self.ser.read(256)
             if not chunk:
@@ -144,11 +149,12 @@ class Reader:
                     return frame
         return None
 
-    def read_mem(self, space: int, addr: int, length: int) -> bytes:
+    def read_mem(self, space: int, addr: int, length: int,
+                 timeout: float = None) -> bytes:
         """Read `length` bytes.  Raises RuntimeError on timeout or bad status."""
         request = protocol.build_read_mem(space, addr, length)
         for attempt in range(RETRIES + 1):
-            frame = self._transact(request, protocol.CMD_READ_MEM)
+            frame = self._transact(request, protocol.CMD_READ_MEM, timeout)
             if frame is None:
                 if attempt < RETRIES:
                     continue
@@ -374,16 +380,24 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
     rec_t0 = None
     event_at = None
 
-    def emit(t_rel, values):
+    def emit(t_rel, values, quiet=False):
         nonlocal samples
         cells = ["%-14s" % ("-" if values.get(n) is None else "%d" % values[n])
                  for n in names]
-        print("%-8.3f  %s" % (t_rel, "  ".join(cells)), flush=True)
+        if not quiet:
+            print("%-8.3f  %s" % (t_rel, "  ".join(cells)), flush=True)
         if csv_file:
             csv_file.write("%.4f," % t_rel
                            + ",".join(str(values.get(n, "")) for n in names)
                            + "\n")
+            # flush() alone leaves the bytes in the OS cache; the operator
+            # routinely power-cycles the board to end a run, and a hard power
+            # cut has already cost one capture.  fsync makes each row durable.
             csv_file.flush()
+            try:
+                os.fsync(csv_file.fileno())
+            except OSError:
+                pass
         samples += 1
 
     try:
@@ -405,8 +419,12 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
                 if need_flush:
                     reader.flush_input()
                     need_flush = False
+                # Once recording has started, a slow reply is still data worth
+                # having: the fault being chased makes the firmware miss its
+                # commutation deadline, which slows the serial poll too.
+                tmo = RESPONSE_TIMEOUT_AFTER_TRIGGER_S if recorded else None
                 for space, base, length, members in plan:
-                    blob = reader.read_mem(space, base, length)
+                    blob = reader.read_mem(space, base, length, tmo)
                     for name, off, ln in members:
                         values[name] = decode_value(blob[off:off + ln])
             except RuntimeError:
@@ -446,9 +464,22 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
                     print("\n*** start-when fired at t=%.3f s: %s\n"
                           % (elapsed, start_when), flush=True)
                     # Replay the ring so the moments before the event survive.
+                    # Keep it off stdout: replaying several seconds would bury
+                    # the live samples that follow, which are the point.
+                    n_ring = len(ring)
                     for t_ring, v_ring in ring:
-                        emit(t_ring, v_ring)
+                        emit(t_ring, v_ring, quiet=True)
                     ring.clear()
+                    if n_ring:
+                        print("    (replayed %d buffered sample(s) into the CSV)"
+                              % n_ring, flush=True)
+                    if n_ring:
+                        print("    (replayed %d buffered sample(s) into the CSV, "
+                              "%.2f..%.2f s)"
+                              % (n_ring, ring_first if False else 0, 0)
+                              if False else
+                              "    (replayed %d buffered sample(s) into the CSV)"
+                              % n_ring, flush=True)
                 else:
                     ring.append((elapsed, dict(values)))
                     while ring and (elapsed - ring[0][0]) > buffer_s:
