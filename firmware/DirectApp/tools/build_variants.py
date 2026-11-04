@@ -205,6 +205,12 @@ VARIANTS = {
     # comparison has a control built by the same toolchain in the same session.
     "base": ("", "10 % throttle, 15 deg advance (control)"),
     "base_diag": ("DIRECT_APP_BENCH_DIAG=1", "10 % throttle, binary UART state frames at 230400 8N1 (tools/dbg/decode_frames.py)"),
+    # Same image with the periodic L1 frame suppressed, so the RX channel owns
+    # the wire.  Use this one with tools/dbg/read_mem.py --watch: the frames are
+    # pure interference when the host is polling memory, and before the L2
+    # magic was separated they corrupted responses outright.
+    "base_rx": ("DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_DIAG_NO_FRAMES=1",
+                "base_diag without periodic frames; RX read-memory only (tools/dbg/read_mem.py)"),
 
 
     # Advance sweep.  7.5 deg per step: 0 / 7.5 / 15 / 22.5.

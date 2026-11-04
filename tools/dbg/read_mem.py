@@ -234,7 +234,7 @@ def plan_reads(targets):
 
 
 def cmd_watch(port: str, map_path: str, names, width, interval: float,
-              verbose: bool) -> int:
+              verbose: bool, duration: float = 0.0) -> int:
     """Watch one or more variables.  All samples in a row come from one sweep."""
     targets = []
     for name in names:
@@ -263,6 +263,9 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
     t0 = time.monotonic()
     try:
         while True:
+            if duration > 0 and (time.monotonic() - t0) >= duration:
+                print("\ncaptured %.1f s" % duration)
+                return 0
             values = {}
             for space, base, length, members in plan:
                 blob = reader.read_mem(space, base, length)
@@ -298,8 +301,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="repeat-read one or more variables (comma separated)")
     ap.add_argument("--width", type=int,
                     help="bytes to read in --watch (default 2)")
-    ap.add_argument("--interval", type=float, default=0.5,
-                    help="seconds between --watch reads (default 0.5)")
+    ap.add_argument("--interval", type=float, default=0.1,
+                    help="seconds between --watch reads (default 0.1).  The "
+                         "start-up failure happens in a fraction of a second, "
+                         "so 0.5 s missed it entirely.")
+    ap.add_argument("--duration", type=float, default=0.0,
+                    help="stop after N seconds (0 = run until Ctrl-C)")
     ap.add_argument("--length", type=int, default=1,
                     help="bytes for --read (default 1)")
     ap.add_argument("--ping", action="store_true", help="check the link")
@@ -356,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("--watch needs at least one symbol name")
         try:
             return cmd_watch(args.port, args.map, names, args.width,
-                             args.interval, args.verbose)
+                             args.interval, args.verbose, args.duration)
         except RuntimeError as exc:
             print("FAILED: %s" % exc, file=sys.stderr)
             return 1

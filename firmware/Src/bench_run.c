@@ -162,6 +162,24 @@ static uint16_t bench_nfault_longest = 0;
 #define BENCH_DIAG_TEXT_MODE 0
 #endif
 
+/* Suppress the periodic L1 frame while the RX channel is in use.
+ *
+ * A 33-byte frame is ~1.4 ms of foreground blocking every poll, and it shares
+ * the wire with the request/response traffic.  When the host is polling memory
+ * at 100 ms intervals the frames are pure interference: they cost bandwidth and,
+ * before the L2 magic was separated, they corrupted responses outright.
+ *
+ * 0 = send frames (default, keeps the existing base_diag behaviour)
+ * 1 = no periodic frames; the RX channel owns the link.  The boot banner and
+ *     the stage lines are still printed, so "did it get past the EEPROM" is
+ *     still answerable.
+ *
+ * Override per build: python3 tools/build_variants.py ... with
+ * DIRECT_APP_BENCH_DIAG_NO_FRAMES=1 in the Define field. */
+#ifndef DIRECT_APP_BENCH_DIAG_NO_FRAMES
+#define DIRECT_APP_BENCH_DIAG_NO_FRAMES 0
+#endif
+
 /* Binary frame layout.  Fixed length, little endian, so the host indexes it
  * instead of parsing it.  Field table (offsets in bytes):
  *
@@ -940,8 +958,19 @@ void directAppBenchDiagReportNow(void)
  * update_crc8() the rest of the firmware uses. */
 #define BENCH_RX_REQ_MAGIC0  0x3CU
 #define BENCH_RX_REQ_MAGIC1  0xC5U
-#define BENCH_RX_RSP_MAGIC0  0xA5U
-#define BENCH_RX_RSP_MAGIC1  0xC3U
+/* The L2 response magic must NOT be the L1 frame magic (0xA5 0xC3).
+ *
+ * It used to be the same pair, on the theory that length and command echo would
+ * tell them apart.  They cannot: the host parser synchronises on the magic and
+ * then reads byte[4] as the data length, so a 33-byte L1 frame whose byte[4]
+ * happens to be <= 64 makes the parser wait for that many bytes and swallow the
+ * real response that follows.  On the bench this showed up as an occasional
+ * "no response after 3 attempts" while the link was perfectly fine.
+ *
+ * 0x5C 0xC5: both non-printable (so they cannot collide with a text stage line),
+ * and different from the L1 pair. */
+#define BENCH_RX_RSP_MAGIC0  0x5CU
+#define BENCH_RX_RSP_MAGIC1  0xC5U
 #define BENCH_RX_CMD_READ    0x01U
 #define BENCH_RX_CMD_PING    0x02U
 #define BENCH_RX_ST_OK       0x00U
@@ -1136,11 +1165,19 @@ void directAppBenchDiagRxPoll(void)
 void directAppBenchDiagPoll(void)
 {
 	uint16_t now = tenkhzcounter;
+
+#if DIRECT_APP_BENCH_DIAG_NO_FRAMES
+	/* The RX channel owns the link; sending frames here would only steal
+	 * bandwidth and interleave with responses. */
+	(void)now;
+	return;
+#else
 	if ((uint16_t)(now - bench_diag_last_report_tick) < 10000U) {
 		return;
 	}
 	bench_diag_last_report_tick = now;
 	directAppBenchDiagReportNow();
+#endif
 }
 #endif
 

@@ -1256,6 +1256,33 @@ def check_serial_debug() -> None:
         check("S-02", "RX command set is read-only",
               cmds == ["01", "02"], "commands found: %s" % cmds)
 
+        # The L2 response magic must differ from the L1 frame magic.
+        #
+        # Both used to be A5 C3, on the theory that length and command echo would
+        # disambiguate.  They cannot: the parser synchronises on the magic and
+        # then treats byte[4] as the data length, so a 33-byte L1 frame whose
+        # byte[4] is <= 64 makes the parser wait for that many bytes and swallow
+        # the response that follows.  Symptom on the bench: intermittent "no
+        # response" while the link was fine.
+        l1 = re.search(r"f\[0\]\s*=\s*0x([0-9A-Fa-f]+)U;\s*\n\s*f\[1\]\s*=\s*0x([0-9A-Fa-f]+)U;",
+                       bench)
+        l1_pair = (int(l1.group(1), 16), int(l1.group(2), 16)) if l1 else None
+        r0 = re.search(r"BENCH_RX_RSP_MAGIC0\s+0x([0-9A-Fa-f]+)U", bench)
+        r1 = re.search(r"BENCH_RX_RSP_MAGIC1\s+0x([0-9A-Fa-f]+)U", bench)
+        rsp_pair = (int(r0.group(1), 16), int(r1.group(1), 16)) if r0 and r1 else None
+        check("S-02", "L2 response magic differs from the L1 frame magic",
+              l1_pair is not None and rsp_pair is not None and l1_pair != rsp_pair,
+              "L1=%s L2=%s" % (l1_pair, rsp_pair))
+
+        # And the host must agree with the firmware on the response magic.
+        ho_rsp = re.search(r'RSP_MAGIC\s*=\s*b"\\x([0-9A-Fa-f]{2})\\x([0-9A-Fa-f]{2})"',
+                           proto_text)
+        ho_rsp_pair = (int(ho_rsp.group(1), 16), int(ho_rsp.group(2), 16)) \
+            if ho_rsp else None
+        check("S-02", "RX response magic agrees between firmware and host",
+              rsp_pair is not None and rsp_pair == ho_rsp_pair,
+              "firmware=%s host=%s" % (rsp_pair, ho_rsp_pair))
+
     # Nothing may transmit from an ISR: one byte is 43 us at 230400 and the
     # 20 kHz period is 50 us, so an ISR transmit destroys the control loop.
     for name, body in (

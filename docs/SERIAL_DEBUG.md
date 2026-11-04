@@ -164,10 +164,13 @@ build_read_mem(0x01, 0x1E5, 4) -> 3c c5 01 04 01 01 e5 0b
 
 ### 响应（固件 → PC）
 
-魔数 `0xA5 0xC3`，与 L1 诊断帧同魔数，靠长度和命令回显区分。
+魔数 `0x5C 0xC5`。**必须与 L1 诊断帧的 `0xA5 0xC3` 不同**：解析器先按魔数
+同步、再把 `byte[4]` 当数据长度，所以一个 33 字节的 L1 帧若 `byte[4] <= 64`，
+解析器会等那么多字节、把紧跟其后的真实响应吃掉。实测表现为偶发
+`no response`，而链路本身是好的。
 
 ```
-  0   2  魔数 0xA5 0xC3
+  0   2  魔数 0x5C 0xC5
   2   1  命令回显
   3   1  状态（0=OK, 1=地址越界, 2=命令未知, 3=参数错）
   4   1  数据长度 N
@@ -212,6 +215,24 @@ python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 --watch zero_crosses
 python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 \
     --watch zero_crosses,average_interval,commutation_interval
 ```
+
+### 抓数据时用 `base_rx`，不要用 `base_diag`
+
+`base_diag` 每 0.5 s 还会发一个 33 字节的 L1 帧（约 1.4 ms），和请求/响应抢同一条线。
+`base_rx` 是同一个镜像但**关掉了周期帧**（`DIRECT_APP_BENCH_DIAG_NO_FRAMES=1`），
+链路完全交给 RX 通道。
+
+```fish
+python3 tools/flash/stcgal_flash.py --image base_rx --run
+python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 --ping
+python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 --duration 20 \
+    --watch zero_crosses,average_interval,commutation_interval
+```
+
+默认采样间隔 **0.1 s**。起转失败发生在零点几秒内，0.5 s 的间隔会整个漏掉转折点。
+`--duration N` 到时间自动停，不用手动 Ctrl-C。
+
+开机横幅和 `stage=` 行仍然打印，所以「EEPROM 有没有过」依然可判断。
 
 ### 多变量读取会自动合并
 

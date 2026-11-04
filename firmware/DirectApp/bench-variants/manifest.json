@@ -12,7 +12,15 @@
   "hex": "AI8051U_BenchRun_base_diag.hex",
   "code": "17363",
   "bytes": 56998,
-  "sha256": "8e3fb38db46ed19feb5d2e7aca4ec164a597cf56bba89b004efb6a2ca223b9e4",
+  "sha256": "c06a0697f86d3712fac4f4502ceab74a38da760ccaa1e4123e2494872d401cb8",
   "description": "10 % throttle, binary UART state frames at 230400 8N1 (tools/dbg/decode_frames.py)"
+ },
+ {
+  "variant": "base_rx",
+  "hex": "AI8051U_BenchRun_base_rx.hex",
+  "code": "17340",
+  "bytes": 56939,
+  "sha256": "210a301d25f2d05a448f2e515100c65e1cae4fc28fb095b1bae0e5287241fbe0",
+  "description": "base_diag without periodic frames; RX read-memory only (tools/dbg/read_mem.py)"
  }
 ]
