@@ -35,7 +35,9 @@ Frame layout (must match BENCH_DIAG_FRAME_LEN in firmware/Src/bench_run.c):
      30     2  reserved
      32     1  CRC-8 (poly 0x07, seed 0) over bytes 0..31
 
-Baud rate is 460800 8N1 (the part reports 454545, -1.36%).  See
+Baud rate is 230400 8N1.  The divisor is 10 MHz / N with integer N, so
+230400 lands on 232558 (+0.94%); 460800 would be 476190 (+3.34%), which is
+outside the 8N1 tolerance and produced garbled output on the bench.  See
 docs/SERIAL_DEBUG_RATIONALE.md for why it is not 115200.
 """
 from __future__ import annotations
@@ -46,7 +48,7 @@ from pathlib import Path
 
 MAGIC = b"\xA5\xC3"
 FRAME_LEN = 33
-BAUD = 460800
+BAUD = 230400
 
 
 def crc8(data: bytes, seed: int = 0) -> int:

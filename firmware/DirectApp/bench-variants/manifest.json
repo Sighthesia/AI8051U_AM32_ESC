@@ -12,7 +12,7 @@
   "hex": "AI8051U_BenchRun_base_diag.hex",
   "code": "16733",
   "bytes": 55196,
-  "sha256": "58b052425e3cf77e3ff3549d321b1c79407d668d8462f4a4a9bf2902c14ccac0",
-  "description": "10 % throttle, binary UART state frames at 460800 8N1 (tools/dbg/decode_frames.py)"
+  "sha256": "8545455103e51ecf4c46d0e8a17363e65a7011adf7ebc42a14f6cdbbda0238f7",
+  "description": "10 % throttle, binary UART state frames at 230400 8N1 (tools/dbg/decode_frames.py)"
  }
 ]

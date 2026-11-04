@@ -14,7 +14,7 @@
 | 3 | RXD（P3.0） | 本版本不接收，可留空 |
 | 1 | 5V | **留空，不要接** |
 
-适配器 RX 需 5 V 耐压。**波特率 460800 8N1**。
+适配器 RX 需 5 V 耐压。**波特率 230400 8N1**。
 
 > 与 ISP 烧录共用同一对脚：烧录时适配器 TX 必须接（双向），运行时只需 RX。
 > 详见 `docs/FLASHING.md`。
@@ -41,7 +41,7 @@ python3 tools/dbg/decode_frames.py --file capture.bin
 
 ```
     zc     ci     wt    sp    dc  start    com    cmp     t0   nl step eno c1 c2 bkr  flags
-  | BENCHDIAG base10 460800 8N1 TX=P3.1 binary v1
+  | BENCHDIAG base10 230400 8N1 TX=P3.1 binary v1
   | stage=periph enable=1 nfault=1
     12   1500     40   200   198      1     37     44     91    2    3  3F 81 00 88  RS-AN-F
 ```
@@ -100,16 +100,16 @@ python3 tools/dbg/decode_frames.py --file capture.bin
 
 | 数字 | 值 |
 |---|---|
-| 460800 下 1 字节 | 22.0 µs |
-| 一帧 33 字节 | 726 µs |
+| 230400 下 1 字节 | 43.0 µs（占 50 µs 周期的 86%）|
+| 一帧 33 字节 | 1.4 ms |
 | 20 kHz 主环周期 | 50 µs |
 | 上报间隔 | 约 0.5 s |
 
-**发送只在主循环（前台）进行，绝不在中断里。** 22 µs 已占 20 kHz 周期的 44%，
+**发送只在主循环（前台）进行，绝不在中断里。** 43 µs 已占 20 kHz 周期的 86%，
 放进 ISR 会直接破坏控制环。`S-01` 检查 `interruptRoutine` /
 `PeriodElapsedCallback` / `tenKhzRoutine` 里不得出现 `SBUF` 或 `bench_diag_putc`。
 
-每帧 726 µs 的前台阻塞，就是上报间隔取 ~0.5 s 而不是更快的原因。
+每帧 1.4 ms 的前台阻塞，就是上报间隔取 ~0.5 s 而不是更快的原因。
 
 ---
 
@@ -148,6 +148,6 @@ RX 命令通道（读内存 + `.map` 符号解析）是下一阶段的工作，�
 
 ## 7. 已知未验证
 
-- 460800 在长导线 / 劣质适配器上的误码率（帧有 CRC，错了会报，不会静默）
+- 230400 在长导线 / 劣质适配器上的误码率（帧有 CRC，错了会报，不会静默）
 - 电机运行时的实际上报间隔（前台会被 20 kHz 中断频繁打断）
 - 帧在 PWM dv/dt 噪声下的抗干扰能力

@@ -125,17 +125,29 @@ static uint16_t bench_nfault_longest = 0;
 /* The normal UART1 target uses 9-bit odd parity at 500 kBd.  This opt-in image
  * reconfigures only UART1 to PC-friendly 8N1 after the peripherals have been
  * initialised; the base image remains byte-for-byte unaffected. */
-/* 460800 Bd.  40 MHz / 4 / 460800 = 21.70 -> Timer2 reload 65514 (0xFFEA),
- * which gives 454545 Bd, i.e. -1.36%.  Close to the 8N1 tolerance, but the
- * receiver re-synchronises on every start bit so it works in practice; still
- * unverified on this board (see docs/SERIAL_DEBUG_RATIONALE.md).
+/* 230400 Bd, not 460800 and not 115200.
  *
- * Why not stay at 115200: one byte takes 86.8 us there, longer than the whole
- * 20 kHz period (50 us).  At 460800 it is 22.0 us, so a foreground
- * transmission still lets every interrupt through.  Nothing may transmit from
- * an ISR either way. */
+ * The divisor is computed with C integer division:
+ *     N = 40000000 / 4 / BAUD
+ * so the achievable rates are 10 MHz / N for integer N.  Rounding matters:
+ *
+ *     BAUD     N    actual     error     byte time
+ *     115200   86   116279    +0.94%     86.0 us
+ *     230400   43   232558    +0.94%     43.0 us
+ *     460800   21   476190    +3.34%     21.0 us   <- outside 8N1 tolerance
+ *
+ * 460800 was tried first and produced garbled output on the bench: 21.70
+ * truncates to 21, which is 3.34% fast.  An earlier calculation for this
+ * constant used the floating-point value (21.70) instead of the truncated
+ * integer and claimed -1.36%, which is why the error was not caught before
+ * flashing.  Both 115200 and 230400 land on +0.94%, which the UART
+ * tolerates comfortably.
+ *
+ * 230400 is chosen because 43.0 us per byte leaves the 20 kHz loop (50 us)
+ * usable for foreground transmission, while 115200 at 86.0 us does not.
+ * Nothing may transmit from an ISR either way. */
 #ifndef BENCH_DIAG_UART_BAUD
-#define BENCH_DIAG_UART_BAUD 460800UL
+#define BENCH_DIAG_UART_BAUD 230400UL
 #endif
 
 /* Output format.  0 = binary frames (default), 1 = the original text line.
@@ -238,7 +250,7 @@ static void bench_diag_uart_init(void)
 	P3M1 = (P3M1 & (uint8_t)~0x03U) | 0x01U;
 	P_SW1 &= (uint8_t)~0xC0U;    /* UART1 on P3.0/P3.1 */
 	SCON = 0x40U;                 /* mode 1, 8 data bits, TX only */
-	USARTCR2 = 0x00U;             /* disable parity extension: 115200 8N1 */
+	USARTCR2 = 0x00U;             /* disable parity extension: 8N1 */
 	AUXR |= 0x01U | 0x04U;
 	AUXR &= (uint8_t)~0x10U;
 	T2H = (uint8_t)(reload >> 8);
@@ -264,7 +276,7 @@ void directAppBenchDiagInit(void)
 	/* Banner stays text on purpose: it is the one line a human reads before a
 	 * capture starts, and it tells the operator which baud rate to configure.
 	 * Everything after it is either a stage line or a binary frame. */
-	bench_diag_puts("BENCHDIAG base10 460800 8N1 TX=P3.1");
+	bench_diag_puts("BENCHDIAG base10 230400 8N1 TX=P3.1");
 #if !BENCH_DIAG_TEXT_MODE
 	bench_diag_puts(" binary v");
 	bench_diag_putc((char)('0' + BENCH_DIAG_FRAME_VERSION));

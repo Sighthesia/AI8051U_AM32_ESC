@@ -1185,6 +1185,34 @@ def check_serial_debug() -> None:
           "0x07" in tool_text and "crc8(frame[:-1])" in tool_text,
           "poly 0x07 over bytes 0..N-2")
 
+    # The baud divisor is 10 MHz / N with integer N, so the achievable rate is
+    # not the requested one.  460800 requested gives N=21 -> 476190 Bd, +3.34%,
+    # which is outside the 8N1 tolerance and produced garbled output on the
+    # bench.  An earlier comment claimed -1.36% because it used the
+    # floating-point divisor 21.70; the C code truncates.  Check the rate the
+    # integer arithmetic actually yields, not the number in the macro.
+    baud = macro(bench, "BENCH_DIAG_UART_BAUD")
+    if baud is not None:
+        want = int(baud.rstrip("ULul").strip())
+        n = (40 * 1000 * 1000) // 4 // want          # CPU_FREQUENCY_MHZ = 40
+        actual = (40 * 1000 * 1000 // 4) // n
+        err = (actual - want) / want * 100.0
+        check("S-01", "UART baud error stays within 8N1 tolerance",
+              abs(err) <= 2.0,
+              "requested %d -> actual %d, %+.2f%%" % (want, actual, err))
+        check("S-01", "host decoder uses the same baud rate",
+              re.search(r"BAUD\s*=\s*%d" % want, tool_text) is not None,
+              "firmware=%d" % want)
+
+        # The banner tells the operator which rate to configure, so a stale
+        # number there is worse than no number: it sends them to the wrong
+        # setting and every byte reads as garbage.
+        banner = re.search(r'BENCHDIAG[^"]*?(\d{4,7})\s*8N1', bench)
+        check("S-01", "banner quotes the configured baud rate",
+              banner is not None and int(banner.group(1)) == want,
+              "banner=%s configured=%d"
+              % (banner.group(1) if banner else "missing", want))
+
     # Nothing may transmit from an ISR: one byte is 22 us at 460800 and the
     # 20 kHz period is 50 us, so an ISR transmit destroys the control loop.
     for name, body in (

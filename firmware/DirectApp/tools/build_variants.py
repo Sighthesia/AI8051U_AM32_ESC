@@ -204,7 +204,7 @@ VARIANTS = {
     # Baseline: identical to the image already on the board.  Kept so the
     # comparison has a control built by the same toolchain in the same session.
     "base": ("", "10 % throttle, 15 deg advance (control)"),
-    "base_diag": ("DIRECT_APP_BENCH_DIAG=1", "10 % throttle, binary UART state frames at 460800 8N1 (tools/dbg/decode_frames.py)"),
+    "base_diag": ("DIRECT_APP_BENCH_DIAG=1", "10 % throttle, binary UART state frames at 230400 8N1 (tools/dbg/decode_frames.py)"),
 
 
     # Advance sweep.  7.5 deg per step: 0 / 7.5 / 15 / 22.5.
