@@ -104,6 +104,14 @@
   "description": "start 298/2000 (14.9 %) -> target 298/2000 (14.9 %)"
  },
  {
+  "variant": "ss15rx",
+  "hex": "AI8051U_BenchRun_ss15rx.hex",
+  "code": "17514",
+  "bytes": 57430,
+  "sha256": "07fc7aaf44c5753100eff1b94a9fea759ebb2d12a9150fb5f2568a596b420d0e",
+  "description": "ss15hold + serial read-memory (no periodic frames)"
+ },
+ {
   "variant": "ss20",
   "hex": "AI8051U_BenchRun_ss20.hex",
   "code": "15392",

@@ -279,6 +279,16 @@ VARIANTS = {
     "ss10hold": stage_entry(200, 200),
     "ss15hold": stage_entry(298, 298),
 
+    # ss15hold plus the serial diagnostic, so the start-up handover can be
+    # sampled instead of guessed at.  Same duty/soft-start defines as ss15hold;
+    # only BENCH_DIAG is added.  This is the image to use with
+    # tools/dbg/read_mem.py --watch while chasing the open-loop -> closed-loop
+    # transition: the interesting window is a few hundred milliseconds and
+    # the LED cannot show it.
+    "ss15rx": (stage_entry(298, 298)[0] +
+               ",DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_DIAG_NO_FRAMES=1",
+               "ss15hold + serial read-memory (no periodic frames)"),
+
     "ss20": stage_entry(298, 400),      # start 14.9 % -> hold 20 %
     "ss20s10": stage_entry(200, 400),   # start 10 % -> 20 %
 
