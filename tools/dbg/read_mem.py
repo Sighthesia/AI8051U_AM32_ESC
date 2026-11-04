@@ -62,19 +62,69 @@ class Reader:
 
     def __init__(self, port: str, baud: int = BAUD, verbose: bool = False):
         sys.path.insert(0, str(VENDOR))
-        import serial                                             # noqa: F401
-        self.ser = serial.Serial(port, baud, timeout=0.005)
+        self.port = port
+        self.baud = baud
         self.parser = protocol.ResponseParser()
         self.verbose = verbose
+        # Do not fail here if the port is not there yet.  On this bench the
+        # USB-serial adapter is powered from the board, so /dev/ttyUSB0 does not
+        # even exist until the board is powered -- which is exactly the ordering
+        # a start-up capture needs.  Opening is therefore retried by the caller.
+        self.ser = None
+        self.reopen()
+
+    @property
+    def is_open(self) -> bool:
+        return self.ser is not None
+
+    def reopen(self) -> bool:
+        """Re-open the port after a USB re-enumeration, or return False.
+
+        Powering the board can drop the adapter off the bus, and a USB-serial
+        device that disappears takes /dev/ttyUSB0 with it.  Silently retrying
+        the same closed handle would then fail forever.
+        """
+        try:
+            self.close()
+        except Exception:                                        # noqa: BLE001
+            pass
+        try:
+            import serial
+            self.ser = serial.Serial(self.port, self.baud, timeout=0.005)
+            self.parser = protocol.ResponseParser()
+            return True
+        except Exception:                                        # noqa: BLE001
+            self.ser = None
+            return False
+
+    def flush_input(self) -> None:
+        """Drop whatever is already buffered.
+
+        The board prints its banner and stage lines at boot, and the pins are
+        undefined for a moment on power-up, so the first bytes after power-on
+        are noise.  The parser resynchronises on the magic anyway, but not
+        flushing just wastes the receive window on garbage.
+        """
+        if self.ser is None:
+            return
+        try:
+            self.ser.reset_input_buffer()
+        except Exception:                                        # noqa: BLE001
+            pass
+        self.parser = protocol.ResponseParser()
 
     def close(self) -> None:
         try:
-            self.ser.close()
+            if self.ser is not None:
+                self.ser.close()
         except Exception:                                        # noqa: BLE001
             pass
+        self.ser = None
 
     def _transact(self, request: bytes, want_cmd: int):
         """Send one request and return the matching response dict, or None."""
+        if self.ser is None:
+            raise RuntimeError("port %s is not open" % self.port)
         self.parser = protocol.ResponseParser()   # drop any stale partial frame
         self.ser.write(request)
         self.ser.flush()
@@ -234,40 +284,25 @@ def plan_reads(targets):
     return plan
 
 
-def wait_for_target(reader: Reader, timeout: float, quiet: bool = False) -> bool:
-    """Block until the target answers PING, or `timeout` expires.
-
-    Needed because the interesting event is the power-on sequence: the operator
-    cannot both start the script and cycle power within the few hundred
-    milliseconds before start-up fails.  Starting the script first and powering
-    the board second is the only ordering that works, so the script has to be
-    able to sit and wait.
-
-    PING is used rather than the first frame because base_rx emits no periodic
-    frames; silence there is indistinguishable from "not yet booted".
-    """
-    deadline = time.monotonic() + timeout if timeout > 0 else None
-    if not quiet:
-        print("waiting for the target (power-cycle the board now), "
-              "Ctrl-C to give up", flush=True)
-    while True:
-        try:
-            reader.ping()
-            if not quiet:
-                print("target is up\n", flush=True)
-            return True
-        except RuntimeError:
-            pass
-        if deadline is not None and time.monotonic() >= deadline:
-            print("no response within %.1f s" % timeout, file=sys.stderr)
-            return False
-        time.sleep(0.05)
-
-
 def cmd_watch(port: str, map_path: str, names, width, interval: float,
               verbose: bool, duration: float = 0.0,
-              wait: float = 0.0, csv_path: str | None = None) -> int:
-    """Watch one or more variables.  All samples in a row come from one sweep."""
+              csv_path: str | None = None) -> int:
+    """Sample immediately, retrying silently until the target answers.
+
+    There is deliberately no "wait for power-on" gate.  Gating on PING did not
+    work in practice: the adapter can drop off the bus when the board is
+    powered, the pins are undefined for a moment at power-up, and the board
+    prints its banner right after reset -- so the very byte the gate was
+    waiting for arrived mixed with noise, and the gate either timed out or
+    poisoned the parser.
+
+    Instead the loop simply samples as fast as it can and treats a missing
+    answer as "not up yet": the sweep is discarded, a status dot is printed at
+    most once a second, and sampling continues.  Power-cycling at any moment
+    during the run is therefore captured, which is what the start-up failure
+    needs.  Every sweep flushes the receiver first, so banner text and the
+    garbage from an undefined pin state cannot shift the response window.
+    """
     targets = []
     for name in names:
         sym = resolve(map_path, name)
@@ -281,10 +316,6 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
     plan = plan_reads(targets)
     reader = Reader(port, verbose=verbose)
 
-    if wait > 0 and not wait_for_target(reader, wait):
-        reader.close()
-        return 1
-
     print("watching %d symbol(s) in %d read(s) per sample, Ctrl-C to stop"
           % (len(targets), len(plan)))
     for space, base, length, members in plan:
@@ -295,6 +326,9 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
         print("  interval %.3f s (%.1f Hz)" % (interval, 1.0 / interval))
     else:
         print("  interval as fast as the link allows")
+    if duration > 0:
+        print("  will stop after %.1f s" % duration)
+    print("  sampling now; power-cycle the board whenever you like")
     print()
 
     csv_file = None
@@ -308,38 +342,65 @@ def cmd_watch(port: str, map_path: str, names, width, interval: float,
 
     t0 = time.monotonic()
     samples = 0
+    misses = 0
+    last_status = -1.0
     try:
         while True:
             now = time.monotonic() - t0
             if duration > 0 and now >= duration:
-                print("\ncaptured %.2f s, %d sample(s)" % (duration, samples))
+                print("\ncaptured %.2f s, %d sample(s), %d miss(es)"
+                      % (duration, samples, misses))
                 return 0
-            values = {}
+
             sweep_start = time.monotonic()
-            for space, base, length, members in plan:
-                blob = reader.read_mem(space, base, length)
-                for name, off, ln in members:
-                    values[name] = decode_value(blob[off:off + ln])
+            values = {}
+            try:
+                # Drop banner text and power-up noise before asking.  The
+                # parser resynchronises on the magic regardless, but a stale
+                # burst would otherwise consume the response window.
+                reader.flush_input()
+                for space, base, length, members in plan:
+                    blob = reader.read_mem(space, base, length)
+                    for name, off, ln in members:
+                        values[name] = decode_value(blob[off:off + ln])
+            except RuntimeError:
+                # Target not up yet (or a dropped response).  Discard the sweep
+                # and keep going: this is the normal state before power-on.
+                misses += 1
+                if now - last_status >= 1.0:
+                    print("%-8.2f  ... waiting for the target (%d miss(es))"
+                          % (now, misses), flush=True)
+                    last_status = now
+                time.sleep(0.02)
+                continue
+            except Exception:                                     # noqa: BLE001
+                # The adapter itself went away (USB re-enumeration on power-up).
+                if not reader.reopen():
+                    time.sleep(0.1)
+                continue
+
             elapsed = time.monotonic() - t0
             samples += 1
-            cells = []
-            for name in names:
-                v = values.get(name)
-                cells.append("%-14s" % ("-" if v is None else "%d" % v))
-            print("%-8.3f  %s" % (elapsed, "  ".join(cells)))
+            cells = ["%-14s" % ("-" if values.get(n) is None else "%d" % values[n])
+                     for n in names]
+            # A successful sweep after a gap is worth marking: it is the
+            # moment the board came up, which is the event being chased.
+            mark = "  <- target answered" if misses else ""
+            print("%-8.3f  %s%s" % (elapsed, "  ".join(cells), mark))
             if csv_file:
                 csv_file.write("%.4f," % elapsed
                                + ",".join(str(values.get(n, "")) for n in names)
                                + "\n")
                 csv_file.flush()
+            misses = 0
+            last_status = -1.0
+
             if interval > 0:
-                # Sleep the remainder, not a fixed interval: the round trip
-                # itself takes ~1.1 ms and would otherwise add to every sample.
                 spent = time.monotonic() - sweep_start
                 if spent < interval:
                     time.sleep(interval - spent)
     except KeyboardInterrupt:
-        print("\nstopped after %d sample(s)" % samples)
+        print("\nstopped after %d sample(s), %d miss(es)" % (samples, misses))
         return 0
     finally:
         if csv_file:
@@ -367,11 +428,6 @@ def main(argv: list[str] | None = None) -> int:
                     help="seconds between samples in --watch (default 0 = as "
                          "fast as the link allows, ~600 Hz).  A round trip is "
                          "26 bytes = 1.12 ms at 232558 Bd.")
-    ap.add_argument("--wait", type=float, default=0.0,
-                    help="wait up to N seconds for the target to answer PING "
-                         "before sampling.  Use this to start the script first "
-                         "and power-cycle the board second, which is the only "
-                         "ordering that catches the start-up sequence.")
     ap.add_argument("--csv", help="also write samples to this CSV file")
     ap.add_argument("--duration", type=float, default=0.0,
                     help="stop after N seconds (0 = run until Ctrl-C)")
@@ -432,7 +488,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             return cmd_watch(args.port, args.map, names, args.width,
                              args.interval, args.verbose, args.duration,
-                             args.wait, args.csv)
+                             args.csv)
         except RuntimeError as exc:
             print("FAILED: %s" % exc, file=sys.stderr)
             return 1

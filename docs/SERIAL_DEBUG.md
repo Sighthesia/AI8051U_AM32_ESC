@@ -222,34 +222,37 @@ python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 \
 `base_rx` 是同一个镜像但**关掉了周期帧**（`DIRECT_APP_BENCH_DIAG_NO_FRAMES=1`），
 链路完全交给 RX 通道。
 
-**先启动脚本，再给板上电** —— 这是唯一能抓到起转过程的顺序。`--wait` 让脚本
-停在 PING 重试上等待，板子上电后立刻开始采样：
+运行中**不需要管上电顺序**：脚本一直采样，目标没应答就把这一轮丢掉、继续下一轮。
+上电前后都在采，上电瞬间自然被捕获。
 
 ```fish
-# 1) 烧录
+# 先烧录
 python3 tools/flash/stcgal_flash.py --image base_rx --run
 
-# 2) 先跑这一条（会打印 "waiting for the target"，这时还不采样）
+# 再启动采样（会一直跑，随时给板上电/断电）
 python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 \
-    --wait 30 --duration 20 --csv /tmp/startup.csv \
+    --duration 30 --csv /tmp/startup.csv \
     --watch zero_crosses,average_interval,commutation_interval
-
-# 3) 看到 "waiting for the target" 后再给板上电
 ```
 
 参数说明：
 
 | 参数 | 作用 |
 |---|---|
-| `--wait N` | 最多等 N 秒让目标回答 PING；上电即开始采样 |
 | `--duration N` | 采满 N 秒自动停，不用手动 Ctrl-C |
 | `--interval S` | 采样间隔，**默认 0 = 尽可能快**（约 600 Hz） |
 | `--csv PATH` | 同时写 CSV，便于事后画图 |
 
+**没有「等待上电」这个门控**，这是有意的。早期版本用 PING 轮询等目标上线，实测不可用：
+上电瞬间适配器可能从 USB 掉线、引脚电平未定义、板子复位后又马上打印横幅，
+等待的那个字节混杂在噪声里，要么超时要么把解析器状态弄坏。
+
+现在的做法是每轮先清空接收缓冲，再发请求；没应答就只累计 miss、**每秒最多打印一行**
+`... waiting for the target (N miss(es))`，采到就正常打印一行并在行尾标
+`<- target answered` —— 这个标记就是板子起来的时刻。
+
 默认间隔为 0 是有意的：一次往返 26 字节 = 1.12 ms，理论可达 ~890 Hz；限制它的
 应该是链路，而不是脚本里的 `sleep`。需要降低频率时显式给 `--interval`。
-
-开机横幅和 `stage=` 行仍然打印，所以「EEPROM 有没有过」依然可判断。
 
 ### 多变量读取会自动合并
 
