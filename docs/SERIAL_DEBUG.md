@@ -216,6 +216,18 @@ python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 \
     --watch zero_crosses,average_interval,commutation_interval
 ```
 
+### 多字节变量是大端
+
+Keil C251 是**大端**目标，`uint16_t` 高字节在前。主机必须按大端解码。
+
+这条踩过一次：`decode_value()` 曾按小端解，结果不是崩溃而是**给出看似合理的错数**——
+`zero_crosses` 读成 3328/3072/10240（真值 13/12/40），`average_interval` 读成约
+15000 µs（换算 90 rpm），而电机实际在高速转。错误数据把排查方向带到了"解析器丢字节"
+上，浪费了一轮分析。
+
+识别特征：**固件自身算术自相矛盾**时就该怀疑解码。`commutation_interval` 15.9 ms
+意味着 90 rpm，但同一份数据里 `zero_crosses` 在快速增长，两者不可能同时成立。
+
 ### 抓数据时用 `base_rx`，不要用 `base_diag`
 
 `base_diag` 每 0.5 s 还会发一个 33 字节的 L1 帧（约 1.4 ms），和请求/响应抢同一条线。

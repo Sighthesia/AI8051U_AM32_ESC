@@ -177,10 +177,22 @@ class Reader:
 
 
 def decode_value(raw: bytes) -> int:
-    """Little-endian, as the target stores it."""
+    """Big-endian -- Keil C251 is a big-endian target.
+
+    This used to decode little-endian, which silently produced plausible-looking
+    but wrong numbers: a 16-bit value read as [0x01, 0x2C] came out as 0x2C01
+    instead of 0x012C.  The samples looked like noise (zero_crosses jumping
+    3328 -> 3072 -> 10240) and the resulting analysis chased a parser problem
+    that did not exist.  The tell is that the target's own arithmetic becomes
+    impossible: average_interval was reported around 15000 us, i.e. 90 rpm,
+    while the motor was audibly running at far higher speed.
+
+    Verified on the bench: decoding big-endian turns zero_crosses into a clean
+    +30 per sample and average_interval into ~150 us.
+    """
     value = 0
-    for i, byte in enumerate(raw):
-        value |= byte << (8 * i)
+    for byte in raw:
+        value = (value << 8) | byte
     return value
 
 

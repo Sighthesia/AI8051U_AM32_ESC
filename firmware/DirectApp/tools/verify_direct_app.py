@@ -1297,6 +1297,25 @@ def check_serial_debug() -> None:
                            proto_text)
         ho_rsp_pair = (int(ho_rsp.group(1), 16), int(ho_rsp.group(2), 16)) \
             if ho_rsp else None
+        # The host must decode multi-byte values big-endian.
+        #
+        # Keil C251 stores 16-bit integers high byte first.  Decoding
+        # little-endian does not fail loudly -- it produces plausible-looking
+        # numbers, which is worse: a capture read zero_crosses as 3328, 3072,
+        # 10240 instead of 13, 12, 40, and average_interval as ~15000 us
+        # (90 rpm) while the motor was audibly running fast.  That sent the
+        # investigation after a parser bug that did not exist.
+        reader_py = os.path.join(REPO, "tools", "dbg", "read_mem.py")
+        ho_text = read(reader_py) if os.path.isfile(reader_py) else ""
+        # Grab the function body up to the next top-level def, not up to the
+        # next blank line: the docstring contains one.
+        dv = re.search(r"def decode_value\(raw: bytes\) -> int:(.*?)\ndef ",
+                       ho_text, re.S)
+        dv_body = code_of(dv.group(1)) if dv else ""
+        check("S-02", "host decodes multi-byte values big-endian (C251 target)",
+              dv_body != "" and "value << 8" in dv_body and "<< (8 *" not in dv_body,
+              "little-endian decode silently yields plausible but wrong numbers")
+
         check("S-02", "RX response magic agrees between firmware and host",
               rsp_pair is not None and rsp_pair == ho_rsp_pair,
               "firmware=%s host=%s" % (rsp_pair, ho_rsp_pair))
