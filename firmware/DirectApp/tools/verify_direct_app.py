@@ -1297,6 +1297,25 @@ def check_serial_debug() -> None:
                            proto_text)
         ho_rsp_pair = (int(ho_rsp.group(1), 16), int(ho_rsp.group(2), 16)) \
             if ho_rsp else None
+        # An implausible commutation interval must strengthen the filter, not
+        # weaken it.
+        #
+        # Upstream 2.21 sets filter_level = 2 when commutation_interval < 50,
+        # and this port inherited it.  That is a positive feedback loop: a
+        # comparator false edge shortens the interval, the shortened interval
+        # selects the weakest filter, the weakest filter admits the next false
+        # edge.  Bench capture 2026-11-04 (/tmp/f2.csv) shows 2/36/39/45/52/63 us
+        # intervals with filter_level = 2 for the first ~3 s, then a settle at
+        # 236 us -- the "high-pitched squeal, occasionally spins" symptom.
+        mc = code_of(read(MAIN_C))
+        m = re.search(r"if\s*\(commutation_interval\s*<\s*50\)\s*\{\s*"
+                      r"filter_level\s*=\s*(\d+)\s*;", mc)
+        runaway_level = int(m.group(1)) if m else None
+        check("S-02", "runaway commutation interval raises filter_level, not lowers it",
+              runaway_level is not None and runaway_level >= 6,
+              "commutation_interval < 50 gives filter_level = %s; a value below "
+              "the map() floor of 3 is a noise feedback loop" % runaway_level)
+
         # The host must decode multi-byte values big-endian.
         #
         # Keil C251 stores 16-bit integers high byte first.  Decoding

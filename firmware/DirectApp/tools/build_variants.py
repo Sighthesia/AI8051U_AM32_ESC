@@ -211,6 +211,11 @@ VARIANTS = {
     # magic was separated they corrupted responses outright.
     "base_rx": ("DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_DIAG_NO_FRAMES=1",
                 "base_diag without periodic frames; RX read-memory only (tools/dbg/read_mem.py)"),
+    # Same as base_rx but with the runaway-interval filter level pinned high
+    # from the start, so filter_level is not the only variable.
+    "rx_f10": ("DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_DIAG_NO_FRAMES=1,"
+               "DIRECT_APP_BENCH_FILTER_LEVEL=10",
+               "base_rx with filter_level starting at 10 instead of 0"),
 
 
     # Advance sweep.  7.5 deg per step: 0 / 7.5 / 15 / 22.5.

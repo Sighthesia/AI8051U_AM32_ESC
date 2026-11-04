@@ -928,8 +928,31 @@ void main(void)
 				filter_level = map(average_interval, 100, 500, 3, 12);
 			}
 
+			/* A commutation interval below 50 us is not a real electrical
+			 * speed -- 50 us per step is 6 steps = 300 us per electrical
+			 * revolution = 48 krpm electrical, far beyond this motor.  What it
+			 * actually means is that the comparator was re-triggered almost
+			 * immediately, i.e. the loop is running away on PWM noise.
+			 *
+			 * This branch used to set filter_level = 2, the weakest value in
+			 * the whole function, exactly where the noise is strongest.  That
+			 * is a positive feedback loop: a false edge shortens the interval,
+			 * the shortened interval weakens the filter, the weaker filter
+			 * admits the next false edge.  Measured on the bench (2026-11-04,
+			 * /tmp/f2.csv): during the first ~3 s commutation_interval hits
+			 * values like 2, 36, 39, 45, 52, 63 us with filter_level = 2, then
+			 * the loop finds its feet and settles at 236 us -- so the existing
+			 * mechanics do recover, but only after the rotor has been buzzed
+			 * for seconds.  That is the "high-pitched squeal, occasionally
+			 * spins" report.
+			 *
+			 * Inverting it breaks the feedback: the implausible interval now
+			 * demands the strongest filter, which removes the noise that
+			 * produced it.  The cost is that a genuine very-high-speed run
+			 * above ~48 krpm electrical would be over-filtered, which this
+			 * bench cannot reach and the 10 % throttle limit forbids anyway. */
 			if (commutation_interval < 50) {
-				filter_level = 2;
+				filter_level = 10;
 			}
 
             if (eepromBuffer.eeppack.auto_advance) {

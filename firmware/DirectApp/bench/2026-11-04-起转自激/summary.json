@@ -1,0 +1,23 @@
+{
+  "image": "base_rx (pre-fix build, superseded)",
+  "sha256_16": "bceb1c2f5892d9ba",
+  "note": "Decoded big-endian (C251) after d39a27a. Captured against the base_rx build whose hex sha was bceb1c2f; that hex has since been overwritten by a rebuild (de7b1460 at time of writing), so the image cannot be re-flashed. The measurement stands on its own: it recorded the stock behaviour, i.e. filter_level = 2 when commutation_interval < 50, which is what the unmodified main.c does.",
+  "duration_s": 12.67,
+  "samples": 1872,
+  "early_0_3s": {
+    "samples": 396,
+    "com_median_us": 196,
+    "com_min_us": 2,
+    "runaway_com_lt_100": 18
+  },
+  "late_3s_on": {
+    "samples": 1476,
+    "com_median_us": 236,
+    "avg_median_us": 237,
+    "runaway_com_lt_100": 21
+  },
+  "derived": {
+    "electrical_hz": 706,
+    "rpm_7_pole_pairs": 6053
+  }
+}
