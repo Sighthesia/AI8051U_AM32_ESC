@@ -1344,6 +1344,21 @@ def check_serial_debug() -> None:
               and "STATUS_LED_SET" in tg and "STATUS_LED_TOGGLE" in tg,
               "without this the scope measures the heartbeat, not the comparator")
 
+        # CMP_Init must not configure P4.1 as a push-pull output when the
+        # comparator owns it.  This was missed on the first attempt: the LED
+        # writes were compiled out but the pin mode stayed push-pull, so the
+        # GPIO driver kept fighting the comparator and the pin carried a mix.
+        per_src = code_of(read(os.path.join(REPO, "firmware", "Mcu", "8051u",
+                                            "Src", "peripherals.c")))
+        cmpop41 = re.search(
+            r"#if\s+DIRECT_APP_STATUS_LED[\s\S]{0,300}?"
+            r"gpio_mode_set\(P4,\s*GPIO_ModePin_1[\s\S]{0,400}?"
+            r"#else\s*\n\s*gpio_mode_set\(P4,\s*GPIO_ModePin_1,\s*GPIO_Mode_AIN\)",
+            per_src)
+        check("S-02", "CMP_Init leaves P4.1 high-impedance in the comparator build",
+              cmpop41 is not None,
+              "a push-pull GPIO fights the comparator's hardware output")
+
         # No source file may assign STATUS_LED_PIN directly: the macro is what
         # carries the gating, and a bare assignment silently bypasses it.
         bare = []

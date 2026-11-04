@@ -26,25 +26,25 @@
  {
   "variant": "rx_cmp52",
   "hex": "AI8051U_BenchRun_rx_cmp52.hex",
-  "code": "17313",
-  "bytes": 56859,
-  "sha256": "7d6674e98f253582804536b0b85b7f934f369777a1e519395d76a74bc13f9b72",
+  "code": "17309",
+  "bytes": 56851,
+  "sha256": "98db3582ee2508244d55cad638a395a0c527c8db15ebb095b36d32c249c4df03",
   "description": "rx_cmpo with CMPCR2 LCDTY=52 (window 1.300 us, just clears the measured self-oscillation)"
  },
  {
   "variant": "rx_cmp63",
   "hex": "AI8051U_BenchRun_rx_cmp63.hex",
-  "code": "17313",
-  "bytes": 56859,
-  "sha256": "f879d4215b4c759d16a750037d6cd35469c6c985b1d36ea0256f6385a7b24c7b",
+  "code": "17309",
+  "bytes": 56851,
+  "sha256": "bcd81a75292e988ae8894bb5fb49eacaa52822760587f22482812d9298c7bd18",
   "description": "rx_cmpo with CMPCR2 LCDTY=63 (window 1.575 us, 6-bit maximum)"
  },
  {
   "variant": "rx_cmpo",
   "hex": "AI8051U_BenchRun_rx_cmpo.hex",
-  "code": "17313",
-  "bytes": 56859,
-  "sha256": "406447589ce97a9e7637d599662170aacacce16b11338ca8fa72b61ded90c63d",
+  "code": "17309",
+  "bytes": 56851,
+  "sha256": "a840a4ed8d96f54be39f369b8c7acec856416721d6d15f6473f7ae7653f382d1",
   "description": "base_rx with the comparator output on P4.1 (no heartbeat) for scope timing of CMPCR2"
  },
  {

@@ -156,8 +156,18 @@ void CMP_Init(void)
 	 * after the runtime blocker gate has let the motor path through (it
 	 * cannot while B2..B5 are open).
 	 */
+	/* P4.1 is normally the status LED (push-pull output).  In a
+	 * DIRECT_APP_CMPO_ON_P41 build the comparator drives this pad through its
+	 * own hardware output, so leaving the port configured as a push-pull output
+	 * makes the GPIO driver fight the comparator: the pin then carries a mix of
+	 * both, which is exactly what made the first CMPCR2 capture meaningless.
+	 * Leave it high impedance in that build and let CMPOE drive it. */
+#if DIRECT_APP_STATUS_LED
 	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_PP);
 	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_FAST);
+#else
+	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_AIN);
+#endif
 	gpio_mode_set(P4,GPIO_ModePin_4 | GPIO_ModePin_5 | GPIO_ModePin_6,GPIO_Mode_AIN);
 	gpio_mode_set(P5,GPIO_ModePin_1 | GPIO_ModePin_0 ,GPIO_Mode_AIN);
 
