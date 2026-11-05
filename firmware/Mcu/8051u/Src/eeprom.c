@@ -345,6 +345,12 @@ void loadEEpromSettings(void) {
         high_rpm_level = motor_kv / 12 / (32 / eepromBuffer.eeppack.motor_poles);
     }
 	reverse_speed_threshold = map(motor_kv, 300, 3000, 1000, 500);
+
+	/* AM32 2.21 does this at the end of loadEEpromSettings()
+	 * (upstream/Src/main.c:812).  phaseouts.c reads temp_comp_pwm instead of the
+	 * setting now, so it has to be seeded here or every phase output would see
+	 * the BSS zero.  Same value, same point in time as the old direct read. */
+	temp_comp_pwm = eepromBuffer.eeppack.comp_pwm;
 }
 
 void saveEEpromSettings(void) {

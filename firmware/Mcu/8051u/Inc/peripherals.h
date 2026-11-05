@@ -48,4 +48,19 @@ extern void TMR11_Init(void);
 extern void EXIT3_Init(void);
 
 
+
+/* --------------------------------------------------------------------------
+ * AM32 2.21 Mcu-layer contract (firmware/Mcu/8051u/Src/am32_221_contract.c)
+ *
+ * These exist so AM32 2.21's Src/main.c can be linked later.  Nothing in the
+ * current firmware/Src/main.c calls them.  Each one documents in the .c file
+ * what 2.21 does on the f051 and why the AI8051U version is empty or different.
+ *
+ * getSmoothedCurrent() is deliberately absent: 2.21 defines it in Src/main.c
+ * itself, so providing it here would be a duplicate symbol at link time.
+ * -------------------------------------------------------------------------- */
+extern volatile uint8_t temp_comp_pwm; /* 2.21 Src/main.c:335; runtime comp_pwm copy */
+extern void initAfterJump(void);         /* 2.21 peripherals.c:39  (no-op)  */
+extern void enableCorePeripherals(void); /* 2.21 peripherals.c:563 (no-op)  */
+extern void setIndividualRGBLed(uint8_t red, uint8_t green, uint8_t blue);
 #endif /* INC_PERIPHERALS_H_ */

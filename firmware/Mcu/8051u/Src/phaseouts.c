@@ -17,7 +17,7 @@ void phaseAB(void)
 {
 //	A:PWM  B:LOW  C:FLOAT
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
-	if(eepromBuffer.eeppack.comp_pwm){
+	if(temp_comp_pwm){
 		PWMA->CCER1 = 0x85;
 	} else {
 		PWMA->CCER1 = 0x81;
@@ -32,7 +32,7 @@ void phaseCB(void)
 {
 //	C:PWM  B:LOW  A:FLOAT
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
-	if(eepromBuffer.eeppack.comp_pwm){
+	if(temp_comp_pwm){
 		PWMA->CCER2 = 0x05;
 	} else {
 		PWMA->CCER2 = 0x01;
@@ -48,7 +48,7 @@ void phaseCA(void)
 {
 //	C:PWM  A:LOW  B:FLOAT
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
-	if(eepromBuffer.eeppack.comp_pwm){
+	if(temp_comp_pwm){
 		PWMA->CCER2 = 0x05;
 	} else {
 		PWMA->CCER2 = 0x01;
@@ -63,7 +63,7 @@ void phaseBA(void)
 {
 //	B:PWM  A:LOW  C:FLOAT
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
-	if(eepromBuffer.eeppack.comp_pwm){
+	if(temp_comp_pwm){
 		PWMA->CCER1 = 0x58;
 	} else {
 		PWMA->CCER1 = 0x18;
@@ -79,7 +79,7 @@ void phaseBC(void)
 {
 //	B:PWM  C:LOW  A:FLOAT
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
-	if(eepromBuffer.eeppack.comp_pwm){
+	if(temp_comp_pwm){
 		PWMA->CCER1 = 0x50;
 	} else {
 		PWMA->CCER1 = 0x10;
@@ -95,7 +95,7 @@ void phaseAC(void)
 {
 //	A:PWM  C:LOW  B:FLOAT
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
-	if(eepromBuffer.eeppack.comp_pwm){
+	if(temp_comp_pwm){
 		PWMA->CCER1 = 0x05;
 	} else {
 		PWMA->CCER1 = 0x01;
@@ -129,7 +129,7 @@ void fullBrake(void) { // full braking shorting all low sides
 void allpwm(void) { // for stepper_sine
 //	A:PWM  B:PWM  C:PWM
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
-	if(eepromBuffer.eeppack.comp_pwm){
+	if(temp_comp_pwm){
 		PWMA->CCER1 = 0x55;
 		PWMA->CCER2 = 0x05;
 	} else {
@@ -143,7 +143,7 @@ void allpwm(void) { // for stepper_sine
 void twoChannelForward(void) {
 //	A:PWM  B:LOW  C:PWM
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
-	if(eepromBuffer.eeppack.comp_pwm){
+	if(temp_comp_pwm){
 		PWMA->CCER1 = 0x85;
 		PWMA->CCER2 = 0x05;
 	} else {
@@ -156,7 +156,7 @@ void twoChannelForward(void) {
 void twoChannelReverse(void) {
 //	A:LOW  B:PWM  C:LOW
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
-	if(eepromBuffer.eeppack.comp_pwm){
+	if(temp_comp_pwm){
 		PWMA->CCER1 = 0x58;
 		PWMA->CCER2 = 0x08;
 	} else {

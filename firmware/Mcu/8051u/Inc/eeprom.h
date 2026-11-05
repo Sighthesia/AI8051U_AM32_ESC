@@ -32,7 +32,57 @@ typedef union EEprom_u {
             uint8_t major; //3
             uint8_t minor; //4
         } version;
-        char firmware_name[12]; //5-16
+        /* Bytes 5-16 changed meaning between AM32 2.18 and 2.21.
+         *
+         * AM32 2.18 (this port, EEPROM_VERSION 2) stored a 12 byte firmware
+         * name string here.  AM32 2.21 (EEPROM_VERSION 4, see
+         * firmware/AM32Core/upstream/Inc/eeprom.h) stores nine settings plus a
+         * 3 byte reserved area instead:
+         *
+         *   5 max_ramp                 0.1%/ms .. 25%/ms
+         *   6 minimum_duty_cycle       0.2% .. 51%
+         *   7 disable_stick_calibration
+         *   8 absolute_voltage_cutoff  0.5 V increments
+         *   9 current_P  10 current_I  11 current_D
+         *  12 active_brake_power
+         *  13 brake_on_zero_throttle
+         *  14-16 reserved_eeprom_3[3]
+         *
+         * Keeping both views is not cosmetic: firmware/Src/bench_run.c writes
+         * the ASCII marker "BENCH" into bytes 5-9 so the bench image can tell
+         * its own provisioned sector from a real configuration, and refuses to
+         * touch anything else.  Dropping firmware_name would break that.
+         *
+         * C251 is C90: it rejects an anonymous union member inside a struct
+         * (tested: "ERROR C25: syntax error near 'uint8_t'"), so the alias
+         * needs a name.  Trade-off taken: bench_run.c reads the marker through
+         * eepromBuffer.eeppack.name.firmware_name[...], while the AM32 2.21
+         * field names live under eepromBuffer.eeppack.name.v4.  When AM32 2.21
+         * main.c is adopted (stage B) its eepromBuffer.max_ramp references map
+         * to eepromBuffer.eeppack.name.v4.max_ramp, i.e. one extra path
+         * component the generator/adapter has to emit -- or this union gets
+         * flattened then.  Either way the byte layout is already exact.
+         *
+         * Not covered by an automated layout check: eeprom.h is the local
+         * hardware layer, so nothing compares these offsets against upstream.
+         * The offsets above were transcribed by hand from
+         * firmware/AM32Core/upstream/Inc/eeprom.h and are UNVERIFIED against a
+         * real AM32 2.21 settings page. */
+        union {
+            struct {
+                uint8_t max_ramp;                   // 5  0.1%/ms .. 25%/ms
+                uint8_t minimum_duty_cycle;         // 6  0.2% .. 51%
+                uint8_t disable_stick_calibration;   // 7
+                uint8_t absolute_voltage_cutoff;    // 8  0.5 V increments
+                uint8_t current_P;                  // 9
+                uint8_t current_I;                  // 10
+                uint8_t current_D;                  // 11
+                uint8_t active_brake_power;         // 12 1-5 % duty cycle
+                uint8_t brake_on_zero_throttle;     // 13
+                char reserved_eeprom_3[3];          // 14-16
+            } v4;                       /* AM32 2.21 / EEPROM_VERSION 4 */
+            char firmware_name[12];     /* 2.18 legacy string, bench marker */
+        } name; //5-16
         uint8_t dir_reversed; // 17
         uint8_t bi_direction; // 18
         uint8_t use_sine_start; // 19

@@ -280,11 +280,11 @@ static uint8_t benchSettingsMatch(void)
 	    eepromBuffer.eeppack.eeprom_version != BENCH_EEPROM_VERSION ||
 	    eepromBuffer.eeppack.version.major != VERSION_MAJOR ||
 	    eepromBuffer.eeppack.version.minor != VERSION_MINOR ||
-	    eepromBuffer.eeppack.firmware_name[0] != 'B' ||
-	    eepromBuffer.eeppack.firmware_name[1] != 'E' ||
-	    eepromBuffer.eeppack.firmware_name[2] != 'N' ||
-	    eepromBuffer.eeppack.firmware_name[3] != 'C' ||
-	    eepromBuffer.eeppack.firmware_name[4] != 'H' ||
+	    eepromBuffer.eeppack.name.firmware_name[0] != 'B' ||
+	    eepromBuffer.eeppack.name.firmware_name[1] != 'E' ||
+	    eepromBuffer.eeppack.name.firmware_name[2] != 'N' ||
+	    eepromBuffer.eeppack.name.firmware_name[3] != 'C' ||
+	    eepromBuffer.eeppack.name.firmware_name[4] != 'H' ||
 	    eepromBuffer.eeppack.dir_reversed != 0 ||
 	    eepromBuffer.eeppack.bi_direction != 0 ||
 	    eepromBuffer.eeppack.use_sine_start != 0 ||
@@ -364,11 +364,11 @@ uint8_t directAppBenchEnsureSettings(void)
 			bench_ready = 1;
 			return 1;           /* already carrying exactly this build's block */
 		}
-		if (eepromBuffer.eeppack.firmware_name[0] != 'B' ||
-		    eepromBuffer.eeppack.firmware_name[1] != 'E' ||
-		    eepromBuffer.eeppack.firmware_name[2] != 'N' ||
-		    eepromBuffer.eeppack.firmware_name[3] != 'C' ||
-		    eepromBuffer.eeppack.firmware_name[4] != 'H') {
+		if (eepromBuffer.eeppack.name.firmware_name[0] != 'B' ||
+		    eepromBuffer.eeppack.name.firmware_name[1] != 'E' ||
+		    eepromBuffer.eeppack.name.firmware_name[2] != 'N' ||
+		    eepromBuffer.eeppack.name.firmware_name[3] != 'C' ||
+		    eepromBuffer.eeppack.name.firmware_name[4] != 'H') {
 			bench_ready = 1;
 			return 1;           /* not ours: leave it untouched */
 		}
@@ -383,11 +383,11 @@ uint8_t directAppBenchEnsureSettings(void)
 	eepromBuffer.eeppack.eeprom_version = BENCH_EEPROM_VERSION;
 	eepromBuffer.eeppack.version.major = VERSION_MAJOR;
 	eepromBuffer.eeppack.version.minor = VERSION_MINOR;
-	eepromBuffer.eeppack.firmware_name[0] = 'B';
-	eepromBuffer.eeppack.firmware_name[1] = 'E';
-	eepromBuffer.eeppack.firmware_name[2] = 'N';
-	eepromBuffer.eeppack.firmware_name[3] = 'C';
-	eepromBuffer.eeppack.firmware_name[4] = 'H';
+	eepromBuffer.eeppack.name.firmware_name[0] = 'B';
+	eepromBuffer.eeppack.name.firmware_name[1] = 'E';
+	eepromBuffer.eeppack.name.firmware_name[2] = 'N';
+	eepromBuffer.eeppack.name.firmware_name[3] = 'C';
+	eepromBuffer.eeppack.name.firmware_name[4] = 'H';
 	eepromBuffer.eeppack.dir_reversed = 0;
 	/* bi_direction = 0 makes setInput() copy newinput straight into
 	 * adjusted_input, which is what lets the fixed throttle stay a fixed
