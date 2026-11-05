@@ -147,6 +147,9 @@ extern void directAppReassertSafePins(void);
  * operation after this requires a full PWM re-initialisation. */
 extern void directAppSafeOutputs(void);
 extern uint8_t directAppMotorEnablePermitted(void);
+/* Configure once, read many.  The read function must not touch the port mode:
+ * it is called from the 20 kHz loop interrupt. */
+extern void directAppFaultPinInit(void);
 extern uint8_t directAppFaultPinAsserted(void);
 extern void directAppEnableDriver(void);
 extern void directAppDisableDriver(void);

@@ -39,11 +39,30 @@ static void directAppGatePinsLow(void)
 	gpio_clear(P0, P05);
 }
 
+/* Configure nFAULT as an input.  Call this once during initialisation; the
+ * read path below deliberately does not.
+ *
+ * nFAULT is open drain, pulled up by R16 10k to 5V on the board, active low.
+ * High impedance input, the board provides the pull up. */
+void directAppFaultPinInit(void)
+{
+	gpio_mode_set(DRV_NFAULT_PORT, DRV_NFAULT_MODE_PIN, GPIO_Mode_IN_FLOATING);
+}
+
 uint8_t directAppFaultPinAsserted(void)
 {
-	/* nFAULT is open drain, pulled up by R16 10k to 5V on the board, active
-	 * low.  High impedance input, the board provides the pull up. */
-	gpio_mode_set(DRV_NFAULT_PORT, DRV_NFAULT_MODE_PIN, GPIO_Mode_IN_FLOATING);
+	/* Read only.  This used to call gpio_mode_set() on every invocation, which
+	 * was harmless where it was first written (called once from directAppInit()
+	 * and a couple of times during driver wake-up) but became a 20 kHz cost once
+	 * directAppBenchTick() started sampling nFAULT from the loop interrupt:
+	 * 20000 port-mode rewrites per second, each a multi-instruction SFR write,
+	 * inside a 50 us budget that has to cover the whole AM32 tick.
+	 *
+	 * Worse than the cost, it was also the fault it was written to detect: a
+	 * sample taken *while* the pin is being reconfigured is not evidence of a
+	 * real fault.  bench_run.c's debounce comment records the same thing from
+	 * the other side -- "3 flashes then silent forever" was this.  Configure
+	 * once in directAppFaultPinInit(), then only read. */
 	if (DRV_NFAULT_PIN == 0) {
 		return 1;
 	}
@@ -65,7 +84,7 @@ void directAppInit(void)
 	directAppDisableDriver();
 	directAppGatePinsLow();
 
-	directAppFaultPinAsserted(); /* configures nFAULT as an input */
+	directAppFaultPinInit(); /* configures nFAULT as an input, once */
 
 	/* Status LED, P4.1 = CMPO_2 in the reference design.  The comparator stays
 	 * disabled (blocker B1), so the pin is a plain output.
@@ -96,6 +115,11 @@ void directAppReassertSafePins(void)
 	directAppDisableDriver();
 	gpio_mode_set(P3, GPIO_ModePin_7, GPIO_Mode_IN_FLOATING);
 	gpio_mode_set(P1, GPIO_ModePin_6 | GPIO_ModePin_7, GPIO_Mode_IN_FLOATING);
+	/* nFAULT (P3.3) is read from the 20 kHz interrupt, so its mode has to be
+	 * established here rather than on every read.  GPIO_Init() does not touch
+	 * P3.3, but reasserting it costs nothing and survives a future GPIO_Init()
+	 * change. */
+	directAppFaultPinInit();
 }
 
 void directAppSafeOutputs(void)

@@ -33,6 +33,11 @@ UV4 = (WINE_PREFIX + "/drive_c/users/Sighthesia/AppData/Local"
 # is what happened once already.
 KEEP_IMAGES = {"ss15hold"}
 
+# The sha256 prefix each protected archive must still have.  build() refuses to
+# overwrite an archive that still matches, so the only way to lose these bytes is
+# deliberately (--force-archive) or by deleting the file.
+PROTECTED_SHA = {"ss15hold": "9a8aa233ba8118c3"}
+
 OUTROOT = os.path.join(PROJ_DIR, "bench-variants")
 MANIFEST = os.path.join(OUTROOT, "manifest.json")
 
@@ -305,6 +310,33 @@ VARIANTS = {
                ",DIRECT_APP_BENCH_DIAG=1,DIRECT_APP_BENCH_DIAG_NO_FRAMES=1",
                "ss15hold + serial read-memory (no periodic frames)"),
 
+    # ss15hold with the nFAULT stop disabled.
+    #
+    # The archived ss15hold (9a8aa233) that reaches full speed has no nFAULT
+    # check at all -- bench_run.c gained one later, and it stops the motor after
+    # 20 ticks (1 ms) of nFAULT being low.  That is the standing suspicion for
+    # "current source builds do not reach full speed", so this variant removes
+    # just that one behaviour and changes nothing else.  If it reaches full
+    # speed, the difference is explained and the alignment work is confined to
+    # nFAULT handling.
+    "ss15nn": (stage_entry(298, 298)[0] + ",BENCH_STOP_ON_NFAULT=0",
+               "ss15hold with the nFAULT stop disabled (isolates the 1 ms cutoff)"),
+
+    # ss15hold built from the current source, with every bench guard left at its
+    # default.  This is what ss15hold would build to if it were not pinned to the
+    # 9a8aa233 archive.
+    #
+    # It exists because ss15hold itself cannot be rebuilt: the archive is the
+    # only image with evidence of working, so build() refuses to overwrite it.
+    # Use this name when the question is "does the current source behave like the
+    # archive" rather than "what is in the archive".
+    #
+    # Current source differs from the archive by the nFAULT debounce, the
+    # filter_level 2 -> 10 inversion, and the directAppFaultPinAsserted() change
+    # that stopped rewriting the port mode 20000 times a second.
+    "ss15cur": (stage_entry(298, 298)[0],
+                "ss15hold from current source, defaults untouched (compare with 9a8aa233)"),
+
     "ss20": stage_entry(298, 400),      # start 14.9 % -> hold 20 %
     "ss20s10": stage_entry(200, 400),   # start 10 % -> 20 %
 
@@ -361,7 +393,7 @@ def read_defines() -> str:
     return m.group(1) if m else ""
 
 
-def build(name: str, extra: str, desc: str) -> bool:
+def build(name: str, extra: str, desc: str, force_archive: bool = False) -> bool:
     defines = BASE + ("," + extra if extra else "")
     set_defines(defines)
     # Wipe the object directory before every variant.
@@ -429,6 +461,25 @@ def build(name: str, extra: str, desc: str) -> bool:
         return False
 
     dest = os.path.join(OUTROOT, name)
+    # Refuse to overwrite a protected archive unless --force-archive is given.
+    #
+    # KEEP_IMAGES already stops prune_retired() from deleting ss15hold, but an
+    # explicit `build_variants.py ss15hold` still replaced its hex with a
+    # current-source build -- twice in one session.  The directory name does not
+    # change when that happens, so the next flash and the next record both refer
+    # to a different binary than the one the archive documents.  Overwriting is
+    # occasionally legitimate (deliberately re-baselining), hence the flag.
+    if name in KEEP_IMAGES and not force_archive and os.path.isdir(dest):
+        hex_path = os.path.join(dest, "AI8051U_BenchRun_%s.hex" % name)
+        if os.path.isfile(hex_path):
+            with open(hex_path, "rb") as handle:
+                have = hashlib.sha256(handle.read()).hexdigest()[:16]
+            if have.startswith(PROTECTED_SHA.get(name, "")):
+                print("\n!!! %s is a protected archive (%s) and will not be "
+                      "overwritten.\n    Rebuild it only if you are "
+                      "deliberately re-baselining, and then pass "
+                      "--force-archive." % (name, have))
+                return True
     os.makedirs(dest, exist_ok=True)
     shutil.copy2(os.path.join(PROJ_DIR, "Objects/BenchRun/AI8051U_BenchRun.hex"),
                  os.path.join(dest, "AI8051U_BenchRun_%s.hex" % name))
@@ -515,7 +566,9 @@ def write_manifest() -> None:
 
 
 def main() -> int:
-    explicit = sys.argv[1:]
+    argv = sys.argv[1:]
+    force_archive = "--force-archive" in argv
+    explicit = [a for a in argv if a != "--force-archive"]
     # Default builds only the active set; retired variants need an explicit name.
     wanted = explicit or [n for n in VARIANTS if n not in RETIRED]
     unknown = [w for w in wanted if w not in VARIANTS]
@@ -531,7 +584,7 @@ def main() -> int:
     try:
         for name in wanted:
             extra, desc = VARIANTS[name]
-            results[name] = build(name, extra, desc)
+            results[name] = build(name, extra, desc, force_archive)
     finally:
         set_defines(original)
         print("\nrestored original BenchRun defines")
