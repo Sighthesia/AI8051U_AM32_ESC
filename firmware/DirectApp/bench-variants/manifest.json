@@ -1,130 +1,130 @@
 [
- {
-  "variant": "base",
-  "hex": "AI8051U_BenchRun_base.hex",
-  "code": "15451",
-  "bytes": 50817,
-  "sha256": "30c058d28ea6c711853a42ee68bea9d84cb4ff6a8c360aa067fdd1ec4e346d5e",
-  "description": "10 % throttle, 15 deg advance (control)"
- },
- {
-  "variant": "base_diag",
-  "hex": "AI8051U_BenchRun_base_diag.hex",
-  "code": "17363",
-  "bytes": 56998,
-  "sha256": "c06a0697f86d3712fac4f4502ceab74a38da760ccaa1e4123e2494872d401cb8",
-  "description": "10 % throttle, binary UART state frames at 230400 8N1 (tools/dbg/decode_frames.py)"
- },
- {
-  "variant": "base_rx",
-  "hex": "AI8051U_BenchRun_base_rx.hex",
-  "code": "17392",
-  "bytes": 57082,
-  "sha256": "b563a4770e48e73ad513fa51ea561266f449383ab7c4e90101d8385ad37f7af0",
-  "description": "base_diag without periodic frames; RX read-memory only (tools/dbg/read_mem.py)"
- },
- {
-  "variant": "hs45brake",
-  "hex": "AI8051U_BenchRun_hs45brake.hex",
-  "code": "15698",
-  "bytes": 51555,
-  "sha256": "9649813fe65cb81bcddb3acc303aa2d159f71306a225ca92d7c63ff6d51e72bf",
-  "description": "profile high 900 -> low 200 -> brake 1500, 2000/2000/1500 ms, 3 cycles, stop below 65 us"
- },
- {
-  "variant": "hs45coast",
-  "hex": "AI8051U_BenchRun_hs45coast.hex",
-  "code": "15662",
-  "bytes": 51457,
-  "sha256": "96048db2cb1849ea25aeefb2b0f644fb7fa0f4ca6e096f8a3df4622710b6057e",
-  "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, stop below 65 us"
- },
- {
-  "variant": "hs45hold",
-  "hex": "AI8051U_BenchRun_hs45hold.hex",
-  "code": "15699",
-  "bytes": 51580,
-  "sha256": "c8b11af74c61c1b71cda95615b6f6453d4a8cecc77961303769c224192a858a6",
-  "description": "profile high 900 -> low 900 -> coast, 2000/2000/1500 ms, 3 cycles, no overspeed guard"
- },
- {
-  "variant": "hs90brake",
-  "hex": "AI8051U_BenchRun_hs90brake.hex",
-  "code": "15698",
-  "bytes": 51555,
-  "sha256": "31bef96ef887814b769be3548159a8be17ae9df51ef176dd914614b1631d8983",
-  "description": "profile high 1800 -> low 200 -> brake 1500, 2000/2000/1500 ms, 2 cycles, stop below 48 us"
- },
- {
-  "variant": "rx_cmp52",
-  "hex": "AI8051U_BenchRun_rx_cmp52.hex",
-  "code": "17313",
-  "bytes": 56859,
-  "sha256": "7d6674e98f253582804536b0b85b7f934f369777a1e519395d76a74bc13f9b72",
-  "description": "rx_cmpo with CMPCR2 LCDTY=52 (window 1.300 us, just clears the measured self-oscillation)"
- },
- {
-  "variant": "rx_cmp63",
-  "hex": "AI8051U_BenchRun_rx_cmp63.hex",
-  "code": "17313",
-  "bytes": 56859,
-  "sha256": "f879d4215b4c759d16a750037d6cd35469c6c985b1d36ea0256f6385a7b24c7b",
-  "description": "rx_cmpo with CMPCR2 LCDTY=63 (window 1.575 us, 6-bit maximum)"
- },
- {
-  "variant": "rx_cmpo",
-  "hex": "AI8051U_BenchRun_rx_cmpo.hex",
-  "code": "17313",
-  "bytes": 56859,
-  "sha256": "406447589ce97a9e7637d599662170aacacce16b11338ca8fa72b61ded90c63d",
-  "description": "base_rx with the comparator output on P4.1 (no heartbeat) for scope timing of CMPCR2"
- },
- {
-  "variant": "rx_f10",
-  "hex": "AI8051U_BenchRun_rx_f10.hex",
-  "code": "17392",
-  "bytes": 57082,
-  "sha256": "1e03a735b47fb909229e480054065080118f2b6ae0e5bcd48b530660a2288956",
-  "description": "base_rx with filter_level starting at 10 instead of 0"
- },
- {
-  "variant": "ss10hold",
-  "hex": "AI8051U_BenchRun_ss10hold.hex",
-  "code": "15393",
-  "bytes": 50539,
-  "sha256": "135b594640dfa2006b548b0d5a701f319d1ea30ead526df4dee785c981d90bd5",
-  "description": "start 200/2000 (10.0 %) -> target 200/2000 (10.0 %)"
- },
- {
-  "variant": "ss15hold",
-  "hex": "AI8051U_BenchRun_ss15hold.hex",
-  "code": "15393",
-  "bytes": 50539,
-  "sha256": "9a8aa233ba8118c3e16463e6c8e42c5eb111a9eb11f91a0ade983a0c4a89f7b9",
-  "description": "start 298/2000 (14.9 %) -> target 298/2000 (14.9 %)"
- },
- {
-  "variant": "ss15rx",
-  "hex": "AI8051U_BenchRun_ss15rx.hex",
-  "code": "17514",
-  "bytes": 57430,
-  "sha256": "07fc7aaf44c5753100eff1b94a9fea759ebb2d12a9150fb5f2568a596b420d0e",
-  "description": "ss15hold + serial read-memory (no periodic frames)"
- },
- {
-  "variant": "ss20",
-  "hex": "AI8051U_BenchRun_ss20.hex",
-  "code": "15392",
-  "bytes": 50537,
-  "sha256": "b6bb854fabc4e28eabb0b83663dca535b3c90c5d00b0c8469e09215220a2902c",
-  "description": "soft start 14.9% then 20.0% (target 400/2000)"
- },
- {
-  "variant": "ss20s10",
-  "hex": "AI8051U_BenchRun_ss20s10.hex",
-  "code": "15384",
-  "bytes": 50508,
-  "sha256": "5fc70d783e2e42491a338a425adf4fb832756c18799a275f535f627326227855",
-  "description": "soft start 10.0% then 20.0% (target 400/2000)"
- }
+  {
+    "variant": "base",
+    "hex": "AI8051U_BenchRun_base.hex",
+    "code": "15451",
+    "bytes": 50817,
+    "sha256": "30c058d28ea6c711853a42ee68bea9d84cb4ff6a8c360aa067fdd1ec4e346d5e",
+    "description": "10 % throttle, 15 deg advance (control)"
+  },
+  {
+    "variant": "base_diag",
+    "hex": "AI8051U_BenchRun_base_diag.hex",
+    "code": "17363",
+    "bytes": 56998,
+    "sha256": "c06a0697f86d3712fac4f4502ceab74a38da760ccaa1e4123e2494872d401cb8",
+    "description": "10 % throttle, binary UART state frames at 230400 8N1 (tools/dbg/decode_frames.py)"
+  },
+  {
+    "variant": "base_rx",
+    "hex": "AI8051U_BenchRun_base_rx.hex",
+    "code": "17392",
+    "bytes": 57082,
+    "sha256": "b563a4770e48e73ad513fa51ea561266f449383ab7c4e90101d8385ad37f7af0",
+    "description": "base_diag without periodic frames; RX read-memory only (tools/dbg/read_mem.py)"
+  },
+  {
+    "variant": "hs45brake",
+    "hex": "AI8051U_BenchRun_hs45brake.hex",
+    "code": "15698",
+    "bytes": 51555,
+    "sha256": "9649813fe65cb81bcddb3acc303aa2d159f71306a225ca92d7c63ff6d51e72bf",
+    "description": "profile high 900 -> low 200 -> brake 1500, 2000/2000/1500 ms, 3 cycles, stop below 65 us"
+  },
+  {
+    "variant": "hs45coast",
+    "hex": "AI8051U_BenchRun_hs45coast.hex",
+    "code": "15662",
+    "bytes": 51457,
+    "sha256": "96048db2cb1849ea25aeefb2b0f644fb7fa0f4ca6e096f8a3df4622710b6057e",
+    "description": "profile high 900 -> low 200 -> coast, 2000/2000/1500 ms, 3 cycles, stop below 65 us"
+  },
+  {
+    "variant": "hs45hold",
+    "hex": "AI8051U_BenchRun_hs45hold.hex",
+    "code": "15699",
+    "bytes": 51580,
+    "sha256": "c8b11af74c61c1b71cda95615b6f6453d4a8cecc77961303769c224192a858a6",
+    "description": "profile high 900 -> low 900 -> coast, 2000/2000/1500 ms, 3 cycles, no overspeed guard"
+  },
+  {
+    "variant": "hs90brake",
+    "hex": "AI8051U_BenchRun_hs90brake.hex",
+    "code": "15698",
+    "bytes": 51555,
+    "sha256": "31bef96ef887814b769be3548159a8be17ae9df51ef176dd914614b1631d8983",
+    "description": "profile high 1800 -> low 200 -> brake 1500, 2000/2000/1500 ms, 2 cycles, stop below 48 us"
+  },
+  {
+    "variant": "rx_cmp52",
+    "hex": "AI8051U_BenchRun_rx_cmp52.hex",
+    "code": "17313",
+    "bytes": 56859,
+    "sha256": "7d6674e98f253582804536b0b85b7f934f369777a1e519395d76a74bc13f9b72",
+    "description": "rx_cmpo with CMPCR2 LCDTY=52 (window 1.300 us, just clears the measured self-oscillation)"
+  },
+  {
+    "variant": "rx_cmp63",
+    "hex": "AI8051U_BenchRun_rx_cmp63.hex",
+    "code": "17313",
+    "bytes": 56859,
+    "sha256": "f879d4215b4c759d16a750037d6cd35469c6c985b1d36ea0256f6385a7b24c7b",
+    "description": "rx_cmpo with CMPCR2 LCDTY=63 (window 1.575 us, 6-bit maximum)"
+  },
+  {
+    "variant": "rx_cmpo",
+    "hex": "AI8051U_BenchRun_rx_cmpo.hex",
+    "code": "17313",
+    "bytes": 56859,
+    "sha256": "406447589ce97a9e7637d599662170aacacce16b11338ca8fa72b61ded90c63d",
+    "description": "base_rx with the comparator output on P4.1 (no heartbeat) for scope timing of CMPCR2"
+  },
+  {
+    "variant": "rx_f10",
+    "hex": "AI8051U_BenchRun_rx_f10.hex",
+    "code": "17392",
+    "bytes": 57082,
+    "sha256": "1e03a735b47fb909229e480054065080118f2b6ae0e5bcd48b530660a2288956",
+    "description": "base_rx with filter_level starting at 10 instead of 0"
+  },
+  {
+    "variant": "ss10hold",
+    "hex": "AI8051U_BenchRun_ss10hold.hex",
+    "code": "15393",
+    "bytes": 50539,
+    "sha256": "135b594640dfa2006b548b0d5a701f319d1ea30ead526df4dee785c981d90bd5",
+    "description": "start 200/2000 (10.0 %) -> target 200/2000 (10.0 %)"
+  },
+  {
+    "variant": "ss15hold",
+    "hex": "AI8051U_BenchRun_ss15hold.hex",
+    "code": "15393",
+    "bytes": 50539,
+    "sha256": "9a8aa233ba8118c3e16463e6c8e42c5eb111a9eb11f91a0ade983a0c4a89f7b9",
+    "description": "start 298/2000 (14.9 %) -> target 298/2000 (14.9 %)"
+  },
+  {
+    "variant": "ss15rx",
+    "hex": "AI8051U_BenchRun_ss15rx.hex",
+    "code": "17514",
+    "bytes": 57430,
+    "sha256": "07fc7aaf44c5753100eff1b94a9fea759ebb2d12a9150fb5f2568a596b420d0e",
+    "description": "ss15hold + serial read-memory (no periodic frames)"
+  },
+  {
+    "variant": "ss20",
+    "hex": "AI8051U_BenchRun_ss20.hex",
+    "code": "15392",
+    "bytes": 50537,
+    "sha256": "b6bb854fabc4e28eabb0b83663dca535b3c90c5d00b0c8469e09215220a2902c",
+    "description": "soft start 14.9% then 20.0% (target 400/2000)"
+  },
+  {
+    "variant": "ss20s10",
+    "hex": "AI8051U_BenchRun_ss20s10.hex",
+    "code": "15384",
+    "bytes": 50508,
+    "sha256": "5fc70d783e2e42491a338a425adf4fb832756c18799a275f535f627326227855",
+    "description": "soft start 10.0% then 20.0% (target 400/2000)"
+  }
 ]

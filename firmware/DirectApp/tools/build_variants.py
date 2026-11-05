@@ -61,6 +61,14 @@ RETIRED = {
     "d225", "d250", "d275", "d325", "d350", "d375",
     "thr15", "thr20",
 
+    # 2026-11-05: the attempt to rebuild ss15hold from current source.  Five
+    # images were built, each testing one hypothesis for the speed loss, and
+    # every one of them turned slowly (see bench-variants/README.md).  They
+    # exist only to document that the search failed; keeping them flashable is
+    # how the wrong image gets burned and a result gets attributed to the wrong
+    # code.  The definitions stay so a recorded run can still be reproduced.
+    "ss15pre", "ss15cur", "ss15nn", "ss15fl2", "ss15crx",
+
     # Soft-start experiments: the start/run split is now part of the profile.
     #
     # ss15hold is NOT retired in the ordinary sense -- it is the only image with

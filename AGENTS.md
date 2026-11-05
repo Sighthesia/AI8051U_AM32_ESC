@@ -2,44 +2,170 @@
 
 AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader。
 
-## 当前状态（2026-11-04，先读这节）
+## 当前状态（2026-11-05，先读这节）
 
-**闭环尚不可用。** 开环能起转，切入闭环后高频电磁刮擦声、力矩弱、偶有反转。
-EEPROM/设置页问题已解决（帧里 `ready=1`），瓶颈在**过零判定**。
+**能全速运行的是归档镜像 `ss15hold` = `9a8aa233`，不是当前源码构建的任何镜像。**
 
-### 镜像与实测的对应关系（不要把这两行搞混）
+### 基准镜像：只能用，不能构建
 
-| sha（前16） | code | 实测 | 代码特征 |
-|---|---|---|---|
-| `342f1f66` | 15751 | **能转但不稳**：起转困难，开环小幅转动后刮擦无力矩，约数秒后突然可起转并平稳 | `EEPROM_VERSION 4`、`BENCH_EEPROM_VERSION=EEPROM_VERSION`、IAP 区内偏移、nFAULT 1 ms 消抖 |
-| `30c058d2` | 15451 | **不转**：蜂鸣、无 LED | `EEPROM_VERSION 2`、`BENCH_EEPROM_VERSION 1`、IAP 绝对地址、无消抖、无闪码 |
+| 项 | 值 |
+|---|---|
+| 变体 | `ss15hold` |
+| **sha256（前16）** | **`9a8aa233ba8118c3`** |
+| code | **15393** |
+| 源码来源 | `5696f4f`（2026-10-21），由 `58628a5` 从 git 历史取出 |
+| 实测 | 2026-11-04 换 1700KV 电机后上电直接全速；2026-11-05 复烧确认无问题 |
 
-`30c058d2` 是 `c2e73b7`..`fa1391e` 期间未变的镜像，`BENCHRUN.md` §7.16 记它
-「正常转动」——那是 **2026-10-21 在另一块板**上的结论。当前这块板上它不转，
-因为设置页写入失败（`bench_ready=0`，且该版本没有失败闪码，所以只有蜂鸣）。
+**当前源码构建同一变体得到 `dc3e71ac` / code 15666，转速明显低于全速。**
+两者相差 57 个提交，原因**未知**。
 
-**结论：文档里"可靠"的镜像在现在这块板上不可靠；真正观察到转动的是改过的
-`342f1f66`。** 不要再用「文档说它正常」来推断当前板子的行为。
+### 这个基准已经丢过三次——不要再丢第四次
+
+三次丢失的原因各不相同，都已修复，但每一条都值得记住：
+
+1. **目录名不等于内容**：`build_variants.py` 把每个变体编到同一个
+   `Objects/BenchRun` 再拷进各自目录，重编就换了内容而名字不变。
+2. **`prune_retired()` 会删掉归档**：早期 `RETIRED` 包含 `ss15hold`，
+   默认构建直接把整个目录删了。
+3. **显式构建会覆盖归档**：`build_variants.py ss15hold` 用当前源码覆盖了
+   `9a8aa233`。
+
+现在的三层保护（都在代码里，不要拆掉）：
+
+| 机制 | 位置 | 作用 |
+|---|---|---|
+| `KEEP_IMAGES = {"ss15hold"}` | `build_variants.py` | `prune_retired()` 不删它 |
+| `PROTECTED_SHA` + `--force-archive` | `build_variants.py` | 显式构建也拒绝覆盖 |
+| `C-07` 基线检查 | `verify_direct_app.py` | manifest 里的 sha 变了就 FAIL |
+
+**烧录前必须确认 sha**：
+
+```fish
+sha256sum firmware/DirectApp/bench-variants/ss15hold/*.hex
+# 必须是 9a8aa233ba8118c3
+```
+
+`stcgal_flash.py` 会打印 sha256 和 code 大小并与 `manifest.json` 交叉校验，
+不一致直接拒绝烧录。**不要绕过它**（`--hex` 也会校验 manifest）。
+
+### 为什么不能重新构建出它
+
+当前源码不是 `5696f4f`。中间 57 个提交里没有一项是为了提升电机性能，
+但累积改动确实改变了行为。2026-11-05 做了七次「改一处、烧一次」的实验，
+想找出是哪儿丢了速度，**全部失败**：
+
+| # | 假设 | 结果 |
+|---|---|---|
+| 1 | `directAppBenchTick` 从 255 涨到 399 字节省略预算 | 压到 265，仍低速 |
+| 2 | `directAppBenchInit` 里 1.6 s 状态闪灯 | 移除，仍低速 |
+| 3 | `filter_level` 2→10 过度滤波 | 改回 2，仍低速 |
+| 4 | `benchInit` 与 `5696f4f` 不等价 | 逐行对齐，仍低速 |
+| 5 | IAP 区内偏移导致设置写入失败 | 切回绝对地址，仍低速 |
+| 6 | nFAULT 消抖 + EEPROM 失败闪灯进热路径 | 都改成仅 DIAG，仍低速 |
+| 7 | 上述全部 | code 15666，仍低速 |
+
+对照数据（都实测过）：
+
+| 镜像 | code | 实测 |
+|---|---|---|
+| `9a8aa233`（`5696f4f`） | 15393 | ✅ 全速 |
+| `817650e9`（`739742b`） | 15580 | ✅ 全速 |
+| `dc3e71ac`（当前源码） | 15666 | ❌ 低速 |
+
+`739742b` 能全速而当前不能，丢失发生在 `739742b..HEAD` 之间，
+**但不是上面那七项**。细节见 `bench-variants/README.md` 的同一日期章节。
+
+**若将来重开这个调查：先测量再改。** 烧 `ss15crx`（带串口读内存），
+读 `duty_cycle` / `commutation_interval` / `startup_max_duty_cycle` 的
+实际值，判断是占空比被限还是换相变慢。七次盲改已经证明猜不出来。
 
 ### 当前源码的配置
 
-`firmware/` 工作树现在是 `342f1f66` 之后的状态：
-`EEPROM_VERSION 4`、`BENCH_EEPROM_VERSION=EEPROM_VERSION`、**IAP 用区内偏移**
+`EEPROM_VERSION 4`、`BENCH_EEPROM_VERSION=EEPROM_VERSION`、IAP 用**区内偏移**
 （`iap_set_address()` 减 `EEPROM_START_ADD`）、`read_flash_bin()` 用绝对地址
 （far MOV，两者地址空间不同是**故意的**，见 `docs/FLASHING.md` §5）。
 
-### 闭环问题的已知方向
+### 加速抖动：判断为可接受，但需实测确认
 
-用户抓到的帧 `flags=RSXA-O`：`ready=1`、`running=0`、`old_routine=1`，且
-`ci=206 µs`（远小于 2000 阈值）。说明**进过闭环又退回**，典型是比较器丢边沿。
+换 1700KV 电机后主要问题消失，唯一遗留是加速时抖动较大。判据：
 
-未标定项（都在 `firmware/DirectApp/README.md` §9 第 7 项）：
-- `filter_level = 0`：一次确认都不做，第一个边沿就接受
-- `CMPCR2 = 41` 数字滤波延迟从未标定
-- 逐相 CMP+ 映射（P4.6/P5.0/P5.1 ↔ A/B/C）从未验证
+| 抖动时电流 | 判定 |
+|---|---|
+| 小幅波动、转速稳定 | 正常加速瞬态，可接受 |
+| **突增到 3–5 A 且转速不稳** | **失步**，不能上机 |
 
-`bench-variants/README.md` 记过 `filter_level=3` 无改善，但那是**另一块抖动板**上
-针对「抖动」做的，与当前「闭环失步」不是同一现象，值得用串口重新对照。
+### 上机前必须做的事
+
+`BENCHRUN.md:156` 明确记录台架固件**没有**堵转保护
+（`stuck_rotor_protection=0`），唯一保护是限流电源。
+`ss15hold` 的 defines 是 `DIRECT_APP_MOTOR_ENABLE_ACK=1` + B2–B5 全开，
+**会真正驱动电桥**，只能无桨台架测试。
+
+上机需要换 `DirectApp` 镜像、重开 B2–B5 并验证过流/堵转/低压保护实际生效。
+
+## 排查方法论（2026-11-05 的教训，代价很高）
+
+### 先测量，再改代码
+
+本次为了找回速度做了七次「改一处、烧一次」的实验，**全部失败**。
+每一次都基于一个看似合理的假设，每一次都消耗一次编译和一次烧录，
+最后仍然不知道为什么慢。
+
+**正确顺序是：先用串口读出实际数值，再决定改什么。**
+`tools/dbg/read_mem.py` 可以监视任意全局变量，不需要改固件：
+
+```fish
+python3 tools/dbg/read_mem.py --port /dev/ttyUSB0 --duration 5 \
+    --watch duty_cycle,commutation_interval,startup_max_duty_cycle,filter_level
+```
+
+`duty_cycle` 小 → 占空比被限；`commutation_interval` 大 → 换相变慢。
+这两个判断能直接把搜索范围砍掉一半，而盲改猜不出来。
+
+### 诊断代码会改变被测行为
+
+台架诊断（串口帧、RX 读内存）本身就会拖慢固件：一次 18 字节响应经
+`bench_diag_putc()` 阻塞发送 774 µs，而换相周期只有 159 µs，等于
+**4.9 个换相周期**。带诊断时测到的速度不代表真实速度。
+
+所以：**有诊断和没诊断的数据不能混用**，比较镜像时必须确认两边的
+`DIRECT_APP_BENCH_DIAG` 状态一致。
+
+### 归档镜像的地位
+
+archive 里的 hex 是**字节**，不是**源码状态**。它可以复现该字节的实测行为，
+但不代表“用当前源码能构建出等价物”。两者混淆过一次，导致
+「文档说这版正常」被用来推断当前板子的行为，方向错了半天。
+
+判断烧的是什么，**只看 sha256**，不看目录名、不看构建脚本的说明。
+
+### 跨提交排查要靠二进制对比，不靠读代码
+
+两次尝试派子代理做「读完 57 个提交找原因」，都超时或返回空。
+真正有效的是：
+
+1. 确认构建可复现（同一源码 → 同一 sha，连编两次比对）
+2. 用 `git checkout <sha> -- <paths>` 切到嫌疑提交，构建，记录 code 和 sha
+3. 用 C251 的 `.map` 文件做**函数级大小对比**，直接看出哪个函数变了
+
+```fish
+# map 里每个 CODE 段的大小
+python3 -c "
+for line in open('firmware/DirectApp/Listings/BenchRun/AI8051U_BenchRun.map'):
+    p=line.split()
+    if len(p)>=7 and p[0].endswith('H') and p[5]=='CODE':
+        print(p[2], p[6])
+"
+```
+
+### 构建可复现性先验证
+
+怀疑「构建结果不可复现」之前，先确认：同一份源码连编两次是否得到同一 sha。
+本次验证过一次：`5696f4f` 的源码构建出**正是** `9a8aa233`，逐字节一致。
+这排除了工具链漂移，把问题锁定在源码差异上。
+
+`build_variants.py` 会在每次构建前清空 `Objects/BenchRun`——UV4 是增量编译，
+切换 Define 不该复用上一个变体的 `.obj`，否则结果依赖构建顺序。
 
 ## 仓库结构
 - `firmware/` — 固件源码（`Src/`、`Inc/`、`Mcu/8051u/`）。板级引脚/通道的**唯一入口**是 `firmware/Inc/targets.h`。
@@ -89,6 +215,11 @@ EEPROM/设置页问题已解决（帧里 `ready=1`），瓶颈在**过零判定*
   同一个 `Objects/BenchRun` 再拷进各自目录，所以「`base`」在不同时刻可能是不同的 hex。
   判断烧的是哪一版**只能看 sha256**，不能看目录名。这已经导致过连续几轮测错镜像、
   排查方向被带偏。`bench-variants/README.md` 有镜像身份表。
+- **归档镜像受保护，不会被构建覆盖。** `KEEP_IMAGES` 让 `prune_retired()` 跳过它们，
+  `PROTECTED_SHA` 让显式构建也拒绝覆盖（要覆盖必须加 `--force-archive`，
+  只在故意重新基线化时用）。`ss15hold` 是其中之一，见「当前状态」。
+- 每次构建前会清空 `Objects/BenchRun`。UV4 是增量编译，只按源文件时间戳重编；
+  切换 Define 不改源文件，所以上一个变体的 `.obj` 会被链进下一个，结果依赖构建顺序。
 
 ## 静态校验
 - `python3 firmware/DirectApp/tools/verify_direct_app.py`，期望 `0 failure(s)`（4 条 warning 是已确认的 DMA 地址问题）。
