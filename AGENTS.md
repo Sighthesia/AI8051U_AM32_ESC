@@ -81,6 +81,47 @@ firmware/DirectApp/AI8051U_DirectApp.uvproj`）。
 摘过来：前者在 `5696f4f` 里代码顺序本来就对（那条提交主要是文档和静态检查），
 后者针对的问题在 `5696f4f` 里不存在。
 
+### `mcu_symbol_audit.py` 报 GAPS 是预期状态，不要去"修"
+
+`python3 tools/mcu_symbol_audit.py --check` 在 `5696f4f` 上会报：
+
+```
+MISSING (2): enableCorePeripherals, initAfterJump
+SHAPE (1):   comStep: main.c expects a function, Mcu exports fnptr_array
+```
+
+这三项是**接 AM32 2.21 才需要**的契约形状，不是当前代码的缺陷。
+`enableCorePeripherals` / `initAfterJump` 由 `am32_221_contract.c` 提供，
+而该文件回退后不在 `uvproj` 里，不参与构建。
+
+**不要为了让这个审计通过而给 `comStep` 加函数包装。** 试过一次：
+包装让 code 从 15393 变成 15416，镜像不再是已验证的那个，需要重新台架
+验证转速——用「未验证的镜像」换「将来可能用得到的审计通过」不划算，
+已撤销。
+
+### 要接 AM32 2.21：开分支，不要动 `main`
+
+`docs/AM32_221_UPGRADE_ASSESSMENT.md` §5 列了唯一有价值的路径，五步：
+
+1. 整个接入 2.21 的 `upstream/Src/main.c`
+2. 把 `commutate.c` 的八个核心函数移出
+3. `Mcu/8051u/` 只留纯硬件层
+4. 把 29 处 `directApp*` 安全逻辑改造成钩子
+5. **重新验证整个安全链**（无法省略，必须台架）
+
+第 4、5 步是「重做工程」级别的工作，且 §2 的逐函数对比结论是
+**2.21 没有一处是本平台需要的算法改进**。
+
+接它还需要 EEPROM v4 双视图（`df1af21`），而那正是回退时丢掉的改动之一。
+
+所以：`main` 分支保持 `5696f4f` 不动，基线永远可用。要接就
+
+```fish
+git switch -c am32-221-upgrade 5696f4f
+```
+
+在分支上做完五步、每步台架验证，走通了再谈合并。
+
 ### 想恢复其它功能怎么办
 
 **不要**直接 `git checkout <后来的sha> -- firmware/` 把整棵树换回来，
