@@ -335,6 +335,11 @@
               <FilePath>..\Src\direct_app.c</FilePath>
             </File>
             <File>
+              <FileName>direct_app_hooks.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\direct_app_hooks.c</FilePath>
+            </File>
+            <File>
               <FileName>bench_run.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\bench_run.c</FilePath>
@@ -805,6 +810,11 @@
               <FileName>direct_app.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\direct_app.c</FilePath>
+            </File>
+            <File>
+              <FileName>direct_app_hooks.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\direct_app_hooks.c</FilePath>
             </File>
             <File>
               <FileName>bench_run.c</FileName>
