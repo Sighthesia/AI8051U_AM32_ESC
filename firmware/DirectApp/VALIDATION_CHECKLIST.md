@@ -30,7 +30,7 @@
 - [x] map 静态核对（不接板即可做）：默认构建的 `Listings/AI8051U_DirectApp.map` **不得**出现
       `?PR?IV?41`；B1 已关闭，所以**应**出现 `FF00ABH ?PR?IV?21` 与
       `?PR?CMP_ISR?_?STC8051U_IT`。`python3 tools/verify_direct_app.py` 应 0 failure。
-      **已核对：`162 checks, 0 failure(s), 4 warning(s)`。**
+      **已核对：`201 checks, 0 failure(s), 4 warning(s)`。**
 - [x] B1 关闭后上电核对：烧录后 P4.1 仍是 2 Hz 心跳灯（`CMPOE=0`）、P3.5=0 V、P0.0-P0.5 = 0 V
       —— 关闭 B1 只编进过零代码，B3..B5 未关闭时 `directAppSafeIdleLoop()` 仍占满运行期。
       **2026-10-19 已确认（同上，示波器实测）。** 顺带发现 P4.1 高电平只有 2.97 V、

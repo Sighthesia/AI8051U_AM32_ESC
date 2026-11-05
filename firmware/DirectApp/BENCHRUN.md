@@ -15,6 +15,7 @@
 | 电机闸门 | 全关，`directAppSafeIdleLoop()` 永不返回 | 全部宏置 1，走正常 AM32 路径 |
 | PWM 输出 | `ENO=0`、`MOE=0`、计数器停 | 使能驱动器后释放给 PWMA |
 | 上电蜂鸣 | 不会（走不到） | **会**，`playStartupTune()` |
+| 解锁音 | 不会 | **会**，`playInputTune()`（`DIRECT_APP_BENCH_ARM_TONE`） |
 | 油门 | 无输入通路（B3） | `bench_run.c` 内部发布固定值 |
 | 复位后行为 | 心跳灯，桥臂静止 | 蜂鸣 → 解锁 → 开环启动 |
 
@@ -58,19 +59,23 @@ DIRECT_APP_B5_CN3_CLOSED=1
  ├─ directAppEnableDriver()          ENABLE(P3.5)=1，等 2 ms，复查 nFAULT
  ├─ directAppBenchReleasePwm()       ★ ENO=0x3F、BKR=0x88、CR1=0x81
  ├─ playStartupTune()                ★ AM32 三声上电蜂鸣（此刻驱动已醒，能出声）
- ├─ directAppBenchInit()             ★ 发布油门、置 armed（在蜂鸣之后，避免边鸣边转）
+ ├─ directAppBenchInit()             ★ 解锁三连音 → 发布油门、置 armed
  └─ while(1) 主循环
       └─ 20 kHz 中断 → tenKhzRoutine → directAppBenchTick
             └─ 每 10 拍（2 kHz）调一次 setInput()
                   └─ running==0 ⇒ allOff() → startMotor() ⇒ 开环第一步换相
 ```
 
-**两个“必须”的顺序原因**（顺序错了会静默失败）：
+**三个“必须”的顺序原因**（顺序错了会静默失败）：
 
 1. **蜂鸣必须在 `directAppEnableDriver()` 之后**。DRV8320H 在 shutdown 状态下栅极
    驱动关闭，此时驱动绕组不会响。
 2. **`armed` 必须在 `playStartupTune()` 之后置位**。音调函数会反复改写 PWM 预分频、
    自动重装和比较值；如果此时 20 kHz 主环已经在启动电机，两者会互相破坏。
+3. **解锁三连音必须在发布油门之前**（`directAppBenchInit()` 开头）。AM32 在
+   `armed = 1` 的那一刻调 `playInputTune()`；台架没有油门握手，所以由
+   `DIRECT_APP_BENCH_ARM_TONE`（默认 1）在 init 里补放。它同样会改写 PWM 寄存器
+   ~300 ms，发布油门后再响就会边响边起转。
 
 ---
 
@@ -165,14 +170,19 @@ DIRECT_APP_B5_CN3_CLOSED=1
 
 1. **无桨**、电机可自由旋转、母线经限流电源（先设 **5 V / 0.5 A** 试蜂鸣，再升到
    你的目标电压 / 5 A）；
-2. 烧 `Objects/BenchRun/AI8051U_BenchRun.hex`（HEX-386，基址 `0xFF0000`）；
-3. STC-ISP 的 EEPROM 区选 **2K，覆盖 `0xFFF800–0xFFFFFF`**，否则 IAP 会被拒绝、
-   蜂鸣不会响；
-4. 上电后应该听到**三声上电蜂鸣**；
-5. 蜂鸣结束约几十毫秒内电机开始转（开环），P4.1 状态灯 1 Hz 闪；
+2. 烧 `bench-variants/base/AI8051U_BenchRun_base.hex`：
+   `python3 tools/flash/stcgal_flash.py --image base --run`（详见 `docs/FLASHING.md`）。
+   命令里**必带 `--skip-options`**（脚本已内置）：写选项字节会让芯片不再启动。
+   **不要用 STC-ISP 手动改 EEPROM 区**，同一个原因，详见 `docs/FLASHING.md` §5；
+3. 上电后应该听到**三声上电蜂鸣**（`playStartupTune()`，每声 200 ms）；
+   听不到就先换 `--image base_diag` 看 P3.1 的 `stage=eeprom_read`（§7.15），
+   卡在那里就是 IAP 被拒，不是固件卡死；
+4. 紧接着是**三声短促解锁音**（`playInputTune()`，每声 100 ms，音调与上电音不同），
+   对应 AM32 解锁时的确认音。没有这声就是 `DIRECT_APP_BENCH_ARM_TONE=0`；
+5. 解锁音结束后电机开始转（开环），P4.1 状态灯 1 Hz 闪；
 6. 观察电流表：空载应在几百 mA 量级。**明显偏高或抖动说明换相/极对数不对**，
    立即断电；
-7. 要停只能断电（或用 STC-ISP 重新烧回 `DirectApp`）。
+7. 要停只能断电（或重新烧回 `--image directapp`）。
 
 ---
 
@@ -370,33 +380,27 @@ BENCH_DUTY_CEILING=400             ; 上限同步放到 20 %
 
 ## 7.9 已编译好的变体（直接烧写，不用改工程）
 
-`firmware/DirectApp/bench-variants/` 下有 6 个已经编译好的 hex，
-`0 Error(s)`，每个只改一个自变量：
+> **本节已于 2026-11 重写，旧内容作废。** 旧版列的是 `adv0/adv1/adv3/thr15/thr20`
+> 5 个变体，它们均已退役（定义仍保留在 `tools/build_variants.py`，镜像不在目录里）。
+> 当前镜像清单、code 与 sha256 以 `bench-variants/manifest.json` 和
+> `bench-variants/README.md` 为准，本文不再重复抄写（两处抄写正是上次漂移的原因）。
+>
+> 变体按自变量分三类：
+>
+> - `base` / `base_diag`：10 % 油门对照组；`base_diag` 额外开 115200 8N1 状态行。
+> - `hs45*` / `hs90brake`：profile 模式（高 → 低 → 滑行/刹车），每个只改一个自变量
+>   （HIGH/LOW/BRAKE 占空比、周期数、超速守卫）。
+> - 已退役的提前角扫描（`adv0/adv1/adv3`）与占空比细扫（`d*`、`thr15/thr20`）、
+>   软启动自检（`ss*`）、粗扫（`sweep*`）：结论已记录在 §7.10 及 `bench-variants/README.md`。
+>
+> 宏是否真的进了镜像，用**镜像字节比对**确认，不是只看 code 大小。
+> 生成命令：`python3 tools/build_variants.py [变体名...]`（构建结束自动重算 manifest）。
 
-| 变体 | 占空比 | 提前角 |
-|---|---|---|
-| `base` | 10 % | 15°（对照组，等同改动前） |
-| `adv0` | 10 % | **0°** |
-| `adv1` | 10 % | **7.5°** |
-| `adv3` | 10 % | **22.5°** |
-| `thr15` | **14.9 %** | 15° |
-| `thr20` | **20 %** | 15° |
+### 已作废的仪表读数预期
 
-宏是否真的进了镜像，已用**镜像字节比对**确认（不是只看 code 大小）：
-`adv1` 与 `base` 只差 2 字节（`02→01`），`adv3` 只差 2 字节（`02→03`），
-位置正好在 `benchSettingsMatch` 与写入路径各一处。
-详见 `bench-variants/README.md`。
-
-**烧写后必须先看示波器 C4 高电平宽度**：
-
-| 变体 | 期望高电平 |
-|---|---|
-| `base` / `adv*` | 4.18 µs |
-| `thr15` | 6.2 µs |
-| `thr20` | 8.3 µs |
-
-若 `thr20` 烧完仍是 4.18 µs，说明宏或 EEPROM 没生效，
-**此时的"无改善"是假阴性，不能当结论**。
+旧版的「烧写后必须看 C4 高电平宽度」表（`base` 4.18 µs / `thr15` 6.2 µs / `thr20` 8.3 µs）
+属于 `thr15/thr20` 实验，这两个变体已退役，表一并作废。
+占空比非单调的结论见 §7.10，仍然有效。
 
 重新生成：`python3 tools/build_variants.py`
 
@@ -500,6 +504,685 @@ cd firmware/DirectApp
 python3 tools/build_variants.py ss10hold ss15hold ss20 ss20s10
 ```
 
+## 7.12 占空比扫描（`DIRECT_APP_BENCH_SWEEP`）
+
+一次上电走完整个可用范围，省掉"每点烧一次"的循环。
+
+### 参数
+
+| 宏 | 默认 | 含义 |
+|---|---|---|
+| `DIRECT_APP_BENCH_SWEEP` | 0 | 打开扫描 |
+| `BENCH_SWEEP_STEP_MS` | 1000 | 每步停留时间（下限 200 ms，编译期强制） |
+| `BENCH_SWEEP_STEPS` | 8 | 分段数，1..32 |
+| `BENCH_SWEEP_CYCLES` | 3 | 完整上+下循环次数；0 = 无限 |
+
+范围固定为 **`BENCH_SOFT_START_DUTY`（10 %）→ `BENCH_DUTY_CEILING`（20 %）**。
+两端都不放开：
+
+- 下限用起转档而不是 0，因为更低时 AM32 根本起不来，扫那里只能得到"停转"；
+- 上限受 `BENCH_DUTY_CEILING` 约束，那个 `#error` 是唯一挡在过流前面的东西。
+
+### 8 段实际步进
+
+| 段 | 油门 | 实际占空比 |
+|---|---|---|
+| 0 | 219 | 9.95 % |
+| 1 | 244 | 11.20 % |
+| 2 | 270 | 12.45 % |
+| 3 | 295 | 13.70 % |
+| 4 | 321 | 14.95 % |
+| 5 | 346 | 16.20 % |
+| 6 | 371 | 17.45 % |
+| 7 | 397 | 18.70 % |
+| 8 | 422 | 19.95 % |
+
+下行经过同样的点，数值对称。
+
+### 为什么先上后下
+
+不只是"多扫一遍"：**上行过程中板子和电机在升温**。如果只上行，就分不清
+"这个占空比不安全"和"这个占空比热了以后才不安全"。下行能把两者分开：
+
+- 上行触发、下行不触发 → 热积累或锁存效应，不是占空比上限；
+- 上下都触发 → 该占空比本身有问题。
+
+### 状态灯读数
+
+扫描构建里**不再有心跳灯**（两者会抢同一个引脚），改为按段闪：
+
+- 短闪 N 次 = 当前是第 N-1 段（至少 1 次），之后的停顿分隔；
+- 数字递增 = 上行，递减 = 下行；
+- **常亮 = 扫描结束，桥已关闭**。
+
+示波器看占空比更准，灯的用途只是避免"现在跑到哪一段了"的猜测。
+
+### 结束时会发生什么
+
+`BENCH_SWEEP_CYCLES` 用完（默认 3 轮 ≈ 48 s）后：
+
+```
+maskPhaseInterrupts(); running = 0; old_routine = 1;
+duty_cycle = duty_cycle_setpoint = 0; allOff();
+```
+
+只把油门写成 0 不够——AM32 的换相定时器会继续跑，桥照样在开关。
+所以必须同时停状态机、清 CCER。DRV8320 的 ENABLE 保持高，nFAULT 继续有效。
+
+### 变体
+
+| 变体 | 每步 | 循环 | 用途 |
+|---|---|---|---|
+| `sweep` | 1000 ms | 3 | 标准，共约 48 s |
+| `sweepfast` | 400 ms | 1 | 快速定位，约 6.4 s |
+
+### 与软启动的关系
+
+扫描**忽略** `DIRECT_APP_BENCH_SOFT_START`：扫描自己拥有油门，
+两者同时开会抢 `bench_active_throttle`。扫描的起点已经是起转档，
+所以不需要软启动。
+
+## 7.13 高速 / 高→低 / 刹车测试（`DIRECT_APP_BENCH_PROFILE`）
+
+### 为什么需要新的 opt-in
+
+90 % 占空比在 25.2 V 母线上是 **22.7 V 驱动**，空载转速可达 **3 万转以上**
+（本机实测 12 000 rpm 对应 10 %）。而台架固件**没有过流、没有堵转、
+没有过温动作**。所以放开到 90 % 要单独一个宏：
+
+```text
+DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1
+DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1
+BENCH_DUTY_CEILING=<最高到 2000>
+```
+
+三个宏缺一不可，默认值全部不变（仍是 10 % / 上限 200）。
+
+### 三相 profile
+
+| 相位 | 默认占空比 | 默认时长 |
+|---|---|---|
+| HIGH | 45 %（900/2000） | 2000 ms |
+| LOW | 10 %（200/2000） | 2000 ms |
+| BRAKE | 75 % 刹车强度（1500） | 1500 ms |
+
+循环 `BENCH_PROFILE_CYCLES` 次（默认 3，0 = 无限）。
+
+**刹车不是普通的占空比。** `proportionalBrake()` 把三个低边全部打开、
+高边关掉（`CCER1=0xCC, CCER2=0x0C`），然后靠 `SET_DUTY_CYCLE_ALL` 斩波，
+即在"三相短接"和"悬空"之间按比例切换。AM32 只在 `input < 48` 时才走这条路，
+台架从不降油门，所以必须显式进入。`BRAKE_DUTY=0` 时改为 `allOff()` 滑行。
+
+### 三个变体
+
+> **这三个变体已退役（2026-11）**，镜像不在 `bench-variants/` 里。
+> 本节保留当时的实验设计与判读表；需要重跑时显式重建：
+> `python3 tools/build_variants.py hs45coast hs45brake hs90brake`。
+> 表里的超速保护阈值是当时的设定，后来已改为
+> `hs45coast`/`hs45brake` = 20 µs、`hs90brake` = 0（见 §7.19）。
+
+| 变体 | HIGH | 刹车 | 超速保护（当时） | 用途 |
+|---|---|---|---|---|
+| `hs45brake` | 45 % | 75 % 刹车 | >22 000 rpm 停 | 高→低 + 刹车 |
+| `hs45coast` | 45 % | **滑行** | >22 000 rpm 停 | **对照**，测自然减速 |
+| `hs90brake` | 90 % | 75 % 刹车 | >30 000 rpm 停 | 高速段 |
+
+**`hs45coast` 不是可选项。** 没有自然滑行的减速曲线，
+"刹车有效"这句话没有参照，无法判断。
+
+### 判读
+
+| 观察 | 结论 |
+|---|---|
+| `hs45coast` 与 `hs45brake` 减速时间接近 | 刹车没起作用 |
+| `hs45brake` 明显更短且不报 nFAULT | 刹车正常 |
+| 刹车窗口内 nFAULT 拉低 | 刹车电流过大或 VDS 触发 |
+| 切到 LOW 时抖动/失步后恢复 | 高→低切换的换相问题，与刹车无关 |
+| 切到 LOW 直接停转 | 高速下失去同步，AM32 退出闭环 |
+
+### 两道运行时保护（新增）
+
+**1. nFAULT 中止（`BENCH_STOP_ON_NFAULT`，默认开）**
+
+之前固件**运行中完全不读 nFAULT**，只在上电时查一次。你实测到的
+"nFAULT 变低、电机滑行、灯还在闪"就是这个状态：DRV8320 已经关断输出，
+固件还在往里打栅极信号。现在一旦 nFAULT 低就 `benchStopMotor()` 并停止发布。
+
+**2. 超速保护（`BENCH_MAX_SPEED_INTERVAL_US`）**
+
+用 AM32 已有的 `commutation_interval`（换相间隔，µs）作判据，
+低于阈值即停机。转速换算：
+
+```
+rpm = 60e6 / (interval_us × 7 × 6)
+ 65 us = 22 000 rpm
+ 48 us = 30 000 rpm
+ 36 us = 40 000 rpm
+```
+
+默认 0（关闭）。**当前镜像的实际取值以上表的 `build.txt` 为准，本节曾写错过：**
+
+| 变体 | `BENCH_MAX_SPEED_INTERVAL_US` |
+|---|---|
+| `base` / `base_diag` | 0（关） |
+| `hs45noguard` / `hs45hold` | 0（关，就是这两份镜像的变量） |
+| `hs45coast` / `hs45brake` | 20 |
+| `hs90brake` | 0（关，见 §7.19） |
+
+早期版本曾把 `hs45*` 设为 65、`hs90brake` 设为 48，两者都已因误触发而修改；
+经过见 §7.16 与 §7.19。
+
+### 电源
+
+**1 A 限流下 90 % 没有意义**——一加速就进 CC，测到的不是 90 % 的真实行为。
+建议换 5 A 或直接用 4S/6S 电池。
+
+## 7.14 复位原因指示（排查"提示音循环"用）
+
+### 背景：我上一次的诊断是错的
+
+观察到"上电提示-解锁提示-上电提示-解锁提示…"循环，我判断是看门狗复位，
+理由是 `playInputTune()` 300 ms > WDT 157 ms。**这个 157 ms 算错了。**
+
+手册 8.1.1 的公式是：
+
+```
+溢出时间 = 12 × 32768 × 2^(WDT_PS+1) / SYSclk
+```
+
+注意指数是 **WDT_PS+1**，不是 WDT_PS。`WDT_PS = 4` 时：
+
+| WDT_PS | 2^(PS+1) | @40 MHz |
+|---|---|---|
+| 2 | 8 | 78.6 ms |
+| **4** | **32** | **314.6 ms** |
+
+**314.6 ms > 300 ms，所以 `playInputTune()` 本来就能跑完，看门狗不会打断它。**
+那次给 `sounds.c` 加的喂狗是无害的，但**不是修复**。循环另有原因。
+
+> **解锁音默认关闭（2026-10-21 晚）。** `DIRECT_APP_BENCH_ARM_TONE` 默认 0，
+> 省掉每次启动前 300 ms 的静默。上电音已足够确认板子活着，状态由灯表示。
+> 想要 AM32 那样的解锁确认音，在 Keil Define 里加
+> `DIRECT_APP_BENCH_ARM_TONE=1`。
+
+> **灯码默认关闭（2026-10-21 晚）。** 它要 5.2–7.6 秒，每次上电都付这个
+> 代价太重。现在默认 `DIRECT_APP_BENCH_RESET_BEACON=0`：只清 RSTFLAG、
+> 不闪灯，上电约 0.9 秒就起转。怀疑复位时在 Keil Define 里加
+> `DIRECT_APP_BENCH_RESET_BEACON=1` 再看灯码。
+
+### 现在改用直接证据：读 RSTFLAG
+
+不再猜。`RSTFLAG` 在 XFR `7EFE99H`，`main()` 在 `initAfterReset()` 与
+`directAppInit()` 之后、`initCorePeripherals()` 之前读一次（此时中断还没开），
+然后用状态灯报出来。
+
+**编码：第 N 位就闪 N+1 次**，位与位之间固定 600 ms 间隔。
+
+| 位 | 闪烁次数 | 含义 |
+|---|---|---|
+| bit0 EXRSTF | **1 次** | 外部复位脚 |
+| bit1 ROMOVF | **2 次** | ROM 溢出 / 非法取指 |
+| bit2 SWRSTF | **3 次** | 软件复位 |
+| bit3 **WDTRSTF** | **4 次** | **看门狗溢出** |
+| bit4 **LVDRSTF** | **5 次** | **低压复位** |
+
+> 第一版编码是"置位就闪 3 次"，结果两个相邻位置位时连成一串"六下"，
+> 无法分辨是哪两位。台架实测第一轮报"三下-三下"、之后报"六下"，
+> 恰好暴露了这个歧义。改成按位计数后，每个位都有唯一闪数。
+
+读完即清零（写 1 清除），所以每次上电只报本次原因。
+
+### 判读
+
+| 观察 | 结论 |
+|---|---|
+| 只有 **4 下** | 看门狗复位 → 找哪段代码超过 314 ms |
+| 只有 **5 下** | 低压复位 → 电源/母线跌落，与固件无关 |
+| **4 下 + 5 下**（两组） | 看门狗 + 低压同时，优先查电源 |
+| 只有 3 下 | 软件复位 → 找 `IAP_CONTR` 写入 |
+| 只有 2 下 | 取指越界 → 代码/中断向量问题 |
+| 1 下 | 外部复位脚被拉低 |
+| 完全不闪 | 不是复位，是软件循环 |
+
+> 注意 **LVDRSTF 上电默认就是 1**（手册 8.1.4），所以第一次上电几乎必然
+> 含 bit4。之后的复位如果只有 bit3，那才是真正的看门狗。
+
+## 7.15 提示音循环的真正根因：`signaltimeout` 软件复位
+
+### 灯码给出的答案
+
+台架实测（新编码）：`三下-四下` = `SWRSTF(bit2) + WDTRSTF(bit3)`。
+
+**SWRSTF 是软件复位**，不是看门狗自己溢出。顺着找，`main.c` 里有两处
+`NVIC_SystemReset()`，都由 `signaltimeout` 触发：
+
+```c
+/* tenKhzRoutine() 末尾，无条件自增 */
+signaltimeout++;
+
+/* 主循环 */
+if (signaltimeout > (LOOP_FREQUENCY_HZ >> 1)) {   // 0.5 s，armed
+    if (armed) { ... NVIC_SystemReset(); }
+}
+if (signaltimeout > LOOP_FREQUENCY_HZ << 1) {     // 2 s，not armed
+    ... NVIC_SystemReset();
+}
+```
+
+20 kHz 下 `signaltimeout` 每 50 µs 加 1，**0.5 秒就到 10000**。
+AM32 的设计是"armed 状态下收不到油门信号就复位"。
+
+台架没有接收机，靠 `directAppBenchTick()` 每拍把 `signaltimeout = 0` 压住。
+但原来的实现有个漏洞：
+
+```c
+if (bench_stopped) {
+    return;          /* 提前返回，不再清零 */
+}
+```
+
+**一旦停机就不再清零 → 0.5 秒后必然软件复位。** 而 nFAULT 检查
+（`BENCH_STOP_ON_NFAULT` 默认开）只要有一个毛刺就会进入这个状态。
+这正好解释"解锁音之后约半秒复位"。
+
+### 修复（三处，缺一不可）
+
+**1. `signaltimeout` 软件复位**
+
+两处 `NVIC_SystemReset()` 都用 `#if DIRECT_APP_BENCH_RUN` 排除，
+台架只释放桥、保持停止，**永不复位**：
+
+```c
+#if DIRECT_APP_BENCH_RUN
+    allOff();
+    armed = 0; input = 0; inputSet = 0;
+    signaltimeout = 0;          /* 继续压住超时 */
+    SET_DUTY_CYCLE_ALL(0);
+#else
+    ... NVIC_SystemReset();
+#endif
+```
+
+`bench_stopped` 的提前返回也补上了 `signaltimeout = 0`。
+
+**2. 灯码编码改成按位计数**
+
+第一版"置位就闪 3 次"，两个相邻位置位时连成一串"六下"，
+无法分辨是哪两位。改成**第 N 位闪 N+1 次**，位间 600 ms。
+
+**3. guard 必须在驱动使能之后才生效**
+
+这一条是修完前两条之后才暴露的：**电机完全不转**。
+
+`bench_ready` 在 `directAppBenchEnsureSettings()`（main.c:376）就置 1，
+而 `directAppEnableDriver()` 在 main.c:472 才把 ENABLE 拉高。
+中间这段时间 DRV8320 还在 sleep，**nFAULT 不是可靠的"无故障"指示**，
+nFAULT guard 在第一拍就锁死，电机永远不转。
+
+改用独立标志 `bench_started`，只在 `directAppBenchInit()` 全部完成后置位。
+不用"油门==0"判据，因为扫描模式起始油门非零。
+
+### 现在可用的诊断灯码
+
+| 现象 | 含义 |
+|---|---|
+| 复位后按位闪（1/2/3/4/5 下） | 上次复位原因，见上表 |
+| **慢闪 5 次后熄灭** | `directAppEnableDriver()` 唤醒时 nFAULT 就低，桥被拒绝使能 |
+| 正常转动 | 桥已使能、起转成功 |
+
+第二条是这次新加的：`directAppEnableDriver()` 在 2 ms 唤醒后若 nFAULT 仍低，
+会静默退回安全态，**没有任何其他可见症状**。不报出来就会误判成"固件卡死"。
+
+> **为什么不干脆关掉 nFAULT 检查**：那会把"驱动器已关断"这个真实故障
+> 藏起来。正确做法是让停机**保持停机**，而不是停机后自杀。
+
+### 附带结论
+
+之前对看门狗周期算错过一次（157 ms，实际 314.6 ms），
+那次给 `sounds.c` 加的喂狗**不是修复**，但保留无害（3 段各喂一次，
+符合"每段不超过周期"的原则）。
+
+## 7.16 profile 高速模式"猛转一下即停"的排查（2026-10-21）
+
+### 现象
+
+`base`（10 %、无 profile）正常转动；`hs45coast` / `hs45brake` / `hs90brake`
+都是**上电猛转一下就滑行停止**，且 **nFAULT 保持高**。
+
+nFAULT 高是决定性线索：DRV8320 没有关断，是**软件把桥关了**。
+而软件里能永久停机的只有 `benchStopMotor()`，调用点有三处：
+nFAULT 守卫（已排除）、超速守卫、`bench_profile_done`。
+
+### 根因：超速守卫阈值算错了
+
+守卫用 `commutation_interval`（换相间隔，µs）判断转速：
+
+```
+rpm = 60e6 / (interval_us × 6 × 极对数) = 60e6 / (interval × 42)
+```
+
+问题在于**阈值建立在未校准的 KV 上**：
+
+| 占空比 | 铭牌 1700KV | 按实测 10 %=12 000 rpm 外推 |
+|---|---|---|
+| 10 % | 4 284 rpm / 333 µs | 12 000 rpm / **119 µs** |
+| 20 % | 8 568 rpm / 167 µs | 24 000 rpm / **59.5 µs** |
+| 45 % | 19 278 rpm / 74 µs | 54 000 rpm / **26.5 µs** |
+| 90 % | 38 556 rpm / 37 µs | 108 000 rpm / 13 µs |
+
+原守卫 `hs45*` 设 **65 µs**（= 22 000 rpm）：
+
+- 按铭牌算，45 % 是 74 µs，只有 12 % 余量；
+- 按**实测**算，**20 % 就已经是 59.5 µs，直接触发**。
+
+也就是说：**这个守卫在远低于被测试占空比的地方就会停机。**
+`base` 之所以正常，只是因为它没设守卫（默认 0）。
+
+### 第二个缺陷：无去抖
+
+```c
+if (running && !old_routine && commutation_interval != 0 &&
+    commutation_interval < BENCH_MAX_SPEED_INTERVAL_US) {
+    benchStopMotor();   /* 一次采样就永久停机 */
+    bench_stopped = 1;
+}
+```
+
+`commutation_interval` 是 IIR 滤波值，高占空比下 dv/dt 大、
+`filter_level` 只有 3，**一次误检的零交叉就能让它瞬间塌到很小的值**，
+然后永久锁死（`bench_stopped` 没有清除路径）。
+
+### 第三个缺陷：`benchEndBrake()` 让电机无法重启
+
+```c
+zero_crosses = 0;
+old_routine = 1;      /* ← 错 */
+```
+
+`input.c` 只在 `running == 0 && !old_routine` 时才调用 `startMotor()`。
+`old_routine` 保持 1，`setInput()` 仍会把 `running` 置 1，但
+**不装 TMR0、不使能比较器** —— 一个"在运行"却没有换相源的电机。
+之后只有 45 ms 超时偶尔踹一下，永远回不到闭环。
+
+修复：清 `old_routine` 并把 `running` 置 0，让下一次 `setInput()`
+走正常的起转路径（`allOff()` → `startMotor()` → `running = 1`）。
+
+### 修复
+
+1. 守卫加去抖：连续 `BENCH_OVERSPEED_DEBOUNCE_TICKS`（默认 200 = 10 ms）
+   满足才停机；
+2. 守卫阈值按实测转速重设：`hs45coast`/`hs45brake` 用 **20 µs**（≈71 000 rpm，
+   45 % 下不可能误触发）；`hs90brake` 当时用 12 µs，后来在 §7.19 进一步关闭为 0。
+   `hs45noguard`/`hs45hold` 从一开始就是 0（就是它们的自变量）。
+3. `benchEndBrake()` 改为可重启状态。
+
+### 新增的两个诊断镜像
+
+| 变体 | 用途 |
+|---|---|
+| `hs45noguard` | **守卫关闭**，其余同 `hs45coast`。若它能跑满 profile，则守卫就是根因 |
+| `hs45hold` | HIGH 和 LOW 都是 45 %，无守卫。用于区分"45 % 起不来"与"45 %→10 % 切换失败" |
+
+### 仍未排除的可能
+
+即使守卫关掉，45 % 也可能因为**起转即 45 %** 而失步（`base` 是 10 % 起转，
+profile 第一个 tick 就是 45 %）。如果 `hs45hold` 也失败，下一步应给 profile
+加起转级（软启动状态机已存在，profile 分支只是没用它）。
+
+另外 **1 A 限流下 45 %/90 % 的观测不可信**，需要 5 A 或电池。
+
+## 7.17 刹车"偶尔刹不住"与"刹住后弹跳"（2026-10-21）
+
+`hs90brake` 已能跑完整 profile，但刹车有两个具体问题：
+**偶尔刹不住车滑行**、**刹住一会儿后重新弹跳**。
+
+### 刹不住：刹车值被下一拍覆盖
+
+`benchStartBrake()` 原来只在**进入刹车相位时调用一次**，但
+`main.c` 每个 20 kHz tick 都会重算并写入比较值：
+
+```c
+/* main.c:305-311 */
+if ((armed && running) && input > 47) {
+    adjusted_duty_cycle = ((duty_cycle * pwm_arr) / 2000) + 1;
+} else {
+    if (prop_brake_active) {
+        adjusted_duty_cycle = PWM_MAX_ARR - ((prop_brake_duty_cycle * pwm_arr) / 2000) + 1;
+    } else {
+        adjusted_duty_cycle = ((duty_cycle * pwm_arr) / 2000);
+    }
+}
+SET_DUTY_CYCLE_ALL(adjusted_duty_cycle);
+```
+
+而 `prop_brake_active` 之前**从未被置 1**，所以它走最后一条分支，
+用普通 `duty_cycle` 覆盖掉刹车值 —— 刹车只维持了约 50 µs。
+
+修复：`benchStartBrake()` 设 `prop_brake_active = 1` 和
+`prop_brake_duty_cycle`，并新增 `benchHoldBrake()` **每拍重设比较值**。
+
+> `prop_brake_active = 1` 还顺带阻止了 `commutate()` 重新应用
+> `comStep[]`（`commutate.c:114-116`），否则六步 CCER 会盖掉刹车 CCER。
+
+### 弹跳 / 回转：刹车结束后立刻重启
+
+刹车结束时 `running` 被清 0，下一次 `setInput()` 调 `startMotor()`：
+
+```c
+void startMotor(void) {
+    commutate();
+    commutation_interval = 10000;   /* 重置为慢速 */
+    SET_INTERVAL_TIMER_COUNT(5000);
+    running = 1;
+}
+```
+
+而 `input.c:307` 又把 `last_duty_cycle = min_startup_duty`（120）。
+于是**转子还在转的时候就被重新踹一脚**，这就是"弹跳"和"回转"。
+
+**500 ms 的 settle 不够。** 无桨 5 寸转子的自由滑行时间常数约 1–2 s：
+
+| 滑行时间 | τ=1s 剩余 | τ=2s 剩余 |
+|---|---|---|
+| 0.5 s | 61 % | 78 % |
+| 1.0 s | 37 % | 61 % |
+| 2.0 s | 14 % | 37 % |
+
+90 % 高速下，500 ms 后仍有 60–80 % 转速，`startMotor()` 按 10000 µs
+开环从第 0 步强推，与转子实际位置严重不符 → 回转。
+
+**不能用"等转速降下来"来判断**：桥悬空时 AM32 不再更新
+`commutation_interval`，而停转的转子根本没有间隔，等待循环永不结束。
+所以只能给一个足够长的固定滑行。
+
+修复：settle 默认改为 **2000 ms**，并把 `benchEndBrake()` 里的
+`(*comStep[step])()` 换成 `allOff()`——前者会在滑行中途给一相通电，
+本身就是一次力矩脉冲（弹跳的另一个来源）。
+
+相位表：
+
+| 相位 | 内容 |
+|---|---|
+| 0 | HIGH 驱动 |
+| 1 | LOW 驱动 |
+| 2 | 刹车 / 滑行 |
+| 3 | **settle 滑行 2000 ms** |
+
+`benchEndBrake()` 在进入相位 3 时调用（释放刹车但不驱动），
+相位 3 期间 `input = 0`，不会触发 `startMotor()`。
+
+### 现在的相位表
+
+| 相位 | 时长 | 桥状态 |
+|---|---|---|
+| 0 HIGH | 2000 ms | 六步驱动 |
+| 1 LOW | 2000 ms | 六步驱动 |
+| 2 BRAKE | 1500 ms | 低边斩波（或滑行） |
+| 3 SETTLE | **2000 ms** | 悬空 |
+
+### 判读
+
+| 观察 | 含义 |
+|---|---|
+| 刹车能稳定停住且不弹跳 | 正常 |
+| 仍偶尔刹不住 | `BRAKE_DUTY` 偏低，或电源进入 CC 导致母线跌落 |
+| 刹车后仍弹跳 | settle 仍不够，继续调大 `BENCH_PROFILE_SETTLE_MS`（当前 2000 ms） |
+| 刹车时 nFAULT 拉低 | 刹车电流过大，超过 VDS 门限（R19 悬空 = 0.60 V） |
+
+## 7.18 缓启动：解决启动即触发电源过流（2026-10-21）
+
+### 现象与原因
+
+profile 镜像一上电就触发**电源过流保护**，电机还没转起来。
+
+原因是 profile 的**第一个 tick 就发布 HIGH 油门**（45 % 或 90 %）。
+AM32 自带的斜坡救不了：
+
+```c
+#define RAMP_SPEED_STARTUP 2   /* 每 20 kHz tick 只允许 +2/2000 */
+```
+
+30 → 1800 只需 **885 tick ≈ 44 ms**。对限流电源来说，这就是一个阶跃。
+
+### 修复：在"发布的油门"上做斜坡
+
+不是改 `duty_cycle`（那会和 AM32 自己的斜坡打架），而是让台架发布的
+**油门值**从 `BENCH_PROFILE_START_DUTY` 线性爬到相位目标：
+
+| 宏 | 默认 | 含义 |
+|---|---|---|
+| `BENCH_PROFILE_START_DUTY` | 200（10 %） | 爬升起点 |
+| `BENCH_PROFILE_RAMP_MS` | 1500 | 爬升时长 |
+
+45 % 目标（1500 ms）：
+
+| 时间 | 占空比 |
+|---|---|
+| 0 ms | 10.0 % |
+| 250 ms | 15.8 % |
+| 500 ms | 21.6 % |
+| 1000 ms | 33.3 % |
+| 1500 ms | 45.0 % |
+
+90 % 目标用 **4000 ms** 爬升（变体里单独设），
+因为 10 %→90 % 的跨度大，1500 ms 仍然太陡。
+
+### 每次重驱动都会重新爬升
+
+刹车后再驱动，冲击和第一次启动一样。所以进入相位 0/1 时
+`bench_ramp_steps` 会清零重来。
+
+### 注意：爬升起点要落在可起转窗口内
+
+`BENCH_PROFILE_START_DUTY` 默认 200（10 %）。但实测 10 % 起转会抖 1.8 s，
+11.2–15 % 才能一次起转。如果启动仍然困难，把它改成 **298（14.9 %）**：
+
+```text
+BENCH_PROFILE_START_DUTY=298
+```
+
+代价是爬升起点更高，启动瞬间电流略大，但比"起不来"好。
+
+### 相位表（含缓启动）
+
+| 相位 | 时长 | 内容 |
+|---|---|---|
+| 0 HIGH | 2000 ms | 从 10 % 爬升到 45 %（前 1500 ms） |
+| 1 LOW | 2000 ms | 从 10 % 爬升到 10 %（等于不变） |
+| 2 BRAKE | 1500 ms | 低边斩波 |
+| 3 SETTLE | 2000 ms | 悬空 |
+
+## 7.19 90 % 的"电调侧保护"：R19 不需要改（2026-10-21）
+
+### 结论先说
+
+**VDS_OCP 不可能触发，改 R19 到任何档位都没有意义。**
+90 % 的保护另有来源，见下方判断表。
+
+### 依据：查到了 MOSFET 实际型号
+
+网表：`NCEP6090AGU`（DFN5X6-8L，60 V / 90 A）
+
+| 参数 | 值 |
+|---|---|
+| Rds(on) @ VGS=10V | **2.8 mΩ typ / 3.5 mΩ max** |
+
+按此计算 VDS_OCP 的**实际触发电流**：
+
+| VDS 档位 | 触发电流(typ) | 触发电流(max) |
+|---|---|---|
+| 0.06 V（接 AGND） | 21 A | 17 A |
+| 0.13 V（18 kΩ 接地） | 46 A | 37 A |
+| 0.26 V（75 kΩ 接地） | 93 A | 74 A |
+| **0.60 V（悬空，当前）** | **214 A** | **171 A** |
+| 1.13 V（75 kΩ 接 DVDD） | 404 A | 323 A |
+
+而实际相电流（母线限流 1 A）：
+
+| 占空比 | 相电流 | VDS |
+|---|---|---|
+| 10 % | ~10 A | 28 mV |
+| 45 % | ~2.2 A | 6.2 mV |
+| **90 %** | **~1.1 A** | **3.1 mV** |
+
+**90 % 时 VDS 只有 3.1 mV，连最低档 0.06 V 都要 21 A。差约 20 倍。**
+
+所以 R19 保持悬空（0.60 V）即可，这是最安全的合理值。
+
+### 顺带确认电荷泵元件正确
+
+| 元件 | 值 | 数据手册要求 | 判定 |
+|---|---|---|---|
+| C18（CPH-CPL 飞跨） | 47 nF | 47 nF | ✓ |
+| C20（VCP-VM 储能） | 1 µF | 1 µF | ✓ |
+
+### 真正的原因：超速守卫阈值仍会误触发
+
+`hs90brake` 原来设 12 µs。两个模型给出的 90 % 转速完全不同：
+
+| 模型 | 90 % 转速 | 换相间隔 | 12 µs 守卫 |
+|---|---|---|---|
+| 铭牌 1700 KV | 38 556 rpm | 37 µs | 安全 |
+| **实测 10 %=12 000 rpm 外推（≈4760 KV）** | **107 957 rpm** | **13 µs** | **几乎必触发** |
+
+10 % 实测 12 000 rpm 是硬数据，比铭牌可靠。所以 12 µs 正好压在
+90 % 的工作点上。
+
+**已把 `hs90brake` 的守卫关闭（`BENCH_MAX_SPEED_INTERVAL_US=0`）。**
+
+45 % 的守卫保留 20 µs：实测模型下 45 % 是 26.5 µs，还有 32 % 余量，
+且 `hs45brake` 已实测稳定，说明它没有误触发。
+
+### 如何区分"固件守卫"与"DRV8320 保护"
+
+烧 `hs90brake` 看停机瞬间的**状态灯**：
+
+| 现象 | 结论 |
+|---|---|
+| **灯常亮不闪** | 固件守卫（`bench_stopped` 锁存），不是硬件保护 |
+| 灯继续正常 | DRV8320 保护，或电机失步 |
+| nFAULT 变低 | DRV8320 报故障 |
+
+VDS 已排除，若确认是 DRV8320，只剩：
+
+| 保护 | 阈值 | 可能性 |
+|---|---|---|
+| VM 欠压 | 5.4–5.8 V | 低（未进 CC，母线应稳） |
+| **CPUV 电荷泵** | VCP 跌到 VM+2.8 V | **中**：90 % 时低边导通仅 4.17 µs，自举充电窗口小 |
+| GVDD 欠压 | — | 中 |
+| 过温 | 150–185 °C | 低（短时） |
+
+CPUV 要实测：示波器看 **VCP 对 VM**，正常应为 +11 V。
+
+### 安全提醒
+
+守卫关掉后，90 % 失控只剩电源限流和转子机械强度。
+**超速是电压驱动的，电源限流管不住超速。**
+90 % 测试时人必须在场，听到异响立即断电。
+
+如需保守守卫，可设 9 µs（≈142 000 rpm，1.5 倍安全系数），
+只在明显超速时触发，不影响正常 90 % 运行。
+
 ## 8. 已知风险（务必先读）
 
 1. **B2 时钟未实测**：如果实际主频不是 40 MHz，24 kHz PWM、1 µs 时间基、
@@ -530,12 +1213,25 @@ WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
 
 | target | 结果 | Program Size |
 |---|---|---|
-| `DirectApp`（默认，回归） | `0 Error(s), 112 Warning(s)` | `data=26.7 edata+hdata=857 xdata=412 const=2522 **code=14166**` |
-| `BenchRun` | `0 Error(s), 111 Warning(s)` | `data=26.7 edata+hdata=861 xdata=412 const=2538 **code=15237**` |
+| `DirectApp`（默认，回归） | `0 Error(s), 118 Warning(s)` | `data=26.7 edata+hdata=858 xdata=412 const=2522 **code=14183**` |
+| `BenchRun`（`base`，10 %） | `0 Error(s), 126 Warning(s)` | `data=26.7 edata+hdata=880 xdata=412 const=2604 **code=15462**` |
+| `BenchRun`（`base_diag`） | `0 Error(s), 130 Warning(s)` | `data=26.7 edata+hdata=899 xdata=412 const=3017 **code=16668**` |
 
-> 上表为 2026-10-20 加入提前角 / 油门上限开关后重新编译的结果。
-> `BenchRun` 的 code 由 14732 增至 15237（+505 字节），来自
-> `benchSettingsMatch()` 的逐字段比对。`DirectApp` 为 14166。
+> **这两行必须自己重编一次再读，不要抄 `Objects/BenchRun/*.build_log.htm`。**
+> 那个日志是**最后一次** `BenchRun` 构建的结果，而 `build_variants.py` 会把不同
+> Define 的变体依次编到同一个 `Objects/BenchRun` 目录，所以日志记录的是**最后一个
+> 变体**，不是你要的那个。2026-11 就因此把 `d275` 的 `15508 / 124` 当成了
+> `BenchRun` 的记录值（正确的 `base` 是 `15462 / 126`）。
+> 变体的真实数字一律看 `bench-variants/<变体>/build.txt`，它与 hex 由同一次
+> 构建写出。
+>
+> 下面保留的历史增量叙事只用于说明各次改动的**相对代价**，绝对值不要与上表相加：
+>
+> - 2026-10-21 加入解锁三连音（`DIRECT_APP_BENCH_ARM_TONE`，调用 `playInputTune()`）：
+>   `BenchRun` code 15237 → 15271（+34 字节），引用 `sounds.c` 的 `?PR?PLAYINPUTTUNE`。
+>   `DirectApp` 不变（`bench_run.c` 整体被编译排除）。
+> - 更早的 2026-10-20：`BenchRun` 由 14732 增至 15237（+505 字节），来自
+>   `benchSettingsMatch()` 的逐字段比对。
 
 `BenchRun` 的 map 关键项：
 
@@ -546,7 +1242,7 @@ WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
 | 向量 41 | **不存在** |
 | 台架符号 | `DIRECTAPPBENCH{TICK,INIT,RELEASEPWM,ENSURESETTINGS}?_?BENCH_RUN` 均在 CODE 段 |
 
-`python3 firmware/DirectApp/tools/verify_direct_app.py`：**164 checks, 0 failure(s), 4 warning(s)**。
+`python3 firmware/DirectApp/tools/verify_direct_app.py`：**201 checks, 0 failure(s), 4 warning(s)**。
 校验脚本新增两条针对本构建的规则：
 
 - 默认 `DirectApp` target 的 `Define` 必须**为空**；

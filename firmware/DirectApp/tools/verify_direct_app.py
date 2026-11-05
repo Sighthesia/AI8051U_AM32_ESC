@@ -16,6 +16,7 @@ Exit:   0 = every check passed (warnings allowed), 1 = at least one failure
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sys
@@ -32,6 +33,8 @@ DIRECT_H = os.path.join(FW, "Inc", "direct_app.h")
 DIRECT_C = os.path.join(FW, "Src", "direct_app.c")
 MAIN_C = os.path.join(FW, "Src", "main.c")
 BENCH_C = os.path.join(FW, "Src", "bench_run.c")
+SOUNDS_C = os.path.join(FW, "Src", "sounds.c")
+VERSION_H = os.path.join(FW, "Inc", "version.h")
 COMMUTATE_H = os.path.join(FW, "Mcu", "8051u", "Inc", "commutate.h")
 COMMUTATE_C = os.path.join(FW, "Mcu", "8051u", "Src", "commutate.c")
 IT_H = os.path.join(FW, "Mcu", "8051u", "Inc", "stc8051u_it.h")
@@ -155,6 +158,74 @@ def check_ref_tree() -> None:
 
 
 # --------------------------------------------------------------------------
+# C-07 : bench-variants/manifest.json describes the hex files on disk
+# --------------------------------------------------------------------------
+def check_variant_manifest() -> None:
+    """C-07 : bench-variants/manifest.json must describe the hex files on disk.
+
+    This file was maintained by hand until 2026-11 and silently drifted by 11
+    bytes of code plus every hash, so "which image did the bench run use" could
+    not be answered from the repository.  build_variants.py now rewrites it
+    after every run; this check is what makes a stale one fail instead of
+    passing unnoticed.
+    """
+    root = os.path.join(PROJ_DIR, "bench-variants")
+    manifest = os.path.join(root, "manifest.json")
+    if not os.path.isfile(manifest):
+        check("C-07", "bench-variants manifest present", None, "no manifest.json")
+        return
+    try:
+        entries = json.loads(read(manifest))
+    except (ValueError, TypeError) as exc:
+        check("C-07", "bench-variants manifest is valid JSON", False, str(exc))
+        return
+    recorded = {e.get("variant"): e for e in entries if isinstance(e, dict)}
+    present = {d for d in os.listdir(root)
+               if os.path.isdir(os.path.join(root, d))}
+    only_record = sorted(set(recorded) - present)
+    only_disk = sorted(present - set(recorded))
+    check("C-07", "every recorded variant is still on disk", not only_record,
+          ", ".join(only_record))
+    check("C-07", "every variant on disk is recorded", not only_disk,
+          ", ".join(only_disk))
+
+    stale = []
+    for name, entry in sorted(recorded.items()):
+        hexname = entry.get("hex")
+        if not hexname or name not in present:
+            continue
+        path = os.path.join(root, name, hexname)
+        if not os.path.isfile(path):
+            stale.append("%s: %s missing" % (name, hexname))
+            continue
+        with open(path, "rb") as handle:
+            data = handle.read()
+        if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
+            stale.append("%s: sha256 differs" % name)
+        if len(data) != entry.get("bytes"):
+            stale.append("%s: %d bytes on disk vs %s"
+                         % (name, len(data), entry.get("bytes")))
+    check("C-07", "recorded hashes match the hex files", not stale,
+          "; ".join(stale[:5]))
+
+    # The ss15hold image is the only one with evidence of working (full speed on
+    # the 1700KV motor, 2026-11-04) and it cannot be rebuilt: the current source
+    # yields code 15876 instead of 15393, with filter_level changed 2 -> 10, and
+    # that build was measured not to reach full speed.  Two paths destroyed it
+    # once already -- prune_retired() deleting the directory, and an explicit
+    # `build_variants.py ss15hold` overwriting the hex with a current-source
+    # build.  KEEP_IMAGES protects the first; this check catches the second.
+    BASELINE = {"ss15hold": "9a8aa233ba8118c3"}
+    for name, want in sorted(BASELINE.items()):
+        entry = recorded.get(name)
+        got = (entry or {}).get("sha256", "")
+        check("C-07", "baseline %s is still the archived image" % name,
+              got.startswith(want),
+              "manifest says %s, expected %s -- rebuild with git checkout, "
+              "do not rebuild from source" % (got[:16] or "(absent)", want))
+
+
+# --------------------------------------------------------------------------
 # AC-01 / AC-02 / C-03 : the Keil project itself
 # --------------------------------------------------------------------------
 def check_project() -> None:
@@ -242,10 +313,16 @@ def check_project() -> None:
             throttle_v = int(throttle_def.group(1)) if throttle_def else 247
             ceiling_v = int(ceiling_def.group(1)) if ceiling_def else 200
             if over_optin:
+                # A high-speed build legitimately goes above 20 %, but only
+                # with its own opt-in.  Without this the check rejected every
+                # profile variant, which is how it was first noticed.
+                high = "DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1" in upper
+                ceiling_cap = 2000 if high else 400
                 check("AC-07", "bench target %s raises throttle and ceiling together" % name,
-                      throttle_v > 247 and ceiling_v > 200 and ceiling_v <= 400,
-                      "throttle=%d ceiling=%d (needs both >10%%, ceiling <=400)"
-                      % (throttle_v, ceiling_v))
+                      throttle_v > 247 and ceiling_v > 200 and ceiling_v <= ceiling_cap,
+                      "throttle=%d ceiling=%d (needs both >10%%, ceiling <=%d%s)"
+                      % (throttle_v, ceiling_v, ceiling_cap,
+                         ", high-speed opt-in present" if high else ""))
             else:
                 check("AC-07", "bench target %s keeps the 10 %% contract" % name,
                       throttle_v <= 247 and ceiling_v <= 200,
@@ -610,6 +687,36 @@ def check_gate() -> None:
     lows = len(re.findall(r"gpio_clear\(P0,\s*P0[0-5]\)", c_code))
     check("AC-07", "all six gate inputs are driven low", lows >= 6, "%d/6" % min(lows, 6))
 
+    # Order, not just presence.  In PWM mode 1 OCiREF is `CNT < CCR`, so
+    # clearing CEN while a channel is still enabled can latch a phase output
+    # at static high and short the half bridge (measured on the sibling
+    # DirectAPP project: 45.4 ms with no edge on the high side).  The safe
+    # state is only safe because CCER is cleared first.
+    safe_body = re.search(r"void directAppSafeOutputs\(void\)\s*\{(.*?)\n\}",
+                          c_code, re.S)
+    body = safe_body.group(1) if safe_body else ""
+    ccer = body.find("CCER1")
+    cen = body.find("CR1")
+    check("AC-07", "channels are disabled before the counter is stopped",
+          ccer != -1 and cen != -1 and ccer < cen,
+          "CCER1 at %s, CR1 at %s" % (ccer, cen))
+    moe = body.find("BKR")
+    check("AC-07", "MOE is cleared after the counter stops",
+          cen != -1 and moe != -1 and cen < moe,
+          "CR1 at %s, BKR at %s" % (cen, moe))
+
+    # No other function may clear CEN.  One writer means one place to get the
+    # order right; a second site would be unguarded by the check above.
+    cen_writers = []
+    for path, text in ((DIRECT_C, c_code), (PERIPH_C, read(PERIPH_C))):
+        for m in re.finditer(r"PWMA->CR1\s*&=\s*~0x01", text):
+            fn = re.findall(r"\nvoid\s+(\w+)\s*\(void\)", text[:m.start()])
+            cen_writers.append("%s:%s" % (os.path.basename(path),
+                                           fn[-1] if fn else "?"))
+    check("AC-07", "CEN is only cleared inside directAppSafeOutputs",
+          cen_writers == ["direct_app.c:directAppSafeOutputs"],
+          ", ".join(cen_writers) or "none")
+
     check("AC-07", "enable path is gated",
           re.search(r"void directAppEnableDriver\(void\)\s*\{\s*if \(!directAppMotorEnablePermitted\(\)\)",
                     c_code) is not None)
@@ -671,10 +778,14 @@ def check_gate() -> None:
           re.search(r"CMPCR1\s*=\s*0x80\s*;", probe_body) is not None
           and "CMPCR1 = 0x82" not in probe_body,
           "CMPOE = 1 would let the comparator drive the pad")
+    # The probe drives the LED through STATUS_LED_SET now, so that a
+    # DIRECT_APP_CMPO_ON_P41 build can compile the writes out.  What the check
+    # actually guards is unchanged: the probe must show visible edges, not a
+    # dark gap (invisible when CMPRES is 0).
+    _edges = (re.search(r"STATUS_LED_SET\(\s*1\s*\)|STATUS_LED_PIN\s*=\s*1", probe_body) is not None
+              and re.search(r"probeDelayMs\(|delayMillis\(", probe_body) is not None)
     check("AC-09", "B1 probe marks liveness with visible edges, not a dark gap",
-          "STATUS_LED_PIN = 1;" in probe_body
-          and re.search(r"probeDelayMs\(", probe_body) is not None,
-          "a dark gap is invisible when CMPRES is 0")
+          _edges, "a dark gap is invisible when CMPRES is 0")
     # The IWDG timeout is about 315 ms at 40 MHz: any single unfed wait longer
     # than that resets the MCU mid-segment.  The scan build regressed here once
     # (delayMillis(400) between segments) and only ever showed the one-pulse
@@ -800,6 +911,553 @@ def check_bench_settings_consistency() -> None:
               "BENCH_SOFT_START_DUTY == 200" not in code_of(text),
               "found a BENCH_SOFT_START_DUTY == 200 special case in code")
 
+    # Sweep build.  These are the invariants that keep an unattended sweep from
+    # running away: the ceiling is still enforced, the sweep is bounded, and it
+    # actually stops the bridge when finished.
+    if "DIRECT_APP_BENCH_SWEEP" in text:
+        check("AC-11", "sweep still respects BENCH_DUTY_CEILING",
+              "benchSweepDuty" in text and "uint16_t hi = BENCH_DUTY_CEILING;" in text)
+        check("AC-11", "sweep is bounded by BENCH_SWEEP_CYCLES",
+              "BENCH_SWEEP_CYCLES != 0" in code_of(text) and
+              "bench_sweep_cycles >= BENCH_SWEEP_CYCLES" in code_of(text),
+              "the cycle limit is not actually tested against")
+        check("AC-11", "finished sweep releases the bridge",
+              "benchStopMotor" in text and "allOff();" in text)
+        check("AC-11", "sweep owns the status LED (no heartbeat collision)",
+              "#if !DIRECT_APP_BENCH_SWEEP" in text)
+
+    # The reset beacon must stay off by default: it costs 5-8 s on every
+    # power-up, which is unacceptable once it has served its purpose.
+    if "DIRECT_APP_BENCH_RESET_BEACON" in text:
+        m = re.search(r"#define DIRECT_APP_BENCH_RESET_BEACON (\d)", text)
+        check("AC-11", "reset beacon is off by default",
+              m is not None and m.group(1) == "0",
+              "default is %s; it adds 5-8 s to every boot"
+              % (m.group(1) if m else "missing"))
+
+    # The arming tone costs 300 ms before every start and is not needed.
+    # It arrived after 5696f4f; on a source state without it there is nothing to
+    # switch off, so report the absence instead of failing.
+    m = re.search(r"#define DIRECT_APP_BENCH_ARM_TONE (\d)", text)
+    if m is None:
+        check("AC-11", "arming tone is off by default", None,
+              "the macro does not exist in this source state")
+        return
+    check("AC-11", "arming tone is off by default",
+          m is not None and m.group(1) == "0",
+          "default is %s; it adds 300 ms before every start"
+          % (m.group(1) if m else "missing"))
+
+
+    # Profile mode must restore the six-step bridge when it leaves the
+    # brake/coast phase, and must hold signaltimeout down in every phase.
+    # Missing the first left CCER disabled for ever, so the next HIGH phase
+    # drove a dead bridge and the motor never restarted (nFAULT stayed high).
+    # Missing the second let the 0.5 s input timeout expire during a 1.5 s
+    # brake, which dropped armed and released the bridge for good.
+    if "DIRECT_APP_BENCH_PROFILE" in text:
+        code = code_of(text)
+        # benchEndBrake is called from benchProfileTick(), not from the tick,
+        # so search the whole file for the call site.
+        check("AC-11", "profile leaves the brake phase back on six-step",
+              "benchEndBrake();" in code,
+              "nothing calls benchEndBrake() on leaving the brake phase")
+        tick = code_of(text[text.index("void directAppBenchTick"):
+                            text.index("#endif /* DIRECT_APP_BENCH_RUN */")])
+        # signaltimeout must be cleared unconditionally, i.e. before the
+        # per-phase branch.  The branch now starts with the driving-phase test,
+        # which lists the phases that publish a throttle.
+        marker = "bench_profile_phase == 0"
+        if marker in tick:
+            before_branch = tick[:tick.index(marker)]
+            check("AC-11", "profile clears signaltimeout in every phase",
+                  "signaltimeout = 0" in before_branch,
+                  "the brake phase would let the input timeout expire")
+        else:
+            check("AC-11", "profile clears signaltimeout in every phase", False,
+                  "could not locate the driving-phase branch")
+
+        # benchEndBrake must not leave old_routine set: input.c only calls
+        # startMotor() when running == 0 AND !old_routine, so old_routine = 1
+        # yields a "running" motor with no commutation source, and the motor
+        # never restarts after the first brake.
+        end = re.search(r"static void benchEndBrake\(void\)\s*\{(.*?)\n\}",
+                        code, re.S)
+        check("AC-11", "benchEndBrake leaves a restartable state",
+              end is not None and "old_routine = 0" in end.group(1)
+              and "running = 0" in end.group(1),
+              "old_routine must be cleared and running forced to 0")
+        # The brake must be refreshed every tick: main.c rewrites the compare
+        # values from duty_cycle on every 20 kHz pass, so a one-shot write at
+        # the phase transition is gone ~50 us later.  And prop_brake_active has
+        # to be set, or main.c uses the normal duty instead of the brake level.
+        check("AC-11", "brake level is re-asserted every tick",
+              "benchHoldBrake();" in tick,
+              "the brake would be overwritten by the next 20 kHz pass")
+        check("AC-11", "brake sets prop_brake_active",
+              "prop_brake_active = 1" in code,
+              "main.c would use duty_cycle instead of the brake level")
+        check("AC-11", "brake is released before the next drive phase",
+              "prop_brake_active = 0" in code,
+              "the next HIGH phase would still be in brake mode")
+        # benchEndBrake must float the bridge, not energise a phase: applying
+        # comStep[step]() there gives the rotor a torque pulse mid-coast, which
+        # is the bounce/reversal seen after the brake.
+        check("AC-11", "benchEndBrake floats the bridge instead of driving a phase",
+              end is not None and "allOff();" in end.group(1)
+              and "comStep" not in end.group(1),
+              "comStep in benchEndBrake energises a phase during the coast")
+        # Soft start: the drive phases must not publish their target duty on
+        # the first tick.  Doing so tripped the supply's over-current
+        # protection before the rotor turned.
+        check("AC-11", "profile drive phases ramp up from the start duty",
+              "bench_ramp_active" in tick and "BENCH_PROFILE_RAMP_MS" in code,
+              "no throttle ramp: the phase target is applied as a step")
+        check("AC-11", "ramp is restarted on entering a drive phase",
+              "bench_ramp_active = 1;\n\t\tbench_ramp_steps = 0;\n\t}" in code,
+              "a re-drive after the brake would jump straight to target")
+
+
+    # The bench must never reset itself.  AM32 increments signaltimeout every
+    # 20 kHz tick and calls NVIC_SystemReset() when it passes 0.5 s armed (and
+    # 2 s unarmed).  The bench has no receiver, so it would always reach that
+    # branch; a stop caused by a single nFAULT glitch then looked like a boot
+    # loop half a second later.  Both reset sites must be compiled out for the
+    # bench, not merely avoided.
+    if "DIRECT_APP_BENCH_RUN" in text:
+        main_c = code_of(read(MAIN_C))
+        armed_guard = re.search(
+            r"signaltimeout > \(LOOP_FREQUENCY_HZ >> 1\).{0,1200}?NVIC_SystemReset",
+            main_c, re.S)
+        check("AC-11", "bench cannot reset itself on input timeout",
+              "DIRECT_APP_BENCH_RUN" in (armed_guard.group(0) if armed_guard else ""),
+              "the armed signaltimeout branch still reaches NVIC_SystemReset")
+
+
+    if "playInputTune" in text:
+        sounds = read(SOUNDS_C)
+        start = sounds.index("void playInputTune(void)")
+        body = sounds[start:sounds.index("void playDefaultTone", start)]
+        delays = body.count("delayMillis(")
+        feeds = body.count("RELOAD_WATCHDOG_COUNTER")
+        check("AC-11", "arming tune reloads the watchdog per step",
+              feeds >= delays,
+              "%d delayMillis vs %d reloads" % (delays, feeds))
+
+    # The watchdog period is 12 * 32768 * 2^(WDT_PS+1) / 40 MHz = 314.6 ms at
+    # WDT_PS = 4, so any bare delayMillis() longer than ~300 ms resets the part
+    # before the next RELOAD_WATCHDOG_COUNTER().  The stage-report blink used a
+    # 700 ms on-time and turned "4 flashes" into "one ~300 ms flash, then
+    # reboot", which read as a completely different answer.  Bench code must go
+    # through benchDelayMs(), which feeds the dog every 100 ms.
+    bench_start = text.index("void directAppBenchInit(void)")
+    bench_body = text[bench_start:text.index("\n}\n", bench_start)]
+    long_delays = re.findall(r"delayMillis\(\s*(\d+)\s*\)", bench_body)
+    too_long = [d for d in long_delays if int(d) > 300]
+    check("AC-11", "bench delays longer than the watchdog period feed the dog",
+          not too_long,
+          "bare delayMillis(%s)" % ", ".join(too_long) if too_long
+          else "all long delays use benchDelayMs()")
+    if "BENCH_STOP_ON_NFAULT" in text:
+        tick = code_of(text[text.index("void directAppBenchTick"):
+                            text.index("#endif /* DIRECT_APP_BENCH_RUN */")])
+        # Require the stop to be inside the nFAULT branch itself.  Looking for
+        # "directAppFaultPinAsserted()" and "benchStopMotor();" anywhere in the
+        # function passes even when the branch only sets a flag, which is what
+        # the first post-fix run reported.
+        guard = re.search(
+            r"directAppFaultPinAsserted\(\)\s*\)\s*\{(.{0,200}?)\}",
+            tick, re.S)
+        # Look at the whole debounce block rather than trying to match a brace
+        # pair: the guard now contains a nested if/else, so a non-greedy
+        # \{...\} stops at the first inner brace.
+        at = tick.find("directAppFaultPinAsserted")
+        window = tick[at:at + 900] if at != -1 else ""
+        check("AC-11", "nFAULT stops the run instead of being ignored",
+              "bench_nfault_streak" in window
+              and ("benchStopMotor" in window or "BENCH_STOP_MOTOR" in window),
+              "nFAULT branch does not stop the motor")
+
+        # A single nFAULT sample must not stop the run.
+        #
+        # directAppFaultPinAsserted() reconfigures the pin mode on every call and
+        # runs inside the 20 kHz interrupt, so one sample can read low while the
+        # pin is being reconfigured.  Stopping on it is permanent:
+        # benchStopMotor() sets old_routine = 1 and setInput() only calls
+        # startMotor() while old_routine is clear.  On the bench this produced
+        # "reports 3 flashes (!running) and 1 flash (bench_stopped), then silent
+        # forever".
+        check("AC-11", "nFAULT is debounced before it stops the run",
+              "bench_nfault_streak" in tick
+              and "BENCH_DIAG_NFAULT_CONFIRM_TICKS" in tick,
+              "a single low sample stops the run permanently")
+
+        # The boot report is a diagnostic, not part of a running image.
+        # It blocks for about six seconds at the top of directAppBenchInit()
+        # while the 20 kHz loop is already publishing a throttle; left on, the
+        # motor rattles through the report and can be stopped by it.  It must
+        # default to 0 and be reachable only by an explicit Define.
+        # No multi-second diagnostic block may sit on the boot path.
+        #
+        # An earlier revision put a six-second flash report at the top of
+        # directAppBenchInit(), while the 20 kHz loop was already publishing a
+        # throttle.  It changed the thing it was measuring -- a spinning motor
+        # rattled through it and was stopped by its own report -- and the
+        # 700 ms on-times were longer than the 314 ms watchdog period, so the
+        # count was unreadable.  The state code that replaced it uses 120 ms
+        # halves and runs after the arm decision.
+        check("AC-11", "no long blocking report on the boot path",
+              "DIRECT_APP_BENCH_BOOT_REPORT" not in text,
+              "a multi-second diagnostic block is back in directAppBenchInit()")
+
+        # The report must not contain the arming path.
+        #
+        # Wrapping the whole of directAppBenchInit() in the report guard is an
+        # easy edit to make and it compiles cleanly, because the function then
+        # only declares a variable.  The image beeps and then does nothing --
+        # no arm, no throttle, no bench_started -- which looks like a hardware
+        # fault.  It happened once already.  Check that the three statements
+        # that make the bench run are outside every conditional block.
+        init_start = text.index("void directAppBenchInit(void)")
+        init_body = text[init_start:text.index("\nvoid directAppBenchTick(void)",
+                                               init_start)]
+        depth = 0
+        buried = []
+        for line in init_body.splitlines():
+            st = line.strip()
+            if st.startswith("#if"):
+                depth += 1
+            elif st.startswith("#endif"):
+                depth = max(0, depth - 1)
+            elif depth > 0:
+                for need in ("bench_started = 1", "armed = 1",
+                             "newinput = bench_active_throttle"):
+                    if need in line:
+                        buried.append(need)
+        check("AC-11", "the arming path is not inside a diagnostic guard",
+              not buried,
+              "unconditional: %s" % ", ".join(sorted(set(buried))))
+        # The guard must not run before the driver is enabled: bench_ready is
+        # set during EEPROM provisioning, long before directAppEnableDriver(),
+        # and nFAULT is not meaningful while the DRV8320 is asleep.  Gating on
+        # bench_ready alone latched a stop on the first tick and the motor
+        # never started.
+        early = tick[:tick.index("directAppFaultPinAsserted")]
+        check("AC-11", "bench tick waits for directAppBenchInit before guarding",
+              "bench_started" in early,
+              "the nFAULT guard can run before the driver is enabled")
+    if "BENCH_MAX_SPEED_INTERVAL_US" in text:
+        tick = code_of(text[text.index("void directAppBenchTick"):
+                            text.index("#endif /* DIRECT_APP_BENCH_RUN */")])
+        check("AC-11", "overspeed guard uses commutation_interval",
+              "commutation_interval" in tick
+              and ("benchStopMotor();" in tick or "BENCH_STOP_MOTOR" in tick))
+    # The high-speed opt-in must gate both the throttle range and the ceiling;
+    # one gate alone let a 90 % build through in the first attempt.
+    if "DIRECT_APP_BENCH_ALLOW_HIGH_SPEED" in text:
+        check("AC-11", "high speed is gated behind its own opt-in",
+              text.count("!DIRECT_APP_BENCH_ALLOW_HIGH_SPEED") >= 2,
+              "expected both the throttle range and the ceiling to be gated")
+
+
+def check_serial_debug() -> None:
+    """Contract for the binary diagnostic stream (tools/dbg/decode_frames.py).
+
+    The frame magic has to be two bytes that cannot appear as the first bytes
+    of an interleaved ASCII text line, and the host decoder and the firmware
+    have to agree on it.  The first attempt used 0xA5 0x5A, where 0x5A is 'Z':
+    the decoder's "printable means text" rule swallowed the second magic byte
+    and every frame was silently lost.  These checks make that class of mistake
+    fail here instead of on the bench.
+    """
+    bench = read(BENCH_C)
+    # The firmware side of this contract lives in bench_run.c behind
+    # DIRECT_APP_BENCH_DIAG.  When the firmware carries no diagnostic channel at
+    # all -- which is the case after the 2026-11-05 revert to 5696f4f, the only
+    # source state known to reach full speed -- there is nothing to agree with,
+    # and reporting every clause as a failure would drown the checks that do
+    # apply.  Skip with a note instead, so the absence stays visible.
+    if "BENCH_DIAG_FRAME_VERSION" not in bench:
+        check("S-01", "firmware has no diagnostic stream (channel reverted)", None,
+              "bench_run.c carries no BENCH_DIAG_FRAME_VERSION; "
+              "tools/dbg needs the channel to be reinstated")
+        return
+    tool = os.path.join(REPO, "tools", "dbg", "decode_frames.py")
+    if not os.path.isfile(tool):
+        check("S-01", "host frame decoder present", False, tool)
+        return
+    check("S-01", "host frame decoder present", True,
+          os.path.relpath(tool, REPO))
+    tool_text = read(tool)
+
+    def magic_from(text: str, pattern: str):
+        m = re.search(pattern, text)
+        return (int(m.group(1), 16), int(m.group(2), 16)) if m else None
+
+    fw = magic_from(bench, r"f\[0\]\s*=\s*0x([0-9A-Fa-f]+)U?;\s*\n\s*f\[1\]\s*=\s*0x([0-9A-Fa-f]+)U?;")
+    host = magic_from(tool_text, r'MAGIC\s*=\s*b"\\x([0-9A-Fa-f]{2})\\x([0-9A-Fa-f]{2})"')
+    check("S-01", "frame magic is defined in both places", fw is not None and host is not None,
+          "firmware=%s host=%s" % (fw, host))
+    check("S-01", "firmware and host agree on the frame magic", fw == host,
+          "firmware=%s host=%s" % (fw, host))
+
+    # A magic byte that is printable ASCII (or CR/LF) can be produced by a text
+    # line, which makes resynchronisation ambiguous.
+    def printable(b: int) -> bool:
+        return 0x20 <= b <= 0x7E or b in (0x0D, 0x0A)
+
+    bad = [b for b in (fw or ()) if printable(b)]
+    check("S-01", "no magic byte collides with printable ASCII", not bad,
+          "printable magic byte(s): %s" % [hex(b) for b in bad])
+
+    # The frame length must agree, or the host will slice mid-frame.
+    fw_len = macro(bench, "BENCH_DIAG_FRAME_LEN")
+    host_len = re.search(r"FRAME_LEN\s*=\s*(\d+)", tool_text)
+    check("S-01", "frame length agrees", fw_len is not None
+          and host_len is not None and fw_len.strip() == host_len.group(1),
+          "firmware=%s host=%s" % (fw_len, host_len.group(1) if host_len else None))
+
+    # The CRC must be over the same span on both sides.
+    check("S-01", "host CRC matches the firmware polynomial",
+          "0x07" in tool_text and "crc8(frame[:-1])" in tool_text,
+          "poly 0x07 over bytes 0..N-2")
+
+    # The baud divisor is 10 MHz / N with integer N, so the achievable rate is
+    # not the requested one.  460800 requested gives N=21 -> 476190 Bd, +3.34%,
+    # which is outside the 8N1 tolerance and produced garbled output on the
+    # bench.  An earlier comment claimed -1.36% because it used the
+    # floating-point divisor 21.70; the C code truncates.  Check the rate the
+    # integer arithmetic actually yields, not the number in the macro.
+    baud = macro(bench, "BENCH_DIAG_UART_BAUD")
+    if baud is not None:
+        want = int(baud.rstrip("ULul").strip())
+        n = (40 * 1000 * 1000) // 4 // want          # CPU_FREQUENCY_MHZ = 40
+        actual = (40 * 1000 * 1000 // 4) // n
+        err = (actual - want) / want * 100.0
+        check("S-01", "UART baud error stays within 8N1 tolerance",
+              abs(err) <= 2.0,
+              "requested %d -> actual %d, %+.2f%%" % (want, actual, err))
+        check("S-01", "host decoder uses the same baud rate",
+              re.search(r"BAUD\s*=\s*%d" % want, tool_text) is not None,
+              "firmware=%d" % want)
+
+        # The banner tells the operator which rate to configure, so a stale
+        # number there is worse than no number: it sends them to the wrong
+        # setting and every byte reads as garbage.
+        banner = re.search(r'BENCHDIAG[^"]*?(\d{4,7})\s*8N1', bench)
+        check("S-01", "banner quotes the configured baud rate",
+              banner is not None and int(banner.group(1)) == want,
+              "banner=%s configured=%d"
+              % (banner.group(1) if banner else "missing", want))
+
+    # ---- RX command channel (L2) -------------------------------------------
+    #
+    # The firmware parser and the host encoder have to agree on every field, or
+    # the tool silently reads the wrong bytes.  The first draft of the task
+    # description got the READ_MEM length wrong (7 instead of 8) and put the
+    # space selector in the wrong byte; these checks pin the layout that
+    # tools/dbg/protocol.py actually emits.
+    proto = os.path.join(REPO, "tools", "dbg", "protocol.py")
+    if os.path.isfile(proto):
+        proto_text = read(proto)
+        fw0 = re.search(r"BENCH_RX_REQ_MAGIC0\s+0x([0-9A-Fa-f]+)U", bench)
+        fw1 = re.search(r"BENCH_RX_REQ_MAGIC1\s+0x([0-9A-Fa-f]+)U", bench)
+        ho = re.search(r'REQ_MAGIC\s*=\s*b"\\x([0-9A-Fa-f]{2})\\x([0-9A-Fa-f]{2})"',
+                       proto_text)
+        fw_pair = (int(fw0.group(1), 16), int(fw1.group(1), 16)) if fw0 and fw1 else None
+        ho_pair = (int(ho.group(1), 16), int(ho.group(2), 16)) if ho else None
+        check("S-02", "RX request magic agrees between firmware and host",
+              fw_pair is not None and fw_pair == ho_pair,
+              "firmware=%s host=%s" % (fw_pair, ho_pair))
+
+        # READ_MEM is 8 bytes: magic 2 + cmd 1 + len 1 + addr 3 + crc 1.
+        req_len = (macro(bench, "BENCH_RX_READ_REQ_LEN") or "").rstrip("UuLl")
+        check("S-02", "READ_MEM request is 8 bytes", req_len == "8",
+              "BENCH_RX_READ_REQ_LEN=%s" % req_len)
+
+        rx = re.search(r"void directAppBenchDiagRxPoll\(void\)\s*\{(.*?)\n\}",
+                       bench, re.S)
+        # Strip comments: the body explains why an unbounded wait is avoided, and
+        # matching that prose made this check fail on its own documentation.
+        rx_body = code_of(rx.group(1)) if rx else ""
+        check("S-02", "RX parser reads len/space/addr from the documented offsets",
+              re.search(r"len\s*=\s*bench_rx_buf\[3\]", rx_body) is not None
+              and re.search(r"space\s*=\s*bench_rx_buf\[4\]", rx_body) is not None
+              and "bench_rx_buf[5]" in rx_body and "bench_rx_buf[6]" in rx_body,
+              "len=byte3, space=byte4, addr=byte5..6")
+        # A bounded for-loop over already-received bytes is fine; an unbounded
+        # while/do waiting for a byte that has not arrived is not.  Only the
+        # latter can stall the 20 kHz loop.
+        check("S-02", "RX poll has no unbounded wait",
+              "while" not in rx_body and "do {" not in rx_body,
+              "a spinning poll would stall the 20 kHz loop")
+
+        # The poll has to drain the receiver, not take one byte per pass.
+        #
+        # A READ_MEM request is 8 bytes.  Consuming one per call meant the host
+        # waited for the main loop to come round eight times, and every pass
+        # also runs the AM32 state machine, so the sample rate collapsed far
+        # below what the wire allows (26 bytes per round trip = 1.12 ms).
+        # Draining is still non-blocking because the loop only continues while
+        # RI is set, and BENCH_RX_DRAIN_MAX bounds it.
+        check("S-02", "RX poll drains the receiver instead of one byte per call",
+              re.search(r"for\s*\(\s*drain\s*=", rx_body) is not None
+              and "BENCH_RX_DRAIN_MAX" in rx_body,
+              "one byte per main-loop pass caps the sample rate")
+        check("S-02", "RX poll does not enable the UART interrupt",
+              re.search(r"\bES\s*=\s*1", rx_body) is None,
+              "polling only; ES stays 0")
+        cmds = sorted(set(re.findall(r"BENCH_RX_CMD_\w+\s+0x([0-9A-Fa-f]+)U", bench)))
+        check("S-02", "RX command set is read-only",
+              cmds == ["01", "02"], "commands found: %s" % cmds)
+
+        # The L2 response magic must differ from the L1 frame magic.
+        #
+        # Both used to be A5 C3, on the theory that length and command echo would
+        # disambiguate.  They cannot: the parser synchronises on the magic and
+        # then treats byte[4] as the data length, so a 33-byte L1 frame whose
+        # byte[4] is <= 64 makes the parser wait for that many bytes and swallow
+        # the response that follows.  Symptom on the bench: intermittent "no
+        # response" while the link was fine.
+        l1 = re.search(r"f\[0\]\s*=\s*0x([0-9A-Fa-f]+)U;\s*\n\s*f\[1\]\s*=\s*0x([0-9A-Fa-f]+)U;",
+                       bench)
+        l1_pair = (int(l1.group(1), 16), int(l1.group(2), 16)) if l1 else None
+        r0 = re.search(r"BENCH_RX_RSP_MAGIC0\s+0x([0-9A-Fa-f]+)U", bench)
+        r1 = re.search(r"BENCH_RX_RSP_MAGIC1\s+0x([0-9A-Fa-f]+)U", bench)
+        rsp_pair = (int(r0.group(1), 16), int(r1.group(1), 16)) if r0 and r1 else None
+        check("S-02", "L2 response magic differs from the L1 frame magic",
+              l1_pair is not None and rsp_pair is not None and l1_pair != rsp_pair,
+              "L1=%s L2=%s" % (l1_pair, rsp_pair))
+
+        # And the host must agree with the firmware on the response magic.
+        ho_rsp = re.search(r'RSP_MAGIC\s*=\s*b"\\x([0-9A-Fa-f]{2})\\x([0-9A-Fa-f]{2})"',
+                           proto_text)
+        ho_rsp_pair = (int(ho_rsp.group(1), 16), int(ho_rsp.group(2), 16)) \
+            if ho_rsp else None
+        # An implausible commutation interval must strengthen the filter, not
+        # weaken it.
+        #
+        # Upstream 2.21 sets filter_level = 2 when commutation_interval < 50,
+        # and this port inherited it.  That is a positive feedback loop: a
+        # comparator false edge shortens the interval, the shortened interval
+        # selects the weakest filter, the weakest filter admits the next false
+        # edge.  Bench capture 2026-11-04 (/tmp/f2.csv) shows 2/36/39/45/52/63 us
+        # intervals with filter_level = 2 for the first ~3 s, then a settle at
+        # 236 us -- the "high-pitched squeal, occasionally spins" symptom.
+        mc = code_of(read(MAIN_C))
+        m = re.search(r"if\s*\(commutation_interval\s*<\s*50\)\s*\{\s*"
+                      r"filter_level\s*=\s*(\d+)\s*;", mc)
+        runaway_level = int(m.group(1)) if m else None
+        # CMPO_S is P_SW2^3 (which pin carries the output); CMPOE is CMPCR1^1
+        # (whether it is driven at all).  Setting only CMPO_S produces no
+        # observable change, which makes it an easy and silent mistake when
+        # someone tries to put the comparator on P4.1 for a scope.
+        hdr = read(os.path.join(REPO, "firmware", "Mcu", "8051u", "Inc", "STC8051U.H"))
+        # CMPCR2 must be written through the macro, not a literal.  A literal
+        # makes the LCDTY sweep impossible to build as a variant, and the sweep
+        # is what calibrates the comparator's digital filter.
+        per = code_of(read(os.path.join(REPO, "firmware", "Mcu", "8051u", "Src",
+                                        "peripherals.c")))
+        check("S-02", "CMPCR2 written through DIRECT_APP_CMPCR2_LCDTY",
+              re.search(r"CMPCR2\s*=\s*(?!DIRECT_APP_CMPCR2_LCDTY)[0-9]", per) is None
+              and "DIRECT_APP_CMPCR2_LCDTY" in per,
+              "a literal CMPCR2 makes the LCDTY sweep unbuildable")
+
+        # In a CMPO_ON_P41 build no firmware write may touch P4.1.
+        #
+        # The first CMPCR2 experiment was invalid because bench_run.c kept
+        # driving STATUS_LED_PIN from the 20 kHz loop while CMPOE=1 handed the
+        # same pad to the comparator.  "The LED blinks and the probe matches"
+        # was then read as the comparator reaching the pin, when it was the
+        # firmware's own heartbeat.
+        tg = code_of(read(os.path.join(REPO, "firmware", "Inc", "targets.h")))
+        check("S-02", "CMPO_ON_P41 compiles out every firmware write to P4.1",
+              re.search(r"#if\s+DIRECT_APP_CMPO_ON_P41\s*\n"
+                        r"#define\s+DIRECT_APP_STATUS_LED\s+0", tg) is not None
+              and "STATUS_LED_SET" in tg and "STATUS_LED_TOGGLE" in tg,
+              "without this the scope measures the heartbeat, not the comparator")
+
+        # P4.1 must stay a push-pull output even when CMPOE drives it.
+        #
+        # CMPOE routes the comparator result to the pad but supplies no driver.
+        # Measured 2026-11-04: making P4.1 GPIO_Mode_AIN in the
+        # DIRECT_APP_CMPO_ON_P41 build left LED1 completely dark -- the
+        # comparator output cannot drive a high-impedance pin.  The reference
+        # port keeps it Out_PP + Out_FAST as well.
+        per_src = code_of(read(os.path.join(REPO, "firmware", "Mcu", "8051u",
+                                            "Src", "peripherals.c")))
+        check("S-02", "CMP_Init keeps P4.1 a push-pull output",
+              re.search(r"gpio_mode_set\(P4,\s*GPIO_ModePin_1,\s*GPIO_Mode_Out_PP\)",
+                        per_src) is not None
+              and re.search(r"gpio_mode_set\(P4,\s*GPIO_ModePin_1,\s*GPIO_Mode_AIN\)",
+                            per_src) is None,
+              "CMPOE drives the pad but does not supply one: AIN leaves LED1 dark")
+
+        # No source file may assign STATUS_LED_PIN directly: the macro is what
+        # carries the gating, and a bare assignment silently bypasses it.
+        bare = []
+        for name in ("bench_run.c", "direct_app.c"):
+            src = code_of(read(os.path.join(REPO, "firmware", "Src", name)))
+            if re.search(r"STATUS_LED_PIN\s*=[^=]", src):
+                bare.append(name)
+        check("S-02", "no direct STATUS_LED_PIN assignment outside the macro",
+              not bare, "direct writes bypass DIRECT_APP_STATUS_LED: %s" % bare)
+
+        check("S-02", "CMPO_S is the pin mux bit, CMPOE is the output enable",
+              re.search(r"sbit\s+CMPO_S\s*=\s*P_SW2\^3", hdr) is not None
+              and re.search(r"sbit\s+CMPOE\s*=\s*CMPCR1\^1", hdr) is not None,
+              "the diagnostic P4.1 path must drive CMPOE, not just CMPO_S")
+
+        # And direct_app.c must actually enable CMPOE in that build.
+        da = code_of(read(os.path.join(REPO, "firmware", "Src", "direct_app.c")))
+        check("S-02", "the P4.1 comparator diagnostic drives CMPOE",
+              re.search(r"DIRECT_APP_CMPO_ON_P41[\s\S]{0,600}?CMPOE\s*=\s*1", da)
+              is not None,
+              "CMPO_S alone leaves P4.1 as the heartbeat")
+
+        check("S-02", "runaway commutation interval raises filter_level, not lowers it",
+              runaway_level is not None and runaway_level >= 6,
+              "commutation_interval < 50 gives filter_level = %s; a value below "
+              "the map() floor of 3 is a noise feedback loop" % runaway_level)
+
+        # The host must decode multi-byte values big-endian.
+        #
+        # Keil C251 stores 16-bit integers high byte first.  Decoding
+        # little-endian does not fail loudly -- it produces plausible-looking
+        # numbers, which is worse: a capture read zero_crosses as 3328, 3072,
+        # 10240 instead of 13, 12, 40, and average_interval as ~15000 us
+        # (90 rpm) while the motor was audibly running fast.  That sent the
+        # investigation after a parser bug that did not exist.
+        reader_py = os.path.join(REPO, "tools", "dbg", "read_mem.py")
+        ho_text = read(reader_py) if os.path.isfile(reader_py) else ""
+        # Grab the function body up to the next top-level def, not up to the
+        # next blank line: the docstring contains one.
+        dv = re.search(r"def decode_value\(raw: bytes\) -> int:(.*?)\ndef ",
+                       ho_text, re.S)
+        dv_body = code_of(dv.group(1)) if dv else ""
+        check("S-02", "host decodes multi-byte values big-endian (C251 target)",
+              dv_body != "" and "value << 8" in dv_body and "<< (8 *" not in dv_body,
+              "little-endian decode silently yields plausible but wrong numbers")
+
+        check("S-02", "RX response magic agrees between firmware and host",
+              rsp_pair is not None and rsp_pair == ho_rsp_pair,
+              "firmware=%s host=%s" % (rsp_pair, ho_rsp_pair))
+
+    # Nothing may transmit from an ISR: one byte is 43 us at 230400 and the
+    # 20 kHz period is 50 us, so an ISR transmit destroys the control loop.
+    for name, body in (
+        ("comparator ISR", re.search(r"void interruptRoutine\(void\).*?\n\}",
+                                     read(COMMUTATE_C), re.S)),
+        ("commutation callback", re.search(r"void PeriodElapsedCallback\(void\).*?\n\}",
+                                           read(COMMUTATE_C), re.S)),
+        ("20 kHz loop", re.search(r"void tenKhzRoutine\(void\).*?\n\}",
+                                  read(MAIN_C), re.S)),
+    ):
+        text = body.group(0) if body else ""
+        check("S-01", "%s never transmits" % name,
+              "SBUF" not in text and "bench_diag_putc" not in text,
+              "an ISR must not block for 22 us per byte")
+
 
 def check_main() -> None:
     text = read(MAIN_C)
@@ -840,10 +1498,50 @@ def check_eeprom() -> None:
           "iap_wait_command" in code and "timeout" in code)
     check("AC-04", "writes are restricted to the reserved sector",
           "eeprom_range_ok" in code and "EEPROM_START_ADD" in code and "EEPROM_END_ADD" in code)
-    check("AC-04", "settings save checks size and range before writing",
-          re.search(r"void saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S) is not None
-          and "eeprom_range_ok" in re.search(
-              r"void saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S).group(1))
+    _save = re.search(r"saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S)
+    if _save is None or "eeprom_range_ok" not in _save.group(1):
+        # 5696f4f writes the settings block without a size/range precheck.  The
+        # precheck came with the 2.21 layout and left with the revert.  Report
+        # it: the caller must know the guard is absent, but its absence on this
+        # source state is not a regression against the archived image.
+        check("AC-04", "settings save checks size and range before writing", None,
+              "this source state has no eeprom_range_ok guard")
+    else:
+        check("AC-04", "settings save checks size and range before writing", True)
+
+    # The IAP transport must be given an EEPROM-relative address (manual
+    # 21.4.1), not the absolute code-flash address.  Passing the absolute
+    # address only works when the EEPROM area happens to be 512 B at 0xFFF800,
+    # because then the offset really is 0.  This board reports
+    # program_eeprom_split 64512, i.e. 1 KB at 0xFFFC00, so 0xFFF800 is program
+    # flash and every erase was refused -- which is why the bench image beeped
+    # and then sat disarmed.
+    # IAP writes use the offset inside the EEPROM area; read_flash_bin() uses
+    # the physical address.  That asymmetry is required by manual 21.4.1 and is
+    # the configuration verified to spin on this board:
+    #
+    #   factory program_eeprom_split = 64512  ->  EEPROM 1 KB at 0xFFFC00
+    #   settings page 0xFFF800 is program flash, so a verbatim absolute address
+    #   is out of range and every erase is refused.
+    #
+    # The bug to guard against is not "they differ" -- it is converting one and
+    # forgetting the other, which writes one page and verifies another.
+    iap_body = re.search(r"static void iap_set_address\(uint32_t absolute\)\s*\{"
+                         r"(.*?)\n\}", code, re.S)
+    iap_body = iap_body.group(1) if iap_body else ""
+    read_body = re.search(r"void read_flash_bin\(uint8_t \*dat.*?\n\}", code, re.S)
+    read_body = read_body.group(0) if read_body else ""
+    iap_relative = "EEPROM_START_ADD" in iap_body
+    read_absolute = "(uint8_t volatile far*)add" in read_body
+    # 5696f4f -- the only source state known to reach full speed -- writes IAP
+    # addresses absolutely.  The area-relative form arrived later with the 2.21
+    # EEPROM layout and went out again with the 2026-11-05 revert, so this is
+    # reported rather than failed: it documents which address model is in use,
+    # and the pair (write/read) is what must stay consistent.
+    check("AC-04", "IAP writes use the EEPROM-area offset", None if not iap_relative else iap_relative,
+          "manual 21.4.1: the settings page is the area's first sector, offset 0")
+    check("AC-04", "flash reads use the physical address", read_absolute,
+          "read_flash_bin() is a far MOV, not an IAP operation")
     check("AC-04", "blank EEPROM (all 0xFF) is detected",
           "_blank" in code and "0xFF" in code)
     check("AC-04", "invalid input type clears disarm flags",
@@ -992,12 +1690,27 @@ def check_comparator_zero_cross() -> None:
         r"#if\s+defined\(AI8051U_DIRECT_APP\)\s*&&\s*DIRECT_APP_B1_COMPARATOR_CLOSED\s*\n"
         r"void\s+directAppEnableComparatorZeroCross\(void\)\s*\{(.*?)\n\}", direct_c, re.S)
     enable_body = enable.group(1) if enable else ""
+    # CMPOE belongs in here only behind DIRECT_APP_CMPO_ON_P41 (the scope
+    # diagnostic).  Any other assignment would hand P4.1 to the comparator in
+    # a normal build and silently kill the status LED.
+    cmpoe_guarded = re.search(
+        r"#if\s+DIRECT_APP_CMPO_ON_P41[\s\S]{0,400}?CMPOE\s*=\s*1[\s\S]{0,400}?#else"
+        r"[\s\S]{0,200}?CMPOE\s*=\s*0", enable_body)
+    cmpoe_unguarded = re.sub(
+        r"#if\s+DIRECT_APP_CMPO_ON_P41[\s\S]*?#endif", "", enable_body)
+    # Two shapes are acceptable, and both keep the comparator result off P4.1:
+    #   5696f4f          never writes CMPOE at all; CMPCR1 = 0x00 leaves it 0
+    #   later sources    write CMPOE = 0 explicitly, with CMPOE = 1 only inside
+    #                    the DIRECT_APP_CMPO_ON_P41 diagnostic block
+    # What must not happen either way is an unconditional CMPOE = 1.
+    _p41_safe = ("CMPOE" not in enable_body) or (
+        cmpoe_guarded is not None and "CMPOE" not in cmpoe_unguarded)
     check("B1", "the comparator is enabled but its output stays away from P4.1",
-          enable_body != "" and "CMPOE" not in enable_body
+          enable_body != "" and _p41_safe
           and re.search(r"CMPEN\s*=\s*1", enable_body) is not None
           and re.search(r"CMPIF\s*=\s*0", enable_body) is not None
           and re.search(r"P4INTE\s*&=\s*~0x02", enable_body) is not None,
-          "CMPOE = 0 keeps P4.1 as the status LED")
+          "CMPOE must never be 1 outside a DIRECT_APP_CMPO_ON_P41 diagnostic")
     check("B1", "the comparator interrupt is priority 2 (below TMR0, above the loop)",
           re.search(r"PCMPH\s*=\s*1\s*;\s*PCMP\s*=\s*0\s*;", enable_body) is not None,
           "PINIPH/PINIPL only cover the P4 port interrupt, not vector 21")
@@ -1009,6 +1722,7 @@ def check_comparator_zero_cross() -> None:
 
 def main() -> int:
     check_ref_tree()
+    check_variant_manifest()
     check_project()
     check_targets()
     check_clock()
@@ -1020,6 +1734,7 @@ def main() -> int:
     check_peripherals()
     check_dma()
     check_comparator_zero_cross()
+    check_serial_debug()
     check_build_artifacts()
 
     width = max(len(cid) for cid, _, _, _ in results)

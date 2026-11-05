@@ -204,11 +204,12 @@ WINEPREFIX=/home/Sighthesia/.local/share/c251-wine wine "$UV4" \
 
 ```
 Program Size: data=... code=...
-".\Objects\AI8051U_DirectApp" - 0 Error(s), 112 Warning(s).
+".\Objects\AI8051U_DirectApp" - 0 Error(s), 118 Warning(s).
 ```
 
-结果：`0 Error(s), 112 Warning(s)`（C 编译告警 + 链接告警，绝大多数为
-`register` 关键字被 C251 忽略与未调用段的 `L16/L57` 提示），产物：
+结果（2026-11-03 实测）：`0 Error(s), 118 Warning(s)`，
+`data=26.7 edata+hdata=858 xdata=412 const=2522 code=14183`。
+告警绝大多数为 `register` 关键字被 C251 忽略与未调用段的 `L16/L57` 提示，产物：
 
 | 产物 | 位置 |
 |---|---|
@@ -391,12 +392,44 @@ HEX-386。此前输出以 `:10000000...` 开头（无扩展基址记录），烧
   近乎吃满 CPU，同级且查询次序最后的 TMR0/CMP 只能抢到缝隙 ⇒ 换相抖动/失步。**必须用空闲
   GPIO 翻转实测**（见 `VALIDATION_CHECKLIST.md` D 节）。
 
-### 4.2 STC-ISP 下载设置（必须与固件一致）
+#### 4.1.4 用示波器量 `CMPCR2` 延迟：`DIRECT_APP_CMPO_ON_P41`
+
+`CMPCR2 = 41` 的 LCDTY 数字滤波在每个边沿上引入固定延迟，直接等价于相位误差，
+至今**未标定**。要量它，示波器必须能看见**比较器输出本身**的翻转时刻，而不是 BEMF。
+
+问题在于 P4.1（LED1）被心跳占用。`CMPO_S` 和 `CMPOE` 容易混淆：
+
+| 位 | 地址 | 作用 |
+|---|---|---|
+| `CMPO_S` | `P_SW2^3` | 选择比较器输出**走哪个引脚** |
+| `CMPOE` | `CMPCR1^1` | 是否**驱动**该引脚 |
+
+**只改 `CMPO_S` 不会有任何可观测变化**，必须同时置 `CMPOE = 1`。这是实测踩过的坑。
+
+诊断变体 `rx_cmpo` 打开 `DIRECT_APP_CMPO_ON_P41=1`，把 P4.1 交给比较器：
+
+```fish
+python3 tools/flash/stcgal_flash.py --image rx_cmpo --run
+```
+
+代价：**LED1 熄灭是预期的**，不是故障。看门狗与安全输出不受影响；向量 41 仍然屏蔽，
+所以使能引脚不会连带使能口中断。该宏要求 `DIRECT_APP_BENCH_DIAG=1`，否则编译期报错。
+
+测量方法：
+
+1. C1 探一相 BEMF（`P4.6`/`P5.0`/`P5.1`），C4 探 P4.1 的比较器输出
+2. 触发在 C4 翻转，看 C1 上真实过零点与 C4 边沿的时间差
+3. 该差值即 `CMPCR2=41` 的总延迟；改成 0/11/21 再测，得到一组标定值
+
+### 4.2 烧录设置（必须与固件一致）
+
+**用 `tools/flash/stcgal_flash.py`，不要用 STC-ISP**。完整接线、参数与原因见
+`docs/FLASHING.md`。下表只记与固件一致性的要求：
 
 | 选项 | 要求 | 原因 |
 |---|---|---|
-| IRC 频率 | 任意（建议仍选 40 MHz） | `configSystemClock()` 在复位后用 `CHIPID18/CHIPID24` 自行把 HIRC 校准到 40 MHz，不再依赖 ISP 写入的 `IRTRIM`。ISP 值只影响复位到 `configSystemClock()` 执行前的极短窗口（B2） |
-| 数据闪存/EEPROM 区 | 必须让 `0xFFF800–0xFFF9FF` 落在 EEPROM 区内（本 64K 器件参考实现用 2K，即 `0xFFF800–0xFFFFFF`） | `eeprom_address = 0xFFF800`；若 EEPROM 基址不是 `0xFFF800`，IAP 擦除会被硬件拒绝（见 §5.4） |
+| IRC 频率 | 任意（脚本固定告诉 BSL `-t 24000`） | `configSystemClock()` 在复位后用 `CHIPID18/CHIPID24` 自行把 HIRC 校准到 40 MHz，不依赖 ISP 写入的 `IRTRIM`。ISP 值只影响复位到 `configSystemClock()` 执行前的极短窗口（B2） |
+| 选项字节 / 数据闪存区 | **不写**（`--skip-options`） | 写选项字节已实测会让芯片不再启动（`docs/FLASHING.md` §5）。出厂 `program_eeprom_split=65024` 下 `0xFFF800` 在程序区，`saveEEpromSettings()` 的 IAP 擦除会被拒，台架镜像会静默退回安全待机 |
 | 上电启动看门狗 | 任意 | `directAppSafeIdleLoop()` 每轮喂狗 |
 | 外部晶振 | 不使用 | 固件从不使能 XOSC（详见 B2） |
 
@@ -441,6 +474,31 @@ STC PWMA 在通道关闭（`CCiE=0`，即 `allOff()` 的 `CCER=0`）时会把引
 的未定义驱动状态。本目标改为：`ENO=0` + `MOE=0`（`BKR=0x00`，输出强制为
 `OISR` 空闲电平）+ `OISR=0x00` + 引脚为推挽输出低 ⇒ 不依赖 PWM 外设状态，
 栅极恒为低。
+
+### 5.2.1 `directAppSafeOutputs()` 的写入顺序是安全前提，不能重排
+
+PWM 模式 1 下 `OCiREF` 是 `CNT < CCR`。若在通道**仍使能**时清 `CR1.CEN`，
+而 `CNT` 恰好小于 `CCR`，则 `OCiREF` 永久为真、相输出**锁死为静态高电平**，
+半桥高侧硬导通，同时低侧仍在被脉冲 —— 直通。
+
+姊妹工程 DirectAPP 实测到过这个现象：A 相高侧输入（P0.0）保持 100% 高电平
+45.4 ms 无任何边沿，同桥臂低侧栅极每 4.020 ms 被脉冲 12 µs，DRV8320H 拉低
+nFAULT（`docs/DIRECTAPP_ADAPTER_ARCHITECTURE.md` §6）。
+
+因此顺序固定为：**先 `ENO=0` 与 `CCER1/CCER2=0`（所有通道关闭），再清 `CR1.CEN`**，
+然后才 `BKR=0`（MOE）与 `OISR=0`。
+
+这条顺序由 `tools/verify_direct_app.py` 的三条检查守护：
+
+| 检查 | 内容 |
+|---|---|
+| `channels are disabled before the counter is stopped` | `CCER1` 在函数体中出现的位置早于 `CR1` |
+| `MOE is cleared after the counter stops` | `BKR` 晚于 `CR1` |
+| `CEN is only cleared inside directAppSafeOutputs` | 全工程只有一个清 `CEN` 的位置 |
+
+第三条同样重要：第二个清除点不会被前两条覆盖。当前 `peripherals.c` 的
+`PWMA_Init()` 用的是整字写 `PWMA->CR1 = 0x00`（初始化阶段，通道本来就关），
+不是 `&= ~0x01`，所以不构成第二个清除点。
 
 ### 5.3 P3.7 未使用
 
@@ -726,14 +784,14 @@ delayMillis`（TMR3 预分频按 40 MHz 算）、`IAP_TPS`、PID/换相时序常
 | AC-01 | 隔离 Keil C251 工程与文档 | ✅ 静态+构建 | 工程 XML 有效、仅 DirectApp target、输出留在 target 目录；Keil C251 构建 0 error |
 | AC-02 | reset/vector 地址 0，无 `INTVECTOR(0x1000)`/`0xFF1000` | ✅ 构建验证 | `IROM(0xFF0000-0xFFFFFF)`、`CLOCK(40000000)`；`configSystemClock()` 用 `CHIPID18/24` 把 HIRC 固定到 40 MHz；map：`?CO?start251?4 @FF0000` = `02 27 10` → `?C_C51STARTUP @FF2710`；向量 1(TMR0)/20(TMR4)/21(CMP)，无 41（见 §4.1.2）；HEX 带 `:0200000400FFFB` 基址 |
 | AC-03 | 删除 bootloader device-info probing 与跳转初始化 | ✅ 静态 | `checkDeviceInfo()` 已删；`initAfterReset()` 无 RSTFLAG 握手 |
-| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 162 项，0 fail）；map 确认镜像止于 `0xFF40F3`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
+| AC-04 | 保留 `0xFFF800` EEPROM 并安全首启初始化 | ⚠️ map 通过/待上机 | 保留区/IAP 范围校验、blank/invalid EEPROM disarm 已静态修正（verify 201 项，0 fail）；map 确认镜像止于 `0xFF40F3`、未侵入 `0xFFF800+`；仍需上机确认 IAP |
 | AC-05 | 板级映射：PWM/BEMF/neutral/ENABLE/nFAULT/ADC/CN3/UART1 | ✅ 静态 | 网表引脚与 `targets.h` 映射一致；硬件上电仍需验证 |
 | AC-06 | ADC 通道/索引/换算 | ⚠️ 静态 | CH0=P1.0、CH14=P0.6、CHSW0/1、slot 0/1、`adc_layout_ok`；缩放未标定，电流采样异步，不声明保护；map 证实 DMA buffer 在 `0x10000+`，DMA 路径继续禁用 |
 | AC-07 | 安全栅极/PWM/驱动初始化 | ⚠️ 仅静态 Fail-safe | `directAppInit()`/`directAppSafeOutputs()` 与 nFAULT 检查已实现；PWM/CMP/EXIT3/P3.7 安全初始化已修正；初始化安全改动已加，但未测硬件 |
 | AC-08 | throttle/config/telemetry 接口分离 | ✅ 静态 | `THROTTLE_PWM_INPUT_WIRED=0`；P1.6/P1.7 高阻；UART1 P3.0/P3.1 单独使用 |
 | AC-09 | 未支持功能与分级验证清单 | ✅ | README §6 B1-B5 与 §7 已记录 |
 | AC-10 | 独立审查与阻塞记录 | ⚠️ 未完成 | 本报告记录 blocker；B2–B5、时钟、GPIO/CMP 初始化窗口未解决，需硬件补证（B1 已于 2026-10-19 上机判定通过）。DMA 地址模型已由 map **证实为不兼容**（见 §4.1.1）；B1 的比较器过零路径已实现且由 map 证实向量 21 可链接/向量 41 不出现（§4.1.2），但时序未上机标定 |
-| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：162 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 112 warning |
+| AC-11 | 静态/构建检查 | ⚠️ 构建通过/待上机 | `tools/verify_direct_app.py`：201 项，0 fail，4 warn（3 项为已证实的 DMA 地址越界，1 项为相关风险提示）；Keil C251 构建 0 error / 118 warning |
 
 ---
 
@@ -817,6 +875,6 @@ EEPROM 保留区与 IAP 范围校验是否存在，以及 B1 比较器过零路�
 `PIE`/`NIE`/`CMPIF`、`CMPOE` 保持 0、map 中必须出现 `?PR?IV?21` 且不得出现 `?PR?IV?41`），
 外加中断优先级（`PT0`/`PCMP`）与 TMR0/TMR1 时间基的回归检查。
 **它不能替代编译与上机验证。**
-最近一次运行结果：`162 checks, 0 failure(s), 4 warning(s)`（默认构建，B1 已关闭；
+最近一次运行结果：`201 checks, 0 failure(s), 4 warning(s)`（默认构建，B1 已关闭；
 警告均为已证实的 DMA XDATA/16-bit 地址映射及风险提示，待 Keil map 和
 C251 指针模型复核）。

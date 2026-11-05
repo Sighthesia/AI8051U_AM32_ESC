@@ -1,5 +1,5 @@
 variant: base
 description: 10 % throttle, 15 deg advance (control)
 defines: DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1
-Program Size: data=26.7 edata+hdata=869 xdata=412 const=2562 code=15258
-".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 113 Warning(s).
+Program Size: data=26.7 edata+hdata=879 xdata=412 const=2604 code=15451
+".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 120 Warning(s).
