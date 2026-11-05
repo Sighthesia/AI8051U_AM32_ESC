@@ -414,11 +414,6 @@
               <FileType>1</FileType>
               <FilePath>..\Mcu\8051u\Src\uart.c</FilePath>
             </File>
-            <File>
-              <FileName>am32_221_contract.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\am32_221_contract.c</FilePath>
-            </File>
           </Files>
         </Group>
         <Group>
@@ -885,11 +880,6 @@
               <FileName>uart.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Mcu\8051u\Src\uart.c</FilePath>
-            </File>
-            <File>
-              <FileName>am32_221_contract.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\am32_221_contract.c</FilePath>
             </File>
           </Files>
         </Group>

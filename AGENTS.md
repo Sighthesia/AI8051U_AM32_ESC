@@ -4,86 +4,67 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader。
 
 ## 当前状态（2026-11-05，先读这节）
 
-**能全速运行的是归档镜像 `ss15hold` = `9a8aa233`，不是当前源码构建的任何镜像。**
+**固件源码已回退到 `5696f4f`，当前源码可以重新构建出全速镜像。**
 
-### 基准镜像：只能用，不能构建
+### 这是怎么发生的
+
+2026-11-05 为了找回速度做了七次假设驱动的实验，全部失败。最后放弃
+「在 60 个提交之上修复」，改为**把固件源码整体回退到 `5696f4f`**
+（`git checkout 5696f4f -- firmware/Src firmware/Mcu firmware/Inc
+firmware/DirectApp/AI8051U_DirectApp.uvproj`）。
+
+回退后 `build_variants.py ss15hold` 直接得到 **`9a8aa233` / code 15393**，
+逐字节一致。**构建可复现性因此得到证明：同一份源码 → 同一个 sha。**
 
 | 项 | 值 |
 |---|---|
-| 变体 | `ss15hold` |
-| **sha256（前16）** | **`9a8aa233ba8118c3`** |
-| code | **15393** |
-| 源码来源 | `5696f4f`（2026-10-21），由 `58628a5` 从 git 历史取出 |
-| 实测 | 2026-11-04 换 1700KV 电机后上电直接全速；2026-11-05 复烧确认无问题 |
+| 源码状态 | `5696f4f`（2026-10-21） |
+| 构建结果 | `ss15hold` = **`9a8aa233ba8118c3`**，code 15393 |
+| 实测 | 2026-11-04 换 1700KV 电机后上电直接全速；复烧确认 |
 
-**当前源码构建同一变体得到 `dc3e71ac` / code 15666，转速明显低于全速。**
-两者相差 57 个提交，原因**未知**。
+### 回退丢掉了什么
 
-### 这个基准已经丢过三次——不要再丢第四次
+`firmware/Src`、`firmware/Mcu`、`firmware/Inc` 恢复到 `5696f4f`，
+**60 个提交里的固件改动全部丢失**：
 
-三次丢失的原因各不相同，都已修复，但每一条都值得记住：
+| 丢失的功能 | 影响 |
+|---|---|
+| **串口诊断（L1 帧 + L2 读内存）** | `tools/dbg/read_mem.py`、`decode_frames.py` 对当前固件无效 |
+| EEPROM v4 双视图 | 回到 v2 单视图，`iap_set_address()` 用绝对地址 |
+| nFAULT 1 ms 消抖 + 引脚重配修复 | 不存在（`5696f4f` 本来就无此问题）|
+| 2.21 契约文件 `am32_221_contract.c` | 文件仍在磁盘但不在 `uvproj` 里，不参与构建 |
+| `DIRECT_APP_CMPCR2_LCDTY`、`CMPO_ON_P41` 等变体宏 | 不存在，相关变体会退化成普通构建 |
 
-1. **目录名不等于内容**：`build_variants.py` 把每个变体编到同一个
-   `Objects/BenchRun` 再拷进各自目录，重编就换了内容而名字不变。
-2. **`prune_retired()` 会删掉归档**：早期 `RETIRED` 包含 `ss15hold`，
-   默认构建直接把整个目录删了。
-3. **显式构建会覆盖归档**：`build_variants.py ss15hold` 用当前源码覆盖了
-   `9a8aa233`。
+**保留的**：`tools/`、`docs/`、`AGENTS.md`、`build_variants.py`、
+`verify_direct_app.py`（都在回退范围之外）。
 
-现在的三层保护（都在代码里，不要拆掉）：
+### 静态检查的变化
 
-| 机制 | 位置 | 作用 |
-|---|---|---|
-| `KEEP_IMAGES = {"ss15hold"}` | `build_variants.py` | `prune_retired()` 不删它 |
-| `PROTECTED_SHA` + `--force-archive` | `build_variants.py` | 显式构建也拒绝覆盖 |
-| `C-07` 基线检查 | `verify_direct_app.py` | manifest 里的 sha 变了就 FAIL |
+`verify_direct_app.py` 从 237 checks / 4 warning 变为
+**185 checks / 7 warning / 0 failure**。少掉的检查针对的是已随回退
+移除的功能，现在以 `None`（WARN）报告而不是 FAIL，这样「功能不存在」
+保持可见，同时不掩盖真正适用的检查。7 条 warning 里包括：
 
-**烧录前必须确认 sha**：
+- `S-01` 固件没有诊断通道
+- `AC-04` 没有 EEPROM 范围预检
+- `AC-11` 没有 arming tone 宏
+- `AC-04` IAP 用绝对地址（这是本源码状态的既定行为）
 
-```fish
-sha256sum firmware/DirectApp/bench-variants/ss15hold/*.hex
-# 必须是 9a8aa233ba8118c3
-```
+**负向验证过**：往 `direct_app.c` 注入 `CMPOE = 1` 后 B1 检查 FAIL，
+还原后 PASS——这些放宽的检查仍然能抓住真问题。
 
-`stcgal_flash.py` 会打印 sha256 和 code 大小并与 `manifest.json` 交叉校验，
-不一致直接拒绝烧录。**不要绕过它**（`--hex` 也会校验 manifest）。
+### 想恢复某个功能怎么办
 
-### 为什么不能重新构建出它
+**不要**直接 `git checkout <后来的sha> -- firmware/` 把整棵树换回来，
+那会把速度问题一起带回来。正确做法是：
 
-当前源码不是 `5696f4f`。中间 57 个提交里没有一项是为了提升电机性能，
-但累积改动确实改变了行为。2026-11-05 做了七次「改一处、烧一次」的实验，
-想找出是哪儿丢了速度，**全部失败**：
+1. 从 `5696f4f` 出发
+2. 一次只取一个提交的固件改动：`git show <sha> -- firmware/Src/... | git apply`
+3. 每次构建并**实机验证转速**
+4. 一旦变慢，就回退这一步并记录
 
-| # | 假设 | 结果 |
-|---|---|---|
-| 1 | `directAppBenchTick` 从 255 涨到 399 字节省略预算 | 压到 265，仍低速 |
-| 2 | `directAppBenchInit` 里 1.6 s 状态闪灯 | 移除，仍低速 |
-| 3 | `filter_level` 2→10 过度滤波 | 改回 2，仍低速 |
-| 4 | `benchInit` 与 `5696f4f` 不等价 | 逐行对齐，仍低速 |
-| 5 | IAP 区内偏移导致设置写入失败 | 切回绝对地址，仍低速 |
-| 6 | nFAULT 消抖 + EEPROM 失败闪灯进热路径 | 都改成仅 DIAG，仍低速 |
-| 7 | 上述全部 | code 15666，仍低速 |
-
-对照数据（都实测过）：
-
-| 镜像 | code | 实测 |
-|---|---|---|
-| `9a8aa233`（`5696f4f`） | 15393 | ✅ 全速 |
-| `817650e9`（`739742b`） | 15580 | ✅ 全速 |
-| `dc3e71ac`（当前源码） | 15666 | ❌ 低速 |
-
-`739742b` 能全速而当前不能，丢失发生在 `739742b..HEAD` 之间，
-**但不是上面那七项**。细节见 `bench-variants/README.md` 的同一日期章节。
-
-**若将来重开这个调查：先测量再改。** 烧 `ss15crx`（带串口读内存），
-读 `duty_cycle` / `commutation_interval` / `startup_max_duty_cycle` 的
-实际值，判断是占空比被限还是换相变慢。七次盲改已经证明猜不出来。
-
-### 当前源码的配置
-
-`EEPROM_VERSION 4`、`BENCH_EEPROM_VERSION=EEPROM_VERSION`、IAP 用**区内偏移**
-（`iap_set_address()` 减 `EEPROM_START_ADD`）、`read_flash_bin()` 用绝对地址
-（far MOV，两者地址空间不同是**故意的**，见 `docs/FLASHING.md` §5）。
+60 个提交里只有约 15 个动过固件，所以成本可控。**先测量再改**，
+见「排查方法论」。
 
 ### 加速抖动：判断为可接受，但需实测确认
 
@@ -222,8 +203,15 @@ for line in open('firmware/DirectApp/Listings/BenchRun/AI8051U_BenchRun.map'):
   切换 Define 不改源文件，所以上一个变体的 `.obj` 会被链进下一个，结果依赖构建顺序。
 
 ## 静态校验
-- `python3 firmware/DirectApp/tools/verify_direct_app.py`，期望 `0 failure(s)`（4 条 warning 是已确认的 DMA 地址问题）。
-  它检查工程/引脚/EEPROM/向量/闸门/串口协议，但**不能替代编译与上机验证**。当前 225 checks。
+- `python3 firmware/DirectApp/tools/verify_direct_app.py`，期望 `0 failure(s)`。
+  它检查工程/引脚/EEPROM/向量/闸门/串口协议，但**不能替代编译与上机验证**。
+  **当前 185 checks / 7 warning / 0 failure**（回退到 `5696f4f` 之前是
+  237 checks / 4 warning）。
+- 回退后少掉的检查针对的是**已随回退移除的功能**（串口诊断契约、EEPROM 范围预检、
+  arming tone 宏等）。它们现在以 `None`（WARN）报告而不是 FAIL，
+  这样「功能不存在」保持可见，同时不掩盖真正适用的检查。
+  **放宽是双向验证过的**：往 `direct_app.c` 注入 `CMPOE = 1`，
+  B1 检查仍然 FAIL；还原后 PASS。
 - 其中 `C-01` 校验 `ref/` 未被动过，依据 `firmware/DirectApp/tools/ref_manifest.sha256`（3480 个文件）。
   往 `ref/` 里增删任何文件后必须重算该 manifest（按路径排序、`<sha256>  <path>` 两列），否则校验恒为 FAIL。
 - `C-07` 校验 `bench-variants/manifest.json` 与目录里的 hex 一致（sha256/字节数/成员）。

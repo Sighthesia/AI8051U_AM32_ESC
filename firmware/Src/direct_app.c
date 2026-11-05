@@ -39,30 +39,11 @@ static void directAppGatePinsLow(void)
 	gpio_clear(P0, P05);
 }
 
-/* Configure nFAULT as an input.  Call this once during initialisation; the
- * read path below deliberately does not.
- *
- * nFAULT is open drain, pulled up by R16 10k to 5V on the board, active low.
- * High impedance input, the board provides the pull up. */
-void directAppFaultPinInit(void)
-{
-	gpio_mode_set(DRV_NFAULT_PORT, DRV_NFAULT_MODE_PIN, GPIO_Mode_IN_FLOATING);
-}
-
 uint8_t directAppFaultPinAsserted(void)
 {
-	/* Read only.  This used to call gpio_mode_set() on every invocation, which
-	 * was harmless where it was first written (called once from directAppInit()
-	 * and a couple of times during driver wake-up) but became a 20 kHz cost once
-	 * directAppBenchTick() started sampling nFAULT from the loop interrupt:
-	 * 20000 port-mode rewrites per second, each a multi-instruction SFR write,
-	 * inside a 50 us budget that has to cover the whole AM32 tick.
-	 *
-	 * Worse than the cost, it was also the fault it was written to detect: a
-	 * sample taken *while* the pin is being reconfigured is not evidence of a
-	 * real fault.  bench_run.c's debounce comment records the same thing from
-	 * the other side -- "3 flashes then silent forever" was this.  Configure
-	 * once in directAppFaultPinInit(), then only read. */
+	/* nFAULT is open drain, pulled up by R16 10k to 5V on the board, active
+	 * low.  High impedance input, the board provides the pull up. */
+	gpio_mode_set(DRV_NFAULT_PORT, DRV_NFAULT_MODE_PIN, GPIO_Mode_IN_FLOATING);
 	if (DRV_NFAULT_PIN == 0) {
 		return 1;
 	}
@@ -84,19 +65,13 @@ void directAppInit(void)
 	directAppDisableDriver();
 	directAppGatePinsLow();
 
-	directAppFaultPinInit(); /* configures nFAULT as an input, once */
+	directAppFaultPinAsserted(); /* configures nFAULT as an input */
 
 	/* Status LED, P4.1 = CMPO_2 in the reference design.  The comparator stays
-	 * disabled (blocker B1), so the pin is a plain output.
-	 *
-	 * In a DIRECT_APP_CMPO_ON_P41 build the comparator owns this pad instead:
-	 * do not reconfigure it as an output and do not drive it, or the firmware
-	 * overrides the comparator's hardware driver. */
-#if DIRECT_APP_STATUS_LED
+	 * disabled (blocker B1), so the pin is a plain output. */
 	gpio_mode_set(STATUS_LED_PORT, STATUS_LED_MODE_PIN, GPIO_Mode_Out_PP);
 	gpio_mode_set(STATUS_LED_PORT, STATUS_LED_MODE_PIN, GPIO_Mode_Out_FAST);
 	gpio_clear(STATUS_LED_PORT, STATUS_LED_PIN);
-#endif
 
 	/* Board notes, so that the pin modes are intentional and not accidental:
 	 *  - P3.7 (pin 14) is unused in the netlist; keep it high impedance.
@@ -115,33 +90,17 @@ void directAppReassertSafePins(void)
 	directAppDisableDriver();
 	gpio_mode_set(P3, GPIO_ModePin_7, GPIO_Mode_IN_FLOATING);
 	gpio_mode_set(P1, GPIO_ModePin_6 | GPIO_ModePin_7, GPIO_Mode_IN_FLOATING);
-	/* nFAULT (P3.3) is read from the 20 kHz interrupt, so its mode has to be
-	 * established here rather than on every read.  GPIO_Init() does not touch
-	 * P3.3, but reasserting it costs nothing and survives a future GPIO_Init()
-	 * change. */
-	directAppFaultPinInit();
 }
 
 void directAppSafeOutputs(void)
 {
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
 
-	/* 1. Take the PWM away from the six gate drive pins and hold them low.
-	 *
-	 * ORDER MATTERS, and only the order makes this safe:
-	 * CCER (all channels off) must be written BEFORE CR1.CEN is cleared.
-	 * In PWM mode 1 OCiREF is `CNT < CCR`, so clearing CEN while a channel is
-	 * still enabled and CNT happens to be below CCR leaves OCiREF permanently
-	 * true and the phase output latched at static high -- the high side
-	 * conducts continuously while the low side keeps being pulsed.  The
-	 * sibling DirectAPP project measured exactly that: 45.4 ms with no edge on
-	 * A high side, 12 us pulses on the low side, and DRV8320H asserting
-	 * nFAULT (docs/DIRECTAPP_ADAPTER_ARCHITECTURE.md section 6).
-	 * verify_direct_app.py asserts this order; do not reorder these writes. */
+	/* 1. Take the PWM away from the six gate drive pins and hold them low. */
 	PWMA_ENO = 0x00;        /* pins are GPIO again */
-	PWMA->CCER1 = 0x00;     /* all channels disabled ... */
+	PWMA->CCER1 = 0x00;     /* all channels disabled */
 	PWMA->CCER2 = 0x00;
-	PWMA->CR1 &= ~0x01;     /* ... only now may the counter stop */
+	PWMA->CR1 &= ~0x01;     /* stop the counter */
 	PWMA->BKR = 0x00;       /* MOE = 0: outputs forced to the idle level */
 	PWMA->OISR = 0x00;      /* ... and the idle level is low on both sides */
 	directAppGatePinsLow();
@@ -229,15 +188,11 @@ void directAppEnableComparatorZeroCross(void)
 	 *
 	 * CMP- is P4.4 (shares pin 30 with P4.5, where the board's virtual
 	 * neutral network goes) and CMP+ is selected per commutation step by
-	 * phaseouts.c.  Normally CMPOE stays 0, so the comparator output never
-	 * drives P4.1: LED1 keeps working as the status LED and the P4.1 port
+	 * phaseouts.c.  CMPOE stays 0, so the comparator output never drives
+	 * P4.1: LED1 keeps working as the status LED and the P4.1 port
 	 * interrupt (vector 41) is never enabled.  Zero crosses arrive on the
 	 * comparator's own interrupt (vector 21); the edge is armed later by
 	 * PeriodElapsedCallback() -> enableCompInterrupts(), not here.
-	 *
-	 * DIRECT_APP_CMPO_ON_P41 is the one exception: a bench build that hands
-	 * P4.1 to the comparator so a scope can time the flip.  See
-	 * direct_app.h for why that is a diagnostic-only option.
 	 *
 	 * CMPCR2 = 41 matches the reference port: analog filter on (DISFLT=0)
 	 * plus LCDTY=41 digital filter ticks.  The delay this adds relative to
@@ -245,23 +200,8 @@ void directAppEnableComparatorZeroCross(void)
 	 * calibrated yet; it is a bench item (README section 4.1.2). */
 	P4INTE &= ~0x02;      /* vector 41 (P4.1 port) stays masked forever */
 	CMPCR1 = 0x00;        /* full reset: CMPEN=0, CMPIF=0, PIE=NIE=0, CMPOE=0 */
-	CMPCR2 = DIRECT_APP_CMPCR2_LCDTY;  /* LCDTY, DISFLT=0 (analog filter on) */
-	/* CMPO_S (P_SW2^3) selects which pin carries the comparator output; it is
-	 * NOT the enable.  CMPOE (CMPCR1^1) is the enable.  The two are easy to
-	 * confuse -- setting CMPO_S alone changes nothing observable, which is
-	 * exactly the trap this comment exists to avoid. */
-	CMPO_S = 1;           /* output routed to P4.1 (LED1) */
-#if DIRECT_APP_CMPO_ON_P41
-	/* Diagnostic build: enable the output so a probe can measure when the
-	 * comparator actually flips.  This takes P4.1 away from the heartbeat, so
-	 * a dark LED1 is expected -- not a fault.  Only directAppSafeIdleLoop()
-	 * blinks it, and that loop never runs once the motor path is permitted.
-	 * Vector 41 (P4.1 port) stays masked, so enabling the pin does not also
-	 * enable the port interrupt. */
-	CMPOE = 1;
-#else
-	CMPOE = 0;            /* P4.1 stays the heartbeat LED */
-#endif
+	CMPCR2 = 41;          /* LCDTY=41, DISFLT=0, INVCMPO=0 */
+	CMPO_S = 1;           /* CMPOE=0, so this does not touch P4.1 */
 	CMPEXCFG = 0x00;      /* CMP+ = P4.6 until commutate() picks a phase */
 	CMPIF = 0;            /* clear before enabling */
 	/* Zero cross = priority 2: above the 20 kHz loop (Timer4 is fixed at the
@@ -308,7 +248,7 @@ void directAppSafeIdleLoop(void)
 		 * wait is derived from CPU_FREQUENCY_MHZ, so a measured period that
 		 * differs from 2 x DIRECT_APP_LED_BLINK_MS by more than the crystal /
 		 * calibration tolerance means the real clock differs. */
-		STATUS_LED_TOGGLE();
+		STATUS_LED_PIN = !STATUS_LED_PIN;
 	}
 }
 
@@ -374,9 +314,9 @@ void directAppB1ProbeLoop(void)
 
 	/* Three quick blinks at power up: the probe is running. */
 	for (chunk = 0; chunk < 3; chunk++) {
-		STATUS_LED_SET(1);
+		STATUS_LED_PIN = 1;
 		probeDelayMs(80);
-		STATUS_LED_SET(0);
+		STATUS_LED_PIN = 0;
 		probeDelayMs(80);
 	}
 
@@ -419,13 +359,13 @@ void directAppB1ProbeLoop(void)
 		 * that only picks up noise reads "solid" while the motor is still, a
 		 * real back EMF reads "solid" only while the rotor turns. */
 		if (best_edges >= 4) {
-			STATUS_LED_SET(1);
+			STATUS_LED_PIN = 1;
 		} else {
-			STATUS_LED_SET(0);
+			STATUS_LED_PIN = 0;
 			probeDelayMs(60);
-			STATUS_LED_SET(1);
+			STATUS_LED_PIN = 1;
 			probeDelayMs(40);
-			STATUS_LED_SET(0);
+			STATUS_LED_PIN = 0;
 			probeDelayMs(400);
 		}
 	}

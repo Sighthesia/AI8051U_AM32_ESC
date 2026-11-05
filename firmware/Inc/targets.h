@@ -216,14 +216,9 @@
  * relocation.  The old APPLICATION_ADDRESS define is gone on purpose. */
 #define EEPROM_START_ADD			(uint32_t)0xFFF800
 /* One 512 byte flash page, reserved at the top of the code flash.  The Keil
- * project must reserve 0xFFF800-0xFFFFFF (see DirectApp/AI8051U_DirectApp.uvproj).
- *
- * The download must leave the EEPROM area at **0 bytes**, so the whole 64 KB is
- * program flash and IAP addresses the absolute code address directly.  If an
- * EEPROM area is allocated instead, manual 21.4.1 switches IAP_ADDRE/ADDRH/ADDRL
- * to an area-relative offset, the 0xFFF800 write is then out of range, the
- * settings block never lands and the bench image stops after its start-up beep.
- * Measured on hardware (docs/FLASHING.md section 5). */
+ * project must reserve 0xFFF800-0xFFFFFF (see DirectApp/AI8051U_DirectApp.uvproj)
+ * and the STC-ISP download must place the data flash (EEPROM) region so that it
+ * covers 0xFFF800..0xFFF9FF, otherwise IAP erases fail. */
 #define EEPROM_RESERVED_SIZE		512
 #define EEPROM_END_ADD				(uint32_t)(EEPROM_START_ADD + EEPROM_RESERVED_SIZE - 1)
 #define PWM_CLOCK_MHZ				CPU_FREQUENCY_MHZ
@@ -254,36 +249,8 @@
 #define DRV_NFAULT_MODE_PIN			GPIO_ModePin_3
 /* P4.1 = CMPO_2 in the reference design, wired to LED1 via R25 to GND.
  * With the comparator disabled (see README blocker B1) it is a plain GPIO. */
-/* Status LED on P4.1.
- *
- * DIRECT_APP_CMPO_ON_P41 hands this pin to the comparator's hardware output.
- * In that build every firmware write must be compiled out, or the scope sees
- * firmware and comparator fighting over the same pad.  LED_SET/LED_TOGGLE are
- * the only sanctioned way to drive it -- never write P41 directly. */
-/* The comparator-output diagnostic is defined in direct_app.h, but that header
- * includes this one, so it cannot be consulted here by name.  Read the raw
- * compile-time symbol instead: build_variants.py passes it on the command line,
- * which is visible everywhere. */
-#ifndef DIRECT_APP_CMPO_ON_P41
-#define DIRECT_APP_CMPO_ON_P41 0
-#endif
-
-#if DIRECT_APP_CMPO_ON_P41
-#define DIRECT_APP_STATUS_LED 0
-#else
-#define DIRECT_APP_STATUS_LED 1
-#endif
-
-#if DIRECT_APP_STATUS_LED
 #define STATUS_LED_PIN				P41
 #define STATUS_LED_PORT			P4
-#define STATUS_LED_SET(v)		(STATUS_LED_PIN = (v))
-#define STATUS_LED_TOGGLE()		(STATUS_LED_PIN = !STATUS_LED_PIN)
-#else
-/* Comparator owns P4.1: compile the writes out entirely. */
-#define STATUS_LED_SET(v)		do { } while (0)
-#define STATUS_LED_TOGGLE()		do { } while (0)
-#endif
 #define STATUS_LED_MODE_PIN			GPIO_ModePin_1
 
 #endif

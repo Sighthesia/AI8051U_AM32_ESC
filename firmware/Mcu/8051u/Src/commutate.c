@@ -10,7 +10,6 @@
 #include "phaseouts.h"
 #include "commutate.h"
 #include "peripherals.h"
-#include "bench_run.h"
 
 // Flags
 bool forward = 1; // 正转
@@ -29,26 +28,7 @@ uint8_t comp_edge_rising = 0; // 1 = 上升沿
 
 // Counters
 int8_t step = 0; // 换相步骤
-
-/* Zero-cross confirmation depth used by the loop in interruptRoutine().
- *
- * interruptRoutine() runs `for (i = 0; i < filter_level; i++)` and returns
- * early when the comparator level no longer matches the expected edge.  With
- * filter_level = 0 that loop never executes, so the first comparator edge was
- * accepted with no confirmation at all -- only the 1.075 us CMPCR2 digital
- * filter stood between PWM dv/dt and a commutation step.  AM32 2.21 drives the
- * same variable adaptively (3 below 100 zero crosses, 6 above, mapped 3..12 at
- * high speed; see the DirectAPP port-compat/Src/main.c), and bench_run.c's own
- * high-speed comment assumes "filter_level is only 3", so 0 was never the
- * intended value here.
- *
- * Overridable from the Keil Define field.  The default stays 0 so the already
- * validated `base` image keeps its exact bytes; the experiment lives in the
- * `base_diag_f3` variant (DIRECT_APP_BENCH_FILTER_LEVEL=3). */
-#ifndef DIRECT_APP_BENCH_FILTER_LEVEL
-#define DIRECT_APP_BENCH_FILTER_LEVEL 0
-#endif
-uint8_t filter_level = DIRECT_APP_BENCH_FILTER_LEVEL; // 滤波等级
+uint8_t filter_level = 0; // 滤波等级
 uint8_t stuckcounter = 0; // 卡住计数器
 uint8_t bemfcounter = 0; // BEMF计数器
 uint8_t min_bemf_counts_up = TARGET_MIN_BEMF_COUNTS;
@@ -115,9 +95,6 @@ void changeCompInput(void)
 	}
 }
 void commutate(void){
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagCommutate();
-#endif
 	if (forward) {
 		step++;
 		if (step > 5) {
@@ -160,9 +137,6 @@ void commutate(void){
 
 void interruptRoutine(void) {
 	static uint8_t i;
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagComparatorIsr();
-#endif
 	if (average_interval > 125) {
 		if ((INTERVAL_TIMER_COUNT() < 125) && (duty_cycle < 600)&& (zero_crosses < 500)) { // should be impossible, desync?exit anyway
 			return;
@@ -195,9 +169,6 @@ void interruptRoutine(void) {
 
 
 void PeriodElapsedCallback(void) {
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagTimer0Isr();
-#endif
 	DISABLE_COM_TIMER_INT(); // disable interrupt
 	commutate();
 	commutation_interval = ((commutation_interval) + ((lastzctime + thiszctime) >> 1))>>1;
@@ -345,9 +316,6 @@ void advanceincrement(void) {
 }
 
 void startMotor(void) {
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagStartMotor();
-#endif
 	if (running == 0) {
 		commutate();
 		commutation_interval = 10000;

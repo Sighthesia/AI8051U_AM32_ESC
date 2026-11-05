@@ -70,12 +70,6 @@
 #define DIRECT_APP_MOTOR_ENABLE_ACK 0
 #endif
 
-/* Optional UART status reporting for the 10% BenchRun diagnostic variant.
- * Default builds compile all reporting hooks out. */
-#ifndef DIRECT_APP_BENCH_DIAG
-#define DIRECT_APP_BENCH_DIAG 0
-#endif
-
 /* Runtime blocker report, also used for diagnostics. */
 #define DIRECT_APP_BLOCKER_B1 0x01
 #define DIRECT_APP_BLOCKER_B2 0x02
@@ -117,12 +111,10 @@
  * P4.4 (compare: the pin table for this package lists P4.4 together with P4.5
  * and CMP- on one pin, and the shipping SeekFree AI8051U34K ESC uses exactly
  * that pin as the comparator negative input).  DIRECT_APP_B1_PROBE=1 builds a
- * firmware that decides this on the board: the comparator runs with CMP- = P4.4
- * and CMP+ cycled over all three phase inputs (P4.6 / P5.0 / P5.1), its output
- * drives P4.1, which on this board is LED1, while the bridge stays disabled.
- * The probe sweeps CMPPS itself rather than taking it from a macro, so a wrong
- * per-phase mapping cannot hide the signal.  See firmware/DirectApp/README.md
- * section 6 (B1) for the measurement procedure.
+ * firmware that decides this on the board: the comparator runs with
+ * CMP+ = DIRECT_APP_B1_PROBE_CMPPS and CMP- = P4.4, its output drives P4.1,
+ * which on this board is LED1, while the bridge stays disabled.  See
+ * firmware/DirectApp/README.md section 6 (B1) for the measurement procedure.
  *
  * A probe build must never be shipped: it is mutually exclusive with motor
  * operation (directAppMotorEnablePermitted() returns 0) and it stops driving
@@ -130,6 +122,10 @@
  * ------------------------------------------------------------------------ */
 #ifndef DIRECT_APP_B1_PROBE
 #define DIRECT_APP_B1_PROBE 0
+#endif
+/* CMPPS[1:0]: 0 = P4.6 (A_BMEF_1), 1 = P5.0 (C_BMEF_1), 2 = P5.1 (B_BMEF_1). */
+#ifndef DIRECT_APP_B1_PROBE_CMPPS
+#define DIRECT_APP_B1_PROBE_CMPPS 0
 #endif
 
 extern uint8_t direct_app_blockers;        /* DIRECT_APP_BLOCKERS_OPEN */
@@ -147,9 +143,6 @@ extern void directAppReassertSafePins(void);
  * operation after this requires a full PWM re-initialisation. */
 extern void directAppSafeOutputs(void);
 extern uint8_t directAppMotorEnablePermitted(void);
-/* Configure once, read many.  The read function must not touch the port mode:
- * it is called from the 20 kHz loop interrupt. */
-extern void directAppFaultPinInit(void);
 extern uint8_t directAppFaultPinAsserted(void);
 extern void directAppEnableDriver(void);
 extern void directAppDisableDriver(void);
@@ -161,73 +154,6 @@ extern void directAppDisableDriver(void);
  * encoded by C251, so the zero cross uses the comparator's own vector 21.
  * CMPCR2 (LCDTY digital filter, analog filter) is not calibrated yet, see
  * firmware/DirectApp/README.md section 4.1.2. */
-/* Route the comparator output to P4.1 (CMPOE=1) instead of the heartbeat.
- *
- * Diagnostic builds only.  On this board P4.1 is LED1, and the safe-idle loop
- * blinks it as a heartbeat -- so the comparator output and "the MCU is alive"
- * cannot share the pin.  That is why the skill's channel map lists C4 as
- * P4.1/CMP while a normal build shows a 1 Hz square wave there, not a zero
- * cross.
- *
- * With this on, CMPOE=1 and the scope can measure the comparator's actual
- * transition time, which is what calibrating CMPCR2's digital-filter delay
- * needs.  The heartbeat stops, so a dark LED is expected; the watchdog and the
- * safe-output re-assertion are unaffected.
- *
- * 0 = heartbeat on P4.1, comparator stays on vector 21 (default)
- * 1 = comparator output on P4.1, heartbeat off */
-#ifndef DIRECT_APP_CMPO_ON_P41
-#define DIRECT_APP_CMPO_ON_P41 0
-#endif
-
-/* LCDTY digital-filter length written to CMPCR2.
- *
- * The STC manual states the filter time is (n+2) system clocks for n != 0, and
- * n = 0 disables the filter.  At 40 MHz that makes 41 -> 1.075 us, 52 -> 1.35 us
- * and 63 -> 1.625 us.
- *
- * Measured on this board with the comparator routed to P4.1 (2026-11-04), the
- * output self-oscillates with a 1.30 us half period.  Raising LCDTY to 52 and
- * then to 63 -- a window longer than that half period -- did NOT change the
- * waveform on the pin at all.
- *
- * That is the open question this macro exists to settle, not something already
- * answered: if the pin carried the filtered result, 1.625 us would have frozen a
- * 1.3 us toggle.  So the pin most likely carries the comparator's raw output and
- * the digital filter only feeds CMPRES and the interrupt.  Under that reading
- * "the oscillation is still on the pin" says nothing about whether the filter
- * works, and the thing to measure is the zero-cross interrupt rate over the
- * serial link, not the pin.
- *
- * Bench calibration item: see README 4.1.2 / 4.1.4 and
- * bench/2026-11-04-CMPCR2延迟/README.md. */
-#ifndef DIRECT_APP_CMPCR2_LCDTY
-#define DIRECT_APP_CMPCR2_LCDTY 41
-#endif
-#if DIRECT_APP_CMPCR2_LCDTY > 63
-#error "CMPCR2 LCDTY is 6 bits: 0..63"
-#endif
-
-#if DIRECT_APP_CMPO_ON_P41 && !DIRECT_APP_BENCH_DIAG
-#error "DIRECT_APP_CMPO_ON_P41 needs DIRECT_APP_BENCH_DIAG: it is a bench instrument, not a flight build."
-#endif
-
-/* DIRECT_APP_CMPO_ON_P41 also compiles out every firmware write to P4.1.
- *
- * This is not a style preference.  bench_run.c drives STATUS_LED_PIN from the
- * 20 kHz loop (1 Hz heartbeat), from the start-sequence and fault flashes, from
- * the sweep read-out and from the EEPROM-failure blink.  CMPOE=1 hands the pad
- * to the comparator's hardware output driver, so each of those writes fights
- * it: a scope on P4.1 then shows firmware toggling with the comparator on top,
- * and the measurement is meaningless.
- *
- * The first CMPCR2 experiment was invalid for exactly this reason -- "the LED
- * blinks and the probe matches it" was read as proof the comparator reached the
- * pin, when it was the firmware's own heartbeat.  The gating lives in targets.h
- * (see DIRECT_APP_STATUS_LED) because this header is included after it.  With
- * the diagnostic on, LED1 is dark by design; use the serial link to tell
- * whether the board is alive. */
-
 extern void directAppEnableComparatorZeroCross(void);
 #endif
 /* Never returns. Keeps the bridge disabled, services the watchdog, and blinks

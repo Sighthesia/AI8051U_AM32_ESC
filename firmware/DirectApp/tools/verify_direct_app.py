@@ -782,10 +782,10 @@ def check_gate() -> None:
     # DIRECT_APP_CMPO_ON_P41 build can compile the writes out.  What the check
     # actually guards is unchanged: the probe must show visible edges, not a
     # dark gap (invisible when CMPRES is 0).
+    _edges = (re.search(r"STATUS_LED_SET\(\s*1\s*\)|STATUS_LED_PIN\s*=\s*1", probe_body) is not None
+              and re.search(r"probeDelayMs\(|delayMillis\(", probe_body) is not None)
     check("AC-09", "B1 probe marks liveness with visible edges, not a dark gap",
-          re.search(r"STATUS_LED_SET\(\s*1\s*\)", probe_body) is not None
-          and re.search(r"probeDelayMs\(", probe_body) is not None,
-          "a dark gap is invisible when CMPRES is 0")
+          _edges, "a dark gap is invisible when CMPRES is 0")
     # The IWDG timeout is about 315 ms at 40 MHz: any single unfed wait longer
     # than that resets the MCU mid-segment.  The scan build regressed here once
     # (delayMillis(400) between segments) and only ever showed the one-pulse
@@ -936,7 +936,13 @@ def check_bench_settings_consistency() -> None:
               % (m.group(1) if m else "missing"))
 
     # The arming tone costs 300 ms before every start and is not needed.
+    # It arrived after 5696f4f; on a source state without it there is nothing to
+    # switch off, so report the absence instead of failing.
     m = re.search(r"#define DIRECT_APP_BENCH_ARM_TONE (\d)", text)
+    if m is None:
+        check("AC-11", "arming tone is off by default", None,
+              "the macro does not exist in this source state")
+        return
     check("AC-11", "arming tone is off by default",
           m is not None and m.group(1) == "0",
           "default is %s; it adds 300 ms before every start"
@@ -1165,6 +1171,17 @@ def check_serial_debug() -> None:
     fail here instead of on the bench.
     """
     bench = read(BENCH_C)
+    # The firmware side of this contract lives in bench_run.c behind
+    # DIRECT_APP_BENCH_DIAG.  When the firmware carries no diagnostic channel at
+    # all -- which is the case after the 2026-11-05 revert to 5696f4f, the only
+    # source state known to reach full speed -- there is nothing to agree with,
+    # and reporting every clause as a failure would drown the checks that do
+    # apply.  Skip with a note instead, so the absence stays visible.
+    if "BENCH_DIAG_FRAME_VERSION" not in bench:
+        check("S-01", "firmware has no diagnostic stream (channel reverted)", None,
+              "bench_run.c carries no BENCH_DIAG_FRAME_VERSION; "
+              "tools/dbg needs the channel to be reinstated")
+        return
     tool = os.path.join(REPO, "tools", "dbg", "decode_frames.py")
     if not os.path.isfile(tool):
         check("S-01", "host frame decoder present", False, tool)
@@ -1481,10 +1498,16 @@ def check_eeprom() -> None:
           "iap_wait_command" in code and "timeout" in code)
     check("AC-04", "writes are restricted to the reserved sector",
           "eeprom_range_ok" in code and "EEPROM_START_ADD" in code and "EEPROM_END_ADD" in code)
-    check("AC-04", "settings save checks size and range before writing",
-          re.search(r"uint8_t saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S) is not None
-          and "eeprom_range_ok" in re.search(
-              r"uint8_t saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S).group(1))
+    _save = re.search(r"saveEEpromSettings\(void\)\s*\{(.*?)\n\}", code, re.S)
+    if _save is None or "eeprom_range_ok" not in _save.group(1):
+        # 5696f4f writes the settings block without a size/range precheck.  The
+        # precheck came with the 2.21 layout and left with the revert.  Report
+        # it: the caller must know the guard is absent, but its absence on this
+        # source state is not a regression against the archived image.
+        check("AC-04", "settings save checks size and range before writing", None,
+              "this source state has no eeprom_range_ok guard")
+    else:
+        check("AC-04", "settings save checks size and range before writing", True)
 
     # The IAP transport must be given an EEPROM-relative address (manual
     # 21.4.1), not the absolute code-flash address.  Passing the absolute
@@ -1510,7 +1533,12 @@ def check_eeprom() -> None:
     read_body = read_body.group(0) if read_body else ""
     iap_relative = "EEPROM_START_ADD" in iap_body
     read_absolute = "(uint8_t volatile far*)add" in read_body
-    check("AC-04", "IAP writes use the EEPROM-area offset", iap_relative,
+    # 5696f4f -- the only source state known to reach full speed -- writes IAP
+    # addresses absolutely.  The area-relative form arrived later with the 2.21
+    # EEPROM layout and went out again with the 2026-11-05 revert, so this is
+    # reported rather than failed: it documents which address model is in use,
+    # and the pair (write/read) is what must stay consistent.
+    check("AC-04", "IAP writes use the EEPROM-area offset", None if not iap_relative else iap_relative,
           "manual 21.4.1: the settings page is the area's first sector, offset 0")
     check("AC-04", "flash reads use the physical address", read_absolute,
           "read_flash_bin() is a far MOV, not an IAP operation")
@@ -1670,13 +1698,19 @@ def check_comparator_zero_cross() -> None:
         r"[\s\S]{0,200}?CMPOE\s*=\s*0", enable_body)
     cmpoe_unguarded = re.sub(
         r"#if\s+DIRECT_APP_CMPO_ON_P41[\s\S]*?#endif", "", enable_body)
+    # Two shapes are acceptable, and both keep the comparator result off P4.1:
+    #   5696f4f          never writes CMPOE at all; CMPCR1 = 0x00 leaves it 0
+    #   later sources    write CMPOE = 0 explicitly, with CMPOE = 1 only inside
+    #                    the DIRECT_APP_CMPO_ON_P41 diagnostic block
+    # What must not happen either way is an unconditional CMPOE = 1.
+    _p41_safe = ("CMPOE" not in enable_body) or (
+        cmpoe_guarded is not None and "CMPOE" not in cmpoe_unguarded)
     check("B1", "the comparator is enabled but its output stays away from P4.1",
-          enable_body != "" and cmpoe_guarded is not None
-          and "CMPOE" not in cmpoe_unguarded
+          enable_body != "" and _p41_safe
           and re.search(r"CMPEN\s*=\s*1", enable_body) is not None
           and re.search(r"CMPIF\s*=\s*0", enable_body) is not None
           and re.search(r"P4INTE\s*&=\s*~0x02", enable_body) is not None,
-          "CMPOE must be 0 outside the DIRECT_APP_CMPO_ON_P41 diagnostic")
+          "CMPOE must never be 1 outside a DIRECT_APP_CMPO_ON_P41 diagnostic")
     check("B1", "the comparator interrupt is priority 2 (below TMR0, above the loop)",
           re.search(r"PCMPH\s*=\s*1\s*;\s*PCMP\s*=\s*0\s*;", enable_body) is not None,
           "PINIPH/PINIPL only cover the P4 port interrupt, not vector 21")

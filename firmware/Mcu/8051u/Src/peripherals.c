@@ -156,16 +156,6 @@ void CMP_Init(void)
 	 * after the runtime blocker gate has let the motor path through (it
 	 * cannot while B2..B5 are open).
 	 */
-	/* P4.1 must stay a push-pull output in BOTH builds.
-	 *
-	 * CMPOE only routes the comparator result to the pad; it does not supply a
-	 * driver.  Measured 2026-11-04: configuring P4.1 as GPIO_Mode_AIN in the
-	 * DIRECT_APP_CMPO_ON_P41 build left LED1 completely dark, i.e. the
-	 * comparator output could not drive the pin at all.  The reference port
-	 * (ref/Icey7122 .../peripherals.c:91-92) also keeps it Out_PP + Out_FAST.
-	 *
-	 * What must NOT happen in that build is firmware *writing* the pin; that is
-	 * handled by DIRECT_APP_STATUS_LED compiling the writes out. */
 	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_PP);
 	gpio_mode_set(P4,GPIO_ModePin_1,GPIO_Mode_Out_FAST);
 	gpio_mode_set(P4,GPIO_ModePin_4 | GPIO_ModePin_5 | GPIO_ModePin_6,GPIO_Mode_AIN);
@@ -183,7 +173,7 @@ void CMP_Init(void)
 #else
 	CMPEN = CMPOE = 1;
 #endif
-	CMPCR2 = DIRECT_APP_CMPCR2_LCDTY;	//LCDTY digital filter length
+	CMPCR2 = 41;			//improtant
 	DISFLT = 0;
     // CMPCR2 &= ~(DISFLT);
 

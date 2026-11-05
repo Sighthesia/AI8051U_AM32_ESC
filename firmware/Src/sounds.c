@@ -184,16 +184,8 @@ void playInputTune(void) {
 	setCaptureCompare();
 	(*comStep[2])();
 	delayMillis(100);
-	/* This tune runs for ~300 ms in three 100 ms steps, but the watchdog
-	 * period is 12 * 32768 * 2^4 / 40 MHz = ~157 ms (WDT_PS = 4).  Reloading
-	 * only at the top left the last 143 ms uncovered, so on any target that
-	 * calls this after IWDG_Init() the watchdog reset the part mid-tune --
-	 * which replayed the startup tune and the arming tune in a loop.  One
-	 * reload per step keeps the tune inside the period. */
-	RELOAD_WATCHDOG_COUNTER();
 	SET_PRESCALER_PWM(70);
 	delayMillis(100);
-	RELOAD_WATCHDOG_COUNTER();
 	SET_PRESCALER_PWM(40);
 	delayMillis(100);
 	allOff();

@@ -345,18 +345,7 @@ void main(void)
 	 * peripheral configuration can touch the gate driver inputs. */
 	directAppInit();
 
-#if DIRECT_APP_BENCH_RUN
-	/* Say why the last reset happened, now that directAppInit() has made the
-	 * status LED an output and initAfterReset() has enabled EAXFR (needed to
-	 * read RSTFLAG in the XFR space).  Kept before the tunes so the pattern is
-	 * not confused with a reset that happens later. */
-	directAppBenchReportResetCause();
-#endif
-
 	initCorePeripherals();
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagInit();
-#endif
 
 	// enableCorePeripherals();
 
@@ -370,9 +359,6 @@ void main(void)
 #endif
 
 	loadEEpromSettings();
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagStage("eeprom_read");
-#endif
 
 #if DIRECT_APP_BENCH_RUN
 	/* Bench run mode (firmware/Src/bench_run.c): a blank part would otherwise
@@ -381,14 +367,8 @@ void main(void)
 	 * This never runs with DIRECT_APP_BENCH_RUN=0. */
 	directAppBenchEnsureSettings();
 	loadEEpromSettings();
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagStage("eeprom_ready");
-#endif
 #endif
 
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagStage("pre_gate");
-#endif
 
     if (VERSION_MAJOR != eepromBuffer.eeppack.version.major ||
 		VERSION_MINOR != eepromBuffer.eeppack.version.minor ||
@@ -398,7 +378,7 @@ void main(void)
          * automatic save could damage application flash. */
         eepromBuffer.eeppack.version.major = VERSION_MAJOR;
         eepromBuffer.eeppack.version.minor = VERSION_MINOR;
-	strncpy(eepromBuffer.eeppack.name.firmware_name, FIRMWARE_NAME, 12);
+	strncpy(eepromBuffer.eeppack.firmware_name, FIRMWARE_NAME, 12);
         eepromBuffer.eeppack.input_type = 255; /* invalid => disarmed */
     }
 
@@ -425,20 +405,10 @@ void main(void)
 	 * off, so "armed" can never be set and no commutation can start.  See
 	 * firmware/DirectApp/README.md.
 	 */
-#if DIRECT_APP_BENCH_DIAG
-	/* Report the gate decision without disturbing the guard below, whose three
-	 * statements must stay adjacent for the static check. */
-	if (!directAppMotorEnablePermitted()) {
-		directAppBenchDiagStage("gate_closed");
-	}
-#endif
 	if (!directAppMotorEnablePermitted()) {
 		directAppSafeOutputs();
 		directAppSafeIdleLoop();
 	}
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagStage("gate_open");
-#endif
 
 	/* Only an explicitly armed build reaches here. */
 #if defined(AI8051U_DIRECT_APP) && DIRECT_APP_B1_COMPARATOR_CLOSED
@@ -492,9 +462,6 @@ void main(void)
      * the Direct App safety gate: it does nothing, and re-asserts the safe
      * state instead, while any blocker is open or nFAULT is asserted. */
     directAppEnableDriver();
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagStage("driver_wake");
-#endif
 #if DIRECT_APP_BENCH_RUN
     /* The driver is awake, so the gate pins can now reach the MOSFETs.  Hand
      * them back to PWMA: the Direct App default leaves ENO=0, MOE=0 and the
@@ -540,9 +507,6 @@ void main(void)
     play_tone_flag = 5;
 #else
     playStartupTune();
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagStage("tune_done");
-#endif
 #endif
 #endif
 	zero_input_count = 0;
@@ -595,17 +559,10 @@ void main(void)
 	 * needs.  Arming earlier would let the 20 kHz loop start the motor while
 	 * playStartupTune() was still reconfiguring PWMA. */
 	directAppBenchInit();
-#if DIRECT_APP_BENCH_DIAG
-	directAppBenchDiagStage("bench_init_done");
-#endif
 #endif
 
 	while (1)
 	{
-#if DIRECT_APP_BENCH_DIAG
-		directAppBenchDiagRxPoll();
-		directAppBenchDiagPoll();
-#endif
 		e_com_time = (commutation_intervals[0] + commutation_intervals[1] +
 					  commutation_intervals[2] + commutation_intervals[3] +
 					  commutation_intervals[4] + commutation_intervals[5] + 4) >> 1;
@@ -653,20 +610,6 @@ void main(void)
 		if (signaltimeout > (LOOP_FREQUENCY_HZ >> 1)) { // half second timeout when armed;
 			static uint8_t i;
 			if (armed) {
-#if DIRECT_APP_BENCH_RUN
-				/* The bench pins the throttle internally and must never reset
-				 * itself: a reset replays the tunes, hides why it stopped, and
-				 * looks like a boot loop on the bench.  directAppBenchTick()
-				 * holds signaltimeout at 0 while it is publishing, so reaching
-				 * here means the bench has deliberately stopped (nFAULT or a
-				 * guard).  Release the bridge and stay put instead. */
-				allOff();
-				armed = 0;
-				input = 0;
-				inputSet = 0;
-				signaltimeout = 0;
-				SET_DUTY_CYCLE_ALL(0);
-#else
 				allOff();
 				armed = 0;
 				input = 0;
@@ -678,20 +621,8 @@ void main(void)
 					dma_buffer[i] = 0;
 				}
 				NVIC_SystemReset();
-#endif
 			}
 			if (signaltimeout > LOOP_FREQUENCY_HZ << 1) { // 2 second when not armed
-#if DIRECT_APP_BENCH_RUN
-				/* Same reason as the armed branch above: the bench does not
-				 * reset itself.  It has no receiver, so signaltimeout would
-				 * otherwise always reach this branch. */
-				allOff();
-				armed = 0;
-				input = 0;
-				inputSet = 0;
-				signaltimeout = 0;
-				SET_DUTY_CYCLE_ALL(0);
-#else
 				allOff();
 				armed = 0;
 				input = 0;
@@ -703,7 +634,6 @@ void main(void)
 					dma_buffer[i] = 0;
 				}
 				NVIC_SystemReset();
-#endif
 			}
 		}
 #ifdef USE_CUSTOM_LED
@@ -928,31 +858,8 @@ void main(void)
 				filter_level = map(average_interval, 100, 500, 3, 12);
 			}
 
-			/* A commutation interval below 50 us is not a real electrical
-			 * speed -- 50 us per step is 6 steps = 300 us per electrical
-			 * revolution = 48 krpm electrical, far beyond this motor.  What it
-			 * actually means is that the comparator was re-triggered almost
-			 * immediately, i.e. the loop is running away on PWM noise.
-			 *
-			 * This branch used to set filter_level = 2, the weakest value in
-			 * the whole function, exactly where the noise is strongest.  That
-			 * is a positive feedback loop: a false edge shortens the interval,
-			 * the shortened interval weakens the filter, the weaker filter
-			 * admits the next false edge.  Measured on the bench (2026-11-04,
-			 * /tmp/f2.csv): during the first ~3 s commutation_interval hits
-			 * values like 2, 36, 39, 45, 52, 63 us with filter_level = 2, then
-			 * the loop finds its feet and settles at 236 us -- so the existing
-			 * mechanics do recover, but only after the rotor has been buzzed
-			 * for seconds.  That is the "high-pitched squeal, occasionally
-			 * spins" report.
-			 *
-			 * Inverting it breaks the feedback: the implausible interval now
-			 * demands the strongest filter, which removes the noise that
-			 * produced it.  The cost is that a genuine very-high-speed run
-			 * above ~48 krpm electrical would be over-filtered, which this
-			 * bench cannot reach and the 10 % throttle limit forbids anyway. */
 			if (commutation_interval < 50) {
-				filter_level = 10;
+				filter_level = 2;
 			}
 
             if (eepromBuffer.eeppack.auto_advance) {
