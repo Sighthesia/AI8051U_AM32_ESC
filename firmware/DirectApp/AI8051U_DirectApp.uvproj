@@ -370,6 +370,11 @@
           <GroupName>8051u</GroupName>
           <Files>
             <File>
+              <FileName>am32_221_contract.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Mcu\8051u\Src\am32_221_contract.c</FilePath>
+            </File>
+            <File>
               <FileName>commutate.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Mcu\8051u\Src\commutate.c</FilePath>
@@ -836,6 +841,11 @@
         <Group>
           <GroupName>8051u</GroupName>
           <Files>
+            <File>
+              <FileName>am32_221_contract.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Mcu\8051u\Src\am32_221_contract.c</FilePath>
+            </File>
             <File>
               <FileName>commutate.c</FileName>
               <FileType>1</FileType>

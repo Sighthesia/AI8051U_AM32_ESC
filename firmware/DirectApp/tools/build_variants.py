@@ -308,6 +308,14 @@ VARIANTS = {
     "ss10hold": stage_entry(200, 200),
     "ss15hold": stage_entry(298, 298),
 
+    # The same duty and soft-start as ss15hold, built on the am32-221-upgrade
+    # branch where am32_221_contract.c is compiled in.  It is a SEPARATE name on
+    # purpose: ss15hold means "the bytes that were measured at full speed on
+    # 1700KV", and that sha must not change on one branch and not another.  This
+    # one costs 3 bytes of code (three empty contract functions) and has not been
+    # run yet, so it must not be confused with the baseline.
+    "ss15hold221": stage_entry(298, 298),
+
     # ss15hold plus the serial diagnostic, so the start-up handover can be
     # sampled instead of guessed at.  Same duty/soft-start defines as ss15hold;
     # only BENCH_DIAG is added.  This is the image to use with
@@ -401,7 +409,7 @@ def read_defines() -> str:
     return m.group(1) if m else ""
 
 
-def build(name: str, extra: str, desc: str, force_archive: bool = False) -> bool:
+def build(name: str, extra: str, desc: str, force_archive_names=()) -> bool:
     defines = BASE + ("," + extra if extra else "")
     set_defines(defines)
     # Wipe the object directory before every variant.
@@ -477,17 +485,26 @@ def build(name: str, extra: str, desc: str, force_archive: bool = False) -> bool
     # change when that happens, so the next flash and the next record both refer
     # to a different binary than the one the archive documents.  Overwriting is
     # occasionally legitimate (deliberately re-baselining), hence the flag.
-    if name in KEEP_IMAGES and not force_archive and os.path.isdir(dest):
+    if name in KEEP_IMAGES and os.path.isdir(dest):
         hex_path = os.path.join(dest, "AI8051U_BenchRun_%s.hex" % name)
         if os.path.isfile(hex_path):
             with open(hex_path, "rb") as handle:
                 have = hashlib.sha256(handle.read()).hexdigest()[:16]
             if have.startswith(PROTECTED_SHA.get(name, "")):
-                print("\n!!! %s is a protected archive (%s) and will not be "
-                      "overwritten.\n    Rebuild it only if you are "
-                      "deliberately re-baselining, and then pass "
-                      "--force-archive." % (name, have))
-                return True
+                # The baseline is not merely "protected against accidental
+                # overwrite"; it is the only image with evidence of running at
+                # full speed, and it has been lost four times.  --force-archive
+                # is a global flag that was passed for an unrelated variant and
+                # silently took this one with it, so the flag alone is no longer
+                # enough: re-baselining requires naming the variant explicitly.
+                if name not in force_archive_names:
+                    print("\n!!! %s is the baseline (%s) and will not be "
+                          "overwritten.\n    Re-baselining it needs "
+                          "--force-archive %s, not a bare --force-archive."
+                          % (name, have, name))
+                    return True
+                print("\n!!! re-baselining %s (%s) because --force-archive %s "
+                      "was given explicitly" % (name, have, name))
     os.makedirs(dest, exist_ok=True)
     shutil.copy2(os.path.join(PROJ_DIR, "Objects/BenchRun/AI8051U_BenchRun.hex"),
                  os.path.join(dest, "AI8051U_BenchRun_%s.hex" % name))
@@ -575,8 +592,25 @@ def write_manifest() -> None:
 
 def main() -> int:
     argv = sys.argv[1:]
-    force_archive = "--force-archive" in argv
-    explicit = [a for a in argv if a != "--force-archive"]
+    # --force-archive used to be a bare flag, and passing it for one variant
+    # took every protected archive with it -- that is how the baseline was lost
+    # the fourth time.  It now names the variants it applies to.  A bare
+    # --force-archive is still accepted for retired, unprotected variants, but
+    # it never covers a PROTECTED_SHA entry.
+    force_archive_names = set()
+    explicit = []
+    want_force = False
+    for arg in argv:
+        if arg == "--force-archive":
+            want_force = True
+        elif want_force and arg in VARIANTS:
+            force_archive_names.add(arg)
+            want_force = False
+        elif arg.startswith("--force-archive="):
+            force_archive_names.add(arg.split("=", 1)[1])
+        else:
+            want_force = False
+            explicit.append(arg)
     # Default builds only the active set; retired variants need an explicit name.
     wanted = explicit or [n for n in VARIANTS if n not in RETIRED]
     unknown = [w for w in wanted if w not in VARIANTS]
@@ -592,7 +626,7 @@ def main() -> int:
     try:
         for name in wanted:
             extra, desc = VARIANTS[name]
-            results[name] = build(name, extra, desc, force_archive)
+            results[name] = build(name, extra, desc, force_archive_names)
     finally:
         set_defines(original)
         print("\nrestored original BenchRun defines")
