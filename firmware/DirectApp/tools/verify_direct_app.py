@@ -208,6 +208,22 @@ def check_variant_manifest() -> None:
     check("C-07", "recorded hashes match the hex files", not stale,
           "; ".join(stale[:5]))
 
+    # The ss15hold image is the only one with evidence of working (full speed on
+    # the 1700KV motor, 2026-11-04) and it cannot be rebuilt: the current source
+    # yields code 15876 instead of 15393, with filter_level changed 2 -> 10, and
+    # that build was measured not to reach full speed.  Two paths destroyed it
+    # once already -- prune_retired() deleting the directory, and an explicit
+    # `build_variants.py ss15hold` overwriting the hex with a current-source
+    # build.  KEEP_IMAGES protects the first; this check catches the second.
+    BASELINE = {"ss15hold": "9a8aa233ba8118c3"}
+    for name, want in sorted(BASELINE.items()):
+        entry = recorded.get(name)
+        got = (entry or {}).get("sha256", "")
+        check("C-07", "baseline %s is still the archived image" % name,
+              got.startswith(want),
+              "manifest says %s, expected %s -- rebuild with git checkout, "
+              "do not rebuild from source" % (got[:16] or "(absent)", want))
+
 
 # --------------------------------------------------------------------------
 # AC-01 / AC-02 / C-03 : the Keil project itself

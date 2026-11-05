@@ -24,6 +24,15 @@ PROJ = os.path.join(PROJ_DIR, "AI8051U_DirectApp.uvproj")
 WINE_PREFIX = "/home/Sighthesia/.local/share/c251-wine"
 UV4 = (WINE_PREFIX + "/drive_c/users/Sighthesia/AppData/Local"
        "/Keil_v5/UV4/UV4.exe")
+# Retired variants whose archived image must survive prune_retired().
+#
+# ss15hold is the only image with evidence of working (full speed on the 1700KV
+# motor, 2026-11-04) and it cannot be rebuilt from the current source -- the
+# result is a different binary whose filter_level differs, measured not to reach
+# full speed.  Deleting it therefore deletes the only known-good reference, which
+# is what happened once already.
+KEEP_IMAGES = {"ss15hold"}
+
 OUTROOT = os.path.join(PROJ_DIR, "bench-variants")
 MANIFEST = os.path.join(OUTROOT, "manifest.json")
 
@@ -47,8 +56,15 @@ RETIRED = {
     "d225", "d250", "d275", "d325", "d350", "d375",
     "thr15", "thr20",
 
-    # Soft-start experiments: the start/run split is now part of the profile,
-    # and ss10hold/ss15hold answered the self-check question.
+    # Soft-start experiments: the start/run split is now part of the profile.
+    #
+    # ss15hold is NOT retired in the ordinary sense -- it is the only image with
+    # real evidence of working (full speed on 1700KV, 2026-11-04), and it cannot
+    # be rebuilt: the current source produces a different binary (15876 vs 15393)
+    # whose filter_level went 2 -> 10, which changes zero-cross behaviour and was
+    # measured not to reach full speed.  It stays listed here so the default run
+    # does not overwrite it, and prune_retired() is told to keep its directory via
+    # KEEP_IMAGES.  Do not remove it from KEEP_IMAGES.
     "ss10hold", "ss15hold", "ss20", "ss20s10",
 
     # Coarse duty sweep: replaced by the profile for high->low and braking.
@@ -348,6 +364,19 @@ def read_defines() -> str:
 def build(name: str, extra: str, desc: str) -> bool:
     defines = BASE + ("," + extra if extra else "")
     set_defines(defines)
+    # Wipe the object directory before every variant.
+    #
+    # UV4 is incremental: it recompiles a source only when the source is newer
+    # than its .obj.  Switching the Define field does not touch the sources, so
+    # the objects from the *previous* variant get linked into this one.  The
+    # result depends on build order, not on the defines -- the same variant
+    # built after different neighbours produced different code sizes and a
+    # different sha256 (ss15hold: 15393 archived vs 15876 rebuilt from identical
+    # sources and identical defines, while base_rx in the same run reproduced
+    # exactly).  That is unreproducible-by-construction, and it silently
+    # invalidates every "the sha did not change" claim in the bench records.
+    shutil.rmtree(os.path.join(PROJ_DIR, "Objects", "BenchRun"),
+                  ignore_errors=True)
     # UV4 writes its log with fopen(); if the directory does not exist the open
     # fails, no Program Size line appears, and this function used to report
     # BUILD FAILED even though the link had succeeded and Objects/BenchRun held
@@ -421,7 +450,7 @@ def prune_retired() -> None:
     reproduced with an explicit name.
     """
     removed = []
-    for name in sorted(RETIRED):
+    for name in sorted(RETIRED - KEEP_IMAGES):
         dest = os.path.join(OUTROOT, name)
         if os.path.isdir(dest):
             shutil.rmtree(dest)
