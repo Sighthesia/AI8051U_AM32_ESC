@@ -1,6 +1,7 @@
 #include "main.h"
 #include "commutate.h"
 #include "direct_app.h"
+#include "direct_app_hooks.h"
 #include "bench_run.h"
 #include "eeprom.h"
 #include "mcu.h"
@@ -110,11 +111,11 @@ uint16_t armed_timeout_count = 0; // 握手超时计数器
 
 
 void tenKhzRoutine(void){
-#if DIRECT_APP_BENCH_RUN
-	/* Bench run mode keeps the throttle and armed state pinned at 20 kHz, so
-	 * the normal AM32 input path below starts the motor and keeps it running. */
-	directAppBenchTick();
-#endif
+	/* H6: the 20 kHz hook.  Forwards to directAppBenchTick() in bench builds and
+	 * does nothing in the default image.  Nothing else lives here on purpose --
+	 * see docs/AM32_221_HOOK_DESIGN.md section 6 on why this path is not the
+	 * place to add logic. */
+	directAppHookMainLoopTick();
 	duty_cycle = duty_cycle_setpoint;
 	tenkhzcounter++;
 	ledcounter++;
@@ -341,9 +342,9 @@ void main(void)
 	 */
 	initAfterReset();
 
-	/* Establish a "nothing drives the bridge" GPIO state before any
+	/* H1: establish a "nothing drives the bridge" GPIO state before any
 	 * peripheral configuration can touch the gate driver inputs. */
-	directAppInit();
+	directAppHookPreInit();
 
 	initCorePeripherals();
 
@@ -382,42 +383,22 @@ void main(void)
         eepromBuffer.eeppack.input_type = 255; /* invalid => disarmed */
     }
 
-    /* Direct App safety: a blank/malformed EEPROM or a future main-branch edit
-     * must never leave the ESC armed.  Force the disarmed state after settings
-     * load, independent of the version check above. */
-    armed = 0;
-    inputSet = 0;
-    newinput = 0;
-    adjusted_input = 0;
-    EDT_ARMED = 0;
-    EDT_ARM_ENABLE = 0;
-
-    /* While the B3 throttle input blocker is open there is no input path, so
-     * lock the motor path even if a build accidentally sets the enable ack. */
-#if !DIRECT_APP_B3_INPUT_CLOSED
-    directAppSafeOutputs();
-    directAppSafeIdleLoop();
-#endif
-
-	/*
-	 * Safety gate: while any Direct App blocker is still open (the default)
-	 * this never returns.  The bridge stays disabled and the 20 kHz loop stays
-	 * off, so "armed" can never be set and no commutation can start.  See
-	 * firmware/DirectApp/README.md.
-	 */
-	if (!directAppMotorEnablePermitted()) {
-		directAppSafeOutputs();
-		directAppSafeIdleLoop();
+	/* H2: force the disarmed state, then ask the gate whether the motor path
+	 * may proceed at all.  A blank/malformed EEPROM or a future main-branch edit
+	 * must never leave the ESC armed, so this runs after the settings load and
+	 * independently of the version check above.
+	 *
+	 * Returns 0 while any Direct App blocker is still open (the default).  The
+	 * bridge stays disabled and the 20 kHz loop stays off, so "armed" can never
+	 * be set and no commutation can start.  See firmware/DirectApp/README.md. */
+	if (!directAppHookPostSettings()) {
+		directAppHookSafeIdle();        /* does not return */
 	}
 
-	/* Only an explicitly armed build reaches here. */
-#if defined(AI8051U_DIRECT_APP) && DIRECT_APP_B1_COMPARATOR_CLOSED
-	/* B1 comparator path (see Inc/direct_app.h): comparator on, zero crosses
-	 * on the comparator's own interrupt (vector 21), P4.1 stays the status
-	 * LED.  This only runs when the whole gate above has let the motor path
-	 * through; with B1 open this code is not compiled. */
-	directAppEnableComparatorZeroCross();
-#endif
+	/* H3: only an explicitly armed build reaches here.  Comparator on, zero
+	 * crosses on the comparator's own interrupt (vector 21), P4.1 stays the
+	 * status LED.  With B1 open the hook is empty. */
+	directAppHookEnableZeroCross();
 	ET0 = 1;
 	IE2 |= 0x40;
 
@@ -461,14 +442,10 @@ void main(void)
     /* Bring the DRV8320H out of shutdown (P3.5).  This call is rate limited by
      * the Direct App safety gate: it does nothing, and re-asserts the safe
      * state instead, while any blocker is open or nFAULT is asserted. */
-    directAppEnableDriver();
-#if DIRECT_APP_BENCH_RUN
-    /* The driver is awake, so the gate pins can now reach the MOSFETs.  Hand
-     * them back to PWMA: the Direct App default leaves ENO=0, MOE=0 and the
-     * counter stopped, and without this the startup tune below is silent and
-     * the motor path would never switch. */
-    directAppBenchReleasePwm();
-#endif
+    /* H4 then H5, in that order and not the other way round: the driver has to
+     * be awake before the gate pins reach the MOSFETs. */
+    directAppHookEnableDriver();
+    directAppHookReleasePwm();
 #endif
 #ifdef USE_LED_STRIP
     send_LED_RGB(125, 0, 0);

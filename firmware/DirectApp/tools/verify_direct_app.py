@@ -32,6 +32,7 @@ TARGETS = os.path.join(FW, "Inc", "targets.h")
 DIRECT_H = os.path.join(FW, "Inc", "direct_app.h")
 DIRECT_C = os.path.join(FW, "Src", "direct_app.c")
 MAIN_C = os.path.join(FW, "Src", "main.c")
+HOOKS_C = os.path.join(FW, "Src", "direct_app_hooks.c")
 BENCH_C = os.path.join(FW, "Src", "bench_run.c")
 SOUNDS_C = os.path.join(FW, "Src", "sounds.c")
 VERSION_H = os.path.join(FW, "Inc", "version.h")
@@ -1488,22 +1489,31 @@ def check_main() -> None:
           "checkDeviceInfo" not in code and "DEVINFO_MAGIC" not in code and "0xFF1000" not in code)
     check("AC-03", "reset entry uses initAfterReset (no jump handshake)",
           "initAfterReset();" in code and "RSTFLAG" not in code)
+    # main.c now reaches the safety chain through the six hooks
+    # (firmware/Src/direct_app_hooks.c) instead of calling directApp* directly.
+    # The checks below therefore assert the hook names; what they are guarding is
+    # unchanged -- ordering, that the gate is consulted, and that the driver is
+    # only ever woken through it.
     check("AC-07", "safe GPIO state set before peripheral init",
-          code.index("directAppInit();") < code.index("initCorePeripherals();"))
+          code.index("directAppHookPreInit();") < code.index("initCorePeripherals();"))
     check("AC-07", "motor path is guarded before it can run",
-          re.search(r"if \(!directAppMotorEnablePermitted\(\)\) \{\s*directAppSafeOutputs\(\);\s*directAppSafeIdleLoop\(\);\s*\}",
+          re.search(r"if \(!directAppHookPostSettings\(\)\) \{\s*directAppHookSafeIdle\(\);",
                     code) is not None)
     check("AC-07", "armed is re-checked against the gate",
           re.search(r"if \(!directAppMotorEnablePermitted\(\)\) \{\s*armed = 0;", code) is not None)
     check("AC-07", "driver enable is requested only through the gate",
-          "directAppEnableDriver();" in code)
+          "directAppHookEnableDriver();" in code
+          and "directAppEnableDriver();" not in code)
     check("AC-04", "blank EEPROM cannot start a motor (defaults leave no input type)",
           "loadEEpromSettings();" in code)
+    # The disarmed forcing and the B3 lock moved into directAppHookPostSettings(),
+    # so assert them there rather than in main.c.
+    hooks = code_of(read(HOOKS_C))
     check("AC-04", "Direct App forces disarmed state after settings load",
           re.search(r"armed\s*=\s*0\s*;\s*inputSet\s*=\s*0\s*;\s*newinput\s*=\s*0\s*;\s*adjusted_input\s*=\s*0\s*;\s*EDT_ARMED\s*=\s*0\s*;\s*EDT_ARM_ENABLE\s*=\s*0\s*;",
-                    code) is not None)
+                    hooks) is not None)
     check("AC-04", "B3 input blocker locks the motor path when open",
-          re.search(r"#if\s*!DIRECT_APP_B3_INPUT_CLOSED\s*\n\s*directAppSafeOutputs\(\);\s*\n\s*directAppSafeIdleLoop\(\);", code) is not None)
+          re.search(r"#if\s*!DIRECT_APP_B3_INPUT_CLOSED\s*\n\s*return 0;", hooks) is not None)
     check("AC-09", "B1 probe build takes over right after peripheral init",
           re.search(r"#if DIRECT_APP_B1_PROBE\s*\n\s*directAppSafeOutputs\(\);\s*\n\s*directAppB1ProbeLoop\(\);",
                     code) is not None
@@ -1736,10 +1746,17 @@ def check_comparator_zero_cross() -> None:
     check("B1", "the comparator interrupt is priority 2 (below TMR0, above the loop)",
           re.search(r"PCMPH\s*=\s*1\s*;\s*PCMP\s*=\s*0\s*;", enable_body) is not None,
           "PINIPH/PINIPL only cover the P4 port interrupt, not vector 21")
+    # The gate and the comparator are now separate hooks; what must hold is that
+    # main.c enables the comparator only *after* the gate hook, and the gate hook
+    # is the one that can never return.
+    # The gate hook is called as `if (!directAppHookPostSettings())`, so match the
+    # name without the trailing semicolon.
+    _zc = "directAppHookEnableZeroCross("
+    _gate = "directAppHookPostSettings("
     check("B1", "the comparator is only enabled after the runtime gate",
-          "directAppEnableComparatorZeroCross();" in main_c
-          and main_c.index("directAppEnableComparatorZeroCross();")
-          > main_c.index("directAppSafeIdleLoop();"))
+          _zc in main_c and _gate in main_c
+          and main_c.index(_zc) > main_c.index(_gate),
+          "the zero-cross hook must come after the gate hook")
 
 
 def main() -> int:
