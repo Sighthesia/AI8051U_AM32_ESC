@@ -225,15 +225,15 @@ def check_variant_manifest() -> None:
               "do not rebuild from source" % (got[:16] or "(absent)", want))
 
 
-    # Every recorded variant must say where EDATA ran out of space for variables
-    # and the stack began.  Two builds with the same 15393 bytes of code and no
-    # instruction reading the variable that differed turned at different speeds;
-    # what separated them was this number (0x280 and 0x281 ran, 0x282 with a
-    # different variable layout also ran, 0x282 with ic_interrupt_counter at
-    # 0x281 did not).  Non-monotonic, so it is not an alignment rule and the
-    # cause is still unknown -- but it is the first thing to compare when a
-    # variant turns slowly, so it has to be present and it has to be recorded at
-    # build time rather than reconstructed later.
+    # Record where EDATA runs out of space for variables and the stack begins.
+    #
+    # This is NOT a proven predictor.  An earlier round concluded that the stack
+    # start explained a speed difference; re-running the same image gave the
+    # opposite result and the conclusion was withdrawn.  The number is kept
+    # because builds with identical code size have been observed to behave
+    # differently, so when a variant turns slowly there has to be *something*
+    # recorded at build time to compare against -- and this is cheap.  Treat it
+    # as a lead, never as a cause.
     # Variants archived before this field existed cannot get one without being
     # rebuilt, and rebuilding the baseline is exactly what must not happen.  So
     # a missing number is reported (None) rather than failed: the absence stays

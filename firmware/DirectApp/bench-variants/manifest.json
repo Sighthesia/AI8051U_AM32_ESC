@@ -151,7 +151,7 @@
   "code": "15393",
   "bytes": 50539,
   "sha256": "4fc9cb836dfed192071bd224b5f6349435237fdc4c6ac5b0a29495aa4566f7d0",
-  "description": "EDATA layout experiment expC -- code identical to ss15hold, only variable placement differs",
+  "description": "EDATA experiment C -- variable placed in stc8051u_it.c. Tested SLOW once, then FULL SPEED on re-test: the single-run result was not reproducible, which is why no address-based rule is asserted anywhere.",
   "edata_stack_start": "0x000282"
  },
  {
