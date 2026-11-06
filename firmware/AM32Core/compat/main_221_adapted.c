@@ -216,6 +216,9 @@ an settings option)
 				 - add droneCAN
 */
 #include "am32_221_compat.h"
+#include "direct_app.h"
+#include "direct_app_hooks.h"
+#include "bench_run.h"
 #include "adc.h"
 #include "functions.h"
 #include "kiss_telemetry.h"
@@ -1338,6 +1341,10 @@ if (!stepper_sine && armed) {
 void tenKhzRoutine()
 { // 20khz as of 2.00 to be renamed
     int i; /* C90 */
+
+    /* [Direct App] H6：20 kHz 钩子，台架镜像里维持油门与 armed 状态。
+     * 这是热路径，只做转发，不加任何判断。 */
+    directAppHookMainLoopTick();
     duty_cycle = duty_cycle_setpoint;
     tenkhzcounter++;
     ledcounter++;
@@ -1789,12 +1796,33 @@ int main(void)
     enableCorePeripherals();
     initAfterJump();
 #else
-    initAfterJump();
+    /* [Direct App] H1：先建立「不驱动桥」的 GPIO 状态，再让任何外设配置碰
+     * 栅极驱动引脚。initAfterReset() 是直启镜像的复位入口（无 bootloader）。 */
+    initAfterReset();
+    directAppHookPreInit();
+
+    initAfterJump();          /* 2.21 契约符号，本平台是空实现 */
     checkDeviceInfo();
     initCorePeripherals();
     enableCorePeripherals();
     loadEEpromSettings();
 #endif
+
+#if DIRECT_APP_BENCH_RUN
+    /* 台架模式：空白芯片否则会被下面的 blank-EEPROM 规则判为 disarmed，
+     * 启动音永远到不了。先备一份最小设置再重新加载。 */
+    directAppBenchEnsureSettings();
+    loadEEpromSettings();
+#endif
+
+    /* [Direct App] H2：强制 disarmed，然后判定电机路径是否放行。
+     * 任一阻断项仍打开时返回 0，进入安全空闲循环（不返回）。 */
+    if (!directAppHookPostSettings()) {
+        directAppHookSafeIdle();
+    }
+
+    /* [Direct App] H3：放行之后才使能过零比较器。B1 未关闭时钩子为空。 */
+    directAppHookEnableZeroCross();
 
     if (VERSION_MAJOR != eepromBuffer.eeppack.version.major || VERSION_MINOR != eepromBuffer.eeppack.version.minor || EEPROM_VERSION > eepromBuffer.eeppack.eeprom_version) {
         eepromBuffer.eeppack.version.major = VERSION_MAJOR;
@@ -1837,6 +1865,13 @@ int main(void)
 #ifdef MCU_G031
     GPIOA->BRR = LL_GPIO_PIN_11;
     GPIOA->BSRR = LL_GPIO_PIN_12;    // Pa12 attached to enable on dev board
+#endif
+#ifdef STC
+    /* [Direct App] H4 → H5，顺序不可颠倒：DRV8320H 必须先醒，栅极引脚才能
+     * 到达 MOSFET。H4 受安全闸门限速（闸门开着时它什么都不做，改为重申安全
+     * 状态）；H5 把栅极引脚交还 PWMA，默认镜像留着 ENO=0/MOE=0 计数器停止。 */
+    directAppHookEnableDriver();
+    directAppHookReleasePwm();
 #endif
 #ifdef USE_LED_STRIP
     send_LED_RGB(125, 0, 0);

@@ -272,7 +272,7 @@
               <MiscControls></MiscControls>
               <Define></Define>
               <Undefine></Undefine>
-              <IncludePath>..\Inc;..\Mcu\8051u\Inc</IncludePath>
+              <IncludePath>..\Inc;..\Mcu\8051u\Inc;..\AM32Core\compat</IncludePath>
             </VariousControls>
           </C251>
           <Ax51>
@@ -749,7 +749,7 @@
               <MiscControls></MiscControls>
               <Define>DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1</Define>
               <Undefine></Undefine>
-              <IncludePath>..\Inc;..\Mcu\8051u\Inc</IncludePath>
+              <IncludePath>..\Inc;..\Mcu\8051u\Inc;..\AM32Core\compat</IncludePath>
             </VariousControls>
           </C251>
           <Ax51>

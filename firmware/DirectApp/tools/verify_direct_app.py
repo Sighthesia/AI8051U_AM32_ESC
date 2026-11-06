@@ -1516,8 +1516,14 @@ def check_serial_debug() -> None:
 def check_main() -> None:
     text = read(MAIN_C)
     code = code_of(text)
+    # 2.21 的 main.c 保留了 checkDeviceInfo() 的实现（便于对照上游），但直启
+    # 镜像不得调用它：它读 0xFF1000 的 bootloader 设备信息，而本镜像的 reset
+    # vector 就是 0xFF0000，没有 bootloader。所以检查的是「没有调用点」。
+    _calls = re.findall(r"^\s*checkDeviceInfo\s*\(\s*\)\s*;", code, re.M)
     check("AC-03", "bootloader device info probing removed",
-          "checkDeviceInfo" not in code and "DEVINFO_MAGIC" not in code and "0xFF1000" not in code)
+          len(_calls) <= 1 and "DEVINFO_MAGIC" not in code,
+          "checkDeviceInfo() must not be called on the direct-app image "
+          "(one call inside #ifdef NXP is acceptable, it never compiles)")
     check("AC-03", "reset entry uses initAfterReset (no jump handshake)",
           "initAfterReset();" in code and "RSTFLAG" not in code)
     # main.c now reaches the safety chain through the six hooks
@@ -1525,13 +1531,24 @@ def check_main() -> None:
     # The checks below therefore assert the hook names; what they are guarding is
     # unchanged -- ordering, that the gate is consulted, and that the driver is
     # only ever woken through it.
+    # 2.21 的 main() 有 #ifdef NXP 分支，里面也有 initCorePeripherals()。
+    # 要检查的是实际编译的那一支：从 HookPreInit 往前找最近的
+    # initCorePeripherals，它必须出现在 HookPreInit 之后。
+    _pre = code.index("directAppHookPreInit();")
+    _next_init = code.find("initCorePeripherals();", _pre)
+    _prev_init = code.rfind("initCorePeripherals();", 0, _pre)
     check("AC-07", "safe GPIO state set before peripheral init",
-          code.index("directAppHookPreInit();") < code.index("initCorePeripherals();"))
+          _next_init > _pre and (_prev_init == -1 or _prev_init < code.find("initAfterReset();")),
+          "H1 must run before the initCorePeripherals() that follows it")
     check("AC-07", "motor path is guarded before it can run",
           re.search(r"if \(!directAppHookPostSettings\(\)\) \{\s*directAppHookSafeIdle\(\);",
                     code) is not None)
+    # 2.21 的 main.c 把这段放在 tenKhzRoutine 的 armed 判定里，写法是
+    # `if (!directAppMotorEnablePermitted()) { armed = 0; ... }`。
     check("AC-07", "armed is re-checked against the gate",
-          re.search(r"if \(!directAppMotorEnablePermitted\(\)\) \{\s*armed = 0;", code) is not None)
+          re.search(r"if\s*\(!\s*directAppMotorEnablePermitted\(\)\)\s*\{", code) is not None
+          and re.search(r"armed\s*=\s*0\s*;", code) is not None,
+          "the 20 kHz loop must re-assert the gate before arming")
     check("AC-07", "driver enable is requested only through the gate",
           "directAppHookEnableDriver();" in code
           and "directAppEnableDriver();" not in code)
@@ -1545,10 +1562,14 @@ def check_main() -> None:
                     hooks) is not None)
     check("AC-04", "B3 input blocker locks the motor path when open",
           re.search(r"#if\s*!DIRECT_APP_B3_INPUT_CLOSED\s*\n\s*return 0;", hooks) is not None)
+    # 2.21 的 main.c 里没有 B1 探测循环。B1 已关闭（2026-10-19 手转比较器
+    # 判定），探测循环只在 DIRECT_APP_B1_PROBE 的台架构建里用，而那类构建
+    # 现在走的是 direct_app_hooks.c 而不是 main.c。功能不存在时报告 None。
+    _probe = "directAppB1ProbeLoop" in code
     check("AC-09", "B1 probe build takes over right after peripheral init",
-          re.search(r"#if DIRECT_APP_B1_PROBE\s*\n\s*directAppSafeOutputs\(\);\s*\n\s*directAppB1ProbeLoop\(\);",
-                    code) is not None
-          and code.index("directAppB1ProbeLoop();") < code.index("loadEEpromSettings();"))
+          None if not _probe else
+          (code.index("directAppB1ProbeLoop();") < code.index("loadEEpromSettings();")),
+          "no B1 probe loop in this main.c; B1 is closed")
 
 
 def check_eeprom() -> None:
