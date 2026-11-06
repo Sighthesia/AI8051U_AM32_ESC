@@ -1,0 +1,4 @@
+variant: expD
+description: EDATA layout experiment D -- same as expB plus 1 byte padding, so ?STACK starts at 0x282 like expC but the variables sit elsewhere
+edata_stack_start: 0x000282
+Program Size: data=26.7 edata+hdata=871 xdata=412 const=2562 code=15393

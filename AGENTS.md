@@ -154,6 +154,67 @@ git switch -c am32-221-upgrade 5696f4f
 
 上机需要换 `DirectApp` 镜像、重开 B2–B5 并验证过流/堵转/低压保护实际生效。
 
+## EDATA 布局会改变转速（2026-11-06，原因未查明）
+
+### 先记住操作规则
+
+**某个变体变慢时，第一个要对比的不是 code 大小，而是 `?STACK` 起始地址和
+`ic_interrupt_counter` 的地址。** 两者都记录在 `bench-variants/<变体>/build.txt`
+的 `edata_stack_start:` 行里，构建时自动写入。
+
+### 实测数据
+
+四个版本，code 全部是 **15393 字节，与基线完全相同**，且 expB/expC 里没有任何
+指令读那个新加的变量。转速却不同：
+
+| 版本 | edata | `?STACK` | `ic_interrupt_counter` | 与基线字节差异 | 转速 |
+|---|---|---|---|---|---|
+| 基线 `9a8aa233` | 869 | `0x280` | `0x1F` | — | ✅ 全速 |
+| `expB` `893aa23f` | 870 | `0x281` | `0x280` | 3 | ✅ 全速 |
+| `expC` `4fc9cb83` | 870 | `0x282` | **`0x281`** | 3 | ❌ **低速** |
+| `expD` `586d641a` | 871 | `0x282` | `0x1F` | 1 | ✅ 全速 |
+
+`expD` 是为排除「栈起始地址」而造的：它和 `expC` 的 `?STACK` 同为 `0x282`，
+但变量布局不同，结果全速。**所以栈起始地址本身不是原因。**
+
+`expB` 与 `expC` 的唯一实质差别是 `ic_interrupt_counter` 在 `0x280` 还是 `0x281`。
+
+### 这个结果是非单调的，注意不要套用简单规则
+
+`0x1F` 快、`0x280` 快、`0x281` 慢、`0x282`（换成别的变量布局）又快。
+所以**不是对齐规则，也不是「越过 0x100 直接寻址边界」那么简单**——
+`expB` 的 `0x280` 同样越过该边界却全速。
+
+### 已排除的假设（都有数据）
+
+| 假设 | 证据 |
+|---|---|
+| code 变大拖慢 | 四个版本 code 全为 15393 |
+| 热路径膨胀 | `directAppBenchTick` = `0xD7` = 215 字节，与 `5696f4f` 相同 |
+| `volatile` 读 EDATA 的开销 | 反汇编 `.lst` 里 `if` 判断周期数与直接读设置**完全一致** |
+| 相函数变慢 | 改回直接读只省 1 字节/相，code 总量不变 |
+| EEPROM 版本判断 | `EEPROM_VERSION` 仍是 2，未改 |
+| defines 差异 | `stage_entry(298,298)` 两边完全相同 |
+| 栈起始地址 | `expD` 与 `expC` 同为 `0x282`，`expD` 全速 |
+
+### 为什么停止追查
+
+需要反汇编中断服务程序做指令级追踪才能确认，成本已超出收益。而且接 2.21 后
+整个 EDATA 布局会再变一次，现在的具体偏移没有意义。
+
+**保留的是方法**：构建时记录 `?STACK`，变慢时先对比它和 `ic_interrupt_counter`。
+
+### 第四个丢基线的教训：不要执行破坏性验证
+
+今天两次因「验证保护机制有效」而真的覆盖了基线：
+
+1. 用 `--force-archive` 构建 `ss15hold` 去验证契约文件的影响
+2. 用 `--force-archive ss15hold` 去验证「显式命名可以覆盖」
+
+**正确做法是检查代码路径，不要执行那个分支。** 恢复靠
+`git checkout HEAD -- firmware/DirectApp/bench-variants/ss15hold/`，
+然后重建 `manifest.json`（`ss15hold` 的 sha 会被一起改掉）。
+
 ## 排查方法论（2026-11-05 的教训，代价很高）
 
 ### 先测量，再改代码
@@ -275,7 +336,7 @@ for line in open('firmware/DirectApp/Listings/BenchRun/AI8051U_BenchRun.map'):
 ## 静态校验
 - `python3 firmware/DirectApp/tools/verify_direct_app.py`，期望 `0 failure(s)`。
   它检查工程/引脚/EEPROM/向量/闸门/串口协议，但**不能替代编译与上机验证**。
-  **当前 185 checks / 7 warning / 0 failure**（回退到 `5696f4f` 之前是
+  **当前 186 checks / 8 warning / 0 failure**（回退到 `5696f4f` 之前是
   237 checks / 4 warning）。
 - 回退后少掉的检查针对的是**已随回退移除的功能**（串口诊断契约、EEPROM 范围预检、
   arming tone 宏等）。它们现在以 `None`（WARN）报告而不是 FAIL，

@@ -409,6 +409,37 @@ def read_defines() -> str:
     return m.group(1) if m else ""
 
 
+MAP = os.path.join(PROJ_DIR, "Listings/BenchRun/AI8051U_BenchRun.map")
+
+
+def stack_start() -> str:
+    """起始地址 of ?STACK in EDATA, as hex, or None.
+
+    The bench found that two builds with identical code size -- 15393 bytes in
+    both, and not a single instruction reading the variable that differs -- turn
+    at different speeds.  What separated them was where EDATA ran out of space
+    for variables and the stack began: 0x280 and 0x281 ran at full speed, 0x282
+    did not.  That is not explainable yet, and a non-monotonic result means it is
+    not a simple alignment rule either.  Since it is cheap to record, every build
+    writes it into build.txt: when a variant turns slowly, the first thing to
+    compare is this number, not the code size.
+
+    Returns None when the map cannot be read, so an older tree still builds.
+    """
+    try:
+        with open(MAP, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if "?STACK" not in line:
+                    continue
+                m = re.match(r"^\s*([0-9A-F]+)H\s+([0-9A-F]+)H\s+([0-9A-F]+)H"
+                             r"\s+\w+\s+UNIT\s+EDATA", line.replace("\r", ""))
+                if m:
+                    return m.group(1)
+    except OSError:
+        return None
+    return None
+
+
 def build(name: str, extra: str, desc: str, force_archive_names=()) -> bool:
     defines = BASE + ("," + extra if extra else "")
     set_defines(defines)
@@ -469,6 +500,9 @@ def build(name: str, extra: str, desc: str, force_archive_names=()) -> bool:
             pass
     ok = bool(err) and "0 Error(s)" in err
     print("    %s" % (size or "no Program Size line"))
+    _st = stack_start()
+    if _st:
+        print("    edata stack starts at 0x%s" % _st)
     print("    %s" % (err or "no Error(s) line"))
     if not ok:
         print("    BUILD FAILED (rc=%s)" % r.returncode)
@@ -512,6 +546,9 @@ def build(name: str, extra: str, desc: str, force_archive_names=()) -> bool:
         f.write("variant: %s\n" % name)
         f.write("description: %s\n" % desc)
         f.write("defines: %s\n" % defines)
+        st = stack_start()
+        if st:
+            f.write("edata_stack_start: 0x%s\n" % st)
         f.write("%s\n%s\n" % (size, err))
     return True
 
