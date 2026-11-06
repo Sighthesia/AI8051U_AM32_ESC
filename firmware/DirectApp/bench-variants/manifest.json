@@ -101,15 +101,14 @@
   "code": "15393",
   "bytes": 50539,
   "sha256": "9a8aa233ba8118c3e16463e6c8e42c5eb111a9eb11f91a0ade983a0c4a89f7b9",
-  "description": "start 298/2000 (14.9 %) -> target 298/2000 (14.9 %)",
-  "edata_stack_start": "0x000280"
+  "description": "start 298/2000 (14.9 %) -> target 298/2000 (14.9 %)"
  },
  {
   "variant": "ss15hold221",
   "hex": "AI8051U_BenchRun_ss15hold221.hex",
   "code": "15453",
   "bytes": 50698,
-  "sha256": "9350d51b10b4ab9f4f229ca5fe4129eafc82b8cc750c992ed107ef3f9e3074a6",
+  "sha256": "150e335c063b5e3c9ffe17885a67f8c8d1978417b02ef7e3beaec9b71e262e7f",
   "description": "start 298/2000 (14.9 %) -> target 298/2000 (14.9 %)"
  },
  {
@@ -135,32 +134,5 @@
   "bytes": 50508,
   "sha256": "5fc70d783e2e42491a338a425adf4fb832756c18799a275f535f627326227855",
   "description": "soft start 10.0% then 20.0% (target 400/2000)"
- },
- {
-  "variant": "expB",
-  "hex": "AI8051U_BenchRun_expB.hex",
-  "code": "15393",
-  "bytes": 50539,
-  "sha256": "893aa23f402b56cbad8f31aca60c91579947a5f4de369dc4cc8b2ce5c8096172",
-  "description": "EDATA layout experiment expB -- code identical to ss15hold, only variable placement differs",
-  "edata_stack_start": "0x000281"
- },
- {
-  "variant": "expC",
-  "hex": "AI8051U_BenchRun_expC.hex",
-  "code": "15393",
-  "bytes": 50539,
-  "sha256": "4fc9cb836dfed192071bd224b5f6349435237fdc4c6ac5b0a29495aa4566f7d0",
-  "description": "EDATA experiment C -- variable placed in stc8051u_it.c. Tested SLOW once, then FULL SPEED on re-test: the single-run result was not reproducible, which is why no address-based rule is asserted anywhere.",
-  "edata_stack_start": "0x000282"
- },
- {
-  "variant": "expD",
-  "hex": "AI8051U_BenchRun_expD.hex",
-  "code": "15393",
-  "bytes": 50539,
-  "sha256": "586d641a2aa292cb96781863fa5457bd4aa539efea8b972ea6691941d65d9072",
-  "description": "EDATA experiment D -- ?STACK at 0x282 with variables in contract.c",
-  "edata_stack_start": "0x000282"
  }
 ]
