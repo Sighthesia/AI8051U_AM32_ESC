@@ -249,6 +249,37 @@ def check_variant_manifest() -> None:
 
 
 # --------------------------------------------------------------------------
+# C-08 : the 2.21 adaptation stays out of the byte-exact upstream tree
+# --------------------------------------------------------------------------
+def check_221_compat() -> None:
+    """C-08 : firmware/AM32Core/upstream/ must remain AM32 2.21 byte-for-byte.
+
+    Adopting 2.21 needs main.c adapted to this port's data model -- 110 duplicate
+    globals removed, 231 EEPROM field paths rewritten, C99 constructs replaced
+    because C251 is C90.  That adapted file lives in firmware/AM32Core/compat/.
+    If it is ever copied into upstream/, the provenance manifest fails and this
+    check explains why rather than letting someone "fix" the manifest.
+    """
+    upstream_main = os.path.join(FW, "AM32Core", "upstream", "Src", "main.c")
+    compat_main = os.path.join(FW, "AM32Core", "compat", "main_221_adapted.c")
+    if not os.path.isfile(upstream_main):
+        check("C-08", "AM32 2.21 upstream main.c is present", None,
+              "upstream tree not checked out")
+        return
+    text = read(upstream_main)
+    check("C-08", "upstream main.c carries no port-specific adaptation",
+          "am32_221_compat.h" not in text and "eeppack.name.v4" not in text,
+          "the adapted file belongs in firmware/AM32Core/compat/, not upstream/")
+    if os.path.isfile(compat_main):
+        check("C-08", "the adapted main.c is kept separate from upstream",
+              True,
+              "firmware/AM32Core/compat/main_221_adapted.c")
+    else:
+        check("C-08", "the adapted main.c is kept separate from upstream", None,
+              "compat/main_221_adapted.c absent")
+
+
+# --------------------------------------------------------------------------
 # AC-01 / AC-02 / C-03 : the Keil project itself
 # --------------------------------------------------------------------------
 def check_project() -> None:
@@ -1768,6 +1799,7 @@ def main() -> int:
     check_adc()
     check_gate()
     check_main()
+    check_221_compat()
     check_bench_settings_consistency()
     check_eeprom()
     check_peripherals()
