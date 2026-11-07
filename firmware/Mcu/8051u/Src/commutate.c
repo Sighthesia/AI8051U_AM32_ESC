@@ -27,7 +27,10 @@ uint8_t comp_edge_rising = 0; // 1 = 上升沿
 #endif
 
 // Counters
-int8_t step = 0; // 换相步骤
+/* [bisect] step 初值：本工程的 commutate() 用 0..5，2.21 的用 1..6。
+ * 当前 main.c 里启用的是 2.21 版本，所以初值取 1。
+ * 注意 main.c:554 的注释写的也是 char step = 1，与此一致。 */
+int8_t step = 0; // 换相步骤（原版 0..5 约定）
 uint8_t filter_level = 0; // 滤波等级
 uint8_t stuckcounter = 0; // 卡住计数器
 uint8_t bemfcounter = 0; // BEMF计数器
@@ -86,18 +89,243 @@ const int32_t pwmSin[] = { 180, 183, 186, 189, 193, 196, 199, 202, 205, 208,
 		158, 161, 164, 167, 171, 174, 177
 };
 
-/* --------------------------------------------------------------------------
- * 八个核心控制函数已移到 AM32 2.21 的 main.c。
- *
- * commutate / interruptRoutine / PeriodElapsedCallback / zcfoundroutine /
- * getBemfState / advanceincrement / startMotor / changeCompInput
- *
- * 这个文件现在只保留「换相相关的状态与查表」，即本工程自己的东西：
- * 标志位、commutation_intervals[]、pwmSin[] 等。
- *
- * 为什么移出：2.21 的 main.c 自带这八个函数的定义，两边同时存在会在链接
- * 阶段重复定义。见 docs/AM32_221_HOOK_DESIGN.md 第 2 步。
- *
- * 注意：本文件里的全局变量仍由这里定义，2.21 的 main.c 通过
- * firmware/AM32Core/compat/am32_221_compat.h 引用它们，不重复定义。
- * -------------------------------------------------------------------------- */
+void changeCompInput(void)
+{
+	if (rising) {
+		ENABLE_FALL_INTERRUPT();
+	} else {
+		ENABLE_RISE_INTERRUPT();
+	}
+}
+#if 1 /* [bisect] commutate 用原版 */
+void commutate(void){
+	if (forward) {
+		step++;
+		if (step > 5) {
+			step = 0;
+			desync_check = 1;
+		}
+		rising = step % 2;
+	} else {
+		step--;
+		if (step < 0) {
+			step = 5;
+			desync_check = 1;
+		}
+		rising = !(step % 2);
+	}
+	__disable_irq();
+	if (!prop_brake_active) {
+		(*comStepTable[step])();
+	}
+	__enable_irq();
+
+	changeCompInput();
+
+#ifndef NO_POLLING_START
+	if (average_interval > 2500) {
+      old_routine = 1;
+   }
+#endif
+	bemfcounter = 0;
+	zcfound = 0;
+	commutation_intervals[step] = commutation_interval;
+#ifdef USE_PULSE_OUT
+		if(rising){
+			GPIOB->scr = GPIO_PINS_8;
+		}else{
+			GPIOB->clr = GPIO_PINS_8;
+		}
+#endif
+}
+#endif /* [bisect] commutate 用 2.21 */
+
+void interruptRoutine(void) {
+	static uint8_t i;
+	if (average_interval > 125) {
+		if ((INTERVAL_TIMER_COUNT() < 125) && (duty_cycle < 600)&& (zero_crosses < 500)) { // should be impossible, desync?exit anyway
+			return;
+		}
+		stuckcounter++; // stuck at 100 interrupts before the main loop happens
+						// again.
+		if (stuckcounter > 100) {
+			maskPhaseInterrupts();
+			zero_crosses = 0;
+			return;
+		}
+	}
+	for (i = 0; i < filter_level; i++) {
+#if defined(MCU_F031) || defined(MCU_G031)
+		if (((current_GPIO_PORT->IDR & current_GPIO_PIN) == !(rising))) {
+#else
+		if (getCompOutputLevel() == rising) {
+#endif
+			return;
+		}
+	}
+	__disable_irq();
+	maskPhaseInterrupts();
+    lastzctime = thiszctime;
+	thiszctime = INTERVAL_TIMER_COUNT();
+	SET_INTERVAL_TIMER_COUNT(0);
+	SET_AND_ENABLE_COM_INT(waitTime+1);// enable COM_TIMER interrupt
+	__enable_irq();
+}
+
+
+void PeriodElapsedCallback(void) {
+	DISABLE_COM_TIMER_INT(); // disable interrupt
+	commutate();
+	commutation_interval = ((commutation_interval) + ((lastzctime + thiszctime) >> 1))>>1;
+	if (!eepromBuffer.eeppack.auto_advance) {
+		advance = (commutation_interval >> 3) * temp_advance; // 60 divde 8 7.5 degree increments
+	} else {
+		advance = (commutation_interval * auto_advance_level) >> 6; // 60 divde 64 0.9375 degree increments
+	}
+	waitTime = (commutation_interval >> 1) - advance;
+	if (!old_routine) {
+		enableCompInterrupts();
+	}
+	if (zero_crosses < 10000) {
+		zero_crosses++;
+	}
+}
+
+void zcfoundroutine(void) { // only used in polling mode, blocking routine.
+	thiszctime = INTERVAL_TIMER_COUNT();
+	SET_INTERVAL_TIMER_COUNT(0);
+	commutation_interval = (thiszctime + (3 * commutation_interval)) >> 2 ;
+	advance = (commutation_interval >> 3) * 2; //   7.5 degree increments
+	waitTime = commutation_interval / 2 - advance;
+
+	while ((INTERVAL_TIMER_COUNT()) < (waitTime)) {
+		if (zero_crosses < 5) {
+			break;
+		}
+	}
+
+#ifdef MCU_GDE23
+    TIMER_CAR(COM_TIMER) = waitTime;
+#endif
+#ifdef STMICRO
+    COM_TIMER->ARR = waitTime;
+#endif
+#ifdef MCU_AT32
+	COM_TIMER->pr = waitTime;
+#endif
+#ifdef MCU_STC
+	COM_TIMER_COUNT(waitTime + 1); // enable COM_TIMER interrupt
+#endif
+	commutate();
+	bemfcounter = 0;
+	bad_count = 0;
+
+	zero_crosses++;
+#ifdef NO_POLLING_START     // changes to interrupt mode after 2 zero crosses, does not re-enter
+       if (zero_crosses > 2) {
+            old_routine = 0;
+            enableCompInterrupts(); // enable interrupt
+        }
+#else
+	if (eepromBuffer.eeppack.stall_protection || eepromBuffer.eeppack.rc_car_reverse) {
+		if (zero_crosses >= 20 && commutation_interval <= 2000) {
+			old_routine = 0;
+			enableCompInterrupts(); // enable interrupt
+		}
+	} else {
+		if (commutation_interval < 2000) {
+			old_routine = 0;
+			enableCompInterrupts(); // enable interrupt
+		}
+	}
+#endif
+}
+
+void getBemfState(void) {
+	static uint8_t current_state = 0;
+#if defined(MCU_F031) || defined(MCU_G031)
+    if (step == 1 || step == 4) {
+        current_state = PHASE_C_EXTI_PORT->IDR & PHASE_C_EXTI_PIN;
+    }
+    if (step == 2 || step == 5) { //        in phase two or 5 read from phase A Pf1
+        current_state = PHASE_A_EXTI_PORT->IDR & PHASE_A_EXTI_PIN;
+    }
+    if (step == 3 || step == 6) { // phase B pf0
+        current_state = PHASE_B_EXTI_PORT->IDR & PHASE_B_EXTI_PIN;
+    }
+#else
+	current_state = ~getCompOutputLevel(); // polarity reversed
+#endif
+	if (rising) {
+		if (current_state) {
+			bemfcounter++;
+		} else {
+			bad_count++;
+			if (bad_count > bad_count_threshold) {
+				bemfcounter = 0;
+			}
+		}
+	} else {
+		if (!current_state) {
+			bemfcounter++;
+		} else {
+			bad_count++;
+			if (bad_count > bad_count_threshold) {
+				bemfcounter = 0;
+			}
+		}
+	}
+}
+
+void advanceincrement(void) {
+
+	if (forward) {
+		phase_A_position++;
+		if (phase_A_position > 359) {
+			phase_A_position = 0;
+		}
+		phase_B_position++;
+		if (phase_B_position > 359) {
+			phase_B_position = 0;
+		}
+		phase_C_position++;
+		if (phase_C_position > 359) {
+			phase_C_position = 0;
+		}
+	} else {
+		phase_A_position--;
+		if (phase_A_position < 0) {
+			phase_A_position = 359;
+		}
+		phase_B_position--;
+		if (phase_B_position < 0) {
+			phase_B_position = 359;
+		}
+		phase_C_position--;
+		if (phase_C_position < 0) {
+			phase_C_position = 359;
+		}
+	}
+#ifdef GIMBAL_MODE
+    setPWMCompare1(((2 * pwmSin[phase_A_position]) + DEAD_TIME) * TIMER1_MAX_ARR / 2000);
+    setPWMCompare2(((2 * pwmSin[phase_B_position]) + DEAD_TIME) * TIMER1_MAX_ARR / 2000);
+    setPWMCompare3(((2 * pwmSin[phase_C_position]) + DEAD_TIME) * TIMER1_MAX_ARR / 2000);
+#else
+    setPWMCompare1(
+        (((2 * pwmSin[phase_A_position] / SINE_DIVIDER) + DEAD_TIME) * PWM_MAX_ARR / 2000) * eepromBuffer.eeppack.sine_mode_power / 10);
+    setPWMCompare2(
+        (((2 * pwmSin[phase_B_position] / SINE_DIVIDER) + DEAD_TIME) * PWM_MAX_ARR / 2000) * eepromBuffer.eeppack.sine_mode_power / 10);
+    setPWMCompare3(
+        (((2 * pwmSin[phase_C_position] / SINE_DIVIDER) + DEAD_TIME) * PWM_MAX_ARR / 2000) * eepromBuffer.eeppack.sine_mode_power / 10);
+#endif
+}
+
+void startMotor(void) {
+	if (running == 0) {
+		commutate();
+		commutation_interval = 10000;
+		SET_INTERVAL_TIMER_COUNT(5000);
+		running = 1;
+	}
+	enableCompInterrupts();
+}

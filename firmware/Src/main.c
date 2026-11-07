@@ -216,6 +216,12 @@ an settings option)
 				 - add droneCAN
 */
 #include "am32_221_compat.h"
+/* phaseouts.h 提供 comStep(char) 与 comStepTable 的原型；commutate.h 提供
+ * step / rising / old_routine 等。缺这两个头文件时 C90 会做隐式声明
+ * （假定返回 int、参数未知），实测后果是 comStep 收到的参数恒为 0，
+ * 相函数一次都没执行、CCER 始终是 0、电机不转。 */
+#include "phaseouts.h"
+#include "commutate.h"
 #include "direct_app.h"
 #include "direct_app_hooks.h"
 #include "bench_run.h"
@@ -828,6 +834,8 @@ uint16_t getSmoothedCurrent()
     return smoothedcurrent;
 }
 
+/* [bisect] getBemfState：禁用 2.21 版本，改用原版 commutate.c */
+#if 0
 void getBemfState()
 {
     uint8_t current_state = 0;
@@ -865,7 +873,18 @@ void getBemfState()
         }
     }
 }
+#endif /* [bisect] getBemfState 用原版 commutate.c */
 
+/* [bisect] commutate：改回原版 commutate.c。
+ *
+ * 关键：其余七个核心函数（interruptRoutine / PeriodElapsedCallback /
+ * zcfoundroutine / getBemfState / advanceincrement / startMotor /
+ * changeCompInput）全部来自原版 commutate.c，它们按 step 0..5 理解。
+ * 只有 commutate() 用 2.21 的 1..6 编号，导致同一 step 值在两边含义错开一相，
+ * 换相时刻整体偏移——实测表现为转速低、电流 1.1A→4A、抖动。
+ *
+ * map 文件证据：?PR?COMMUTATE?_?MAIN vs 其余 ?_?COMMUTATE。 */
+#if 0
 void commutate()
 {
     if (forward == 1) {
@@ -874,6 +893,16 @@ void commutate()
             step = 1;
             desync_check = 1;
         }
+        /* [Direct App] 用 2.21 原本的 `step % 2`，不做 (step-1) 平移。
+         *
+         * 试过平移成 (step-1)%2 让 rising 序列与原版一致（0,1,0,1,0,1），
+         * 结果 BEMF 判定正确率只有 51-60%（IN=800 BD=531），
+         * 表现为剧烈力矩抖动。原因：getBemfState() 里已经有一层
+         * `current_state = ~getCompOutputLevel()` 取反，changeCompInput()
+         * 里 rising→边沿又是一层取反。再平移 step 就变成三重取反，
+         * 过零极性整体翻错。
+         *
+         * 保持 step % 2 与 2.21 一致，让那两层取反互相抵消。 */
         rising = step % 2;
     } else {
         step--;
@@ -893,7 +922,17 @@ void commutate()
     __enable_irq();
     changeCompInput();
 #ifndef NO_POLLING_START
-	if (average_interval > polling_mode_changeover + 500) {
+	/* [Direct App] 阈值用本工程的值 2500，不是 2.21 的
+	 * polling_mode_changeover + 500。
+	 *
+	 * polling_mode_changeover 是 2.21 新增的变量，它的赋值在 2.21 的
+	 * loadEEpromSettings() 里——而那个函数在本工程是屏蔽的（用 eeprom.c 的
+	 * 版本），所以它永远是 0。阈值于是变成 500，而本工程原版是 2500。
+	 *
+	 * 后果很直接：启动阶段 average_interval 立刻超过 500，old_routine 被置 1，
+	 * input.c 里 `if (!old_routine) startMotor()` 永不成立，电机永远不转。
+	 * 这和实测现象一致：LED 正常闪、有启动音、P0.0 无任何波形。 */
+	if (average_interval > 2500) {
       old_routine = 1;
    }
 #endif
@@ -907,6 +946,7 @@ void commutate()
 	}
 #endif
 }
+#endif /* [bisect] commutate 用原版 commutate.c */
 
 /*
  * @brief 	Called by the COM_TIMER interrupt handler after the set wait time
@@ -914,6 +954,8 @@ void commutate()
  * 			This disables the COM_TIMER interrupt.
  * 			Then it enables the comparator to generate its interrupt.
  */
+/* [bisect] PeriodElapsedCallback：禁用 2.21 版本，改用原版 commutate.c */
+#if 0
 void PeriodElapsedCallback()
 {
     DISABLE_COM_TIMER_INT(); // disable interrupt
@@ -932,12 +974,15 @@ void PeriodElapsedCallback()
         zero_crosses++;
     }
 }
+#endif /* [bisect] PeriodElapsedCallback 用原版 commutate.c */
 
 /*
  * @brief 	Called by the comparator interrupt handler.
  * 			Disables the comparator interrupt.
  * 			Enables the COM_TIMER and sets it to generate an interrupt after the wait time.
  */
+/* [bisect] interruptRoutine：禁用 2.21 版本，改用原版 commutate.c */
+#if 0
 void interruptRoutine()
 {
     int i; /* C90 */
@@ -970,7 +1015,10 @@ void interruptRoutine()
     SET_AND_ENABLE_COM_INT(waitTime+1); // enable COM_TIMER interrupt
     __enable_irq();
 }
+#endif /* [bisect] interruptRoutine 用原版 commutate.c */
 
+/* [bisect] startMotor：禁用 2.21 版本，改用原版 commutate.c */
+#if 0
 void startMotor()
 {
     if (running == 0) {
@@ -981,6 +1029,7 @@ void startMotor()
     }
     enableCompInterrupts();
 }
+#endif /* [bisect] startMotor 用原版 commutate.c */
 
 /* [compat] setInput 由本工程的 eeprom.c / input.c 提供，避免重复定义 */
 #if 0
@@ -1606,6 +1655,8 @@ void processDshot()
     setInput();
 }
 
+/* [bisect] advanceincrement：禁用 2.21 版本，改用原版 commutate.c */
+#if 0
 void advanceincrement()
 {
     if (!forward) {
@@ -1648,7 +1699,10 @@ void advanceincrement()
         (((2 * pwmSin[phase_C_position] / SINE_DIVIDER) + gate_drive_offset) * TIMER1_MAX_ARR / 2000) * eepromBuffer.eeppack.sine_mode_power / 10);
 #endif
 }
+#endif /* [bisect] advanceincrement 用原版 commutate.c */
 
+/* [bisect] zcfoundroutine：禁用 2.21 版本，改用原版 commutate.c */
+#if 0
 void zcfoundroutine()
 { // only used in polling mode, blocking routine.
     thiszctime = INTERVAL_TIMER_COUNT();
@@ -1699,6 +1753,7 @@ void zcfoundroutine()
     }
  #endif
 }
+#endif /* [bisect] zcfoundroutine 用原版 commutate.c */
 #ifdef BRUSHED_MODE
 void runBrushedLoop()
 {
@@ -1811,11 +1866,19 @@ int main(void)
     /* [Direct App] H3：放行之后才使能过零比较器。B1 未关闭时钩子为空。 */
     directAppHookEnableZeroCross();
 
+    /* [Direct App] 20 kHz 循环中断。2.21 上游靠 TIM1 中断，本平台用 TMR0
+     * （tenKhzRoutine 就是它的 ISR）。缺这两行的现象是：有启动音、电桥完全
+     * 不驱动——tenKhzRoutine 从不运行，directAppBenchTick() 也就从不写油门。 */
+    ET0 = 1;
+    IE2 |= 0x40;
+
     if (VERSION_MAJOR != eepromBuffer.eeppack.version.major || VERSION_MINOR != eepromBuffer.eeppack.version.minor || EEPROM_VERSION > eepromBuffer.eeppack.eeprom_version) {
+        /* [Direct App] 只改 RAM，不写 flash：IAP 时序/区域未台架确认（B2），
+         * 自动保存可能损坏应用区。2.21 上游这里调 saveEEpromSettings()。
+         * input_type = 255 让过期扇区保持 disarmed。 */
         eepromBuffer.eeppack.version.major = VERSION_MAJOR;
         eepromBuffer.eeppack.version.minor = VERSION_MINOR;
-        eepromBuffer.eeppack.eeprom_version = EEPROM_VERSION;
-        saveEEpromSettings();
+        eepromBuffer.eeppack.input_type = 255; /* invalid => disarmed */
     }
     
     if (eepromBuffer.eeppack.dir_reversed == 1) {
@@ -1946,6 +2009,13 @@ int main(void)
   min_startup_duty = min_startup_duty + 200 + ((eepromBuffer.eeppack.pwm_frequency * 100)/24);
   minimum_duty_cycle = minimum_duty_cycle + 50 + ((eepromBuffer.eeppack.pwm_frequency * 50 )/24);
   startup_max_duty_cycle = startup_max_duty_cycle + 400;
+#endif
+
+#if DIRECT_APP_BENCH_RUN
+    /* [Direct App] 只在启动音结束后 arm：启动音会重写 PWM 预分频与比较寄存器。
+     * 缺这句的现象同样是「有蜂鸣、不转」——bench_ready=0 时
+     * directAppBenchTick() 第一行就返回。 */
+    directAppBenchInit();
 #endif
 
     while (1) {
@@ -2467,6 +2537,8 @@ uint8_t use_speed_control_loop = 0;  /* Inc/main.h: uint8_t */
 
 /* 2.21 在 main.c 里定义 changeCompInput()，本工程原来在 commutate.c 里。
    接入 2.21 的 main.c 后两边都没有了，这里补回本工程的原实现。 */
+/* [bisect] changeCompInput：禁用 2.21 版本，改用原版 commutate.c */
+#if 0
 void changeCompInput(void)
 {
 	if (rising) {
@@ -2475,6 +2547,7 @@ void changeCompInput(void)
 		ENABLE_RISE_INTERRUPT();
 	}
 }
+#endif /* [bisect] changeCompInput 用原版 commutate.c */
 
 /* DShot 相关：本工程未启用 DShot 输入（B3 阻断项），
  * docs/DIRECTAPP_PORT_LESSONS.md 记录了原因。留空实现让链接通过，

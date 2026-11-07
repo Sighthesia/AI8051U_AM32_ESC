@@ -255,6 +255,12 @@
 
 #endif
 
+/* STM32 的软件复位在 AI8051U 上没有等价物。原定义是 `while (1)`，那在 STC 上
+ * 是死锁而不是复位：CPU 卡在主循环、电桥被 allOff() 关掉，但 20 kHz 中断还在
+ * 跑——现象是「LED 正常闪、有启动音、电机永远不转」，看着像硬件故障。
+ *
+ * main.c 里那三处调用已经换成 directAppSafeIdleLoop()，见那里的注释。
+ * 这里保留 `while (1)` 只是为了让任何遗漏的调用仍然安全（不驱动电机）。 */
 #define NVIC_SystemReset()	while (1)
 
 

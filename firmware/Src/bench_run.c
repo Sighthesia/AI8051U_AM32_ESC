@@ -618,4 +618,5 @@ void directAppBenchTick(void)
 	}
 }
 
+
 #endif /* DIRECT_APP_BENCH_RUN */
