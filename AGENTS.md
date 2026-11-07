@@ -344,6 +344,17 @@ for line in open('firmware/DirectApp/Listings/BenchRun/AI8051U_BenchRun.map'):
 `build_variants.py` 会在每次构建前清空 `Objects/BenchRun`——UV4 是增量编译，
 切换 Define 不该复用上一个变体的 `.obj`，否则结果依赖构建顺序。
 
+## 上机前检查清单
+
+`docs/PRE_FLIGHT_CHECKLIST.md`。核心事实：**现在还不能上机。**
+
+`ss15hold221` 是台架镜像，`bench_run.c` 在初始化时把堵转/失速/低压/刹车保护
+全部关掉，唯一保护是限流电源。上机必须换镜像并逐项实测保护生效。
+
+四个阻断项里 **B3（油门输入）最硬**：板上没有可用的油门脚
+（`THROTTLE_PWM_INPUT_WIRED=0`），台架用固定油门绕过，上机绕不过去。
+**B4（电流采样）未标定，不得声称过流保护可用。**
+
 ## 2.21 移植的记录
 
 三份文档，各有分工：
