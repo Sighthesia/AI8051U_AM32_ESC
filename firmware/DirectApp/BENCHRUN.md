@@ -131,7 +131,7 @@ DIRECT_APP_B5_CN3_CLOSED=1
 | `input_type` | `AUTO_IN`(0) | 让 `ushot=servoPwm=0` |
 | `bi_direction` | 0 | `setInput()` 直接 `adjusted_input = newinput` |
 | `motor_poles` | 14 | 7 对极；**按你的电机改** |
-| `motor_kv` | **42**（=1700KV） | 见下方 §7.6，`0` 会关掉低速限幅 |
+| `motor_kv` | **42**（换算 1700，对应 1750KV 电机）| 见下方 §7.6，`0` 会关掉低速限幅 |
 | `pwm_frequency` | 24 | 24 kHz |
 | `startup_power` | 60 | `min_startup_duty = 120` |
 | `advance_level` | 2 | 15° 档 |
@@ -209,7 +209,8 @@ DIRECT_APP_B5_CN3_CLOSED=1
 
 ## 7.6 电机参数与低速限幅（2026-10-20 修正）
 
-台架电机：**12N14P，1700KV**。极对数 7，对应 `motor_poles = 14`（正确）。
+台架电机：**12N14P，1750KV**。极对数 7，对应 `motor_poles = 14`（正确）。
+`BENCH_MOTOR_KV=42` 换算为 `42*40+20 = 1700`，与 1750KV 差 3%，对 `low_rpm_level` 无影响、`high_rpm_level` 差 2，无需调整。
 
 `motor_kv` 原来是 **0，这是错的**。代码里：
 
@@ -220,7 +221,7 @@ low_rpm_level  = motor_kv / 100 / (32 / poles);
 high_rpm_level = motor_kv / 12  / (32 / poles);
 ```
 
-| 参数 | 原值(0) | 现值(42=1700KV) | 影响 |
+| 参数 | 原值(0) | 现值(42，换算 1700，对应 1750KV 电机) | 影响 |
 |---|---|---|---|
 | `motor_kv` | 20 | **1700** | — |
 | `low_rpm_throttle_limit` | **0 关闭** | **1 启用** | 低速占空比上限 |
@@ -863,7 +864,7 @@ rpm = 60e6 / (interval_us × 6 × 极对数) = 60e6 / (interval × 42)
 
 问题在于**阈值建立在未校准的 KV 上**：
 
-| 占空比 | 铭牌 1700KV | 按实测 10 %=12 000 rpm 外推 |
+| 占空比 | 铭牌 1750KV | 按实测 10 %=12 000 rpm 外推 |
 |---|---|---|
 | 10 % | 4 284 rpm / 333 µs | 12 000 rpm / **119 µs** |
 | 20 % | 8 568 rpm / 167 µs | 24 000 rpm / **59.5 µs** |
