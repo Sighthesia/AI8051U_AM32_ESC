@@ -98,7 +98,16 @@ firmware/DirectApp/AI8051U_DirectApp.uvproj`）。
 用 `.map` 文件可以一眼看出谁是谁：`?PR?COMMUTATE?_?MAIN` 是 2.21，
 `?_?COMMUTATE` 是原版。
 
-**已验证可用的镜像：`ss15hold221` = `e7177caf` / code 15685，实测正常转速与电流。**
+**已验证可用的镜像：**
+
+| 镜像 | code | 实测 |
+|---|---|---|
+| `e7177caf` | 15685 | 正常转速、正常电流 1.1 A |
+| `32fd11ed` | 15700 | 与上者一致（`SET_TEMP_COMP_PWM` 宏，行为等价）|
+
+相函数读 `temp_comp_pwm` 会掉速，所以必须读 `eepromBuffer.eeppack.comp_pwm`。
+2.21 的运行时覆盖（coast/brake on zero throttle、back-EMF timeout）通过
+`SET_TEMP_COMP_PWM(v)` 宏同步到设置，见 `peripherals.h`。`C-09` 守着这条规则。
 
 ### `mcu_symbol_audit.py` 报 GAPS 是预期状态，不要去"修"
 
