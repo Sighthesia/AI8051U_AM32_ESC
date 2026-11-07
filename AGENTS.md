@@ -344,6 +344,20 @@ for line in open('firmware/DirectApp/Listings/BenchRun/AI8051U_BenchRun.map'):
 `build_variants.py` 会在每次构建前清空 `Objects/BenchRun`——UV4 是增量编译，
 切换 Define 不该复用上一个变体的 `.obj`，否则结果依赖构建顺序。
 
+## 2.21 移植的记录
+
+三份文档，各有分工：
+
+| 文档 | 用途 |
+|---|---|
+| `docs/AM32_221_PROGRESS.md` | 进度总结：做了什么、阶段划分、回退路径 |
+| `docs/AM32_221_PORTING_PITFALLS.md` | **移植坑记录，按「下次会不会再踩」排序** |
+| `docs/STC_FORUM_QUESTION_EDATA_SPEED.md` | EDATA 读取掉速问题的论坛提问文案（可直接发） |
+
+**最有用的一条排查经验**（写在 PITFALLS 第一节）：切到 2.21 后发现某功能不工作，
+先 `grep` 它依赖的全局变量，看唯一赋值点是否在 `#if 0` 屏蔽的
+`loadEEpromSettings()` 里。`temp_advance`、`polling_mode_changeover` 都是这个形状。
+
 ## 仓库结构
 - `firmware/` — 固件源码（`Src/`、`Inc/`、`Mcu/8051u/`）。板级引脚/通道的**唯一入口**是 `firmware/Inc/targets.h`。
 - `firmware/DirectApp/` — 唯一 Keil 工程 `AI8051U_DirectApp.uvproj`、板级文档、静态校验脚本、台架记录。
