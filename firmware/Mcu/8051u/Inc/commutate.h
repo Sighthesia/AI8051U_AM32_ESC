@@ -74,6 +74,12 @@ extern uint16_t waitTime; // 换相等待时间
 extern uint16_t average_interval; // 平均间隔
 extern uint16_t last_average_interval;
 extern uint16_t commutation_interval; // 换相间隔
+
+/* [2.21] zcfoundroutine 用它判断何时从轮询模式切到中断模式。
+ * 定义在 firmware/Src/main.c，赋值在 Mcu/8051u/Src/eeprom.c 的
+ * loadEEpromSettings() 里——2.21 原本在它自己的 loadEEpromSettings 里赋值，
+ * 而那个函数在本工程被屏蔽。值为 0 会导致永远留在轮询模式、转速上不去。 */
+extern volatile uint32_t polling_mode_changeover;
 extern uint16_t commutation_intervals[6]; // 换相间隔数组
 extern uint16_t last_commutation_interval;
 extern uint16_t step_delay;

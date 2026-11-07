@@ -49,6 +49,8 @@ VARIANTS = PROJ / "bench-variants"
 
 # Everything the BSL needs to know about this part, in one place.
 MCU = "AI8051U-34K64"
+PROBE_TIMEOUT_S = 30
+
 PROTOCOL = "stc8d"
 TRIM_KHZ = 24000
 
@@ -236,22 +238,47 @@ def check_image(path: Path) -> list[tuple[str, bool, str]]:
 # --------------------------------------------------------------------------
 # command construction
 # --------------------------------------------------------------------------
-def commands(port: str, baud: int, image: Path | None) -> list[list[str]]:
-    """Probe first (read-only), then flash.  Both need a manual power cycle."""
+def commands(port: str, baud: int, image: Path | None,
+             probe: bool = False) -> list[list[str]]:
+    """Build the stcgal invocations.
+
+    probe is NOT run by default, and that is deliberate.  stcgal's probe ends with
+    disconnect(), which sends a reset command to the chip -- so a successful probe
+    kicks the MCU out of ISP mode and the flash that follows needs a second
+    power-cycle.  Observed exactly that: probe answered "done", then flash died
+    with "pulse timeout" while the board was still sitting there powered.
+
+    A probe only tells you what a flash would tell you anyway (the flash prints the
+    same target information), so the default path goes straight to flashing.
+    --probe-only exists for checking the wiring without writing anything.
+    """
     py = sys.executable
-    probe = [py, "-m", "stcgal", "-P", PROTOCOL, "-D", "-p", port,
-             "-t", str(TRIM_KHZ)]
-    if image is None:
-        return [probe]
+    probe_cmd = [py, "-m", "stcgal", "-P", PROTOCOL, "-D", "-p", port,
+                 "-t", str(TRIM_KHZ)]
+    if image is None or probe:
+        return [probe_cmd]
     flash = [py, "-m", "stcgal", "-P", PROTOCOL, "-p", port,
              "-t", str(TRIM_KHZ), "-b", str(baud), "--skip-options", str(image)]
-    return [probe, flash]
+    return [flash]
 
 
-def _run(cmd: list[str]) -> int:
+def _run(cmd: list[str], limit_s: int = 0) -> int:
+    """Run a stcgal command, optionally giving up after limit_s seconds.
+
+    stcgal's connect loop has no timeout of its own: with the adapter present but
+    the board never power-cycled it prints "Waiting for MCU" and retries forever.
+    That is correct behaviour for a bench where the operator is about to press the
+    switch, and wrong for a script -- so the caller can bound it.
+    """
     env = dict(os.environ)
     env["PYTHONPATH"] = str(VENDOR) + os.pathsep + env.get("PYTHONPATH", "")
     env["PYTHONNOUSERSITE"] = "1"
+    if limit_s:
+        try:
+            return subprocess.call(["timeout", str(limit_s)] + cmd,
+                                   cwd=str(REPO), env=env)
+        except FileNotFoundError:
+            pass  # no coreutils timeout; fall through to the unbounded call
     return subprocess.call(cmd, cwd=str(REPO), env=env)
 
 
@@ -279,6 +306,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="USB-serial device (default: /dev/ttyUSB0)")
     ap.add_argument("--baud", type=int, default=115200,
                     help="transfer baud rate (default: 115200)")
+    ap.add_argument("--probe-only", action="store_true",
+                    help="only read the chip identity; writes nothing.  Note the "
+                         "probe resets the chip afterwards, so a flash started "
+                         "right after needs a second power-cycle.")
     ap.add_argument("--run", action="store_true",
                     help="execute (default: print the command only)")
     args = ap.parse_args(argv)
@@ -331,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
         print("!! supply, and there is NO over-current protection.  Read")
         print("!! firmware/DirectApp/BENCHRUN.md first.")
 
-    cmds = commands(args.port, args.baud, image)
+    cmds = commands(args.port, args.baud, image, probe=args.probe_only)
     print("\nCommands:")
     for cmd in cmds:
         print("  " + " ".join(shlex.quote(c) for c in cmd))
@@ -343,10 +374,28 @@ def main(argv: list[str] | None = None) -> int:
         print("\nNothing to flash: pass --image or --hex with --run.")
         return 0
 
-    print("\n=== probe (read-only) ===")
-    _run(cmds[0])
-    print("\n=== flash ===")
-    return _run(cmds[1])
+    # The label has to follow what the command actually is, not how many commands
+    # there are.  With probe now off by default a flash run is a single command,
+    # so counting them labelled a real flash "probe only (read-only, no write)" --
+    # the most misleading possible thing to print above a write.
+    if args.probe_only or image is None:
+        print("\n=== probe only (read-only, no write) ===")
+    else:
+        print("\n=== flash ===")
+    rc = _run(cmds[0], limit_s=PROBE_TIMEOUT_S)
+    # A failed probe means the link is not there: no port, no chip, or the
+    # operator did not power-cycle in time.  Flashing anyway cannot succeed and
+    # hides which of those it was -- the first time this was exercised the port
+    # did not even exist and the script still went on to flash.
+    if rc != 0:
+        if rc == 124:
+            print("\nTimed out after %ds -- the adapter opened but the chip never "
+                  "answered." % PROBE_TIMEOUT_S)
+        print("\nFailed (exit %d)." % rc)
+        print("  - is the adapter plugged in?  (ls /dev/ttyUSB*)")
+        print("  - did the board power-cycle while 'Waiting for MCU' was shown?")
+        return rc
+    return 0
 
 
 if __name__ == "__main__":

@@ -835,7 +835,7 @@ uint16_t getSmoothedCurrent()
 }
 
 /* [bisect] getBemfState：禁用 2.21 版本，改用原版 commutate.c */
-#if 0
+#if 1 /* [bisect] getBemfState 用 2.21 */
 void getBemfState()
 {
     uint8_t current_state = 0;
@@ -884,7 +884,7 @@ void getBemfState()
  * 换相时刻整体偏移——实测表现为转速低、电流 1.1A→4A、抖动。
  *
  * map 文件证据：?PR?COMMUTATE?_?MAIN vs 其余 ?_?COMMUTATE。 */
-#if 0
+#if 1 /* [bisect] commutate 用 2.21 */
 void commutate()
 {
     if (forward == 1) {
@@ -903,14 +903,22 @@ void commutate()
          * 过零极性整体翻错。
          *
          * 保持 step % 2 与 2.21 一致，让那两层取反互相抵消。 */
-        rising = step % 2;
+        /* [Direct App] 用 (step-1)%2 而不是 step%2。
+         *
+         * 2.21 的 step 是 1..6、comStep(step) 内部做 step-1 查表；原版 step 是
+         * 0..5、直接查表。同一个相函数，2.21 的 step%2 得到 1,0,1,0,1,0，
+         * 原版得到 0,1,0,1,0,1——**六相全部反相**。
+         *
+         * rising 决定 interruptRoutine() 等哪个边沿，反相后过零在错误的边沿
+         * 触发，换相时刻整体错乱，实测表现为转速低、电流 1.1A→4A、力矩抖动。 */
+        rising = (step - 1) % 2;
     } else {
         step--;
         if (step < 1) {
             step = 6;
             desync_check = 1;
         }
-        rising = !(step % 2);
+        rising = !((step - 1) % 2);
     }
 #ifdef INVERTED_EXTI
     rising = !rising;
@@ -955,7 +963,7 @@ void commutate()
  * 			Then it enables the comparator to generate its interrupt.
  */
 /* [bisect] PeriodElapsedCallback：禁用 2.21 版本，改用原版 commutate.c */
-#if 0
+#if 1 /* [bisect] PeriodElapsedCallback 用 2.21 */
 void PeriodElapsedCallback()
 {
     DISABLE_COM_TIMER_INT(); // disable interrupt
@@ -982,7 +990,7 @@ void PeriodElapsedCallback()
  * 			Enables the COM_TIMER and sets it to generate an interrupt after the wait time.
  */
 /* [bisect] interruptRoutine：禁用 2.21 版本，改用原版 commutate.c */
-#if 0
+#if 1 /* [bisect] interruptRoutine 用 2.21 */
 void interruptRoutine()
 {
     int i; /* C90 */
@@ -1018,7 +1026,7 @@ void interruptRoutine()
 #endif /* [bisect] interruptRoutine 用原版 commutate.c */
 
 /* [bisect] startMotor：禁用 2.21 版本，改用原版 commutate.c */
-#if 0
+#if 1 /* [bisect] startMotor 用 2.21 */
 void startMotor()
 {
     if (running == 0) {
@@ -1656,7 +1664,7 @@ void processDshot()
 }
 
 /* [bisect] advanceincrement：禁用 2.21 版本，改用原版 commutate.c */
-#if 0
+#if 1 /* [bisect] advanceincrement 用 2.21 */
 void advanceincrement()
 {
     if (!forward) {
@@ -1702,7 +1710,7 @@ void advanceincrement()
 #endif /* [bisect] advanceincrement 用原版 commutate.c */
 
 /* [bisect] zcfoundroutine：禁用 2.21 版本，改用原版 commutate.c */
-#if 0
+#if 1 /* [bisect] zcfoundroutine 用 2.21 */
 void zcfoundroutine()
 { // only used in polling mode, blocking routine.
     thiszctime = INTERVAL_TIMER_COUNT();
@@ -2538,7 +2546,7 @@ uint8_t use_speed_control_loop = 0;  /* Inc/main.h: uint8_t */
 /* 2.21 在 main.c 里定义 changeCompInput()，本工程原来在 commutate.c 里。
    接入 2.21 的 main.c 后两边都没有了，这里补回本工程的原实现。 */
 /* [bisect] changeCompInput：禁用 2.21 版本，改用原版 commutate.c */
-#if 0
+#if 1 /* [bisect] changeCompInput 用 2.21 */
 void changeCompInput(void)
 {
 	if (rising) {

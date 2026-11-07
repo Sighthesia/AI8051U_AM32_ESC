@@ -6,6 +6,7 @@
  */
 #include "sounds.h"
 #include "peripherals.h"
+#include "commutate.h"  /* temp_advance */
 #include "eeprom.h"
 #include "main.h"
 #include "direct_app.h"
@@ -158,6 +159,22 @@ void loadEEpromSettings(void) {
 	if (eepromBuffer.eeppack.advance_level > 3) {
         eepromBuffer.eeppack.advance_level = 2;
     }
+
+	/* [2.21] temp_advance 的单位换算。
+	 *
+	 * EEPROM 里的 advance_level 是 2.18 语义：0..3，每单位 7.5°，配套
+	 * `(ci >> 3) * temp_advance`。而 2.21 的 PeriodElapsedCallback 用
+	 * `(ci * temp_advance) >> 6`，每单位 60/64 = 0.9375°。
+	 *
+	 * 不换算的话，level=2 在 2.21 公式下只有 1.875°，而 2.18 是 15°——
+	 * 换相严重滞后，表现为转速低、电流剧增、力矩抖动。这一步不能省。
+	 *
+	 * 2.21 上游在主 main.c 的 loadEEpromSettings 里做同一件事：
+	 *   advance_level < 4  ->  temp_advance = advance_level << 3
+	 *                          advance_level = temp_advance + 10
+	 * 这里只换算 temp_advance，不改写 EEPROM 里的 advance_level，
+	 * 因为本工程沿用 2.18 的设置页格式（见 docs/AM32_CHANGELOG.md）。 */
+	temp_advance = (uint8_t)(eepromBuffer.eeppack.advance_level << 3);
 
 	if (eepromBuffer.eeppack.pwm_frequency < 49 && eepromBuffer.eeppack.pwm_frequency > 7) {
 		if (eepromBuffer.eeppack.pwm_frequency < 49 && eepromBuffer.eeppack.pwm_frequency > 23) {
@@ -345,6 +362,22 @@ void loadEEpromSettings(void) {
         high_rpm_level = motor_kv / 12 / (32 / eepromBuffer.eeppack.motor_poles);
     }
 	reverse_speed_threshold = map(motor_kv, 300, 3000, 1000, 500);
+
+	/* [2.21] polling_mode_changeover：轮询模式切到中断模式的 commutation_interval
+	 * 阈值。2.21 的 zcfoundroutine() 用 `ci < polling_mode_changeover` 判断，
+	 * 而它的赋值原本在 2.21 的 loadEEpromSettings() 里——那个函数在本工程被
+	 * 屏蔽，实际执行的是这里。
+	 *
+	 * 不补这一行，这个变量恒为 0（BSS），条件 `ci < 0` 永不成立，电机就
+	 * 永远留在轮询模式，转速上不去。实测现象：低速、电流 1.5 A。
+	 *
+	 * 值取 2.21 上游的 500（bi_direction=0）/ 250（bi_direction=1）；
+	 * 本工程原版在同样位置用的是 2000，见 commutate.c 的 zcfoundroutine。 */
+	if (eepromBuffer.eeppack.bi_direction) {
+		polling_mode_changeover = 500 / 2;
+	} else {
+		polling_mode_changeover = 500;
+	}
 
 	/* AM32 2.21 does this at the end of loadEEpromSettings()
 	 * (upstream/Src/main.c:812).
