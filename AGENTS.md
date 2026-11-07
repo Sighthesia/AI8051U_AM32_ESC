@@ -81,6 +81,25 @@ firmware/DirectApp/AI8051U_DirectApp.uvproj`）。
 摘过来：前者在 `5696f4f` 里代码顺序本来就对（那条提交主要是文档和静态检查），
 后者针对的问题在 `5696f4f` 里不存在。
 
+### 2.21 接入的当前分工（2026-11-07）
+
+`am32-221-upgrade` 分支上，2.21 的 `main.c` 已适配并链接进固件，但**八个核心换相函数
+仍来自原版 `commutate.c`**：
+
+| 部分 | 来源 |
+|---|---|
+| `main()`、`tenKhzRoutine()`、`getSmoothedCurrent()` | 2.21 `main.c` |
+| `commutate`/`interruptRoutine`/`PeriodElapsedCallback`/`zcfoundroutine`/`getBemfState`/`advanceincrement`/`startMotor`/`changeCompInput` | 原版 `commutate.c` |
+
+**八个核心函数必须整体切换，不能只切一个。** 试过只把 `commutate()` 换成 2.21 版本：
+转速低、电流 1.1 A → 4 A、力矩抖动。原因是两套 `step` 约定（2.21 用 1..6、
+原版用 0..5），同一个 `step` 值差一个相，换相时刻整体偏移一相。
+
+用 `.map` 文件可以一眼看出谁是谁：`?PR?COMMUTATE?_?MAIN` 是 2.21，
+`?_?COMMUTATE` 是原版。
+
+**已验证可用的镜像：`ss15hold221` = `e7177caf` / code 15685，实测正常转速与电流。**
+
 ### `mcu_symbol_audit.py` 报 GAPS 是预期状态，不要去"修"
 
 `python3 tools/mcu_symbol_audit.py --check` 在 `5696f4f` 上会报：

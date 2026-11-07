@@ -201,6 +201,37 @@ if (!temp_comp_pwm) { ... }
 
 **这条必须在第 6 步（接入 `main.c`）之前决定，并写成静态检查。**
 
+## 6.2 实测状态：混合分工，八个核心函数留在原版（2026-11-07）
+
+接入推进到「能跑且正常」的实际分工：
+
+| 部分 | 来源 | 说明 |
+|---|---|---|
+| `main()` | **2.21** | 初始化顺序 + 六个钩子 |
+| `tenKhzRoutine()` | **2.21** | 20 kHz 循环 |
+| `getSmoothedCurrent()` | **2.21** | 电流平滑 |
+| `doPidCalculations()` | 本工程 `functions.c` | 两版等价，链接器取了本工程的 |
+| **八个核心换相函数** | **原版 `commutate.c`** | `commutate` / `interruptRoutine` / `PeriodElapsedCallback` / `zcfoundroutine` / `getBemfState` / `advanceincrement` / `startMotor` / `changeCompInput` |
+
+### 为什么八个函数留在原版
+
+试过让 `commutate()` 用 2.21 版本，其余七个保持原版——**立刻出问题**：转速低、电流
+从 1.1 A 涨到 4 A、力矩抖动。
+
+原因是两套 `step` 约定：2.21 的 `commutate()` 维护 `step` 1..6 并调用
+`comStep(step)`（内部 `step-1`），而原版的 `PeriodElapsedCallback` /
+`zcfoundroutine` / `getBemfState` 都按 `step` 0..5 理解。**同一个 `step` 值在两边
+差一个相，换相时刻整体偏移。**
+
+`commutate.c` 里 `commutation_intervals[step]`（原版）与
+`commutation_intervals[step-1]`（2.21）也是这个差异的一部分。
+
+**规则：八个核心函数必须整体切换，不能只切一个。** 每次切必须台架验证转速与电流。
+
+### 已验证的可用镜像
+
+`ss15hold221` = `e7177caf` / code 15685，实测正常转速、正常电流（1.1 A）。
+
 ## 7. 分步实施顺序
 
 每步都要构建 + 台架验证转速，不能攒到最后一起验。
