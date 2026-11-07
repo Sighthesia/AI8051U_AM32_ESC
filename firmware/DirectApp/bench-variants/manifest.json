@@ -24,6 +24,14 @@
   "description": "base_diag without periodic frames; RX read-memory only (tools/dbg/read_mem.py)"
  },
  {
+  "variant": "directapp",
+  "hex": "AI8051U_DirectApp_directapp.hex",
+  "code": "14408",
+  "bytes": 48164,
+  "sha256": "392cb20cacf73dcdff399a48f3759f5e0acb4a9c8b27a9983beed45eb10de276",
+  "description": "DirectApp target, no bench defines, motor path gated off"
+ },
+ {
   "variant": "hs45brake",
   "hex": "AI8051U_BenchRun_hs45brake.hex",
   "code": "15698",

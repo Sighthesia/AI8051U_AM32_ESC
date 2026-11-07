@@ -81,9 +81,18 @@ def _discover_variants() -> dict:
 
 
 def images() -> dict:
-    """name -> hex path, including the non-bench DirectApp safety image."""
+    """name -> hex path, including the non-bench DirectApp safety image.
+
+    `directapp` used to point straight at Objects/, which made the image
+    unflashable: Objects/ has no build.txt and is not in manifest.json, so the
+    validation below refused it -- correctly, since it could not be identified.
+    build_directapp.py now archives it like any other image, so it comes from the
+    same place and gets the same checks.
+    """
     found = _discover_variants()
-    found["directapp"] = PROJ / "Objects" / "AI8051U_DirectApp.hex"
+    archived = PROJ / "bench-variants" / "directapp" / "AI8051U_DirectApp_directapp.hex"
+    found["directapp"] = archived if archived.is_file() else (
+        PROJ / "Objects" / "AI8051U_DirectApp.hex")
     return found
 
 
