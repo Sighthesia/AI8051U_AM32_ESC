@@ -809,7 +809,7 @@ void loadEEpromSettings()
     }else{
       polling_mode_changeover = 500;
     }
-    temp_comp_pwm = eepromBuffer.eeppack.comp_pwm;
+    SET_TEMP_COMP_PWM(eepromBuffer.eeppack.comp_pwm);
 }
 #endif /* [compat] loadEEpromSettings 由本工程提供 */
 
@@ -1578,18 +1578,18 @@ void tenKhzRoutine()
         if ((armed && running) && input > 47) {
           if(zero_throttle_brake_active){
             zero_throttle_brake_active = 0;
-            temp_comp_pwm = eepromBuffer.eeppack.comp_pwm;
+            SET_TEMP_COMP_PWM(eepromBuffer.eeppack.comp_pwm);
           }else{
             adjusted_duty_cycle = ((duty_cycle * tim1_arr) / 2000) + 1;
         }
         } else {
           if(running && input < 47){ // brake on zero throttle behavior while motor is still rotating
             if(eepromBuffer.eeppack.name.v4.brake_on_zero_throttle == 1){   // coast on 0 throttle
-              temp_comp_pwm = 0;                            // tracks rpm until stopped 
+              SET_TEMP_COMP_PWM(0);                            // tracks rpm until stopped 
               zero_throttle_brake_active = 1;
             }
               if(eepromBuffer.eeppack.name.v4.brake_on_zero_throttle == 2){   // motor brake on 0 throttle    
-              temp_comp_pwm = 1;                             // tracks rpm until stopped
+              SET_TEMP_COMP_PWM(1);                             // tracks rpm until stopped
               zero_throttle_brake_active = 1;
             }
               if((eepromBuffer.eeppack.name.v4.brake_on_zero_throttle > 2) && (eepromBuffer.eeppack.name.v4.brake_on_zero_throttle < 10)){   // brake on 0 throttle after 2 + x seconds
@@ -1899,7 +1899,7 @@ int main(void)
         eepromBuffer.eeppack.variable_pwm = 0;
         eepromBuffer.eeppack.name.v4.brake_on_zero_throttle = 0;
         eepromBuffer.eeppack.comp_pwm = 0;
-        temp_comp_pwm = 0;
+        SET_TEMP_COMP_PWM(0);
         eepromBuffer.eeppack.stuck_rotor_protection = 0;
         minimum_duty_cycle = minimum_duty_cycle + 50;
         stall_protect_minimum_duty = stall_protect_minimum_duty + 50;
@@ -2379,7 +2379,7 @@ if(zero_crosses < 5){
               if(running){
                 bemf_timeout_happened++;
                 
-                temp_comp_pwm = eepromBuffer.eeppack.comp_pwm;
+                SET_TEMP_COMP_PWM(eepromBuffer.eeppack.comp_pwm);
                 maskPhaseInterrupts();
                 old_routine = 1;
                 if (input < 48) {

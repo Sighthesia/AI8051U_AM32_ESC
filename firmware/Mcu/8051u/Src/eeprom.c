@@ -347,9 +347,11 @@ void loadEEpromSettings(void) {
 	reverse_speed_threshold = map(motor_kv, 300, 3000, 1000, 500);
 
 	/* AM32 2.21 does this at the end of loadEEpromSettings()
-	 * (upstream/Src/main.c:812).  phaseouts.c reads temp_comp_pwm instead of the
-	 * setting now, so it has to be seeded here or every phase output would see
-	 * the BSS zero.  Same value, same point in time as the old direct read. */
+	 * (upstream/Src/main.c:812).
+	 *
+	 * 相函数读的是 eepromBuffer.eeppack.comp_pwm（不是 temp_comp_pwm）——
+	 * 实测相函数读那个独立变量会掉速，见 AGENTS.md。这里只维持 temp_comp_pwm
+	 * 与设置同步，供 2.21 的运行时逻辑使用。 */
 	temp_comp_pwm = eepromBuffer.eeppack.comp_pwm;
 }
 

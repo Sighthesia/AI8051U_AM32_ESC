@@ -2,5 +2,5 @@ variant: ss15hold221
 description: start 298/2000 (14.9 %) -> target 298/2000 (14.9 %)
 defines: DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_THROTTLE=319,BENCH_DUTY_CEILING=298,DIRECT_APP_BENCH_SOFT_START=1,BENCH_SOFT_START_DUTY=298
 edata_stack_start: 0x00033A
-Program Size: data=26.5 edata+hdata=1055 xdata=412 const=2749 code=15685
-".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 130 Warning(s).
+Program Size: data=26.5 edata+hdata=1055 xdata=412 const=2749 code=15700
+".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 132 Warning(s).

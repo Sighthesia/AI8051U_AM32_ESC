@@ -280,6 +280,36 @@ def check_221_compat() -> None:
 
 
 # --------------------------------------------------------------------------
+# C-09 : the phase functions must not read temp_comp_pwm
+# --------------------------------------------------------------------------
+def check_phase_speed_constraint() -> None:
+    """C-09 : 相函数不得读 temp_comp_pwm。
+
+    实测（2026-11-06）：九个相函数读 temp_comp_pwm 时转速减半，改回读
+    eepromBuffer.eeppack.comp_pwm 就恢复全速。两个镜像只差 9 个字节（每相
+    一个立即数），指令序列相同、.lst 周期计数也相同，去掉 volatile 后 hex
+    逐字节不变 —— 机理未查明，但规则是确定的：相函数里读独立变量慢，读设置
+    字段正常。
+
+    AM32 2.21 的 phaseouts.c 原生写法正是 `if (!temp_comp_pwm)`，所以这是一条
+    接入 2.21 的硬约束，不是可以事后发现的细节。写 temp_comp_pwm 的地方要同步
+    eeppack.comp_pwm（用 peripherals.h 的 SET_TEMP_COMP_PWM 宏），相函数只读设置。
+    """
+    path = os.path.join(FW, "Mcu", "8051u", "Src", "phaseouts.c")
+    if not os.path.isfile(path):
+        check("C-09", "phase functions read the setting, not temp_comp_pwm", None,
+              "phaseouts.c not found")
+        return
+    body = code_of(read(path))
+    reads_temp = "temp_comp_pwm" in body
+    reads_setting = "eeppack.comp_pwm" in body
+    check("C-09", "phase functions read the setting, not temp_comp_pwm",
+          reads_setting and not reads_temp,
+          "reading temp_comp_pwm in the six-step functions halves the speed; "
+          "use eepromBuffer.eeppack.comp_pwm (see AGENTS.md)")
+
+
+# --------------------------------------------------------------------------
 # AC-01 / AC-02 / C-03 : the Keil project itself
 # --------------------------------------------------------------------------
 def check_project() -> None:
@@ -1821,6 +1851,7 @@ def main() -> int:
     check_gate()
     check_main()
     check_221_compat()
+    check_phase_speed_constraint()
     check_bench_settings_consistency()
     check_eeprom()
     check_peripherals()
