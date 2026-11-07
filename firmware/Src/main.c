@@ -601,7 +601,13 @@ int32_t doPidCalculations(struct fastPID* pidnow, int actual, int target)
 #if 0
 void loadEEpromSettings()
 {
-    /* C251 是 C90：变量必须在块首声明，不能写在语句之后 */
+    /* [Direct App] 这个函数实际是 eeprom.c 的版本（见下方 #if 0 的说明），
+     * 但 2.21 的 main.c 里还有一份同名定义，两处必须保持一致的行为：
+     *   - C251 是 C90：变量必须在块首声明
+     *   - 2.21 新增的 polling_mode_changeover 必须在这里赋值，否则它停在 0，
+     *     zcfoundroutine 的 `ci < polling_mode_changeover` 永不成立
+     *   - SET_TEMP_COMP_PWM 让运行时覆盖能到达相函数（相函数只读设置字段）
+     * 见 docs/AM32_221_PORTING_PITFALLS.md §一。 */
     uint8_t rpm_level_div;
 
     read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
@@ -1680,6 +1686,9 @@ void processDshot()
  * 改成 forward，与 commutate() 和相位初始化保持一致。 */
 void advanceincrement()
 {
+    /* [Direct App] 上游写 `if (!forward)`，与它自己的 commutate()
+     * （forward=1 -> step++）和 phase_A_position = (step-1)*60 矛盾，
+     * 正弦启动的相位斜坡会反向。见 docs/AM32_221_PORTING_PITFALLS.md §7.5。 */
     if (forward) {
         phase_A_position++;
         if (phase_A_position > 359) {

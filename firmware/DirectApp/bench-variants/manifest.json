@@ -29,7 +29,7 @@
   "code": "14402",
   "bytes": 48152,
   "sha256": "bc1d8d29c97a29028a89c5518b6014676e2963a885af65c54657bb2cab584c5f",
-  "description": "DirectApp target, no bench defines, motor path gated off"
+  "description": "the safe image -- motor enable not acknowledged, B2..B5 open, stays in directAppSafeIdleLoop()"
  },
  {
   "variant": "hs45brake",

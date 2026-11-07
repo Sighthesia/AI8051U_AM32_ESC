@@ -55,11 +55,39 @@ grep -n "/\* \[\(Direct App\|compat\|bisect\)" firmware/Src/main.c
 | 八个核心函数只切一个 | 两套 `step` 约定共存 → 换相偏移一相 |
 | 相函数读独立变量 | 转速减半（机理未明）|
 
-### 没有可执行的升级路径
+### 升级路径：`tools/am32_upgrade_diff.py`
 
-理想形态是「上游文件参与构建 + 本工程只提供平台层和钩子」，那样换版本只需要替换
-上游文件、重新对齐钩子位置。当前形态做不到这一点，因为安全链内嵌在 `main()`
-里（29 处 `directApp*` 调用），八个核心函数也是从上游 `main.c` 里取的。
+「上游文件参与构建」在 AI8051U 上**不可能**——C251 是 C90，编译不了 2.21 的
+设计化初始化器（15 处）、`_Static_assert`（1 处）、`for (int i = ...)`（5 处）。
+这不是适配问题，是编译器代差。
+
+所以目标是**让升级可执行**，而不是让上游文件参与构建。做法是一个对比脚本：
+
+```fish
+# 当前本工程改了哪些函数、为什么
+python3 tools/am32_upgrade_diff.py --port-only
+
+# 换版本时：哪些函数两边都改了（= 必须人工审查的清单）
+python3 tools/am32_upgrade_diff.py \
+    --old firmware/AM32Core/upstream/Src/main.c \
+    --new /path/to/am32-2.22/Src/main.c
+```
+
+输出分三类：
+
+| 类别 | 含义 | 处理 |
+|---|---|---|
+| **changed on both sides** | 上游改了、本工程也改过 | **人工审查**，这是唯一需要读代码的部分 |
+| upstream changed, port did not | 只上游改了 | 直接取上游版本 |
+| port changed, upstream did not | 只本工程改了 | 保留本工程版本 |
+
+差异还会自动分类：`mechanical only`（`eeppack` 路径、平台宏改名，可脚本化重放）
+vs `N marker(s)`（本工程的设计改动，有注释可查）。
+
+当前结果：17 个函数里本工程改了 10 个，其中 4 个是纯机械改名、5 个有标记、
+1 个是 port-only 的 `changeCompInput`。
+
+**这个脚本不消除升级成本，但把「重读 2583 行」缩小到「审查两边都改过的函数」。**
 
 ## 如果将来要做规范化重构
 
