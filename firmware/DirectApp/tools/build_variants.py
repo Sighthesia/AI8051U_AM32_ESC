@@ -233,10 +233,29 @@ def profile_entry(high: int, low: int, brake: int, high_ms: int,
 
 
 # name -> extra defines, description
+# 闸门负向测试：要验证「任一阻断项打开时电机路径被拦住」，就得留一个打开。
+# 但那不能用 BenchRun target —— bench_run.c 有编译期约束：
+#     #if DIRECT_APP_BLOCKERS_OPEN != 0
+#     #error "DIRECT_APP_BENCH_RUN needs every blocker closed"
+# 那条 #error 是对的（台架就是要驱动电机），所以负向测试走 DirectApp target，
+# 见 tools/build_directapp.py --gate-b4。
+#
+# 这个机制仍然有用：direct_app.h 里的 DIRECT_APP_Bx_*_CLOSED 都是 #ifndef 保护的，
+# 追加 `...=0` 撤不掉已有的 `...=1`，必须缩短 BASE。
+BASE_B4_OPEN = ("DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,"
+                "DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,"
+                "DIRECT_APP_B5_CN3_CLOSED=1")
+
+
+# name -> 完整 BASE（覆盖 BASE）。目前没有变体用它，保留是为了上面那个场景。
+BASE_OVERRIDE = {}
+
+
 VARIANTS = {
     # Baseline: identical to the image already on the board.  Kept so the
     # comparison has a control built by the same toolchain in the same session.
     "base": ("", "10 % throttle, 15 deg advance (control)"),
+
     "base_diag": ("DIRECT_APP_BENCH_DIAG=1", "10 % throttle, binary UART state frames at 230400 8N1 (tools/dbg/decode_frames.py)"),
     # Same image with the periodic L1 frame suppressed, so the RX channel owns
     # the wire.  Use this one with tools/dbg/read_mem.py --watch: the frames are
@@ -453,8 +472,16 @@ def stack_start() -> str:
     return None
 
 
-def build(name: str, extra: str, desc: str, force_archive_names=()) -> bool:
-    defines = BASE + ("," + extra if extra else "")
+def build(name: str, extra: str, desc: str, force_archive_names=(),
+          base: str | None = None) -> bool:
+    """Build one variant.
+
+    `base` overrides BASE for the rare case where a variant must *omit* one of the
+    gate defines rather than add to them.  Those defines are #ifndef-guarded in
+    direct_app.h, so appending `...=0` cannot undo an existing `...=1` -- the gate
+    test needs a shorter BASE, not a longer one.
+    """
+    defines = (base if base is not None else BASE) + ("," + extra if extra else "")
     set_defines(defines)
     # Wipe the object directory before every variant.
     #
@@ -676,7 +703,8 @@ def main() -> int:
     try:
         for name in wanted:
             extra, desc = VARIANTS[name]
-            results[name] = build(name, extra, desc, force_archive_names)
+            results[name] = build(name, extra, desc, force_archive_names,
+                                  base=BASE_OVERRIDE.get(name))
     finally:
         set_defines(original)
         print("\nrestored original BenchRun defines")

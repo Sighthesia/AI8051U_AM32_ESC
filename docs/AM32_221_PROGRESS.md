@@ -114,18 +114,52 @@
 普通台架变体测不出这个——`input=298` 走 `else` 分支，`phase_A_position = 0`
 立刻覆盖了斜坡结果。
 
-## 五、下一步
+## 五、安全链验证
 
-**上机前必须做安全链验证**（当前镜像是台架模式，会驱动电桥）：
+### 5.1 已完成（2026-11-07 实测）
 
-| 项 | 判据 |
-|---|---|
-| 上电不驱动电机 | `DirectApp` 镜像无输出 |
-| 闸门关闭时不换相 | B2–B5 任一打开 |
-| nFAULT 强制关断 | 拉低后 PWM 立即停 |
-| DRV8320H 唤醒时序 | EN 上升先于第一个 PWM 边沿 |
+| # | 项目 | 方法 | 结果 |
+|---|---|---|---|
+| 1 | **上电不驱动电机** | 烧 `directapp` = `392cb20c`（`MOTOR_ENABLE_ACK=0`，B2–B5 全开）| ✅ 不转、无蜂鸣、LED 2 Hz（`SafeIdle` 心跳）|
+| 3 | **单个阻断项足以拦住电机路径** | 见 5.2 | ✅ 编译期已证 |
 
-`DirectApp` 镜像的 `DIRECT_APP_MOTOR_ENABLE_ACK=0`，默认不放行电机，是上机起点。
+`directapp` 镜像之前**无法烧录**：`stcgal_flash.py` 把 `directapp` 指向
+`Objects/`，那里没有 `build.txt`、不在 `manifest.json`，所以工具拒绝它。
+**那个拒绝是对的**——本工程烧错镜像的代价是几天。修法是让镜像可识别，不是放宽
+检查：新增 `tools/build_directapp.py`，把 `DirectApp` target 像普通变体一样归档。
+它还会在 `DirectApp` 的 Define 字段非空时拒绝构建。
+
+### 5.2 验证 3 的结论：不需要单独的镜像
+
+本来想构建一个「`MOTOR_ENABLE_ACK=1` 但 B4 打开」的变体做负向测试。**它产出的
+镜像与 `directapp` 逐字节相同**（都是 `392cb20c`），因为：
+
+```c
+uint8_t directAppMotorEnablePermitted(void) {
+    if (DIRECT_APP_BLOCKERS_OPEN != 0) {   // B4 打开 -> 非零，这里就返回
+        return 0;
+    }
+    if (!DIRECT_APP_MOTOR_ENABLE_ACK) {    // 永远不执行，编译期折叠掉
+        return 0;
+    }
+```
+
+**这本身就是验证 3 的答案**：阻断项检查在使能确认之前，所以任一阻断项打开时，
+`MOTOR_ENABLE_ACK` 设成 0 还是 1 生成的机器码完全一样。闸门的第一层有效，
+且不依赖使能确认的值。
+
+注意这个实验**不能用 `BenchRun` target**：`bench_run.c` 有编译期约束
+`#if DIRECT_APP_BLOCKERS_OPEN != 0 → #error`，那条 `#error` 是对的（台架就是要
+驱动电机）。
+
+### 5.3 还没做
+
+| # | 项目 | 需要 |
+|---|---|---|
+| 2 | **nFAULT 强制关断** | 台架镜像运行时拉低 P3.3，PWM 应立即停 |
+| 4 | **DRV8320H 唤醒时序** | 示波器看 `DRV_ENABLE` 上升先于第一个 PWM 边沿 |
+
+这两项通过后才能上机。
 
 ## 六、回退路径
 
