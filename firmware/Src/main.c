@@ -1665,9 +1665,22 @@ void processDshot()
 
 /* [bisect] advanceincrement：禁用 2.21 版本，改用原版 commutate.c */
 #if 1 /* [bisect] advanceincrement 用 2.21 */
+/* [Direct App] 2.21 上游这里写的是 `if (!forward)`，与它自己其余部分矛盾：
+ *
+ *   commutate()      forward = 1  ->  step++          （正转时 step 递增）
+ *   tenKhzRoutine()  phase_A_position = (step-1)*60    （step 递增 -> 相位递增）
+ *
+ * 所以 forward=1 必须对应 phase_X_position++，也就是本工程原版
+ * commutate.c 的写法。2.21 的 !forward 会让正弦启动的相位斜坡反向。
+ *
+ * 已核对两版的 pwmSin[] 表逐项相同（180,183,186,...），所以不是表方向的问题；
+ * 这是 AM32 2.21 上游自身的 bug，不是本工程适配引入的
+ * （firmware/AM32Core/upstream/Src/main.c 里同样是 !forward）。
+ *
+ * 改成 forward，与 commutate() 和相位初始化保持一致。 */
 void advanceincrement()
 {
-    if (!forward) {
+    if (forward) {
         phase_A_position++;
         if (phase_A_position > 359) {
             phase_A_position = 0;

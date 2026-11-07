@@ -241,6 +241,14 @@ static int32_t benchStartThrottle(void)
 #endif
 
 #define BENCH_ADVANCE_LEVEL       DIRECT_APP_BENCH_ADVANCE_LEVEL
+
+/* 正弦启动变体用：默认关闭，与所有现有变体保持行为一致。
+ * 打开后 use_sine_start = 1，配合 DIRECT_APP_BENCH_THROTTLE 落在 48..137
+ * （tenKhzRoutine 里 `input > 48 && input < 137` 才走正弦步进）就能台架观察
+ * advanceincrement() 的相位斜坡方向。 */
+#ifndef DIRECT_APP_BENCH_SINE_START
+#define DIRECT_APP_BENCH_SINE_START 0
+#endif
 #define BENCH_BEEP_VOLUME         5
 #define BENCH_SINE_CHANGEOVER     5
 #define BENCH_DRAG_BRAKE          10
@@ -287,7 +295,7 @@ static uint8_t benchSettingsMatch(void)
 	    eepromBuffer.eeppack.name.firmware_name[4] != 'H' ||
 	    eepromBuffer.eeppack.dir_reversed != 0 ||
 	    eepromBuffer.eeppack.bi_direction != 0 ||
-	    eepromBuffer.eeppack.use_sine_start != 0 ||
+	    eepromBuffer.eeppack.use_sine_start != DIRECT_APP_BENCH_SINE_START ||
 	    eepromBuffer.eeppack.comp_pwm != 0 ||
 	    eepromBuffer.eeppack.variable_pwm != 0 ||
 	    eepromBuffer.eeppack.stuck_rotor_protection != 0 ||
@@ -393,7 +401,7 @@ uint8_t directAppBenchEnsureSettings(void)
 	 * adjusted_input, which is what lets the fixed throttle stay a fixed
 	 * throttle without a receiver. */
 	eepromBuffer.eeppack.bi_direction = 0;
-	eepromBuffer.eeppack.use_sine_start = 0;
+	eepromBuffer.eeppack.use_sine_start = DIRECT_APP_BENCH_SINE_START;
 	eepromBuffer.eeppack.comp_pwm = 0;
 	eepromBuffer.eeppack.variable_pwm = 0;
 	eepromBuffer.eeppack.stuck_rotor_protection = 0;
@@ -486,7 +494,7 @@ void directAppBenchInit(void)
 
 	/* Re-assert what the bench needs, in case the stored block differed. */
 	eepromBuffer.eeppack.bi_direction = 0;
-	eepromBuffer.eeppack.use_sine_start = 0;
+	eepromBuffer.eeppack.use_sine_start = DIRECT_APP_BENCH_SINE_START;
 	eepromBuffer.eeppack.rc_car_reverse = 0;
 	eepromBuffer.eeppack.stuck_rotor_protection = 0;
 	eepromBuffer.eeppack.stall_protection = 0;

@@ -102,10 +102,17 @@
 下降而比例变化，控制器仍在换相；2.21 有 back-EMF timeout 逻辑处理这个场景）。
 **未验证，不声称已解决。**
 
-### 4.3 `advanceincrement()` 的 `!forward` 差异（已记录未修）
+### 4.3 `advanceincrement()` 的 `!forward` —— 已修并验证
 
-2.21 判 `!forward`，原版判 `forward`，正弦启动的位置斜坡方向相反。只在
-`use_sine_start` 时走到，台架设 0 所以不触发。改动需要独立的台架验证。
+2.21 上游判 `!forward`，与它自己的 `commutate()`（`forward=1 → step++`）和
+`phase_A_position = (step-1)*60` 矛盾，正弦启动的相位斜坡因此反向。
+
+**已改为 `forward`**，并用专门的 `ss_sine` 变体（`use_sine_start=1` +
+`throttle=100`，落在正弦步进的 `48..137` 区间）台架验证：
+**启动平滑、电流 0.17 A、转动较平稳**。
+
+普通台架变体测不出这个——`input=298` 走 `else` 分支，`phase_A_position = 0`
+立刻覆盖了斜坡结果。
 
 ## 五、下一步
 

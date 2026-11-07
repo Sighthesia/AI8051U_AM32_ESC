@@ -108,7 +108,7 @@
   "hex": "AI8051U_BenchRun_ss15hold221.hex",
   "code": "15647",
   "bytes": 51762,
-  "sha256": "b0556a3fea5de88d5cda61610521bd54a466e039bc1d00bd33277f36928a8abb",
+  "sha256": "4b0af3aaabd07f20435a34a0aaafb80f2a6617eacc07d748bced9a7f1cdfef97",
   "description": "start 298/2000 (14.9 %) -> target 298/2000 (14.9 %)"
  },
  {
@@ -134,5 +134,13 @@
   "bytes": 50508,
   "sha256": "5fc70d783e2e42491a338a425adf4fb832756c18799a275f535f627326227855",
   "description": "soft start 10.0% then 20.0% (target 400/2000)"
+ },
+ {
+  "variant": "ss_sine",
+  "hex": "AI8051U_BenchRun_ss_sine.hex",
+  "code": "15528",
+  "bytes": 51420,
+  "sha256": "da96b544b5aac244e09d7faf58a992487cbcd61cd3a70600f90d66b7e9e788a9",
+  "description": "sine-start observation: use_sine_start=1, throttle 100 (in 48..137)"
  }
 ]

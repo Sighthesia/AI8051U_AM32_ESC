@@ -163,6 +163,45 @@ Small（变量进 data），而 data 段只有 128 字节。**这看起来像代
 
 **规则：任何「某变量/某地址导致低速」的判断，至少复测一次再写进文档。**
 
+## 七点五、2.21 上游自身的 bug：`advanceincrement()` 判 `!forward`
+
+**这是 AM32 2.21 上游的 bug，不是本工程适配引入的**
+（`firmware/AM32Core/upstream/Src/main.c` 里同样是 `!forward`）。
+
+```c
+/* 2.21 */  if (!forward) { phase_A_position++; ... }
+/* 原版 */  if (forward)  { phase_A_position++; ... }
+```
+
+**推理依据**：
+
+```
+commutate()      forward = 1  ->  step++
+tenKhzRoutine()  phase_A_position = (step - 1) * 60 + enter_sine_angle
+                 => step 递增时 phase_A_position 递增
+所以 forward = 1 必须对应 phase_X_position++
+```
+
+**已排除「pwmSin 表方向相反」这个解释**：两版的 `pwmSin[]` 逐项相同
+（180, 183, 186, ...）。
+
+**后果**：正弦启动的相位斜坡反向。
+
+**怎么验证的**：普通台架变体测不出——`input = 298` 走 `tenKhzRoutine` 的
+`else` 分支，紧接着 `phase_A_position = 0` 把斜坡结果覆盖了。需要一个专门的
+变体让 `input` 落在 `48..137`（正弦步进区间）：
+
+```fish
+# ss_sine 变体：use_sine_start=1 + throttle=100
+python3 tools/build_variants.py ss_sine
+```
+
+实测：**启动平滑、电流 0.17 A、转动较平稳**。修复前方向反了会表现为卡顿、
+反向或无法起转。
+
+**注意 `ss_sine` 跑的是 926 rpm 的开环正弦步进，不是闭环换相**，抖动是这种模式
+的固有特性（无位置反馈，每步靠 `delayMicros(180)` 推进），不是缺陷。
+
 ## 八、断电瞬间的力矩变化（未查证）
 
 断电后母线电压缓慢下降、转子仍在转时，会有一瞬间的力矩变化。可能是正常的：

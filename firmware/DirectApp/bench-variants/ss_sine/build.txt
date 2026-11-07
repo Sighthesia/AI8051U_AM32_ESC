@@ -1,0 +1,6 @@
+variant: ss_sine
+description: sine-start observation: use_sine_start=1, throttle 100 (in 48..137)
+defines: DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,DIRECT_APP_BENCH_SINE_START=1,DIRECT_APP_BENCH_THROTTLE=100,BENCH_DUTY_CEILING=100,DIRECT_APP_BENCH_SOFT_START=0
+edata_stack_start: 0x000338
+Program Size: data=26.5 edata+hdata=1053 xdata=412 const=2744 code=15528
+".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 136 Warning(s).
