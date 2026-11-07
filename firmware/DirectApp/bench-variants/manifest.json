@@ -26,9 +26,9 @@
  {
   "variant": "directapp",
   "hex": "AI8051U_DirectApp_directapp.hex",
-  "code": "14408",
-  "bytes": 48164,
-  "sha256": "392cb20cacf73dcdff399a48f3759f5e0acb4a9c8b27a9983beed45eb10de276",
+  "code": "14402",
+  "bytes": 48152,
+  "sha256": "bc1d8d29c97a29028a89c5518b6014676e2963a885af65c54657bb2cab584c5f",
   "description": "DirectApp target, no bench defines, motor path gated off"
  },
  {
@@ -114,9 +114,9 @@
  {
   "variant": "ss15hold221",
   "hex": "AI8051U_BenchRun_ss15hold221.hex",
-  "code": "15647",
-  "bytes": 51762,
-  "sha256": "4b0af3aaabd07f20435a34a0aaafb80f2a6617eacc07d748bced9a7f1cdfef97",
+  "code": "15634",
+  "bytes": 51723,
+  "sha256": "63fa69bb3586729749a17d33c61db62aab86a81ececafb6d5dc3d3a43e8285b2",
   "description": "start 298/2000 (14.9 %) -> target 298/2000 (14.9 %)"
  },
  {

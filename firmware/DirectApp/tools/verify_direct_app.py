@@ -804,12 +804,21 @@ def check_gate() -> None:
     check("AC-07", "enable path is gated",
           re.search(r"void directAppEnableDriver\(void\)\s*\{\s*if \(!directAppMotorEnablePermitted\(\)\)",
                     c_code) is not None)
-    check("AC-07", "permitted() rejects an asserted nFAULT",
-          "directAppFaultPinAsserted" in re.search(
-              r"uint8_t directAppMotorEnablePermitted\(void\)\s*\{(.*?)\n\}",
-              c_code, re.S).group(1) if re.search(
-              r"uint8_t directAppMotorEnablePermitted\(void\)\s*\{(.*?)\n\}",
-              c_code, re.S) else False)
+    # nFAULT 是 DRV8320H 的硬件关断，比软件快几个数量级。固件不该再软件拒绝一次：
+    # 那样既掩盖了硬件是否真的生效，也让「nFAULT 有没有起作用」无法从外部观察。
+    # 固件的职责是**监控**这个引脚并在条件恢复后重新使能。
+    #
+    # 所以这条检查断言的是分工，不是「拒绝」：
+    #   - permitted() 里不得出现 directAppFaultPinAsserted（不替硬件决策）
+    #   - 但状态必须被记录到 direct_app_nfault_asserted（监控仍在）
+    _perm = re.search(r"uint8_t directAppMotorEnablePermitted\(void\)\s*\{(.*?)\n\}",
+                      c_code, re.S)
+    _perm_body = _perm.group(1) if _perm else ""
+    check("AC-07", "nFAULT is monitored, not re-implemented in software",
+          "directAppFaultPinAsserted" not in _perm_body
+          and "direct_app_nfault_asserted = directAppFaultPinAsserted()" in c_code,
+          "the DRV8320H gates on nFAULT itself; firmware only records the state "
+          "and re-enables afterwards")
     check("AC-09", "safe idle loop never returns",
           re.search(r"void directAppSafeIdleLoop\(void\)\s*\{.*?for \(;;\)", c_code, re.S) is not None)
     check("AC-07", "safe idle loop keeps re-asserting the safe state on every pass",

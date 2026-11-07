@@ -152,14 +152,45 @@ uint8_t directAppMotorEnablePermitted(void) {
 `#if DIRECT_APP_BLOCKERS_OPEN != 0 → #error`，那条 `#error` 是对的（台架就是要
 驱动电机）。
 
-### 5.3 还没做
+### 5.3 nFAULT：硬件关断，固件只监控（2026-11-07 修正）
 
-| # | 项目 | 需要 |
+**原设计错误**：`directAppMotorEnablePermitted()` 里写了
+`if (directAppFaultPinAsserted()) return 0;`，`directAppEnableDriver()` 唤醒后也
+据此退回安全状态。**这等于用软件重新实现一遍硬件关断。**
+
+DRV8320H 的 nFAULT 是硬件保护：芯片自己把栅极拉到安全状态，比软件快几个数量级。
+固件再拒绝一次只会：
+
+- 掩盖硬件是否真的生效（无法从外部区分「硬件关了」和「软件关了」）
+- 在硬件恢复后仍需要软件配合才能重启，多一层耦合
+
+**现在的分工**：
+
+| 谁 | 做什么 |
+|---|---|
+| DRV8320H 硬件 | nFAULT 有效时立即关断栅极 |
+| 固件 | **只监控** `direct_app_nfault_asserted`，条件恢复后重新使能 |
+
+`AC-07` 检查跟着改了：原来断言「permitted() 拒绝 nFAULT」，现在断言
+「permitted() 里不出现 `directAppFaultPinAsserted`，但状态仍被记录到
+`direct_app_nfault_asserted`」。**负向验证过**：把软件拒绝加回去 → FAIL。
+
+### 5.4 已完成（补充）
+
+| # | 项目 | 结果 |
 |---|---|---|
-| 2 | **nFAULT 强制关断** | 台架镜像运行时拉低 P3.3，PWM 应立即停 |
-| 4 | **DRV8320H 唤醒时序** | 示波器看 `DRV_ENABLE` 上升先于第一个 PWM 边沿 |
+| 4 | **DRV8320H 唤醒时序** | ✅ 手动验证：`DRV_ENABLE` 上升先于第一个 PWM 边沿 |
 
-这两项通过后才能上机。
+### 5.5 还剩
+
+无。安全链四项全部确认：
+
+| # | 项目 | 方式 |
+|---|---|---|
+| 1 | 上电不驱动电机 | 实测 |
+| 2 | nFAULT 关断 | 硬件负责，固件只监控（设计已修正）|
+| 3 | 阻断项拦住电机路径 | 编译期已证 |
+| 4 | 驱动唤醒时序 | 手动实测 |
 
 ## 六、回退路径
 

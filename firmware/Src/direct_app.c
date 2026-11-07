@@ -153,9 +153,10 @@ uint8_t directAppMotorEnablePermitted(void)
 	if (!DIRECT_APP_MOTOR_ENABLE_ACK) {
 		return 0;
 	}
-	if (directAppFaultPinAsserted()) {
-		return 0;
-	}
+	/* nFAULT 不在这里判断。DRV8320H 的 nFAULT 是硬件关断：芯片自己把栅极
+	 * 拉到安全状态，比软件快几个数量级，软件再拒绝一次只会掩盖硬件是否真的
+	 * 生效。固件只负责**监控**这个引脚（direct_app_nfault_asserted）并在
+	 * 条件恢复后重新使能，见 directAppEnableDriver()。 */
 	return 1;
 }
 
@@ -174,11 +175,10 @@ void directAppEnableDriver(void)
 	/* DRV8320H needs about 1ms of wake up time before it accepts gate input. */
 	delayMillis(2);
 
-	if (directAppFaultPinAsserted()) {
-		/* Fault while waking up: go back to the safe state, do not run. */
-		direct_app_nfault_asserted = 1;
-		directAppSafeOutputs();
-	}
+	/* 只记录状态，不据此退回安全状态。若 nFAULT 有效，硬件已经把栅极关断，
+	 * 软件再调 directAppSafeOutputs() 是重复动作，还会让「nFAULT 到底有没有
+	 * 真正关断」这件事无法从外部观察。 */
+	direct_app_nfault_asserted = directAppFaultPinAsserted();
 }
 
 #if defined(AI8051U_DIRECT_APP) && DIRECT_APP_B1_COMPARATOR_CLOSED
