@@ -252,16 +252,21 @@ def check_variant_manifest() -> None:
 # C-08 : the 2.21 adaptation stays out of the byte-exact upstream tree
 # --------------------------------------------------------------------------
 def check_221_compat() -> None:
-    """C-08 : firmware/AM32Core/upstream/ must remain AM32 2.21 byte-for-byte.
+    """C-08 : upstream/ stays AM32 2.21 byte-for-byte, and no stale copy exists.
 
-    Adopting 2.21 needs main.c adapted to this port's data model -- 110 duplicate
-    globals removed, 231 EEPROM field paths rewritten, C99 constructs replaced
-    because C251 is C90.  That adapted file lives in firmware/AM32Core/compat/.
-    If it is ever copied into upstream/, the provenance manifest fails and this
-    check explains why rather than letting someone "fix" the manifest.
+    upstream/ is a reference tree: none of its files are in the project, so the
+    only thing keeping it honest is the provenance manifest.  If port-specific
+    text ever appears there, the manifest would fail and someone might "fix" the
+    manifest instead of the mistake -- this check says which mistake it is.
+
+    There used to be a firmware/AM32Core/compat/main_221_adapted.c, a hand-kept
+    copy of firmware/Src/main.c.  It drifted 300 lines behind the real file during
+    the 2.21 work, which is what a hand-synced copy always does.  It was deleted;
+    this check now fails if one reappears, because its presence would suggest the
+    copy is the source of truth when it is not.
     """
     upstream_main = os.path.join(FW, "AM32Core", "upstream", "Src", "main.c")
-    compat_main = os.path.join(FW, "AM32Core", "compat", "main_221_adapted.c")
+    stale_copy = os.path.join(FW, "AM32Core", "compat", "main_221_adapted.c")
     if not os.path.isfile(upstream_main):
         check("C-08", "AM32 2.21 upstream main.c is present", None,
               "upstream tree not checked out")
@@ -269,14 +274,11 @@ def check_221_compat() -> None:
     text = read(upstream_main)
     check("C-08", "upstream main.c carries no port-specific adaptation",
           "am32_221_compat.h" not in text and "eeppack.name.v4" not in text,
-          "the adapted file belongs in firmware/AM32Core/compat/, not upstream/")
-    if os.path.isfile(compat_main):
-        check("C-08", "the adapted main.c is kept separate from upstream",
-              True,
-              "firmware/AM32Core/compat/main_221_adapted.c")
-    else:
-        check("C-08", "the adapted main.c is kept separate from upstream", None,
-              "compat/main_221_adapted.c absent")
+          "port-specific edits belong in firmware/Src/main.c, not upstream/")
+    check("C-08", "no hand-kept copy of main.c has crept back in",
+          not os.path.isfile(stale_copy),
+          "firmware/AM32Core/compat/main_221_adapted.c is back; the source of "
+          "truth is firmware/Src/main.c and a copy of it will drift")
 
 
 # --------------------------------------------------------------------------

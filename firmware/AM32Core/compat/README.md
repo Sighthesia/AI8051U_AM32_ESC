@@ -1,78 +1,77 @@
-# AM32 2.21 `main.c` 适配记录
+# 2.21 适配层
 
-> **这个目录里的 `main_221_adapted.c` 不是 AM32 2.21 原版。**
-> 原版在 `firmware/AM32Core/upstream/Src/main.c`，由
-> `tools/am32_provenance.py --check` 逐字节保护。
->
-> 这里的文件是「2.21 的函数体 + 本工程的数据模型」，为了让 C251 能编译它
-> 而做了一整套改动。**不要把两者混淆，也不要把这个文件复制回 `upstream/`**
-> ——那会让 provenance 校验失败，而那是它应有的行为。
+## 这个目录里有什么
 
-## 为什么需要适配而不是「接入」
-
-2.21 的 `main.c` 与 `upstream/Inc/common.h`、`upstream/Inc/eeprom.h` 配套，
-那两套头文件假定**扁平全局变量**：
-
-```c
-extern EEprom_t eepromBuffer;      /* 扁平 */
-extern uint16_t TIMER1_MAX_ARR;
-```
-
-本工程用的是嵌套结构和不同的定时器命名：
-
-```c
-eepromBuffer.eeppack.comp_pwm              /* 嵌套 */
-eepromBuffer.eeppack.name.v4.max_ramp      /* EEPROM v4 双视图 */
-pwm_arr / PWM_MAX_ARR                      /* 不是 tim1_arr */
-```
-
-两套头文件同名（`common.h`、`eeprom.h`、`targets.h`）且内容完全不同，
-不能同时 include。所以「接入 `main.c`」这条路不存在，只有「适配」。
-
-## 改动清单（按性质分类）
-
-| 类别 | 数量 | 做法 |
+| 文件 | 参与构建 | 作用 |
 |---|---|---|
-| 全局变量重复定义 | **110** | 注释掉上游定义，改用本工程的（类型取本工程的宽版本）|
-| EEPROM 字段路径 | **231 处** | `eepromBuffer.X` → `eepromBuffer.eeppack.X`；v4 字段 → `...eeppack.name.v4.X` |
-| C99 设计化初始化器 | 3 | `.Kp = 10` 等改为按结构体字段顺序的位置初始化 |
-| C11 `_Static_assert` | 1 | 改为负数组大小的传统技巧 |
-| C99 `for (int i` | 2 | 提到块首声明（C251 是 C90）|
-| 段属性 | 1 | `AM32_FLASH_SECTION(".file_name")` 注释掉（C251 无此语法）|
-| HAL 宏 | 2 | `TIM1_AUTORELOAD` → `PWM_MAX_ARR`，`RESET` → `0` |
-| STM32 NVIC 优先级 | 1 块 | `#if !defined(STC) && !defined(MCU_8051U)` 隔离 |
-| 遥测发送 | 1 块 | 同上（本工程 `send_telem_DMA(void)` 与上游签名不同）|
-| 头文件 | 16 行 | 上游 include 块替换为 `am32_221_compat.h` + 本工程头文件 |
+| `am32_221_compat.h` | ✅ | 名字映射：上游的 `tim1_arr`/`TIMER1_MAX_ARR` → 本工程的 `pwm_arr`/`PWM_MAX_ARR`，以及上游头文件里与本工程冲突的声明 |
+| `README.md` | — | 本文 |
 
-**行数不变（2428 行）**——所有改动都是行内替换和注释。
+**这里曾经有一份 `main_221_adapted.c`，已删除。** 它是一份手工同步的
+`firmware/Src/main.c` 副本，在 2.21 接入的试错过程中被改了几十次之后，与实际构建
+的文件差了 300 行。手工同步的副本必然腐烂，留着只会让人以为那是「适配版源码」。
+**唯一的真相是 `firmware/Src/main.c`。**
 
-## 编译验证
+## 本工程的改动在哪里
+
+全部在 `firmware/Src/main.c`，用三种注释前缀标记：
+
+| 前缀 | 数量 | 含义 |
+|---|---|---|
+| `[compat]` | 105 | 2.21 与本工程数据模型的桥接：被注释掉的重复定义、`eeppack` 路径、变量声明 |
+| `[bisect]` | 24 | 八个核心换相函数的 `#if 0` / `#if 1` 开关 |
+| `[Direct App]` | 15 | 本工程的安全链、平台适配、以及对 2.21 语义差异的修正 |
+
+列出全部改动：
 
 ```fish
-# 用工程实际的 MemoryModel（3 = XSmall，变量默认进 edata）
-C251.EXE main_221_adapted.c MODEL\(XSMALL\) INCDIR\(...\)
+grep -n "/\* \[\(Direct App\|compat\|bisect\)" firmware/Src/main.c
 ```
 
-结果：**0 error**。
+## 结构上的已知问题
 
-**`MODEL(XSMALL)` 不能省。** 第一次编译时用了默认的 Small（变量进 data），
-报 `?DT? : segment too big (act=192, max=128)`——上游有 192 字节的 data 变量，
-而 C251 的 data 段只有 128 字节。工程的 `MemoryModel=3` 正是为此设置的。
+### `upstream/` 不参与构建
 
-## 还没做的事
+`firmware/AM32Core/upstream/` 的 35 个文件**一个都不在 `uvproj` 里**。它只服务于
+`tools/am32_provenance.py --check`（校验逐字节原版），没有任何代码路径引用它。
 
-适配到「能编译」为止。要真正接入还需要：
+所以「上游代码」在本工程里是**参照物**，不是**构建输入**。`firmware/Src/main.c`
+是 2.21 的代码加上本工程的修改，两者混在一起。
 
-1. **从 `Mcu/8051u/Src/commutate.c` 删掉八个核心函数**（约 200 行），
-   否则与 `main.c` 里的定义重复
-2. **插入六个钩子**（见 `docs/AM32_221_HOOK_DESIGN.md`）
-3. **相函数改为不读 `temp_comp_pwm`**（见设计文档 §6.1 的硬约束）
-4. **台架验证整条安全链和转速**（无法省略）
+### 升级成本接近重做
 
-## 与原版的关系
+换 AM32 2.22 需要：
 
-`tools/am32_provenance.py --check` 仍 PASS，因为它只校验
-`firmware/AM32Core/upstream/`，而本文件在 `firmware/AM32Core/compat/`。
+1. 手工 diff `upstream/Src/main.c` 新旧两版
+2. 在 `firmware/Src/main.c`（2583 行）里逐处找对应位置
+3. **重新踩一遍所有已知的坑**——没有任何机制阻止它们重现
 
-**如果将来有人把这个文件复制回 `upstream/`，provenance 会 FAIL。**
-那是正确行为——`upstream/` 的语义是「逐字节原版」，一旦不是，就该报错。
+已知会重现的坑（详见 `docs/AM32_221_PORTING_PITFALLS.md`）：
+
+| 坑 | 症状 |
+|---|---|
+| `rising = step % 2` 在两种 `step` 约定下含义相反 | 六相极性全反 → 4 A、剧烈抖动 |
+| 上游新增全局变量的赋值点在本工程屏蔽的 `loadEEpromSettings()` 里 | 变量停在 0/旧值 → 功能静默失效 |
+| 八个核心函数只切一个 | 两套 `step` 约定共存 → 换相偏移一相 |
+| 相函数读独立变量 | 转速减半（机理未明）|
+
+### 没有可执行的升级路径
+
+理想形态是「上游文件参与构建 + 本工程只提供平台层和钩子」，那样换版本只需要替换
+上游文件、重新对齐钩子位置。当前形态做不到这一点，因为安全链内嵌在 `main()`
+里（29 处 `directApp*` 调用），八个核心函数也是从上游 `main.c` 里取的。
+
+## 如果将来要做规范化重构
+
+`docs/AM32_221_HOOK_DESIGN.md` 里的六个钩子（H1–H6）就是为这个准备的：钩子已经
+实现并验证（`firmware/Src/direct_app_hooks.c`），但 `main()` 的改动仍然是直接的。
+
+重构的顺序应当是：
+
+1. 让 `upstream/Src/main.c` 参与构建
+2. 本工程的改动全部改造成钩子调用 + 宏
+3. 用 `[Direct App]` 标记逐个核对
+4. **每步台架验证转速与电流**（这是硬约束，不能跳）
+
+**这是重做工程级别的工作**，不是升级。`docs/AM32_221_UPGRADE_ASSESSMENT.md` §5
+列了完整的五步路径。

@@ -43,13 +43,20 @@
 改成六个语义钩子（H1..H6），`main.c` 的 diff 最小，且钩子本身可独立测试。
 详见 `docs/AM32_221_HOOK_DESIGN.md`。
 
-**（2）适配版 `main.c` 单独存放，不污染上游**
+**（2）`upstream/` 保持逐字节原版，但它不参与构建**
 
-`firmware/AM32Core/upstream/` 保持 2.21 逐字节原版（`am32_provenance.py --check`
-守着）。适配版在 `firmware/AM32Core/compat/main_221_adapted.c`，改动清单见
-`compat/README.md`。
+`firmware/AM32Core/upstream/` 是 2.21 的**参照物**，不是构建输入——35 个文件一个
+都不在 `uvproj` 里。它只服务于 `am32_provenance.py --check`。
 
-新增 `C-08` 检查：适配版若被复制进 `upstream/` 就 FAIL（负向验证过）。
+本工程的全部改动在 `firmware/Src/main.c`，用三种注释前缀标记
+（`[compat]` 105 处、`[bisect]` 24 处、`[Direct App]` 15 处），可以用
+`grep -n "/\* \[\(Direct App\|compat\|bisect\)" firmware/Src/main.c` 列出。
+
+**曾经有一份 `compat/main_221_adapted.c`（手工同步的副本），已删除**——它在
+试错过程中落后真实文件 300 行。`C-08` 现在会在它重新出现时 FAIL（负向验证过）。
+
+**这个结构的代价**：换 AM32 新版本要手工 diff + 逐处重找位置 + 重踩已知的坑，
+成本接近重做。见 `firmware/AM32Core/compat/README.md` §结构上的已知问题。
 
 **（3）相函数读设置，不读独立变量**
 
