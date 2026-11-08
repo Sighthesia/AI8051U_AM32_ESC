@@ -42,6 +42,7 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader。
 | 上机前检查 | **`docs/PRE_FLIGHT_CHECKLIST.md`** |
 | 恢复某个功能 / 换 AM32 版本 | `firmware/AM32Core/compat/README.md` |
 | 接 AM32 2.21（新分支）| `docs/AM32_221_HOOK_DESIGN.md`、`docs/AM32_221_UPGRADE_ASSESSMENT.md` |
+| **实现串口总线协议（与飞控对接）** | **`docs/ESC_BUS_PROTOCOL.md`**（两仓库各一份，必须同步） |
 
 ### 遇到问题
 
@@ -50,6 +51,7 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader。
 | **电机不转 / 低速 / 电流异常 / 抖动** | **`docs/AM32_221_PORTING_PITFALLS.md`**（先看第一节）|
 | 镜像行为与预期不符 | 本文 §排查方法论 |
 | 串口调试 | `docs/SERIAL_DEBUG.md`、`docs/SERIAL_DEBUG_RATIONALE.md` |
+| 串口总线协议两侧不一致 | `python3 tools/escbus/check_sync.py` |
 | 比较器 / B1 相关 | `firmware/DirectApp/README.md` §6 |
 | 姊妹工程的教训 | `docs/DIRECTAPP_PORT_LESSONS.md` |
 
@@ -150,7 +152,13 @@ cd firmware/DirectApp && python3 tools/build_directapp.py
 python3 firmware/DirectApp/tools/verify_direct_app.py    # 期望 0 failure(s)
 python3 tools/am32_provenance.py --check                  # 期望 PASS（36 文件）
 python3 tools/am32_upgrade_diff.py --port-only            # 本工程改了哪些函数
+python3 tools/escbus/check_sync.py                        # 协议文档两仓库一致 + 帧向量自洽
 ```
+
+**`check_sync.py` 必须为 PASS。** 协议文档在飞控仓库和本仓库各一份，
+`check_sync.py` 同时检查三件事：两份文档字节相同、两份 `gen_vectors.py` 相同、
+文档里引用的每一帧都等于生成器输出。改协议时先改 `tools/escbus/gen_vectors.py`，
+再重新生成文档表格，否则它会 FAIL。
 
 **当前 189 checks / 9 warning / 0 failure。**
 
