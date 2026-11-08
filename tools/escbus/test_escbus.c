@@ -1,0 +1,478 @@
+/*
+ * test_escbus.c
+ *
+ * 宿主机单元测试。编译的是 firmware/Src/escbus.c 本身，不是副本——
+ * 这样测试能真正覆盖产品代码，而不是一个看起来像它的东西。
+ *
+ * 权威字节来自 tools/escbus/gen_vectors.py 的输出，与
+ * docs/ESC_BUS_PROTOCOL.md §10.2 逐字节相同。三者任何一个变了另外两个
+ * 会立刻报错：
+ *
+ *   gen_vectors.py  -> 文档表格（check_sync.py 断言）
+ *   gen_vectors.py  -> 本文件（下面的期望字节）
+ *   escbus.c        -> 本文件（被测代码）
+ *
+ * 用法：
+ *   cd firmware && make -f ../tools/escbus/Makefile test
+ *   或直接： python3 tools/escbus/run_host_tests.py
+ */
+
+#include <stdio.h>
+#include <string.h>
+
+#include "escbus.h"
+
+static int failures;
+static int checks;
+
+static void ok(int cond, const char *what)
+{
+    checks++;
+    if (!cond) {
+        failures++;
+        printf("FAIL  %s\n", what);
+    }
+}
+
+static void eq_int(long got, long want, const char *what)
+{
+    checks++;
+    if (got != want) {
+        failures++;
+        printf("FAIL  %s (got %ld, want %ld)\n", what, got, want);
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * 权威帧。与 docs/ESC_BUS_PROTOCOL.md §10.2 的表格逐字节一致。
+ * -------------------------------------------------------------------------- */
+
+/* CTRL 50% node3, ARM, poll=3 */
+static const uint8_t V_CTRL[] = {
+    0xB5, 0xEB, 0x41, 0x0F, 0x10, 0x08,
+    0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x01, 0x03,
+    0xBB, 0xE4
+};
+
+/* CTRL disarmed */
+static const uint8_t V_CTRL_DISARM[] = {
+    0xB5, 0xEB, 0x41, 0x0F, 0x11, 0x08,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x03, 0xD3
+};
+
+/* TEL nominal node3 (源 = 3，节点 3 应当因回环规则丢弃它) */
+static const uint8_t V_TEL[] = {
+    0xB5, 0xEB, 0x42, 0x30, 0x20, 0x0E,
+    0x00, 0x00, 0x10, 0x39, 0x30, 0x7E, 0x04, 0x90,
+    0x06, 0x2A, 0x78, 0x00, 0x00, 0x10,
+    0x99, 0x3A
+};
+
+/* PARAM_REQ read motor_kv (dst = 3) */
+static const uint8_t V_PARAM_REQ[] = {
+    0xB5, 0xEB, 0x43, 0x03, 0x30, 0x05,
+    0x00, 0x02, 0x00, 0x00, 0x00,
+    0x55, 0x7E
+};
+
+/* NODE_CMD set address 4 (广播) */
+static const uint8_t V_NODE_CMD[] = {
+    0xB5, 0xEB, 0x45, 0x0F, 0x40, 0x04,
+    0x01, 0x04, 0x00, 0x00,
+    0x4C, 0xDB
+};
+
+/* --------------------------------------------------------------------------
+ * 把一段字节喂进状态机，返回 OK 的那一帧的份数。
+ * -------------------------------------------------------------------------- */
+static int feed_all(escbus_rx_t *rx, const uint8_t *data, int len,
+                    uint8_t self_addr, escbus_frame_t *out)
+{
+    int i;
+    int got = 0;
+    escbus_frame_t frame;
+
+    for (i = 0; i < len; i++) {
+        if (escbus_feed(rx, data[i], &frame, self_addr) == ESCBUS_OK) {
+            if (out != NULL) {
+                *out = frame;
+            }
+            got++;
+        }
+    }
+    return got;
+}
+
+/* --------------------------------------------------------------------------
+ * CRC
+ * -------------------------------------------------------------------------- */
+static void test_crc(void)
+{
+    static const uint8_t v1[] = "123456789";
+    static const uint8_t v2[] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+
+    /* 文档 §10.1 的两个向量 */
+    eq_int(escbus_crc16(v1, 9), 0x29B1, "crc16('123456789') == 0x29B1");
+    eq_int(escbus_crc16(v2, 8), 0x178D, "crc16(00..07) == 0x178D");
+
+    /* 空输入必须返回初值，否则分段续算会出错 */
+    eq_int(escbus_crc16(v2, 0), 0xFFFF, "crc16(len 0) == 0xFFFF");
+}
+
+/* --------------------------------------------------------------------------
+ * 逐帧接收
+ * -------------------------------------------------------------------------- */
+static void test_ctrl_frame(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    escbus_ctrl_t ctrl;
+    int got;
+
+    escbus_rx_reset(&rx);
+    got = feed_all(&rx, V_CTRL, sizeof(V_CTRL), 3, &frame);
+    eq_int(got, 1, "CTRL 收到 1 帧");
+    eq_int(frame.type, ESCBUS_TYPE_CTRL, "CTRL type");
+    eq_int(frame.src, ESCBUS_ADDR_FC, "CTRL src == FC");
+    eq_int(frame.dst, ESCBUS_ADDR_BROADCAST, "CTRL dst == broadcast");
+    eq_int(frame.seq, 0x10, "CTRL seq");
+    eq_int(frame.len, 8, "CTRL len");
+
+    ok(escbus_decode_ctrl(frame.payload, frame.len, &ctrl) == 1, "decode_ctrl 成功");
+    eq_int(ctrl.thr[0], 0, "slot 1 throttle");
+    eq_int(ctrl.thr[1], 0, "slot 2 throttle");
+    eq_int(ctrl.thr[2], 128, "slot 3 throttle = 128");
+    eq_int(ctrl.thr[3], 0, "slot 4 throttle");
+    eq_int(ctrl.flags, 0x01, "flags = ARM");
+    eq_int(ctrl.armed, 1, "armed");
+    eq_int(ctrl.brake, 0, "not braking");
+    eq_int(ctrl.reverse, 0, "not reversed");
+    eq_int(ctrl.poll, 3, "poll == node 3");
+
+    /* 节点 3 拿到的油门是 128，其它节点是 0 */
+    ok(escbus_ctrl_for_node(&ctrl, 3) == 1, "for_node(3) 成功");
+    eq_int(ctrl.throttle, 128, "node3 throttle");
+    ok(escbus_ctrl_for_node(&ctrl, 1) == 1, "for_node(1) 成功");
+    eq_int(ctrl.throttle, 0, "node1 throttle");
+
+    /* 越界地址必须拒绝，且不写 throttle */
+    ctrl.throttle = 0xAA;
+    eq_int(escbus_ctrl_for_node(&ctrl, 0), 0, "for_node(0) 拒绝");
+    eq_int(ctrl.throttle, 0, "for_node(0) 清零 throttle");
+    eq_int(escbus_ctrl_for_node(&ctrl, 7), 0, "for_node(7) 拒绝");
+}
+
+static void test_ctrl_disarm(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    escbus_ctrl_t ctrl;
+
+    escbus_rx_reset(&rx);
+    eq_int(feed_all(&rx, V_CTRL_DISARM, sizeof(V_CTRL_DISARM), 3, &frame), 1,
+           "CTRL disarmed 收到 1 帧");
+    ok(escbus_decode_ctrl(frame.payload, frame.len, &ctrl) == 1, "disarmed decode");
+    eq_int(ctrl.armed, 0, "disarmed: armed == 0");
+    eq_int(ctrl.poll, 0, "disarmed: poll == 0");
+    eq_int(ctrl.thr[2], 0, "disarmed: 所有槽位为 0");
+}
+
+/* --------------------------------------------------------------------------
+ * 油门量化：与文档 §4.2 的表逐项对齐
+ * -------------------------------------------------------------------------- */
+static void test_throttle(void)
+{
+    eq_int(escbus_throttle_to_us(0),   1000, "byte 0   -> 1000 us");
+    eq_int(escbus_throttle_to_us(26),  1101, "byte 26  -> 1101 us");
+    eq_int(escbus_throttle_to_us(64),  1250, "byte 64  -> 1250 us");
+    eq_int(escbus_throttle_to_us(128), 1501, "byte 128 -> 1501 us");
+    eq_int(escbus_throttle_to_us(191), 1749, "byte 191 -> 1749 us");
+    eq_int(escbus_throttle_to_us(255), 2000, "byte 255 -> 2000 us");
+
+    /* 单调性：byte 增大不能导致 us 减小 */
+    {
+        int b;
+        int prev = 0;
+        int mono = 1;
+        for (b = 0; b <= 255; b++) {
+            int us = escbus_throttle_to_us((uint8_t)b);
+            if (b > 0 && us < prev) {
+                mono = 0;
+            }
+            prev = us;
+        }
+        ok(mono, "throttle 映射单调不减");
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * 回环丢弃：R30 把 A/B 桥起来，节点会收到自己发的帧（文档 §2.3）
+ * -------------------------------------------------------------------------- */
+static void test_self_loopback(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    int got;
+
+    /* 节点 3 收到 TEL，而 TEL 的 src 就是 3：必须丢弃 */
+    escbus_rx_reset(&rx);
+    got = feed_all(&rx, V_TEL, sizeof(V_TEL), 3, &frame);
+    eq_int(got, 0, "src==self 的帧不被接受");
+    eq_int(rx.frames_self, 1, "计入 frames_self");
+    eq_int(rx.frames_ok, 0, "不计入 frames_ok");
+    eq_int(rx.frames_bad_crc, 0, "不计入 frames_bad_crc（不是错误）");
+
+    /* 同一个 TEL 帧，节点 1 收到则应当丢弃（dst 是 FC，不是广播也不是 1） */
+    escbus_rx_reset(&rx);
+    got = feed_all(&rx, V_TEL, sizeof(V_TEL), 1, &frame);
+    eq_int(got, 0, "dst 不匹配的帧不被接受");
+    eq_int(rx.frames_self, 0, "dst 不匹配不计入 frames_self");
+
+    /* 节点 3 收到 dst=3 的 PARAM_REQ：应当接受 */
+    escbus_rx_reset(&rx);
+    got = feed_all(&rx, V_PARAM_REQ, sizeof(V_PARAM_REQ), 3, &frame);
+    eq_int(got, 1, "dst==self 的帧被接受");
+    eq_int(frame.type, ESCBUS_TYPE_PARAM_REQ, "PARAM_REQ type");
+    eq_int(frame.src, ESCBUS_ADDR_FC, "PARAM_REQ src");
+}
+
+/* --------------------------------------------------------------------------
+ * 广播
+ * -------------------------------------------------------------------------- */
+static void test_broadcast(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    uint8_t addr;
+
+    for (addr = 1; addr <= 6; addr++) {
+        escbus_rx_reset(&rx);
+        eq_int(feed_all(&rx, V_NODE_CMD, sizeof(V_NODE_CMD), addr, &frame), 1,
+               "NODE_CMD 广播被所有节点接受");
+    }
+
+    /*
+     * 飞控地址 0 必须丢弃自己发的 CTRL：R30 把 A/B 桥起来，飞控会收到
+     * 自己的广播。这不是“接收端拒绝广播”，而是回环规则优先于广播规则
+     * （文档 §3.3 的检查顺序：src 判定在 dst 判定之前）。
+     *
+     * 这条一开始被写成“飞控应当接受广播”，测试报错；错的是断言，不是代码。
+     */
+    escbus_rx_reset(&rx);
+    eq_int(feed_all(&rx, V_CTRL, sizeof(V_CTRL), ESCBUS_ADDR_FC, &frame), 0,
+           "飞控丢弃自己广播的 CTRL（R30 回环）");
+    eq_int(rx.frames_self, 1, "飞控侧的 frames_self 计数");
+
+    /* 飞控收到电调发来的帧（src=3, dst=0）则必须接受。 */
+    {
+        uint8_t f[sizeof(V_TEL)];
+        uint16_t crc;
+        memcpy(f, V_TEL, sizeof(V_TEL));
+        /* 把 dst 从 FC 保留、src 保持 3；重算 CRC 后应当被飞控接受 */
+        crc = escbus_crc16(&f[2], 4 + 14);
+        f[sizeof(f) - 2] = (uint8_t)(crc >> 8);
+        f[sizeof(f) - 1] = (uint8_t)(crc & 0xFF);
+        escbus_rx_reset(&rx);
+        eq_int(feed_all(&rx, f, sizeof(f), ESCBUS_ADDR_FC, &frame), 1,
+               "飞控接受电调的 TEL（src=3, dst=0）");
+        eq_int(frame.type, ESCBUS_TYPE_TEL, "TEL type");
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * 坏帧
+ * -------------------------------------------------------------------------- */
+static void test_bad_crc(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    uint8_t broken[sizeof(V_CTRL)];
+    int got;
+
+    memcpy(broken, V_CTRL, sizeof(V_CTRL));
+    broken[sizeof(V_CTRL) - 1] ^= 0xFF;   /* 破坏 CRC 低字节 */
+
+    escbus_rx_reset(&rx);
+    got = feed_all(&rx, broken, sizeof(broken), 3, &frame);
+    eq_int(got, 0, "CRC 错 -> 不接受");
+    eq_int(rx.frames_bad_crc, 1, "计入 frames_bad_crc");
+    eq_int(rx.frames_ok, 0, "不计入 frames_ok");
+}
+
+static void test_bad_length(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    static const uint8_t bad[] = { 0xB5, 0xEB, 0x41, 0x0F, 0x10, 0xFF };
+    int got;
+
+    escbus_rx_reset(&rx);
+    got = feed_all(&rx, bad, sizeof(bad), 3, &frame);
+    eq_int(got, 0, "LEN > 32 -> 不接受");
+    eq_int(rx.frames_bad_length, 1, "计入 frames_bad_length");
+
+    /* 关键：不能按 LEN=255 等下去。喂一个完整有效帧应当立刻被接受。 */
+    eq_int(feed_all(&rx, V_CTRL, sizeof(V_CTRL), 3, &frame), 1,
+           "坏 LEN 之后仍能同步到下一帧");
+}
+
+static void test_resync(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    /* 噪声里嵌一个完整的 0xB5 0xEB 头，然后才是真帧 */
+    static const uint8_t noise[] = {
+        0x00, 0x11, 0xB5, 0xEB, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xB5, 0xEB, 0x41, 0x0F, 0x10, 0x08,
+        0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x01, 0x03,
+        0xBB, 0xE4
+    };
+
+    escbus_rx_reset(&rx);
+    eq_int(feed_all(&rx, noise, sizeof(noise), 3, &frame), 1,
+           "假 SYNC + 坏 LEN 之后能重同步到真帧");
+    eq_int(frame.type, ESCBUS_TYPE_CTRL, "重同步后的帧类型正确");
+    eq_int(frame.seq, 0x10, "重同步后的 seq 正确");
+}
+
+static void test_bad_version(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    uint8_t broken[sizeof(V_CTRL)];
+    int got;
+    uint16_t crc;
+
+    /* 把版本位改成 0，并重算 CRC，这样只有版本检查能拦住它 */
+    memcpy(broken, V_CTRL, sizeof(V_CTRL));
+    broken[2] = 0x01;                      /* version 0 | type CTRL */
+    crc = escbus_crc16(&broken[2], 4 + 8);
+    broken[sizeof(V_CTRL) - 2] = (uint8_t)(crc >> 8);
+    broken[sizeof(V_CTRL) - 1] = (uint8_t)(crc & 0xFF);
+
+    escbus_rx_reset(&rx);
+    got = feed_all(&rx, broken, sizeof(broken), 3, &frame);
+    eq_int(got, 0, "version != 1 -> 不接受");
+    eq_int(rx.frames_ok, 0, "version 错不计入 frames_ok");
+    eq_int(rx.frames_bad_crc, 0, "version 错不计入 frames_bad_crc");
+}
+
+/* --------------------------------------------------------------------------
+ * 保留位
+ * -------------------------------------------------------------------------- */
+static void test_reserved_flags(void)
+{
+    escbus_ctrl_t ctrl;
+    uint8_t payload[ESCBUS_CTRL_PAYLOAD_LEN];
+
+    memset(payload, 0, sizeof(payload));
+    payload[6] = 0x08;                     /* 保留位被置起 */
+    eq_int(escbus_decode_ctrl(payload, ESCBUS_CTRL_PAYLOAD_LEN, &ctrl), 0,
+           "保留位非 0 -> 整帧拒绝");
+
+    payload[6] = 0x07;                     /* ARM|BRAKE|DIR_REV 都是合法的 */
+    eq_int(escbus_decode_ctrl(payload, ESCBUS_CTRL_PAYLOAD_LEN, &ctrl), 1,
+           "合法 flags 被接受");
+    eq_int(ctrl.armed, 1, "ARM");
+    eq_int(ctrl.brake, 1, "BRAKE");
+    eq_int(ctrl.reverse, 1, "DIR_REV");
+
+    /* 长度必须精确是 8 */
+    eq_int(escbus_decode_ctrl(payload, 7, &ctrl), 0, "len 7 -> 拒绝");
+    eq_int(escbus_decode_ctrl(payload, 9, &ctrl), 0, "len 9 -> 拒绝");
+}
+
+/* --------------------------------------------------------------------------
+ * 预算：一次 poll 最多消费 8 字节
+ * -------------------------------------------------------------------------- */
+static void test_poll_budget(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    uint8_t got;
+    uint8_t used;
+
+    escbus_rx_reset(&rx);
+    used = escbus_poll(&rx, V_CTRL, sizeof(V_CTRL), 3, &frame, &got);
+    eq_int(used, ESCBUS_POLL_BUDGET, "poll 只消费 8 字节");
+    eq_int(got, 0, "8 字节还凑不齐一帧");
+
+    used = escbus_poll(&rx, V_CTRL + 8, sizeof(V_CTRL) - 8, 3, &frame, &got);
+    eq_int(used, 8, "第二次消费剩余 8 字节");
+    eq_int(got, 1, "第二次凑齐一帧");
+    eq_int(frame.type, ESCBUS_TYPE_CTRL, "预算分割不影响帧内容");
+
+    /* 喂比预算更长的缓冲，必须只消费 8 字节，剩下的留给下次 */
+    escbus_rx_reset(&rx);
+    used = escbus_poll(&rx, V_CTRL, sizeof(V_CTRL), 3, &frame, &got);
+    eq_int(used, 8, "长缓冲也只消费 8 字节");
+}
+
+/* --------------------------------------------------------------------------
+ * 连续多帧
+ * -------------------------------------------------------------------------- */
+static void test_back_to_back(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    uint8_t stream[sizeof(V_CTRL) * 2];
+    int got;
+
+    memcpy(stream, V_CTRL, sizeof(V_CTRL));
+    memcpy(stream + sizeof(V_CTRL), V_CTRL_DISARM, sizeof(V_CTRL_DISARM));
+
+    escbus_rx_reset(&rx);
+    got = feed_all(&rx, stream, sizeof(stream), 3, &frame);
+    eq_int(got, 2, "连续两帧都被接受");
+    eq_int(rx.frames_ok, 2, "frames_ok == 2");
+}
+
+/* --------------------------------------------------------------------------
+ * 所有类型的载荷长度都能被状态机正确处理（0 载荷边界）
+ * -------------------------------------------------------------------------- */
+static void test_zero_length(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    uint8_t f[8];
+    uint16_t crc;
+    int got;
+
+    /* 手工构造一个 LEN=0 的帧：B5 EB <type> <node> <seq> 00 <crc16> */
+    f[0] = 0xB5; f[1] = 0xEB;
+    f[2] = 0x40 | ESCBUS_TYPE_NODE_ACK;
+    f[3] = 0x04;                           /* src=0, dst=4 */
+    f[4] = 0x00;
+    f[5] = 0x00;
+    crc = escbus_crc16(&f[2], 4);
+    f[6] = (uint8_t)(crc >> 8);
+    f[7] = (uint8_t)(crc & 0xFF);
+
+    escbus_rx_reset(&rx);
+    got = feed_all(&rx, f, sizeof(f), 4, &frame);
+    eq_int(got, 1, "LEN=0 的帧被接受");
+    eq_int(frame.len, 0, "LEN == 0");
+    eq_int(frame.type, ESCBUS_TYPE_NODE_ACK, "type 正确");
+}
+
+int main(void)
+{
+    test_crc();
+    test_ctrl_frame();
+    test_ctrl_disarm();
+    test_throttle();
+    test_self_loopback();
+    test_broadcast();
+    test_bad_crc();
+    test_bad_length();
+    test_resync();
+    test_bad_version();
+    test_reserved_flags();
+    test_poll_budget();
+    test_back_to_back();
+    test_zero_length();
+
+    printf("\n%d checks, %d failure(s)\n", checks, failures);
+    return failures ? 1 : 0;
+}

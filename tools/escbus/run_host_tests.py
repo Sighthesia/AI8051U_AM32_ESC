@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Build and run the ESC bus receive-path tests on the host.
+
+The tests compile `firmware/Src/escbus.c` itself - not a copy - so a bug in the
+product code cannot hide behind a lookalike in the test tree.
+
+ESC_BUS_HOST_TEST swaps the 8051 headers for real <stdint.h>. That is the only
+difference between the two builds; no `#ifdef` exists inside the parser.
+
+Usage:
+    python3 tools/escbus/run_host_tests.py            # build + run
+    python3 tools/escbus/run_host_tests.py --keep     # leave the binary behind
+    python3 tools/escbus/run_host_tests.py --strict   # -std=c90 -pedantic
+
+Exit code 0 on success, 1 on build failure or a failing assertion.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+
+TEST_C = os.path.join(HERE, "test_escbus.c")
+SRC_C = os.path.join(REPO, "firmware", "Src", "escbus.c")
+INC = os.path.join(REPO, "firmware", "Inc")
+
+# -std=c90 mirrors Keil C251's language level closely enough to catch C99-isms
+# (declarations after statements, // in odd places, compound literals).
+# -Wall -Wextra catch the arithmetic bugs that matter on an 8/16-bit target.
+BASE_FLAGS = [
+    "-std=c90",
+    "-pedantic",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-Wconversion",
+    "-Wno-sign-conversion",
+    "-DESCBUS_HOST_TEST",
+]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--keep", action="store_true",
+                        help="keep the built binary in the repo")
+    parser.add_argument("--strict", action="store_true",
+                        help="add -Wcast-align etc (may trip on gcc itself)")
+    parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
+    args = parser.parse_args()
+
+    for path in (TEST_C, SRC_C):
+        if not os.path.isfile(path):
+            print("missing source: %s" % path)
+            return 1
+
+    if args.keep:
+        out = os.path.join(HERE, "test_escbus")
+    else:
+        handle, out = tempfile.mkstemp(prefix="escbus_test_")
+        os.close(handle)
+
+    cmd = [args.cc] + BASE_FLAGS
+    if args.strict:
+        cmd += ["-Wcast-align=strict", "-Wshadow", "-Wstrict-prototypes"]
+    cmd += ["-I", INC, "-o", out, TEST_C, SRC_C]
+
+    print(" ".join(cmd))
+    result = subprocess.run(cmd)
+    if result.returncode != 0:
+        print("\nbuild failed")
+        return 1
+
+    print()
+    run = subprocess.run([out])
+    if not args.keep:
+        try:
+            os.unlink(out)
+        except OSError:
+            pass
+    return run.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

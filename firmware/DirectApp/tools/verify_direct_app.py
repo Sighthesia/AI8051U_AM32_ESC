@@ -47,6 +47,10 @@ EEPROM_C = os.path.join(FW, "Mcu", "8051u", "Src", "eeprom.c")
 USHOT_C = os.path.join(FW, "Src", "ushot.c")
 KISS_C = os.path.join(FW, "Src", "kiss_telemetry.c")
 SERVO_C = os.path.join(FW, "Src", "servo.c")
+ESCBUS_H = os.path.join(FW, "Inc", "escbus.h")
+ESCBUS_C = os.path.join(FW, "Src", "escbus.c")
+ESCBUS_APP_H = os.path.join(FW, "Inc", "escbus_app.h")
+ESCBUS_APP_C = os.path.join(FW, "Src", "escbus_app.c")
 REF_MANIFEST = os.path.join(HERE, "ref_manifest.sha256")
 HEX_FILE = os.path.join(PROJ_DIR, "Objects", "AI8051U_DirectApp.hex")
 MAP_FILE = os.path.join(PROJ_DIR, "Listings", "AI8051U_DirectApp.map")
@@ -635,6 +639,133 @@ def parse_hex(path: str) -> dict[int, int]:
         elif rectype == 0x01:
             break
     return data
+
+
+def check_escbus() -> None:
+    """ESC Bus 接收层的契约（docs/ESC_BUS_PROTOCOL.md）。
+
+    这些检查挡的是“文档写了一套、代码又写一套”这类漂移。协议层的权威
+    字节向量在 tools/escbus/gen_vectors.py，文档引用它，宿主机测试断言它，
+    这里只检查两者都还指向同一套常量、且关键安全规则没有被删掉。
+    """
+    if not os.path.isfile(ESCBUS_C):
+        check("E-01", "ESC Bus protocol layer present", None,
+              "firmware/Src/escbus.c missing")
+        return
+
+    escbus_h = read(ESCBUS_H)
+    escbus_c = read(ESCBUS_C)
+    app_c = read(ESCBUS_APP_C)
+    app_h = read(ESCBUS_APP_H)
+
+    # 常量必须与文档 §3 / §4.2 一致
+    check("E-01", "sync bytes are 0xB5 0xEB",
+          "ESCBUS_SYNC0" in escbus_h and "0xB5u" in escbus_h
+          and "ESCBUS_SYNC1" in escbus_h and "0xEBu" in escbus_h)
+    check("E-01", "protocol version is 1",
+          re.search(r"#define\s+ESCBUS_VERSION\s+1u", escbus_h) is not None)
+    check("E-01", "max payload is 32 and frame header is 6",
+          re.search(r"#define\s+ESCBUS_MAX_PAYLOAD\s+32u", escbus_h) is not None
+          and re.search(r"#define\s+ESCBUS_HEADER_LEN\s+6u", escbus_h) is not None)
+    check("E-01", "CTRL payload is 6 slots + flags + poll = 8 bytes",
+          re.search(r"#define\s+ESCBUS_CTRL_SLOTS\s+6u", escbus_h) is not None
+          and re.search(r"#define\s+ESCBUS_CTRL_PAYLOAD_LEN\s+8u", escbus_h) is not None)
+
+    # 安全规则：R30 回环必须被丢弃（文档 §2.3）。删掉这一条不会让任何
+    # 编译失败，但会让节点处理自己发的帧。
+    check("E-02", "self-loopback frames are dropped (R30 rule)",
+          "ESCBUS_ERR_SELF" in escbus_h and "frames_self" in escbus_h
+          and re.search(r"if\s*\(\s*src\s*==\s*self_addr\s*\)", escbus_c) is not None,
+          "docs/ESC_BUS_PROTOCOL.md section 2.3")
+
+    # 重同步必须丢 1 字节，不能按 LEN 跳（文档 §7.1）。
+    check("E-02", "oversized LEN resyncs instead of skipping by LEN",
+          re.search(r"rx->header\[3\]\s*>\s*ESCBUS_MAX_PAYLOAD", escbus_c) is not None
+          and re.search(r"rx->state\s*=\s*0u;\s*/\*\s*不按 LEN 跳", escbus_c) is not None,
+          "a fake LEN must not stall the state machine")
+
+    # CRC 覆盖 TYPE..PAYLOAD，不含 SYNC。
+    check("E-02", "CRC covers header and payload, not SYNC",
+          re.search(r"escbus_crc_update\(0xFFFFu,\s*rx->header,\s*4u\)", escbus_c) is not None
+          and re.search(r"escbus_crc_update\(want,\s*rx->payload,\s*len\)", escbus_c) is not None)
+
+    # 保留位非 0 必须整帧拒绝。
+    check("E-02", "reserved CTRL flag bits reject the frame",
+          "ESCBUS_FLAG_RESERVED" in escbus_h
+          and re.search(r"payload\[6\]\s*&\s*ESCBUS_FLAG_RESERVED", escbus_c) is not None)
+
+    # 主环预算：每 tick 有上界（文档 §7.2）。
+    check("E-03", "poll budget is bounded per tick",
+          re.search(r"#define\s+ESCBUS_POLL_BUDGET\s+8u", escbus_h) is not None
+          and "ESCBUS_POLL_BUDGET" in app_c)
+
+    # 超时不得调用 NVIC_SystemReset：它在 AI8051U 上是 while(1)（targets.h）。
+    # 一旦在这里“复位”，飞控看到的 TEL 会永久中断。
+    _timeout = re.search(r"escbusAppEnterTimeout\(void\)\s*\{(.*?)\n\}", app_c, re.S)
+    check("E-03", "link timeout never calls NVIC_SystemReset",
+          _timeout is not None and "NVIC_SystemReset" not in _timeout.group(1),
+          "targets.h defines NVIC_SystemReset() as while(1) on this part")
+    check("E-03", "link timeout stops commutation and clears throttle",
+          _timeout is not None and "allOff" in _timeout.group(1)
+          and "maskPhaseInterrupts" in _timeout.group(1)
+          and "newinput = 0" in _timeout.group(1))
+
+    # 默认关闭，且关闭时真的不占空间（协议层整体在 #if 里）。
+    targets = read(TARGETS)
+    check("E-04", "ESC_BUS_ENABLED defaults to 0",
+          re.search(r"#ifndef\s+ESC_BUS_ENABLED\s*\n\s*#define\s+ESC_BUS_ENABLED\s+0", targets)
+          is not None)
+    check("E-04", "protocol layer compiles out when disabled",
+          re.search(r"#if\s+ESC_BUS_ENABLED\s*\|\|\s*defined\(ESCBUS_HOST_TEST\)", escbus_c)
+          is not None,
+          "otherwise a disabled build still pays ~1.3 kB code")
+    check("E-04", "node address is range-checked at compile time",
+          "ESC_BUS_NODE_ADDRESS < 1" in targets and "ESC_BUS_NODE_ADDRESS > 6" in targets)
+
+    # 主环接入点：tick 必须真的被调用，否则整个协议层是死代码。
+    main_text = read(MAIN_C)
+    check("E-05", "tenKhzRoutine calls escbusAppTick under the gate",
+          re.search(r"#if\s+ESC_BUS_ENABLED\s*\n(?:.|\n)*?escbusAppTick\(\);", main_text)
+          is not None)
+    check("E-05", "escbusAppInit runs after startup sound",
+          main_text.index("escbusAppInit();") > main_text.index("USE_STARTUP_BOOST"))
+
+    # Keil 工程：两个 target 都要编译这两个文件。
+    #
+    # 只用顶层 <Target>（Targets/Target），不要用 iter("Target")：Keil 的
+    # 工程 XML 里嵌套了 <Target> 命名的子元素，iter 会把它们也算进来，
+    # 于是出现几个名字为 "?" 的假 target。
+    try:
+        tree = ET.parse(PROJ)
+    except ET.ParseError:
+        check("E-05", "escbus sources are in both Keil targets", False, "project unparsable")
+        return
+    targets = tree.findall("./Targets/Target")
+    check("E-05", "Keil project has exactly two targets",
+          len(targets) == 2, "found %d" % len(targets))
+    for target in targets:
+        name = target.findtext("TargetName") or "?"
+        paths = [f.findtext("FilePath") or "" for f in target.iter("File")]
+        joined = " ".join(paths)
+        check("E-05", "target %s compiles escbus.c and escbus_app.c" % name,
+              "escbus.c" in joined and "escbus_app.c" in joined)
+
+    # 宿主机测试必须存在且可跑。
+    test_c = os.path.join(REPO, "tools", "escbus", "test_escbus.c")
+    runner = os.path.join(REPO, "tools", "escbus", "run_host_tests.py")
+    check("E-06", "host test harness present",
+          os.path.isfile(test_c) and os.path.isfile(runner),
+          "tools/escbus/run_host_tests.py")
+    if os.path.isfile(test_c):
+        t = read(test_c)
+        # 权威字节：测试里必须出现文档 §10.2 引用的那几帧，否则测试
+        # 可能“通过”但根本没在测真协议。
+        check("E-06", "host test asserts the golden CTRL frame",
+              "0xB5, 0xEB, 0x41, 0x0F, 0x10, 0x08" in t)
+        check("E-06", "host test asserts the CRC self-check vectors",
+              "0x29B1" in t and "0x178D" in t)
+        check("E-06", "host test covers the R30 loopback rule",
+              "test_self_loopback" in t)
 
 
 def check_build_artifacts() -> None:
@@ -1869,6 +2000,7 @@ def main() -> int:
     check_dma()
     check_comparator_zero_cross()
     check_serial_debug()
+    check_escbus()
     check_build_artifacts()
 
     width = max(len(cid) for cid, _, _, _ in results)

@@ -253,7 +253,47 @@
 #define STATUS_LED_PORT			P4
 #define STATUS_LED_MODE_PIN			GPIO_ModePin_1
 
+/* 20 kHz 主环频率。必须定义在 ESC_BUS_TIMEOUT_TICKS 之前，因为后者用
+ * LOOP_FREQUENCY_HZ 算超时 tick 数。 */
+#ifndef LOOP_FREQUENCY_HZ
+#define LOOP_FREQUENCY_HZ 20000
 #endif
+
+/*
+ * ESC Bus v1 串口总线协议（docs/ESC_BUS_PROTOCOL.md）。
+ *
+ * 默认 0：不接管 UART1，不改变任何现有行为。为 1 时需要：
+ *   - EEPROM 的 input_type = SERIAL_IN（3）
+ *   - UART1 帧格式为 8N1（当前 uart.c 是 8-O-1，见文档 §2.1.1）
+ *
+ * 为什么默认关：帧格式尚未确认（文档 §12.2 第 1 条），而且 ESC Bus 接管
+ * newinput 之后，PWM/DShot 输入通路就不再驱动电机。开关留着，便于在
+ * 同一份源码上同时保留两条输入路径，直到总线联调通过。
+ */
+#ifndef ESC_BUS_ENABLED
+#define ESC_BUS_ENABLED				0
+#endif
+
+/* 本节点地址，1..6。与飞控 CTRL.poll / thr[] 的索引一一对应。 */
+#ifndef ESC_BUS_NODE_ADDRESS
+#define ESC_BUS_NODE_ADDRESS		1
+#endif
+#if ESC_BUS_ENABLED
+#if ESC_BUS_NODE_ADDRESS < 1 || ESC_BUS_NODE_ADDRESS > 6
+#error "ESC_BUS_NODE_ADDRESS must be 1..6 (see docs/ESC_BUS_PROTOCOL.md section 3.3)"
+#endif
+#endif
+
+/*
+ * 链路超时：多少个 20 kHz 主环 tick 没有收到合法 CTRL 就判失联。
+ * 100 ms = 2000 tick。飞控以 1 kHz 发 CTRL，所以这是 100 个超帧的容限，
+ * 足以跨过一次 PARAM SAVE 的 4~6 ms CPU 停顿（文档 §5.4）。
+ */
+#ifndef ESC_BUS_TIMEOUT_TICKS
+#define ESC_BUS_TIMEOUT_TICKS		(LOOP_FREQUENCY_HZ / 10)
+#endif
+
+#endif /* AI8051U_DIRECT_APP */
 
 /* STM32 的软件复位在 AI8051U 上没有等价物。原定义是 `while (1)`，那在 STC 上
  * 是死锁而不是复位：CPU 卡在主循环、电桥被 allOff() 关掉，但 20 kHz 中断还在
@@ -263,10 +303,6 @@
  * 这里保留 `while (1)` 只是为了让任何遗漏的调用仍然安全（不驱动电机）。 */
 #define NVIC_SystemReset()	while (1)
 
-
-#ifndef LOOP_FREQUENCY_HZ
-#define LOOP_FREQUENCY_HZ 20000
-#endif
 
 #define PID_LOOP_DIVIDER (LOOP_FREQUENCY_HZ / 1000)
 

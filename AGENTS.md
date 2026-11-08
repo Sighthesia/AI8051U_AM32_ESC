@@ -52,6 +52,7 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader。
 | 镜像行为与预期不符 | 本文 §排查方法论 |
 | 串口调试 | `docs/SERIAL_DEBUG.md`、`docs/SERIAL_DEBUG_RATIONALE.md` |
 | 串口总线协议两侧不一致 | `python3 tools/escbus/check_sync.py` |
+| 改 `escbus.c` 后验证 | `python3 tools/escbus/run_host_tests.py` |
 | 比较器 / B1 相关 | `firmware/DirectApp/README.md` §6 |
 | 姊妹工程的教训 | `docs/DIRECTAPP_PORT_LESSONS.md` |
 
@@ -153,18 +154,28 @@ python3 firmware/DirectApp/tools/verify_direct_app.py    # 期望 0 failure(s)
 python3 tools/am32_provenance.py --check                  # 期望 PASS（36 文件）
 python3 tools/am32_upgrade_diff.py --port-only            # 本工程改了哪些函数
 python3 tools/escbus/check_sync.py                        # 协议文档两仓库一致 + 帧向量自洽
+python3 tools/escbus/run_host_tests.py                    # ESC Bus 接收层宿主机测试
 ```
 
 **`check_sync.py` 必须为 PASS。** 协议文档在飞控仓库和本仓库各一份，
 `check_sync.py` 同时检查三件事：两份文档字节相同、两份 `gen_vectors.py` 相同、
-文档里引用的每一帧都等于生成器输出。改协议时先改 `tools/escbus/gen_vectors.py`，
-再重新生成文档表格，否则它会 FAIL。
+文档里引用的每一帧（含线上时间列）都等于生成器输出。改协议时先改
+`tools/escbus/gen_vectors.py`，再重新生成文档表格，否则它会 FAIL。
 
-**当前 189 checks / 9 warning / 0 failure。**
+**`run_host_tests.py` 编译的是 `firmware/Src/escbus.c` 本身，不是副本。**
+用 `-std=c90 -Werror -Wconversion`，能在上机前拓出 C90 违规、整数溢出、
+回环规则被删这类问题。改动 `escbus.c` 后必须重跑。
+
+**当前 212 checks / 9 warning / 0 failure**（含 `E-01..E-06` 共 25 项
+ESC Bus 契约检查），宿主机测试 87 checks。
 
 **新契约必须配负向验证**：注入错误 → 检查 FAIL → 还原 → PASS。
 已这样验证过的有：`C-07`（基线 sha）、`C-08`（副本复现）、`C-09`（相函数读设置）、
-`B1`（`CMPOE`）、`AC-07`（nFAULT 分工）。
+`B1`（`CMPOE`）、`AC-07`（nFAULT 分工）、`E-02`（R30 回环规则）、
+`E-03`（超时不调 `NVIC_SystemReset`）、`E-04`（默认关闭）。
+
+宿主机测试也做过负向验证：删回环检查 / 按 LEN 跳 / CRC 漏掉帧头 /
+油门换算用 16 位（`255*1000` 溢出）—— 四种都让测试报错。
 
 几个容易误解的检查：
 

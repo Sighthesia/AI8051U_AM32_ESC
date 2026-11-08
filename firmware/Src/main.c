@@ -228,6 +228,7 @@ an settings option)
 #include "adc.h"
 #include "functions.h"
 #include "kiss_telemetry.h"
+#include "escbus_app.h"
 #include "sounds.h"
 #include <string.h>
 
@@ -1422,6 +1423,12 @@ void tenKhzRoutine()
     /* [Direct App] H6：20 kHz 钩子，台架镜像里维持油门与 armed 状态。
      * 这是热路径，只做转发，不加任何判断。 */
     directAppHookMainLoopTick();
+#if ESC_BUS_ENABLED
+    /* ESC Bus：从 UART1 取字节、解析 CTRL、驱动 newinput / 超时。
+     * 放在这里而不是主 while(1)：1 kHz 的 CTRL 必须以 20 kHz 的节奏取样，
+     * 主循环的周期不固定。每 tick 最多消费 8 字节，有上界。 */
+    escbusAppTick();
+#endif
     duty_cycle = duty_cycle_setpoint;
     tenkhzcounter++;
     ledcounter++;
@@ -2039,6 +2046,13 @@ int main(void)
   min_startup_duty = min_startup_duty + 200 + ((eepromBuffer.eeppack.pwm_frequency * 100)/24);
   minimum_duty_cycle = minimum_duty_cycle + 50 + ((eepromBuffer.eeppack.pwm_frequency * 50 )/24);
   startup_max_duty_cycle = startup_max_duty_cycle + 400;
+#endif
+
+#if ESC_BUS_ENABLED
+    /* 设置已加载、UART1 已初始化，接收状态机从此刻开始工作。
+     * 必须在启动音结束之后：启动音会重写 PWM 预分频与比较寄存器，
+     * 早于它开始收帧没有意义（这个窗口里飞控的 CTRL 会被丢弃）。 */
+    escbusAppInit();
 #endif
 
 #if DIRECT_APP_BENCH_RUN
