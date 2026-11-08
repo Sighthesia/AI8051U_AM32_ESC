@@ -51,6 +51,8 @@ ESCBUS_H = os.path.join(FW, "Inc", "escbus.h")
 ESCBUS_C = os.path.join(FW, "Src", "escbus.c")
 ESCBUS_APP_H = os.path.join(FW, "Inc", "escbus_app.h")
 ESCBUS_APP_C = os.path.join(FW, "Src", "escbus_app.c")
+ESCBUS_TX_H = os.path.join(FW, "Inc", "escbus_tx.h")
+ESCBUS_TX_C = os.path.join(FW, "Src", "escbus_tx.c")
 REF_MANIFEST = os.path.join(HERE, "ref_manifest.sha256")
 HEX_FILE = os.path.join(PROJ_DIR, "Objects", "AI8051U_DirectApp.hex")
 MAP_FILE = os.path.join(PROJ_DIR, "Listings", "AI8051U_DirectApp.map")
@@ -747,8 +749,61 @@ def check_escbus() -> None:
         name = target.findtext("TargetName") or "?"
         paths = [f.findtext("FilePath") or "" for f in target.iter("File")]
         joined = " ".join(paths)
-        check("E-05", "target %s compiles escbus.c and escbus_app.c" % name,
-              "escbus.c" in joined and "escbus_app.c" in joined)
+        check("E-05", "target %s compiles the escbus sources" % name,
+              "escbus.c" in joined and "escbus_app.c" in joined
+              and "escbus_tx.c" in joined)
+
+    # ---- E-07：TEL 发送（分段发送契约）----
+    if not os.path.isfile(ESCBUS_TX_C):
+        check("E-07", "TEL transmitter present", None,
+              "firmware/Src/escbus_tx.c missing")
+    else:
+        tx_c = read(ESCBUS_TX_C)
+        tx_h = read(ESCBUS_TX_H)
+
+        check("E-07", "TEL payload is 14 bytes and frame 22",
+              re.search(r"#define\s+ESCBUS_TEL_PAYLOAD_LEN\s+14u", tx_h) is not None
+              and "ESCBUS_TEL_FRAME_LEN" in tx_h,
+              "docs/ESC_BUS_PROTOCOL.md section 4.3")
+
+        # 分段发送的核心：一次 tick 只写一个字节。若这里出现循环写多个
+        # 字节、或等待 TI 的 while，主环就会被拖住（文档 §9.2）。
+        check("E-07", "one byte per tick, no blocking wait on TI",
+              re.search(r"while\s*\(\s*!?\s*TI\s*\)", tx_c) is None
+              and re.search(r"while\s*\(\s*(TI|!TI)\s*\)", tx_c) is None,
+              "a TI polling loop would block the 20 kHz loop")
+
+        # can_write 必须被真正使用，否则会覆盖发送寄存器。
+        check("E-07", "transmit waits for can_write before reusing SBUF",
+              re.search(r"if\s*\(tx->pos\s*>\s*0u\s*&&\s*can_write\s*==\s*0u\)", tx_c)
+              is not None,
+              "writing SBUF while TI=0 discards the byte in flight")
+
+        # last_seq 必须发 ctrl_seq，且 CRC 必须在覆盖之后算。
+        check("E-07", "last_seq carries the received CTRL seq",
+              re.search(r"tx->buf\[i\]\s*=\s*ctrl_seq;", tx_c) is not None)
+        body = re.search(r"uint8_t escbus_build_tel\(.*?\n\}", tx_c, re.S)
+        if body is None:
+            check("E-07", "CRC is computed after last_seq is overwritten", False,
+                  "escbus_build_tel not found")
+        else:
+            text_body = body.group(0)
+            pos_last_seq = text_body.find("tx->buf[i] = ctrl_seq;")
+            pos_crc = text_body.find("escbus_crc16(")
+            check("E-07", "CRC is computed after last_seq is overwritten",
+                  pos_last_seq >= 0 and pos_crc > pos_last_seq,
+                  "computing CRC first makes every frame fail the receiver's CRC")
+
+        # TEL 只在 poll 命中时发（文档 §9.3），且必须检查上一帧已发完。
+        check("E-07", "TEL is only sent when CTRL.poll selects this node",
+              re.search(r"escbusCtrl\.poll\s*==\s*escbusAppAddress\(\)", app_c)
+              is not None)
+        check("E-07", "a busy transmitter is not overwritten",
+              re.search(r"escbus_tx_busy\(&escbusTx\)\s*==\s*0u", app_c) is not None)
+
+        # 发送必须由主环 tick 推进，不能自己在中断里跑。
+        check("E-07", "transmit is advanced from the main loop tick",
+              re.search(r"escbus_tx_tick\(&escbusTx\)", app_c) is not None)
 
     # 宿主机测试必须存在且可跑。
     test_c = os.path.join(REPO, "tools", "escbus", "test_escbus.c")
@@ -766,6 +821,10 @@ def check_escbus() -> None:
               "0x29B1" in t and "0x178D" in t)
         check("E-06", "host test covers the R30 loopback rule",
               "test_self_loopback" in t)
+        check("E-06", "host test asserts the golden TEL frame",
+              "0xB5, 0xEB, 0x42, 0x30, 0x20, 0x0E" in t)
+        check("E-06", "host test covers segmented transmit",
+              "test_tx_segmented" in t and "test_tx_waits_for_can_write" in t)
 
 
 def check_build_artifacts() -> None:

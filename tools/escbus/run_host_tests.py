@@ -28,6 +28,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 
 TEST_C = os.path.join(HERE, "test_escbus.c")
 SRC_C = os.path.join(REPO, "firmware", "Src", "escbus.c")
+SRC_TX_C = os.path.join(REPO, "firmware", "Src", "escbus_tx.c")
 INC = os.path.join(REPO, "firmware", "Inc")
 
 # -std=c90 mirrors Keil C251's language level closely enough to catch C99-isms
@@ -54,7 +55,7 @@ def main() -> int:
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     args = parser.parse_args()
 
-    for path in (TEST_C, SRC_C):
+    for path in (TEST_C, SRC_C, SRC_TX_C):
         if not os.path.isfile(path):
             print("missing source: %s" % path)
             return 1
@@ -68,7 +69,7 @@ def main() -> int:
     cmd = [args.cc] + BASE_FLAGS
     if args.strict:
         cmd += ["-Wcast-align=strict", "-Wshadow", "-Wstrict-prototypes"]
-    cmd += ["-I", INC, "-o", out, TEST_C, SRC_C]
+    cmd += ["-I", INC, "-o", out, TEST_C, SRC_C, SRC_TX_C]
 
     print(" ".join(cmd))
     result = subprocess.run(cmd)

@@ -379,6 +379,11 @@
               <FileType>1</FileType>
               <FilePath>..\Src\escbus_app.c</FilePath>
             </File>
+            <File>
+              <FileName>escbus_tx.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\escbus_tx.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -865,6 +870,11 @@
               <FileName>escbus_app.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\escbus_app.c</FilePath>
+            </File>
+            <File>
+              <FileName>escbus_tx.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\escbus_tx.c</FilePath>
             </File>
           </Files>
         </Group>

@@ -166,16 +166,18 @@ python3 tools/escbus/run_host_tests.py                    # ESC Bus 接收层宿
 用 `-std=c90 -Werror -Wconversion`，能在上机前拓出 C90 违规、整数溢出、
 回环规则被删这类问题。改动 `escbus.c` 后必须重跑。
 
-**当前 212 checks / 9 warning / 0 failure**（含 `E-01..E-06` 共 25 项
-ESC Bus 契约检查），宿主机测试 87 checks。
+**当前 222 checks / 9 warning / 0 failure**（含 `E-01..E-07` 共 35 项
+ESC Bus 契约检查），宿主机测试 130 checks。
 
 **新契约必须配负向验证**：注入错误 → 检查 FAIL → 还原 → PASS。
 已这样验证过的有：`C-07`（基线 sha）、`C-08`（副本复现）、`C-09`（相函数读设置）、
 `B1`（`CMPOE`）、`AC-07`（nFAULT 分工）、`E-02`（R30 回环规则）、
-`E-03`（超时不调 `NVIC_SystemReset`）、`E-04`（默认关闭）。
+`E-03`（超时不调 `NVIC_SystemReset`）、`E-04`（默认关闭）、
+`E-07`（TI 轮询阻塞 / CRC 先算后覆盖 last_seq / 发射器忙时覆盖）。
 
 宿主机测试也做过负向验证：删回环检查 / 按 LEN 跳 / CRC 漏掉帧头 /
-油门换算用 16 位（`255*1000` 溢出）—— 四种都让测试报错。
+油门换算用 16 位（`255*1000` 溢出）/ 忽略 `can_write` / CRC 先算后盖
+`last_seq` / 收尾不清 `active` —— 全部让测试报错。
 
 几个容易误解的检查：
 

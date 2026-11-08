@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "escbus.h"
+#include "escbus_tx.h"
 
 static int failures;
 static int checks;
@@ -456,6 +457,248 @@ static void test_zero_length(void)
     eq_int(frame.type, ESCBUS_TYPE_NODE_ACK, "type 正确");
 }
 
+/* --------------------------------------------------------------------------
+ * TX：TEL 帧组装与分段发送（文档 §4.3 / §9.2）
+ * -------------------------------------------------------------------------- */
+
+/* 与文档 §10.2 的 "TEL nominal node3" 逐字节相同 */
+static const uint8_t V_TEL_TX[] = {
+    0xB5, 0xEB, 0x42, 0x30, 0x20, 0x0E,
+    0x00, 0x00, 0x10, 0x39, 0x30, 0x7E, 0x04, 0x90,
+    0x06, 0x2A, 0x78, 0x00, 0x00, 0x10,
+    0x99, 0x3A
+};
+
+static void fill_nominal_tel(escbus_tel_t *tel)
+{
+    tel->status = 0x0000;
+    tel->state = 0x10;
+    tel->erpm = 12345;
+    tel->current = 1150;
+    tel->voltage = 1680;
+    tel->temp = 42;
+    tel->duty = 120;
+    tel->consumed = 0;
+    tel->last_seq = 0x10;
+}
+
+static void test_tel_encode(void)
+{
+    escbus_tx_t tx;
+    escbus_tel_t tel;
+    uint8_t frame[ESCBUS_TEL_FRAME_LEN];
+    unsigned int i;
+    int same = 1;
+
+    escbus_tx_reset(&tx);
+    fill_nominal_tel(&tel);
+
+    /* seq 从 0 开始，所以头部的 seq 字节必须是 0x20？不——seq 字段是
+     * tx.seq，权威向量的 0x20 是那个用例选的序号。这里先把 seq 设成 0x20
+     * 再组帧，才能与向量逐字节比对。 */
+    tx.seq = 0x20;
+
+    eq_int(escbus_build_tel(&tx, &tel, 3, 0x10), ESCBUS_TEL_FRAME_LEN,
+           "build_tel 返回 22");
+    eq_int(tx.len, ESCBUS_TEL_FRAME_LEN, "tx.len = 22");
+
+    for (i = 0; i < ESCBUS_TEL_FRAME_LEN; i++) {
+        frame[i] = tx.buf[i];
+        if (frame[i] != V_TEL_TX[i]) {
+            same = 0;
+        }
+    }
+    ok(same, "TEL 帧与文档 §10.2 的权威字节逐字节相同");
+
+    /* 反向验证：能用自己的解析器读回来 */
+    {
+        escbus_rx_t rx;
+        escbus_frame_t f;
+        escbus_rx_reset(&rx);
+        eq_int(feed_all(&rx, frame, ESCBUS_TEL_FRAME_LEN, 1, &f), 0,
+               "TEL 的 dst 是 FC，节点 1 不接受");
+        escbus_rx_reset(&rx);
+        eq_int(feed_all(&rx, frame, ESCBUS_TEL_FRAME_LEN, ESCBUS_ADDR_FC, &f), 1,
+               "飞控地址接受自己方向的 TEL");
+        eq_int(f.type, ESCBUS_TYPE_TEL, "回读 type = TEL");
+        eq_int(f.src, 3, "回读 src = 3");
+        eq_int(f.len, ESCBUS_TEL_PAYLOAD_LEN, "回读 len = 14");
+        eq_int(f.seq, 0x20, "回读 seq");
+    }
+}
+
+static void test_tel_encode_fields(void)
+{
+    escbus_tel_t tel;
+    uint8_t payload[ESCBUS_TEL_PAYLOAD_LEN];
+    uint16_t le;
+
+    /* 逐字段验证偏移，防止 encode 与 decode 同时写错但彼此自洽 */
+    tel.status = 0x0123; tel.state = 0x45;
+    tel.erpm = 0x6789; tel.current = 0xABCD; tel.voltage = 0xEF01;
+    tel.temp = -7; tel.duty = 0x55; tel.consumed = 0x2468; tel.last_seq = 0x9A;
+
+    eq_int(escbus_encode_tel(&tel, payload), 1, "encode_tel 成功");
+
+    le = (uint16_t)(payload[0] | (payload[1] << 8));
+    eq_int(le, 0x0123, "status @0 小端");
+    eq_int(payload[2], 0x45, "state @2");
+    le = (uint16_t)(payload[3] | (payload[4] << 8));
+    eq_int(le, 0x6789, "erpm @3 小端");
+    le = (uint16_t)(payload[5] | (payload[6] << 8));
+    eq_int(le, 0xABCD, "current @5 小端");
+    le = (uint16_t)(payload[7] | (payload[8] << 8));
+    eq_int(le, 0xEF01, "voltage @7 小端");
+    eq_int((int8_t)payload[9], -7, "temp @9 有符号");
+    eq_int(payload[10], 0x55, "duty @10");
+    le = (uint16_t)(payload[11] | (payload[12] << 8));
+    eq_int(le, 0x2468, "consumed @11 小端");
+    eq_int(payload[13], 0x9A, "last_seq @13");
+}
+
+static void test_tel_last_seq_wins(void)
+{
+    escbus_tx_t tx;
+    escbus_tel_t tel;
+
+    escbus_tx_reset(&tx);
+    fill_nominal_tel(&tel);
+    tel.last_seq = 0xFF;        /* 载荷里的占位值 */
+    (void)escbus_build_tel(&tx, &tel, 3, 0x42);
+
+    eq_int(tx.buf[ESCBUS_HEADER_LEN + ESCBUS_TEL_PAYLOAD_LEN - 1], 0x42,
+           "ctrl_seq 覆盖载荷里的 last_seq 占位");
+
+    /* 更强的检查：CRC 必须按覆盖后的字节算。若 CRC 用占位值算、载荷却
+     * 写 ctrl_seq，接收端会一律判 CRC 错——这是最难当场发现的形态。 */
+    {
+        escbus_rx_t rx;
+        escbus_frame_t f;
+        escbus_rx_reset(&rx);
+        eq_int(feed_all(&rx, tx.buf, tx.len, ESCBUS_ADDR_FC, &f), 1,
+               "ctrl_seq 覆盖后 CRC 仍然自洽");
+        eq_int(f.payload[ESCBUS_TEL_PAYLOAD_LEN - 1], 0x42,
+               "回读到的 last_seq 是 ctrl_seq");
+    }
+}
+
+static void test_tel_bad_address(void)
+{
+    escbus_tx_t tx;
+    escbus_tel_t tel;
+
+    escbus_tx_reset(&tx);
+    fill_nominal_tel(&tel);
+    eq_int(escbus_build_tel(&tx, &tel, 0, 0), 0, "src=0 被拒绝");
+    eq_int(escbus_build_tel(&tx, &tel, 7, 0), 0, "src=7 被拒绝");
+    eq_int(escbus_build_tel(&tx, &tel, 1, 0), ESCBUS_TEL_FRAME_LEN, "src=1 接受");
+}
+
+/* 分段发送：一次 tick 只写一个字节，22 个 tick 发完一帧 */
+static void test_tx_segmented(void)
+{
+    escbus_tx_t tx;
+    escbus_tel_t tel;
+    uint8_t out;
+    int ticks;
+    int written;
+    int same = 1;
+
+    escbus_tx_reset(&tx);
+    fill_nominal_tel(&tel);
+    tx.seq = 0x20;
+    (void)escbus_build_tel(&tx, &tel, 3, 0x10);
+
+    eq_int(escbus_tx_busy(&tx), 1, "装载后 busy");
+
+    written = 0;
+    for (ticks = 0; ticks < 40; ticks++) {
+        if (escbus_tx_next(&tx, 1, &out) == 1) {
+            if (out != V_TEL_TX[written]) {
+                same = 0;
+            }
+            written++;
+        }
+    }
+    eq_int(written, ESCBUS_TEL_FRAME_LEN, "22 个字节被逐个写出");
+    ok(same, "分段发送的字节序列与权威向量相同");
+    eq_int(escbus_tx_busy(&tx), 0, "发完后 busy 清 0");
+    eq_int(tx.seq, 0x21, "seq 自增");
+    eq_int(tx.done_count_lo, 1, "done_count_lo = 1");
+}
+
+/* UART 还没准备好（can_write=0）时必须等待，不能覆盖发送寄存器 */
+static void test_tx_waits_for_can_write(void)
+{
+    escbus_tx_t tx;
+    escbus_tel_t tel;
+    uint8_t out;
+
+    escbus_tx_reset(&tx);
+    fill_nominal_tel(&tel);
+    (void)escbus_build_tel(&tx, &tel, 3, 0);
+
+    /* 第一个字节不需要等（pos==0） */
+    eq_int(escbus_tx_next(&tx, 0, &out), 1, "起始字节不等待");
+    eq_int(out, V_TEL_TX[0], "第一个字节是 SYNC0");
+
+    /* 之后必须等 */
+    eq_int(escbus_tx_next(&tx, 0, &out), 0, "can_write=0 时不写");
+    eq_int(tx.pos, 1, "pos 停在第 2 字节");
+    /* 连续多轮 can_write=0 都不能推进：否则一个字节会被写两次，
+     * 帧就错位了（这是"覆盖发送寄存器"的等价后果，比崩溃更隐蔽）。 */
+    {
+        int k;
+        int stuck = 1;
+        for (k = 0; k < 10; k++) {
+            if (escbus_tx_next(&tx, 0, &out) != 0) {
+                stuck = 0;
+            }
+        }
+        ok(stuck, "can_write 持续为 0 时 pos 完全不变");
+        eq_int(tx.pos, 1, "10 轮等待后 pos 仍是 1");
+    }
+    eq_int(escbus_tx_next(&tx, 1, &out), 1, "can_write=1 时继续");
+    eq_int(out, V_TEL_TX[1], "第二个字节是 SYNC1");
+}
+
+/* 慢速 UART（字节时间 > tick 周期）只是变慢，不会出错 */
+static void test_tx_slow_uart(void)
+{
+    escbus_tx_t tx;
+    escbus_tel_t tel;
+    uint8_t out;
+    int ticks;
+    int written;
+    int phase = 0;
+
+    escbus_tx_reset(&tx);
+    fill_nominal_tel(&tel);
+    (void)escbus_build_tel(&tx, &tel, 3, 0);
+
+    written = 0;
+    for (ticks = 0; ticks < 100; ticks++) {
+        /* 模拟每两个 tick 才能写一个字节 */
+        phase = 1 - phase;
+        if (escbus_tx_next(&tx, (uint8_t)phase, &out) == 1) {
+            written++;
+        }
+    }
+    eq_int(written, ESCBUS_TEL_FRAME_LEN, "慢速 UART 下仍然发完 22 字节");
+    eq_int(escbus_tx_busy(&tx), 0, "慢速 UART 下也正常收尾");
+}
+
+/* 未装载时 tick 什么都不做 */
+static void test_tx_idle(void)
+{
+    escbus_tx_t tx;
+    uint8_t out;
+
+    escbus_tx_reset(&tx);
+    eq_int(escbus_tx_busy(&tx), 0, "复位后空闲");
+    eq_int(escbus_tx_next(&tx, 1, &out), 0, "空闲时 next 返回 0");
+}
+
 int main(void)
 {
     test_crc();
@@ -472,6 +715,14 @@ int main(void)
     test_poll_budget();
     test_back_to_back();
     test_zero_length();
+    test_tel_encode();
+    test_tel_encode_fields();
+    test_tel_last_seq_wins();
+    test_tel_bad_address();
+    test_tx_segmented();
+    test_tx_waits_for_can_write();
+    test_tx_slow_uart();
+    test_tx_idle();
 
     printf("\n%d checks, %d failure(s)\n", checks, failures);
     return failures ? 1 : 0;

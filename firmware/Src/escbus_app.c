@@ -24,6 +24,7 @@
 
 #include "escbus_app.h"
 #include "escbus.h"
+#include "escbus_tx.h"
 #include "uart.h"
 /* functions.h 必须排在 main.h 之前：main.h 声明了 fastPID 类型的 speedPid /
  * currentPid / stallPid，而 fastPID 定义在 functions.h 里。反过来 C251 会把
@@ -31,18 +32,24 @@
 #include "functions.h"
 #include "main.h"        /* armed, signaltimeout, running */
 #include "input.h"       /* newinput, adjusted_input, inputSet */
-#include "phaseouts.h"   /* allOff */
 #include "commutate.h"   /* maskPhaseInterrupts */
+#include "phaseouts.h"   /* allOff */
+#include "eeprom.h"      /* LOW_VOLTAGE_CUTOFF / use_current_limit / limits */
+#include "direct_app.h"  /* direct_app_nfault_asserted */
 
 #if ESC_BUS_ENABLED
 
 static escbus_rx_t  escbusRx;
 static escbus_ctrl_t escbusCtrl;
+static escbus_tx_t  escbusTx;
 static uint8_t      escbusHaveCtrl;      /* 是否曾经收到过合法 CTRL */
 static uint16_t     escbusIdleTicks;     /* 距离上一帧合法 CTRL 的 tick 数 */
 static uint16_t     escbusTimeouts;      /* 超时发生次数（诊断） */
 static uint8_t      escbusLinkAlive;
 static uint8_t      escbusLastSeq;
+static uint8_t      escbusCrcErrRecent;  /* 最近 1 s 内出现过 CRC 错 */
+static uint16_t     escbusCrcErrWindow;  /* 1 s = 20000 tick 的计时 */
+static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc */
 
 /* --------------------------------------------------------------------------
  * 初始化
@@ -53,11 +60,15 @@ static uint8_t      escbusLastSeq;
 void escbusAppInit(void)
 {
     escbus_rx_reset(&escbusRx);
+    escbus_tx_reset(&escbusTx);
     escbusHaveCtrl = 0u;
     escbusIdleTicks = 0u;
     escbusTimeouts = 0u;
     escbusLinkAlive = 0u;
     escbusLastSeq = 0u;
+    escbusCrcErrRecent = 0u;
+    escbusCrcErrWindow = 0u;
+    escbusCrcErrSeen = 0u;
 
     /* REN = 1：允许接收。UART1_Init 里 SCON = 0xD0 已含 REN，这里再置一次
      * 是为了在 ESC_BUS_ENABLED 打开但 UART1_Init 的帧格式被改动后仍然明确。 */
@@ -144,13 +155,122 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
 }
 
 /* --------------------------------------------------------------------------
+ * 遥测快照（文档 §4.3）
+ *
+ * 只读既有全局量，不新增任何状态。每个字段的来源写在行后的注释里，
+ * 改 AM32 代码时能直接找到对应关系。
+ *
+ * 未标定的量：MILLIVOLT_PER_AMP / CURRENT_OFFSET 都未实测
+ * （firmware/DirectApp/README.md §6 B4），所以 current 只能当参考。
+ * 但协议不负责标定，把原值发出去比不发有用。
+ * -------------------------------------------------------------------------- */
+static void escbusAppBuildTel(escbus_tel_t *tel)
+{
+    uint16_t status = 0u;
+
+    /* 位图。与文档 §4.3 的表一一对应。 */
+    if (degrees_celsius > eepromBuffer.eeppack.limits.temperature) {
+        status |= ESCBUS_ST_OVER_TEMP;
+    }
+    if (LOW_VOLTAGE_CUTOFF) {
+        status |= ESCBUS_ST_LOW_VOLTAGE;
+    }
+    if (bemf_timeout_happened > bemf_timeout) {
+        status |= ESCBUS_ST_STALL;
+    }
+    if (desync_check) {
+        status |= ESCBUS_ST_DESYNC;
+    }
+    if (use_current_limit && (duty_cycle_setpoint > use_current_limit_adjust)) {
+        status |= ESCBUS_ST_OVERCURRENT;
+    }
+    if (direct_app_nfault_asserted) {
+        status |= ESCBUS_ST_DRIVER_FAULT;
+    }
+    if (escbusLinkAlive == 0u) {
+        status |= ESCBUS_ST_COMM_TIMEOUT;
+    }
+    if (escbusCrcErrRecent) {
+        status |= ESCBUS_ST_BAD_CRC;
+    }
+    tel->status = status;
+
+    /* 状态机快照。顺序很重要：先判故障，再判运行。 */
+    if (status & (ESCBUS_ST_OVER_TEMP | ESCBUS_ST_LOW_VOLTAGE |
+                  ESCBUS_ST_STALL | ESCBUS_ST_DRIVER_FAULT |
+                  ESCBUS_ST_DESYNC)) {
+        tel->state = ESCBUS_STATE_FAULT;
+    } else if (stepper_sine) {
+        tel->state = ESCBUS_STATE_SINE_START;
+    } else if (running) {
+        tel->state = ESCBUS_STATE_RUNNING;
+    } else if (prop_brake_active) {
+        tel->state = ESCBUS_STATE_BRAKING;
+    } else if (armed) {
+        tel->state = ESCBUS_STATE_ARMED;
+    } else {
+        tel->state = ESCBUS_STATE_IDLE;
+    }
+
+    /*
+     * 转速。AM32 的 e_rpm 在两条路径上单位不同（文档 §12.2 第 8 条）：
+     *   main.c:2355  e_rpm = running * (600000 / e_com_time)   电转速/10
+     *   main.c:2463  e_rpm = 600 / step_delay                 电转速/100 量级
+     * 协议要求“电转速/100”。正弦启动分支自己算，其余路径把 /10 转成 /100。
+     */
+    if (stepper_sine) {
+        tel->erpm = e_rpm;
+    } else {
+        tel->erpm = (uint16_t)(e_rpm * 10u);
+    }
+
+    /* current 单位：实际电流（1 = 10 mA）。am32 已经把 actual_current
+     * 算成 10 mA 单位（main.c:2301 注释 “10mA”）。直接透传。 */
+    tel->current = (actual_current < 0) ? 0u : (uint16_t)actual_current;
+
+    /* battery_voltage 单位是 10 mV（main.c:2299 的 VOLTAGE_DIVIDER/100）。 */
+    tel->voltage = battery_voltage;
+
+    tel->temp = (int8_t)degrees_celsius;
+
+    /* 输出占空比 0..255。duty_cycle 的上限是 2000（文档 §4.2 的 PWM 量程）。 */
+    if (duty_cycle <= 0) {
+        tel->duty = 0u;
+    } else if (duty_cycle >= 2000) {
+        tel->duty = 255u;
+    } else {
+        tel->duty = (uint8_t)((duty_cycle * 255L) / 2000L);
+    }
+
+    /* consumed_current 是 float mAh（main.c:2149 累加）。截断到 uint16。 */
+    if (consumed_current <= 0.0f) {
+        tel->consumed = 0u;
+    } else if (consumed_current >= 65535.0f) {
+        tel->consumed = 65535u;
+    } else {
+        tel->consumed = (uint16_t)consumed_current;
+    }
+
+    tel->last_seq = escbusLastSeq;
+}
+
+/* --------------------------------------------------------------------------
  * 主环 tick
  * -------------------------------------------------------------------------- */
 void escbusAppTick(void)
 {
     escbus_frame_t frame;
-    uint8_t got;
+    escbus_tel_t tel;
     uint8_t avail;
+
+    /*
+     * 发送与接收的先后顺序：先推进发送，再收。
+     *
+     * 理由：发送占用本 tick 的最后一个字节位置（写 SBUF），放在前面可以
+     * 保证每 tick 的发送点固定在同一个位置，不给换相中断引入随机性。
+     * 接收是纯内存操作，放在后面无所谓。
+     */
+    (void)escbus_tx_tick(&escbusTx);
 
     /* 每 tick 最多消费 8 字节。RI 是“收到一个字节”的标志，这里逐个取。 */
     for (avail = 0u; avail < ESCBUS_POLL_BUDGET; avail++) {
@@ -161,11 +281,40 @@ void escbusAppTick(void)
         if (escbus_feed(&escbusRx, SBUF, &frame, escbusAppAddress()) == ESCBUS_OK) {
             if (frame.type == ESCBUS_TYPE_CTRL) {
                 escbusAppHandleCtrl(&frame);
+
+                /*
+                 * 文档 §9.3：TEL 只能在被 poll 选中时发送。
+                 * 条件：
+                 *   - 本节点就是 CTRL.poll 指定的那一路
+                 *   - 上一帧 TEL 已经发完（否则会覆盖 buf，帧被截断）
+                 *
+                 * 上一帧没发完就跳过本轮，下一个超帧（1 ms 后）再试。
+                 * 发射器一帧只需 22 个 tick（1.1 ms），比轮询周期
+                 * 6 ms 短得多，所以正常情况下不会错过。
+                 */
+                if (escbusCtrl.poll == escbusAppAddress() &&
+                    escbus_tx_busy(&escbusTx) == 0u) {
+                    escbusAppBuildTel(&tel);
+                    (void)escbus_build_tel(&escbusTx, &tel, escbusAppAddress(),
+                                           escbusLastSeq);
+                }
             }
-            /* 其它类型（TEL/PARAM/NODE_*）在接收端暂不处理：
-             * TEL 由本节点发送，收到说明是回环，已被 src==self 挡掉；
-             * PARAM_REQ 需要写 EEPROM，留到参数通道实现时再加。 */
+            /* 其它类型（PARAM_REQ / NODE_*）暂不处理，留到参数通道实现时再加。
+             * TEL 收到说明是回环，已被 src==self 挡掉，走不到这里。 */
         }
+    }
+
+    /* CRC 错统计的 1 s 滑动窗口，给 status.BAD_CRC 用。 */
+    if (escbusCrcErrWindow > 0u) {
+        escbusCrcErrWindow--;
+        if (escbusCrcErrWindow == 0u) {
+            escbusCrcErrRecent = 0u;
+        }
+    }
+    if (escbusRx.frames_bad_crc != escbusCrcErrSeen) {
+        escbusCrcErrSeen = escbusRx.frames_bad_crc;
+        escbusCrcErrRecent = 1u;
+        escbusCrcErrWindow = LOOP_FREQUENCY_HZ;   /* 1 s */
     }
 
     /* 超时推进。只在收到帧时清零，所以 100 ms 无帧就会触发。 */
