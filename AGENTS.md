@@ -29,6 +29,32 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader。
 `firmware/DirectApp/bench/2026-11-04-收尾-电机KV不匹配.md`。本分支从 `5696f4f`
 分出，不含该提交——需要时 `git show main:<路径>` 查看。）
 
+## ESC Bus 串口总线：实现到了哪一步（2026-11-08）
+
+与飞控对接的双向总线协议，协议文本见 `docs/ESC_BUS_PROTOCOL.md`。
+
+| 层 | 状态 |
+|---|---|
+| 帧编解码 + CRC16 + 接收状态机 | ✅ `firmware/Src/escbus.c` |
+| TEL 组装 + 分段发送 | ✅ `firmware/Src/escbus_tx.c` |
+| UART 接入 / 油门 / 超时 | ✅ `firmware/Src/escbus_app.c` |
+| 参数通道（PARAM_REQ/RSP）| ⬜ 未实现 |
+| 节点管理（NODE_CMD/NODE_INFO）| ⬜ 未实现 |
+| 飞控侧驱动 | ⬜ **完全未写**（见飞控仓库 AGENTS.md）|
+
+**默认关闭**：`ESC_BUS_ENABLED = 0`（`firmware/Inc/targets.h`）。关闭时
+`escbus.c` / `escbus_tx.c` 整体不编译进来，code 与改动前完全相同（14402）。
+启用步骤见 `docs/ESC_BUS_PROTOCOL.md` §9.1。
+
+**默认关的原因**：`uart.c` 当前配的是 **8-O-1**（`SCON = 0xD0` 是模式 3，
+`USARTCR2 = 0x06` 开奇校验），而协议按 8N1 写的。要么在飞控侧调
+`configure_parity(1)`，要么把电调改回 `SCON = 0x50` + `USARTCR2 = 0x00`。
+这一条没定之前不开关。
+
+**TEL 不用 TX 中断**，而是主环每 tick 写一个字节（一帧 22 字节跨 22 个
+tick = 1.1 ms，每 tick 开销约 0.5 µs）。回传延迟不重要，而中断会在换相
+比较器中断之间随机插入引入抖动。详见协议文档 §9.2。
+
 ## 文档索引
 
 **按问题查，不要从头读。**
@@ -154,7 +180,7 @@ python3 firmware/DirectApp/tools/verify_direct_app.py    # 期望 0 failure(s)
 python3 tools/am32_provenance.py --check                  # 期望 PASS（36 文件）
 python3 tools/am32_upgrade_diff.py --port-only            # 本工程改了哪些函数
 python3 tools/escbus/check_sync.py                        # 协议文档两仓库一致 + 帧向量自洽
-python3 tools/escbus/run_host_tests.py                    # ESC Bus 接收层宿主机测试
+python3 tools/escbus/run_host_tests.py                    # ESC Bus 收发层宿主机测试
 ```
 
 **`check_sync.py` 必须为 PASS。** 协议文档在飞控仓库和本仓库各一份，
@@ -162,11 +188,11 @@ python3 tools/escbus/run_host_tests.py                    # ESC Bus 接收层宿
 文档里引用的每一帧（含线上时间列）都等于生成器输出。改协议时先改
 `tools/escbus/gen_vectors.py`，再重新生成文档表格，否则它会 FAIL。
 
-**`run_host_tests.py` 编译的是 `firmware/Src/escbus.c` 本身，不是副本。**
-用 `-std=c90 -Werror -Wconversion`，能在上机前拓出 C90 违规、整数溢出、
-回环规则被删这类问题。改动 `escbus.c` 后必须重跑。
+**`run_host_tests.py` 编译的是 `firmware/Src/escbus.c` 与 `escbus_tx.c`
+本身，不是副本。** 用 `-std=c90 -Werror -Wconversion`，能在上机前拓出
+C90 违规、整数溢出、回环规则被删这类问题。改动这两个文件后必须重跑。
 
-**当前 222 checks / 9 warning / 0 failure**（含 `E-01..E-07` 共 35 项
+**当前 222 checks / 9 warning / 0 failure**（含 `E-01..E-07` 共 33 项
 ESC Bus 契约检查），宿主机测试 130 checks。
 
 **新契约必须配负向验证**：注入错误 → 检查 FAIL → 还原 → PASS。
