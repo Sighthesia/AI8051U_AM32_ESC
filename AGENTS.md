@@ -2,6 +2,19 @@
 
 AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader。
 
+## 同一项目：飞控与电调协同开发
+
+本仓库与 ArduPilot 飞控仓库属于同一个项目，开发与联调必须协同进行：
+
+- 电调：`/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC`
+- 飞控：`/home/Sighthesia/0_Files/Producing/Hardware/MCU/Infineon/ardupilot`
+
+修改电调通信前，先读取两边的 `AGENTS.md`，核实当前分支、实际实现、
+管脚映射和构建配置。帧格式、波特率/校验、节点地址、解锁和失联策略须
+同时核对两端；区分已编译镜像与板上已烧录镜像。协议文档与向量生成器
+保持逐字节一致，改共享契约后运行 `tools/escbus/check_sync.py`。
+台架验收记录两端对应提交及固件 SHA256；单侧编译成功不能视为通信已通。
+
 ## 当前状态（2026-11-07）
 
 **两个分支，各有已验证的可用镜像。**
@@ -40,7 +53,7 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader。
 | UART 接入 / 油门 / 超时 | ✅ `firmware/Src/escbus_app.c` |
 | 参数通道（PARAM_REQ/RSP）| ⬜ 未实现 |
 | 节点管理（NODE_CMD/NODE_INFO）| ⬜ 未实现 |
-| 飞控侧驱动 | ⬜ **完全未写**（见飞控仓库 AGENTS.md）|
+| 飞控侧驱动 | 已有 `AP_ESCBase`（协议 52），位于飞控 `master`；须核实当前工作分支和板上镜像是否包含它 |
 
 **默认关闭**：`ESC_BUS_ENABLED = 0`（`firmware/Inc/targets.h`）。关闭时
 `escbus.c` / `escbus_tx.c` 整体不编译进来，code 与改动前完全相同（14402）。
