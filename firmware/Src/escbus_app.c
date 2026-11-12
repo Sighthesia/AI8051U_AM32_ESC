@@ -50,7 +50,7 @@ static uint8_t      escbusLastSeq;
 static uint8_t      escbusCrcErrRecent;  /* 最近 1 s 内出现过 CRC 错 */
 static uint16_t     escbusCrcErrWindow;  /* 1 s = 20000 tick 的计时 */
 static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc */
-#if ESC_BUS_P17_RX_EXPERIMENT
+#if ESC_BUS_EXTERNAL_RX
 static uint8_t escbusAppReady;
 #endif
 
@@ -79,7 +79,7 @@ void escbusAppInit(void)
 
     /* 清掉可能残留的接收标志，否则第一次 poll 会立刻读到垃圾。 */
     RI = 0;
-#if ESC_BUS_P17_RX_EXPERIMENT
+#if ESC_BUS_EXTERNAL_RX
     escbusAppReady = 1u;
     escbusUartRxStart();
 #endif
@@ -102,7 +102,7 @@ static void escbusAppEnterTimeout(void)
     adjusted_input = 0;
     armed = 0;
     inputSet = 0;
-#if ESC_BUS_P17_RX_EXPERIMENT
+#if ESC_BUS_EXTERNAL_RX
     input = 0;
     duty_cycle = duty_cycle_setpoint = 0;
     zero_input_count = armed_timeout_count = 0;
@@ -145,7 +145,7 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
         newinput = 0;
         adjusted_input = 0;
         signaltimeout = 0;
-#if ESC_BUS_P17_RX_EXPERIMENT
+#if ESC_BUS_EXTERNAL_RX
         input = 0;
         duty_cycle = duty_cycle_setpoint = 0;
         zero_input_count = armed_timeout_count = 0;
@@ -161,7 +161,7 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
     if (escbusCtrl.brake != 0u) {
         newinput = 0;
     } else {
-#if ESC_BUS_P17_RX_EXPERIMENT
+#if ESC_BUS_EXTERNAL_RX
         /* This port consumes normalized AM32 input, not servo microseconds. */
         newinput = escbusCtrl.throttle == 0u ? 0 :
             (int16_t)(47u + ((uint32_t)escbusCtrl.throttle * 2000u) / 255u);
@@ -178,7 +178,7 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
 
     /* inputSet 表示“已确定输入类型”。收到合法 CTRL 就说明是 SERIAL_IN。 */
     inputSet = 1;
-#if ESC_BUS_P17_RX_EXPERIMENT
+#if ESC_BUS_EXTERNAL_RX
     setInput();
     if (!armed) {
         if (newinput == 0) {
@@ -202,7 +202,7 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
  * （firmware/DirectApp/README.md §6 B4），所以 current 只能当参考。
  * 但协议不负责标定，把原值发出去比不发有用。
  * -------------------------------------------------------------------------- */
-#if !ESC_BUS_P17_RX_EXPERIMENT
+#if !ESC_BUS_EXTERNAL_RX
 static void escbusAppBuildTel(escbus_tel_t *tel)
 {
     uint16_t status = 0u;
@@ -299,7 +299,7 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
  * -------------------------------------------------------------------------- */
 void escbusAppTick(void)
 {
-#if !ESC_BUS_P17_RX_EXPERIMENT
+#if !ESC_BUS_EXTERNAL_RX
     escbus_frame_t frame;
     escbus_tel_t tel;
     uint8_t avail;
@@ -379,7 +379,7 @@ void escbusAppTick(void)
     }
 }
 
-#if ESC_BUS_P17_RX_EXPERIMENT
+#if ESC_BUS_EXTERNAL_RX
 /* UART ISR only enqueues bytes. Parse at most eight in foreground. */
 void escbusAppProcess(void)
 {

@@ -213,7 +213,7 @@ static int32_t benchStartThrottle(void)
 
 /* Values written on a blank part.  A bench configuration, not a flight one. */
 #define BENCH_EEPROM_VERSION      1
-#if ESC_BUS_P17_RX_EXPERIMENT
+#if ESC_BUS_EXTERNAL_RX
 #define BENCH_INPUT_TYPE          SERIAL_IN
 #else
 #define BENCH_INPUT_TYPE          AUTO_IN
@@ -514,7 +514,7 @@ void directAppBenchInit(void)
 	bench_active_throttle = DIRECT_APP_BENCH_THROTTLE;
 #endif
 
-#if ESC_BUS_P17_RX_EXPERIMENT
+#if ESC_BUS_EXTERNAL_RX
 	/* External commands own throttle and arming in this opt-in image. */
 	newinput = adjusted_input = input = 0;
 	inputSet = 0;
@@ -556,7 +556,7 @@ void directAppBenchTick(void)
 		return;
 	}
 
-#if ESC_BUS_P17_RX_EXPERIMENT
+#if ESC_BUS_EXTERNAL_RX
 	/* Keep the bench power ceiling, but never inject throttle or force ARM. */
 	if (duty_cycle_setpoint > BENCH_DUTY_CEILING) {
 		duty_cycle_setpoint = BENCH_DUTY_CEILING;

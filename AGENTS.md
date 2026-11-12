@@ -64,6 +64,13 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader。
 `configure_parity(1)`，要么把电调改回 `SCON = 0x50` + `USARTCR2 = 0x00`。
 这一条没定之前不开关。
 
+**CN3 单向接收镜像**（电调只听、不发 TEL）：`ESC_BUS_P16_RX`（P1.6 / CN3.2，
+普通 8-O-1）与 `ESC_BUS_P17_RX_EXPERIMENT`（P1.7 / CN3.1，HDSEL，未证实）都
+默认 0，共用 `ESC_BUS_EXTERNAL_RX` 这条接收路径（ISR ring + 前台解析 +
+台架油门注入关闭 + SERIAL_IN）。构建见
+`python3 firmware/DirectApp/tools/build_escbus_rx.py --pin16`，说明见
+`docs/ESC_BUS_EXTERNAL_RX.md`。
+
 **TEL 不用 TX 中断**，而是主环每 tick 写一个字节（一帧 22 字节跨 22 个
 tick = 1.1 ms，每 tick 开销约 0.5 µs）。回传延迟不重要，而中断会在换相
 比较器中断之间随机插入引入抖动。详见协议文档 §9.2。
@@ -82,6 +89,7 @@ tick = 1.1 ms，每 tick 开销约 0.5 µs）。回传延迟不重要，而中�
 | 恢复某个功能 / 换 AM32 版本 | `firmware/AM32Core/compat/README.md` |
 | 接 AM32 2.21（新分支）| `docs/AM32_221_HOOK_DESIGN.md`、`docs/AM32_221_UPGRADE_ASSESSMENT.md` |
 | **实现串口总线协议（与飞控对接）** | **`docs/ESC_BUS_PROTOCOL.md`**（两仓库各一份，必须同步） |
+| 电调接 CN3 单向收（P1.6 / P1.7）| `docs/ESC_BUS_EXTERNAL_RX.md` |
 
 ### 遇到问题
 
@@ -205,7 +213,7 @@ python3 tools/escbus/run_host_tests.py                    # ESC Bus 收发层宿
 本身，不是副本。** 用 `-std=c90 -Werror -Wconversion`，能在上机前拓出
 C90 违规、整数溢出、回环规则被删这类问题。改动这两个文件后必须重跑。
 
-**当前 222 checks / 9 warning / 0 failure**（含 `E-01..E-07` 共 33 项
+**当前 227 checks / 9 warning / 0 failure**（含 `E-01..E-07` 共 38 项
 ESC Bus 契约检查），宿主机测试 130 checks。
 
 **新契约必须配负向验证**：注入错误 → 检查 FAIL → 还原 → PASS。

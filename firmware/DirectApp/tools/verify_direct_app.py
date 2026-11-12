@@ -43,6 +43,7 @@ IT_C = os.path.join(FW, "Mcu", "8051u", "Src", "stc8051u_it.c")
 ADC_C = os.path.join(FW, "Mcu", "8051u", "Src", "adc.c")
 ADC_H = os.path.join(FW, "Mcu", "8051u", "Inc", "adc.h")
 PERIPH_C = os.path.join(FW, "Mcu", "8051u", "Src", "peripherals.c")
+UART_C = os.path.join(FW, "Mcu", "8051u", "Src", "uart.c")
 EEPROM_C = os.path.join(FW, "Mcu", "8051u", "Src", "eeprom.c")
 USHOT_C = os.path.join(FW, "Src", "ushot.c")
 KISS_C = os.path.join(FW, "Src", "kiss_telemetry.c")
@@ -723,6 +724,27 @@ def check_escbus() -> None:
           "otherwise a disabled build still pays ~1.3 kB code")
     check("E-04", "node address is range-checked at compile time",
           "ESC_BUS_NODE_ADDRESS < 1" in targets and "ESC_BUS_NODE_ADDRESS > 6" in targets)
+
+    # P1.6 是网表里接到 CN3.2 的那条路（普通 UART 收），P1.7 是 HDSEL 实验。
+    # 两者都走同一条接收路径，但默认都不开；P1.6 不能沿用 P1.7 的 HDSEL 帧格式。
+    check("E-04", "P1.6 receive opt-in defaults to 0",
+          re.search(r"#ifndef\s+ESC_BUS_P16_RX\s*\n\s*#define\s+ESC_BUS_P16_RX\s+0", targets)
+          is not None)
+    check("E-04", "external RX requires ESC_BUS_ENABLED",
+          re.search(r"#if\s+ESC_BUS_EXTERNAL_RX\s*&&\s*!\s*ESC_BUS_ENABLED", targets) is not None,
+          "a receive route without the protocol layer has no parser behind it")
+    check("E-04", "P1.6 and P1.7 receive routes are mutually exclusive",
+          re.search(r"#if\s+ESC_BUS_P16_RX\s*&&\s*ESC_BUS_P17_RX_EXPERIMENT", targets) is not None)
+
+    uart_code = code_of(read(UART_C))
+    check("E-04", "P1.6 receive keeps ordinary 8-O-1, HDSEL only on the P1.7 route",
+          re.search(r"#if\s+ESC_BUS_P17_RX_EXPERIMENT\s*\n\s*USARTCR2\s*=\s*0x0E", uart_code)
+          is not None,
+          "USARTCR2=0x0E on the P1.6 route would enable HDSEL on a two-wire pin")
+    check("E-04", "neither receive route drives P1.7",
+          re.search(r"P1M1\s*\|=\s*0xC0u", uart_code) is not None
+          and "P1M0 &= ~0xC0u" in uart_code,
+          "the netlist ties P1.7 to CN3.1 through a diode shared with the FC")
 
     # 主环接入点：tick 必须真的被调用，否则整个协议层是死代码。
     main_text = read(MAIN_C)

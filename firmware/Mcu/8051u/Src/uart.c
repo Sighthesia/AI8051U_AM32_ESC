@@ -1,6 +1,6 @@
 #include "stdio.h"
 #include "uart.h"
-#if ESC_BUS_P17_RX_EXPERIMENT
+#if ESC_BUS_EXTERNAL_RX
 #include "escbus_ring.h"
 static escbus_ring_t xdata escbusUartRing;
 
@@ -56,22 +56,30 @@ void UART1_Init(void)
 	T2H = BAUD_RATE_RELOAD >> 8;			//设置定时初始值
 	AUXR |= 0x10;		//定时器2开始计时
 	USARTCR2 = 0x06;	//启动校验位，奇校验
-#if ESC_BUS_P17_RX_EXPERIMENT
-    /* S1_S=10 selects P1.6 RX/P1.7 TX. HDSEL single-wire receive on
-     * TXD is an experimental hypothesis, not hardware-verified support. */
+#if ESC_BUS_EXTERNAL_RX
+    /* S1_S=10 selects P1.6 RX / P1.7 TX on the CN3 control bus.  The two
+     * receive routes share the mapping and differ only in frame format:
+     *   P1.6  ordinary UART receive, 8-O-1 (USARTCR2 stays 0x06, no HDSEL)
+     *   P1.7  HDSEL receive on TXD (USARTCR2 = 0x0E); the manual does not name
+     *         HDSEL's receive pin, so that route stays an unproven experiment
+     * Neither route drives P1.7: the netlist ties it to CN3.1 through a BAT54
+     * diode shared with the flight controller, so driving it fights the other
+     * MCU.  Both pins are released as high-impedance inputs. */
     ES = 0;
     P_SW1 = (P_SW1 & 0x3Fu) | 0x80u;
     P1M0 &= ~0xC0u;
     P1M1 |= 0xC0u;
     P1 |= 0xC0u;
+#if ESC_BUS_P17_RX_EXPERIMENT
     USARTCR2 = 0x0Eu;
+#endif
 #endif
 }
 
 #pragma FUNCTIONS (static)
 char putchar(char c)
 {
-#if !ESC_BUS_P17_RX_EXPERIMENT
+#if !ESC_BUS_EXTERNAL_RX
 	SBUF = c;
 	while (!TI);
 	TI = 0;

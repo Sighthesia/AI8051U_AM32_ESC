@@ -274,13 +274,34 @@
 #define ESC_BUS_ENABLED				0
 #endif
 
-/* Experimental receive-only single-wire UART1 on P1.7. HDSEL receive routing
- * and the CN3 diode path require bench validation; never enabled by default. */
+/*
+ * Receive-only ESC Bus input on the CN3 control bus: the FC drives the ESC and
+ * the ESC never transmits.  Both options below skip TEL and printf, take UART
+ * reception out of the 20 kHz loop's polling and into an ISR ring parsed in the
+ * foreground, disable bench throttle injection and select SERIAL_IN.  They
+ * differ only in which UART1 pin receives.
+ *
+ *   ESC_BUS_P16_RX            1 = UART1 RXD on P1.6 (netlist CN3.2)
+ *   ESC_BUS_P17_RX_EXPERIMENT 1 = HDSEL receive on TXD/P1.7 (CN3.1, via diode)
+ *
+ * P1.6 is what the netlist wires to CN3.2, so it is the route a standard
+ * harness reaches.  P1.7 requires HDSEL, and the manual does not name HDSEL's
+ * receive pin; that option is kept only to rebuild the archived experiment.
+ * Neither is enabled by default.
+ */
+#ifndef ESC_BUS_P16_RX
+#define ESC_BUS_P16_RX 0
+#endif
 #ifndef ESC_BUS_P17_RX_EXPERIMENT
 #define ESC_BUS_P17_RX_EXPERIMENT 0
 #endif
-#if ESC_BUS_P17_RX_EXPERIMENT && !ESC_BUS_ENABLED
-#error "P17 receive experiment requires ESC_BUS_ENABLED"
+/* Either route.  This is the macro the shared receive path is guarded by. */
+#define ESC_BUS_EXTERNAL_RX (ESC_BUS_P16_RX || ESC_BUS_P17_RX_EXPERIMENT)
+#if ESC_BUS_EXTERNAL_RX && !ESC_BUS_ENABLED
+#error "external ESC Bus receive requires ESC_BUS_ENABLED"
+#endif
+#if ESC_BUS_P16_RX && ESC_BUS_P17_RX_EXPERIMENT
+#error "CN3.2 and CN3.1 receive routes are mutually exclusive"
 #endif
 
 /* 本节点地址，1..6。与飞控 CTRL.poll / thr[] 的索引一一对应。 */
