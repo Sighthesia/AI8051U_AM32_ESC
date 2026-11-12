@@ -307,4 +307,118 @@ uint16_t escbus_throttle_to_us(uint8_t byte)
     return (uint16_t)(1000u + (scaled / 255u));
 }
 
+/* --------------------------------------------------------------------------
+ * 紧凑 CTRL（文档 §4.2.1）
+ *
+ * 与 legacy 完全独立的解码路径：两者只有 CRC 函数共用。这一点是刻意的，
+ * 一个节点的电机控制只能认一种格式，不能因为一段噪声字节把解释切到
+ * 另一种上去。
+ * -------------------------------------------------------------------------- */
+void escbus_compact_rx_reset(escbus_compact_rx_t *rx)
+{
+    uint8_t i;
+
+    for (i = 0; i < ESCBUS_COMPACT_FRAME_LEN; i++) {
+        rx->buf[i] = 0u;
+    }
+    rx->used = 0u;
+    rx->frames_ok = 0u;
+    rx->frames_bad_crc = 0u;
+    rx->frames_bad_flags = 0u;
+    rx->bytes_dropped = 0u;
+}
+
+uint8_t escbus_decode_compact(const uint8_t *buf, uint8_t len,
+                              escbus_compact_ctrl_t *out)
+{
+    uint16_t want;
+    uint16_t got;
+    uint8_t i;
+
+    if (len != ESCBUS_COMPACT_FRAME_LEN) {
+        return 0u;
+    }
+    if (buf[0] != ESCBUS_COMPACT_SYNC0 || buf[1] != ESCBUS_COMPACT_SYNC1) {
+        return 0u;
+    }
+    /* 保留位非 0 与 CRC 错分开判定：前者是版本/配置不匹配，后者是噪声。
+     * 两者都整帧丢弃，不按未来语义猜测执行。 */
+    if ((buf[3] & ESCBUS_FLAG_RESERVED) != 0u) {
+        return 0u;
+    }
+
+    want = escbus_crc16(&buf[2], ESCBUS_COMPACT_CRC_SPAN);
+    got = (uint16_t)(((uint16_t)buf[ESCBUS_COMPACT_FRAME_LEN - 2u] << 8) |
+                     (uint16_t)buf[ESCBUS_COMPACT_FRAME_LEN - 1u]);
+    if (want != got) {
+        return 0u;
+    }
+
+    for (i = 0; i < ESCBUS_CTRL_SLOTS; i++) {
+        out->thr[i] = buf[ESCBUS_COMPACT_SLOT_OFF + i];
+    }
+    out->seq = buf[2];
+    out->flags = buf[3];
+    out->armed = (uint8_t)((out->flags & ESCBUS_FLAG_ARM) ? 1u : 0u);
+    out->brake = (uint8_t)((out->flags & ESCBUS_FLAG_BRAKE) ? 1u : 0u);
+    out->reverse = (uint8_t)((out->flags & ESCBUS_FLAG_DIR_REV) ? 1u : 0u);
+    out->throttle = 0u;
+    return 1u;
+}
+
+uint8_t escbus_compact_feed(escbus_compact_rx_t *rx, uint8_t byte,
+                            escbus_compact_ctrl_t *out)
+{
+    uint8_t i;
+
+    /* 窗口滑动：满了就丢最旧的一个字节，再收新的。帧长固定 12，所以每一
+     * 个可能的起点都会恰好一次落到窗口首字节并被完整校验——这就是
+     * “丢 1 字节再扫”（文档 §7.1），只是用固定窗口实现，不需要额外状态。 */
+    if (rx->used >= ESCBUS_COMPACT_FRAME_LEN) {
+        for (i = 1u; i < ESCBUS_COMPACT_FRAME_LEN; i++) {
+            rx->buf[i - 1u] = rx->buf[i];
+        }
+        rx->used = (uint8_t)(ESCBUS_COMPACT_FRAME_LEN - 1u);
+    }
+    rx->buf[rx->used] = byte;
+    rx->used++;
+
+    if (rx->used < ESCBUS_COMPACT_FRAME_LEN) {
+        return 0u;
+    }
+    /* 窗口首字节不是 SYNC 就什么也不做：下一个字节会把它挤出去。
+     * 这里不计数，否则空闲总线上每个字节都算一次“丢弃”。 */
+    if (rx->buf[0] != ESCBUS_COMPACT_SYNC0 || rx->buf[1] != ESCBUS_COMPACT_SYNC1) {
+        return 0u;
+    }
+
+    /* 同步对上了才分类统计：保留位错与 CRC 错指向不同的故障。 */
+    if ((rx->buf[3] & ESCBUS_FLAG_RESERVED) != 0u) {
+        rx->frames_bad_flags++;
+        rx->bytes_dropped++;
+        return 0u;
+    }
+    if (escbus_decode_compact(rx->buf, ESCBUS_COMPACT_FRAME_LEN, out) == 0u) {
+        rx->frames_bad_crc++;
+        rx->bytes_dropped++;
+        return 0u;
+    }
+
+    rx->frames_ok++;
+    /* 收完一帧就清空：下一帧必须从新的 SYNC 开始，不能把上一帧的尾巴
+     * 当候选起点，否则同一帧会被重复计入。 */
+    rx->used = 0u;
+    return 1u;
+}
+
+uint8_t escbus_compact_for_node(escbus_compact_ctrl_t *ctrl, uint8_t addr)
+{
+    if (addr < ESCBUS_ADDR_FIRST_NODE || addr > ESCBUS_ADDR_LAST_NODE) {
+        ctrl->throttle = 0u;
+        return 0u;
+    }
+    ctrl->throttle = ctrl->thr[addr - ESCBUS_ADDR_FIRST_NODE];
+    return 1u;
+}
+
 #endif /* ESC_BUS_ENABLED || ESCBUS_HOST_TEST */

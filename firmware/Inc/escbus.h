@@ -60,6 +60,18 @@
 #define ESCBUS_CTRL_SLOTS       6u
 #define ESCBUS_CTRL_PAYLOAD_LEN 8u
 
+/*
+ * 紧凑 CTRL（文档 §4.2.1）：SYNC2 SEQ FLAGS THR6 CRC2，固定 12 字节。
+ *
+ * 没有 node/len/poll 字段：紧凑帧只用于广播，接收方从不回传。
+ * SYNC 用 0xB5 0xEC，与 legacy 的 0xB5 0xEB 不同，两个格式不能互解。
+ */
+#define ESCBUS_COMPACT_SYNC0      0xB5u
+#define ESCBUS_COMPACT_SYNC1      0xECu
+#define ESCBUS_COMPACT_FRAME_LEN  12u
+#define ESCBUS_COMPACT_CRC_SPAN   8u   /* SEQ..THR[5]，不含 SYNC */
+#define ESCBUS_COMPACT_SLOT_OFF   4u   /* THR[0] 在帧内的偏移 */
+
 /* CTRL.flags */
 #define ESCBUS_FLAG_ARM         0x01u
 #define ESCBUS_FLAG_BRAKE       0x02u
@@ -173,6 +185,56 @@ uint8_t escbus_decode_ctrl(const uint8_t *payload, uint8_t len, escbus_ctrl_t *o
  */
 uint8_t escbus_ctrl_for_node(escbus_ctrl_t *ctrl, uint8_t addr);
 uint16_t escbus_throttle_to_us(uint8_t byte);
+
+/* ---- 紧凑 CTRL ---- */
+
+/*
+ * 解析结果。与 legacy 分开计数，这样“收到 legacy 帧”不会被误读成
+ * “紧凑链路有帧”。
+ */
+typedef struct escbus_compact_rx {
+    uint8_t  buf[ESCBUS_COMPACT_FRAME_LEN];
+    uint8_t  used;
+    uint16_t frames_ok;
+    uint16_t frames_bad_crc;
+    uint16_t frames_bad_flags;
+    uint16_t bytes_dropped;
+} escbus_compact_rx_t;
+
+/* 解出的紧凑 CTRL。没有 poll 字段——紧凑格式不允许轮询。 */
+typedef struct escbus_compact_ctrl {
+    uint8_t thr[ESCBUS_CTRL_SLOTS];
+    uint8_t flags;
+    uint8_t seq;
+    uint8_t armed;
+    uint8_t brake;
+    uint8_t reverse;
+    uint8_t throttle;   /* 由 escbus_compact_for_node() 填本节点油门 */
+} escbus_compact_ctrl_t;
+
+void escbus_compact_rx_reset(escbus_compact_rx_t *rx);
+
+/*
+ * 喂一个字节。返回 1 = 凑齐一帧且通过全部校验，此时 *out 有效。
+ *
+ * 重同步是“丢 1 字节再扫”（文档 §7.1）。帧长固定 12，所以缓冲只需 12 字节：
+ * 满 12 字节后每来一个字节就丢最旧的一个，窗口滑动，任何起点最终都会
+ * 落到窗口首字节并被完整校验一次。载荷里出现 0xB5 0xEC 只是多一个候选
+ * 起点，由 CRC 否定。
+ */
+uint8_t escbus_compact_feed(escbus_compact_rx_t *rx, uint8_t byte,
+                            escbus_compact_ctrl_t *out);
+
+/*
+ * 直接解码一段完整的 12 字节。返回 1 = 成功。
+ * 校验顺序：长度/同步 -> 保留位 -> CRC。保留位非 0 与 CRC 错分开计数，
+ * 因为两者指向完全不同的故障（固件版本不匹配 vs 链路噪声）。
+ */
+uint8_t escbus_decode_compact(const uint8_t *buf, uint8_t len,
+                              escbus_compact_ctrl_t *out);
+
+/* 按节点地址取本节点的油门，addr 必须是 1..6。 */
+uint8_t escbus_compact_for_node(escbus_compact_ctrl_t *ctrl, uint8_t addr);
 
 /* ---- CRC ---- */
 

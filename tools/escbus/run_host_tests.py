@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -66,10 +67,18 @@ def main() -> int:
         handle, out = tempfile.mkstemp(prefix="escbus_test_")
         os.close(handle)
 
+    # The frame corpus comes from the shared generator, not from a copy here:
+    # the flight-controller encoder asserts the same bytes this parser decodes.
+    gen_dir = tempfile.mkdtemp(prefix="escbus_vectors_")
+    gen_header = os.path.join(gen_dir, "escbus_generated_vectors.h")
+    with open(gen_header, "wb") as handle:
+        subprocess.run([sys.executable, os.path.join(HERE, "gen_vectors.py"), "--emit-c"],
+                       check=True, stdout=handle)
+
     cmd = [args.cc] + BASE_FLAGS
     if args.strict:
         cmd += ["-Wcast-align=strict", "-Wshadow", "-Wstrict-prototypes"]
-    cmd += ["-I", INC, "-o", out, TEST_C, SRC_C, SRC_TX_C]
+    cmd += ["-I", INC, "-I", gen_dir, "-o", out, TEST_C, SRC_C, SRC_TX_C]
 
     print(" ".join(cmd))
     result = subprocess.run(cmd)
@@ -84,6 +93,7 @@ def main() -> int:
             os.unlink(out)
         except OSError:
             pass
+    shutil.rmtree(gen_dir, ignore_errors=True)
     if run.returncode != 0:
         return run.returncode
 

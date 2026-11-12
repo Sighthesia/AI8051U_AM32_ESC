@@ -22,6 +22,9 @@
 
 #include "escbus.h"
 #include "escbus_tx.h"
+/* 由 tools/escbus/gen_vectors.py --emit-c 生成，run_host_tests.py 负责生成。
+ * 不在这里手写字节：两侧测试都拿同一份生成器输出，才叫跨实现测试。 */
+#include "escbus_generated_vectors.h"
 
 static int failures;
 static int checks;
@@ -699,6 +702,230 @@ static void test_tx_idle(void)
     eq_int(escbus_tx_next(&tx, 1, &out), 0, "空闲时 next 返回 0");
 }
 
+/* --------------------------------------------------------------------------
+ * 紧凑 CTRL（文档 §4.2.1）
+ *
+ * 字节来自共享生成器，不是手抄的：飞控侧编码器断言同一批字节，
+ * 这边解析器断言同一批字节能解回同一批字段。
+ * -------------------------------------------------------------------------- */
+static void test_compact_decode(void)
+{
+    escbus_compact_ctrl_t ctrl;
+    int i;
+
+    eq_int(escbus_crc16((const uint8_t *)"123456789", 9), ESCBUS_GEN_CRC_SELFTEST,
+           "生成器 CRC 自检与生产 CRC 一致");
+
+    for (i = 0; i < (int)ESCBUS_GEN_COMPACT_COUNT; i++) {
+        ok(escbus_decode_compact(escbus_gen_compact[i], ESCBUS_COMPACT_FRAME_LEN, &ctrl) == 1,
+           "compact 语料帧解码成功");
+        eq_int(ctrl.seq, escbus_gen_compact_seq[i], "compact seq 与生成器一致");
+        eq_int(ctrl.flags, escbus_gen_compact_flags[i], "compact flags 与生成器一致");
+        eq_int(memcmp(ctrl.thr, escbus_gen_compact_thr[i], ESCBUS_CTRL_SLOTS), 0,
+               "compact 六个油门槽位与生成器一致");
+    }
+
+    /* 固定 12 字节，任何其它长度都是错帧。 */
+    eq_int(escbus_decode_compact(escbus_gen_compact[0], ESCBUS_COMPACT_FRAME_LEN - 1, &ctrl), 0,
+           "compact len 11 -> 拒绝");
+    eq_int(escbus_decode_compact(escbus_gen_compact[0], ESCBUS_COMPACT_FRAME_LEN + 1, &ctrl), 0,
+           "compact len 13 -> 拒绝");
+
+    /* legacy 帧不能被当成 compact 帧，反之亦然。 */
+    eq_int(escbus_decode_compact(escbus_gen_legacy[0], ESCBUS_COMPACT_FRAME_LEN, &ctrl), 0,
+           "legacy 帧不被当作 compact 帧");
+}
+
+static void test_compact_flags(void)
+{
+    uint8_t frame[ESCBUS_COMPACT_FRAME_LEN];
+    escbus_compact_ctrl_t ctrl;
+    uint16_t crc;
+
+    memcpy(frame, escbus_gen_compact[0], ESCBUS_COMPACT_FRAME_LEN);
+    frame[3] = (uint8_t)(frame[3] | 0x08u);   /* 保留位置起 */
+    crc = escbus_crc16(&frame[2], ESCBUS_COMPACT_CRC_SPAN);
+    frame[ESCBUS_COMPACT_FRAME_LEN - 2] = (uint8_t)(crc >> 8);
+    frame[ESCBUS_COMPACT_FRAME_LEN - 1] = (uint8_t)(crc & 0xFFu);
+    eq_int(escbus_decode_compact(frame, ESCBUS_COMPACT_FRAME_LEN, &ctrl), 0,
+           "compact 保留位非 0 -> 拒绝（即使 CRC 正确）");
+
+    /* ARM/BRAKE/DIR_REV 三个合法位必须都能解出。 */
+    memcpy(frame, escbus_gen_compact[2], ESCBUS_COMPACT_FRAME_LEN);
+    ok(escbus_decode_compact(frame, ESCBUS_COMPACT_FRAME_LEN, &ctrl) == 1, "compact 合法 flags");
+    eq_int(ctrl.armed, 1, "compact ARM");
+    eq_int(ctrl.brake, 1, "compact BRAKE");
+    eq_int(ctrl.reverse, 1, "compact DIR_REV");
+
+    /* disarmed 语料帧：flags 全 0。 */
+    memcpy(frame, escbus_gen_compact[1], ESCBUS_COMPACT_FRAME_LEN);
+    ok(escbus_decode_compact(frame, ESCBUS_COMPACT_FRAME_LEN, &ctrl) == 1, "compact disarmed 解码");
+    eq_int(ctrl.armed, 0, "compact disarmed: armed == 0");
+}
+
+static void test_compact_crc(void)
+{
+    uint8_t broken[ESCBUS_COMPACT_FRAME_LEN];
+    escbus_compact_rx_t rx;
+    escbus_compact_ctrl_t ctrl;
+    int i;
+    int bit;
+
+    /* 单比特翻转必须全部被拒：这是 CRC 覆盖全部语义字段的断言。 */
+    for (i = 0; i < (int)ESCBUS_GEN_COMPACT_COUNT; i++) {
+        for (bit = 0; bit < (int)(ESCBUS_COMPACT_FRAME_LEN * 8u); bit++) {
+            memcpy(broken, escbus_gen_compact[i], ESCBUS_COMPACT_FRAME_LEN);
+            broken[bit / 8] = (uint8_t)(broken[bit / 8] ^ (uint8_t)(1u << (bit % 8)));
+            eq_int(escbus_decode_compact(broken, ESCBUS_COMPACT_FRAME_LEN, &ctrl), 0,
+                   "compact 单比特翻转 -> 拒绝");
+        }
+    }
+
+    /* 流式路径上的坏 CRC 必须计入 frames_bad_crc 且不产出帧。 */
+    escbus_compact_rx_reset(&rx);
+    memcpy(broken, escbus_gen_compact[0], ESCBUS_COMPACT_FRAME_LEN);
+    broken[ESCBUS_COMPACT_FRAME_LEN - 1] ^= 0xFFu;
+    eq_int(escbus_compact_feed(&rx, broken[0], &ctrl), 0, "坏 CRC 首字节不出帧");
+    for (i = 1; i < (int)ESCBUS_COMPACT_FRAME_LEN; i++) {
+        escbus_compact_feed(&rx, broken[i], &ctrl);
+    }
+    eq_int(rx.frames_bad_crc, 1, "流式坏 CRC 计入 frames_bad_crc");
+    eq_int(rx.frames_ok, 0, "流式坏 CRC 不计入 frames_ok");
+}
+
+static void test_compact_stream(void)
+{
+    escbus_compact_rx_t rx;
+    escbus_compact_ctrl_t ctrl;
+    int i;
+    int found;
+
+    /* 整帧按字节喂入必须恰好出帧一次。 */
+    escbus_compact_rx_reset(&rx);
+    found = 0;
+    for (i = 0; i < (int)ESCBUS_COMPACT_FRAME_LEN; i++) {
+        found += escbus_compact_feed(&rx, escbus_gen_compact[0][i], &ctrl) ? 1 : 0;
+    }
+    eq_int(found, 1, "整帧流式解析恰好一帧");
+    eq_int(ctrl.seq, escbus_gen_compact_seq[0], "流式解析 seq 正确");
+    eq_int(rx.frames_ok, 1, "流式解析 frames_ok == 1");
+
+    /* 两帧紧邻：两帧都要出。 */
+    escbus_compact_rx_reset(&rx);
+    found = 0;
+    for (i = 0; i < (int)ESCBUS_COMPACT_FRAME_LEN; i++) {
+        found += escbus_compact_feed(&rx, escbus_gen_compact[1][i], &ctrl) ? 1 : 0;
+    }
+    for (i = 0; i < (int)ESCBUS_COMPACT_FRAME_LEN; i++) {
+        found += escbus_compact_feed(&rx, escbus_gen_compact[2][i], &ctrl) ? 1 : 0;
+    }
+    eq_int(found, 2, "两帧紧邻都被解析");
+
+    /* 丢一个字节：该帧丢失，但下一帧必须能恢复。 */
+    escbus_compact_rx_reset(&rx);
+    found = 0;
+    for (i = 0; i < (int)ESCBUS_COMPACT_FRAME_LEN; i++) {
+        if (i == 6) {
+            continue;
+        }
+        found += escbus_compact_feed(&rx, escbus_gen_compact[2][i], &ctrl) ? 1 : 0;
+    }
+    eq_int(found, 0, "丢字节的帧不出帧");
+    for (i = 0; i < (int)ESCBUS_COMPACT_FRAME_LEN; i++) {
+        found += escbus_compact_feed(&rx, escbus_gen_compact[3][i], &ctrl) ? 1 : 0;
+    }
+    eq_int(found, 1, "丢字节之后仍能同步到下一帧");
+    eq_int(ctrl.seq, escbus_gen_compact_seq[3], "恢复后 seq 正确");
+}
+
+static void test_compact_noise(void)
+{
+    escbus_compact_rx_t rx;
+    escbus_compact_ctrl_t ctrl;
+    /* 噪声里嵌一个假 SYNC 和一个被截断的候选，然后才是真帧。
+     * 载荷可以包含 0xB5 0xEC，所以这里要证明的是“假候选不会吞掉真帧”，
+     * 而不是“SYNC 不会重复出现”。 */
+    static const uint8_t noise[] = {
+        0x00, 0x11, 0xB5, 0xEC, 0xFF, 0xFF, 0xFF, 0x01, 0xB5, 0xB5, 0xEC, 0x10
+    };
+    int i;
+    int found;
+
+    escbus_compact_rx_reset(&rx);
+    found = 0;
+    for (i = 0; i < (int)sizeof(noise); i++) {
+        found += escbus_compact_feed(&rx, noise[i], &ctrl) ? 1 : 0;
+    }
+    eq_int(found, 0, "噪声不产出帧");
+
+    for (i = 0; i < (int)ESCBUS_COMPACT_FRAME_LEN; i++) {
+        found += escbus_compact_feed(&rx, escbus_gen_compact[0][i], &ctrl) ? 1 : 0;
+    }
+    eq_int(found, 1, "噪声之后同步到真帧");
+    eq_int(ctrl.seq, escbus_gen_compact_seq[0], "噪声后 seq 正确");
+
+    /* 任意切片（在任意位置断开再续）都不能产出假帧，且整帧仍能解出。
+     * 这里用“每字节独立喂”已经覆盖了切片：状态机不依赖调用边界。 */
+    escbus_compact_rx_reset(&rx);
+    found = 0;
+    for (i = 0; i < (int)ESCBUS_COMPACT_FRAME_LEN; i++) {
+        found += escbus_compact_feed(&rx, escbus_gen_compact[2][i], &ctrl) ? 1 : 0;
+        eq_int(found <= 1, 1, "逐字节喂入最多一帧");
+    }
+    eq_int(found, 1, "逐字节喂入得到一帧");
+}
+
+static void test_compact_seq_policy(void)
+{
+    escbus_compact_rx_t rx;
+    escbus_compact_ctrl_t ctrl;
+    uint8_t frame[ESCBUS_COMPACT_FRAME_LEN];
+    uint16_t crc;
+    uint8_t seqs[4];
+    int i;
+    int j;
+    int found;
+
+    /* 与 legacy 一致：接收方不按 SEQ 过滤。重复、跳跃、回绕都是完整的
+     * 状态快照，必须全部接受——紧凑帧没有增量语义，重放是幂等的。 */
+    seqs[0] = 7u;      /* 基准 */
+    seqs[1] = 7u;      /* 重复 */
+    seqs[2] = 0xFFu;   /* 跳跃 + 回绕前 */
+    seqs[3] = 0x00u;   /* 回绕后 */
+
+    for (j = 0; j < 4; j++) {
+        memcpy(frame, escbus_gen_compact[0], ESCBUS_COMPACT_FRAME_LEN);
+        frame[2] = seqs[j];
+        crc = escbus_crc16(&frame[2], ESCBUS_COMPACT_CRC_SPAN);
+        frame[ESCBUS_COMPACT_FRAME_LEN - 2] = (uint8_t)(crc >> 8);
+        frame[ESCBUS_COMPACT_FRAME_LEN - 1] = (uint8_t)(crc & 0xFFu);
+        escbus_compact_rx_reset(&rx);
+        found = 0;
+        for (i = 0; i < (int)ESCBUS_COMPACT_FRAME_LEN; i++) {
+            found += escbus_compact_feed(&rx, frame[i], &ctrl) ? 1 : 0;
+        }
+        eq_int(found, 1, "重复/跳跃/回绕的 SEQ 都被接受");
+        eq_int(ctrl.seq, seqs[j], "接受的 SEQ 原样保留");
+    }
+}
+
+static void test_compact_for_node(void)
+{
+    escbus_compact_ctrl_t ctrl;
+    uint8_t addr;
+
+    ok(escbus_decode_compact(escbus_gen_compact[3], ESCBUS_COMPACT_FRAME_LEN, &ctrl) == 1,
+       "slot 边界语料解码");
+    for (addr = 1; addr <= 6; addr++) {
+        ok(escbus_compact_for_node(&ctrl, addr) == 1, "compact_for_node(1..6) 成功");
+        eq_int(ctrl.throttle, escbus_gen_compact_thr[3][addr - 1], "compact 本节点油门取自对应槽位");
+    }
+    eq_int(escbus_compact_for_node(&ctrl, 0), 0, "compact_for_node(0) 拒绝");
+    eq_int(ctrl.throttle, 0, "compact_for_node(0) 清零");
+    eq_int(escbus_compact_for_node(&ctrl, 7), 0, "compact_for_node(7) 拒绝");
+    eq_int(ctrl.throttle, 0, "compact_for_node(7) 清零");
+}
+
 int main(void)
 {
     test_crc();
@@ -723,6 +950,14 @@ int main(void)
     test_tx_waits_for_can_write();
     test_tx_slow_uart();
     test_tx_idle();
+
+    test_compact_decode();
+    test_compact_flags();
+    test_compact_crc();
+    test_compact_stream();
+    test_compact_noise();
+    test_compact_seq_policy();
+    test_compact_for_node();
 
     printf("\n%d checks, %d failure(s)\n", checks, failures);
     return failures ? 1 : 0;
