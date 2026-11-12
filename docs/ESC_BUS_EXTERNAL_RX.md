@@ -48,6 +48,17 @@ The wire direction the netlist implies is FC TX (P13.1, pin 2) → CN3.2 → ESC
 P1.6 RX, and ESC P1.7 diode → CN3.1 → FC RX (P13.0, pin 1). That is what the
 `--pin16` image assumes. A scope check on both CN3 lines is still the acceptance
 step: 500 kbaud 8-O-1 on the ESC side must not be a 115200 KISS broadcast.
+The P1.6 route has now completed a short zero-throttle arming bench check:
+FC source `435dcf208e`, HEX SHA256 `8055c9c7964267b3da2ee80067ecc61572804b29dc11b2fad082f31385e70d94`;
+ESC source `3726ab2`, archive `05fb5fd`, HEX SHA256
+`0e32c987629dcf23e86c1e467b0f65ce7be67de5b6683a7456157f9b131e9b7b`.
+Instrument-decoded CRC-valid frames showed ARM 0 → 1 → 0 for a three-second
+handshake, all throttles zero, polling off. The operator confirmed successful
+ESC arming. The FC remained disarmed and the test parameter returned to zero.
+Raw decode evidence and qualifications are in the FC repository at
+`docs/bench/escbus-zero-throttle-handshake.json` (commit `285f1611ed`).
+This verifies the short P1.6 zero-throttle handshake, not P1.7 reception,
+telemetry, nonzero motor control, sustained throughput or flight.
 
 Firmware sends no TEL and no printf bytes in either mode; `putchar` is compiled
 out and the transmit half is never enabled.
@@ -64,7 +75,8 @@ counters and switching state.
 The UART ISR only enqueues bytes into a 64 byte SPSC ring; the foreground loop
 parses at most eight bytes per pass and the bench duty ceiling is still applied
 every 20 kHz tick. Queue overflow discards pending data and resets the parser.
-Physical 500 kbaud throughput and interrupt latency remain untested.
+Sustained 500 kbaud throughput and worst-case interrupt latency remain untested;
+the short zero-throttle handshake above is the current hardware evidence.
 
 ## Bench safety
 
