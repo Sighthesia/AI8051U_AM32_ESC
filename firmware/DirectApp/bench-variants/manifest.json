@@ -150,5 +150,12 @@
   "bytes": 51420,
   "sha256": "da96b544b5aac244e09d7faf58a992487cbcd61cd3a70600f90d66b7e9e788a9",
   "description": "sine-start observation: use_sine_start=1, throttle 100 (in 48..137)"
+ },
+ {
+  "variant": "escbus_p17_rx",
+  "hex": "AI8051U_BenchRun_escbus_p17_rx.hex",
+  "sha256": "e0c883d827d8c6e9228cfc70fbdca94b079da2fabc7d3f52af54300d16042abd",
+  "bytes": 58422,
+  "description": "EXPERIMENTAL P1.7 HDSEL RX only, external CTRL arming, no TEL; route not bench verified"
  }
 ]
