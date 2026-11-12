@@ -50,6 +50,9 @@ static uint8_t      escbusLastSeq;
 static uint8_t      escbusCrcErrRecent;  /* 最近 1 s 内出现过 CRC 错 */
 static uint16_t     escbusCrcErrWindow;  /* 1 s = 20000 tick 的计时 */
 static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc */
+#if ESC_BUS_P17_RX_EXPERIMENT
+static uint8_t escbusAppReady;
+#endif
 
 /* --------------------------------------------------------------------------
  * 初始化
@@ -76,6 +79,10 @@ void escbusAppInit(void)
 
     /* 清掉可能残留的接收标志，否则第一次 poll 会立刻读到垃圾。 */
     RI = 0;
+#if ESC_BUS_P17_RX_EXPERIMENT
+    escbusAppReady = 1u;
+    escbusUartRxStart();
+#endif
 }
 
 /* --------------------------------------------------------------------------
@@ -95,6 +102,11 @@ static void escbusAppEnterTimeout(void)
     adjusted_input = 0;
     armed = 0;
     inputSet = 0;
+#if ESC_BUS_P17_RX_EXPERIMENT
+    input = 0;
+    duty_cycle = duty_cycle_setpoint = 0;
+    zero_input_count = armed_timeout_count = 0;
+#endif
 
     allOff();
     maskPhaseInterrupts();
@@ -133,6 +145,14 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
         newinput = 0;
         adjusted_input = 0;
         signaltimeout = 0;
+#if ESC_BUS_P17_RX_EXPERIMENT
+        input = 0;
+        duty_cycle = duty_cycle_setpoint = 0;
+        zero_input_count = armed_timeout_count = 0;
+        allOff();
+        maskPhaseInterrupts();
+        running = 0;
+#endif
         return;
     }
 
@@ -141,7 +161,13 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
     if (escbusCtrl.brake != 0u) {
         newinput = 0;
     } else {
+#if ESC_BUS_P17_RX_EXPERIMENT
+        /* This port consumes normalized AM32 input, not servo microseconds. */
+        newinput = escbusCtrl.throttle == 0u ? 0 :
+            (int16_t)(47u + ((uint32_t)escbusCtrl.throttle * 2000u) / 255u);
+#else
         newinput = (int16_t)escbus_throttle_to_us(escbusCtrl.throttle);
+#endif
     }
 
     /* 反转。既有的 setInput() 通过 forward 变量处理方向，这里只记录意图，
@@ -152,6 +178,18 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
 
     /* inputSet 表示“已确定输入类型”。收到合法 CTRL 就说明是 SERIAL_IN。 */
     inputSet = 1;
+#if ESC_BUS_P17_RX_EXPERIMENT
+    setInput();
+    if (!armed) {
+        if (newinput == 0) {
+            if (zero_input_count < 65535u) {
+                zero_input_count++;
+            }
+        } else {
+            zero_input_count = armed_timeout_count = 0;
+        }
+    }
+#endif
 }
 
 /* --------------------------------------------------------------------------
@@ -164,6 +202,7 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
  * （firmware/DirectApp/README.md §6 B4），所以 current 只能当参考。
  * 但协议不负责标定，把原值发出去比不发有用。
  * -------------------------------------------------------------------------- */
+#if !ESC_BUS_P17_RX_EXPERIMENT
 static void escbusAppBuildTel(escbus_tel_t *tel)
 {
     uint16_t status = 0u;
@@ -253,12 +292,14 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
 
     tel->last_seq = escbusLastSeq;
 }
+#endif
 
 /* --------------------------------------------------------------------------
  * 主环 tick
  * -------------------------------------------------------------------------- */
 void escbusAppTick(void)
 {
+#if !ESC_BUS_P17_RX_EXPERIMENT
     escbus_frame_t frame;
     escbus_tel_t tel;
     uint8_t avail;
@@ -304,6 +345,12 @@ void escbusAppTick(void)
         }
     }
 
+#else
+    if (!escbusAppReady) {
+        return;
+    }
+#endif
+
     /* CRC 错统计的 1 s 滑动窗口，给 status.BAD_CRC 用。 */
     if (escbusCrcErrWindow > 0u) {
         escbusCrcErrWindow--;
@@ -331,6 +378,38 @@ void escbusAppTick(void)
         newinput = 0;
     }
 }
+
+#if ESC_BUS_P17_RX_EXPERIMENT
+/* UART ISR only enqueues bytes. Parse at most eight in foreground. */
+void escbusAppProcess(void)
+{
+    escbus_frame_t frame;
+    uint8_t byte;
+    uint8_t budget;
+    uint8_t timer_enabled;
+    if (!escbusAppReady) {
+        return;
+    }
+    if (escbusUartRxOverflow()) {
+        escbus_rx_reset(&escbusRx);
+        return;
+    }
+    for (budget = 0u; budget < ESCBUS_POLL_BUDGET; budget++) {
+        if (!escbusUartRxRead(&byte)) {
+            break;
+        }
+        if (escbus_feed(&escbusRx, byte, &frame, escbusAppAddress()) == ESCBUS_OK &&
+            frame.type == ESCBUS_TYPE_CTRL) {
+            /* Exclude the 20 kHz arming/timeout task while changing its
+             * shared values. UART RX interrupts remain enabled. */
+            timer_enabled = ET4;
+            ET4 = 0;
+            escbusAppHandleCtrl(&frame);
+            ET4 = timer_enabled;
+        }
+    }
+}
+#endif
 
 /* --------------------------------------------------------------------------
  * 查询

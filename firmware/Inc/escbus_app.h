@@ -35,6 +35,10 @@ void escbusAppInit(void);
  * 必须在主环上下文调用，不能在中断里调用：它读 UART 缓冲、写全局油门。
  */
 void escbusAppTick(void);
+#if ESC_BUS_P17_RX_EXPERIMENT
+/* Bounded parsing outside the 20 kHz timer ISR; receive-only experiment. */
+void escbusAppProcess(void);
+#endif
 
 /* 本节点地址（1..6），来自 ESC_BUS_NODE_ADDRESS。 */
 uint8_t escbusAppAddress(void);

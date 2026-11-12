@@ -274,6 +274,15 @@
 #define ESC_BUS_ENABLED				0
 #endif
 
+/* Experimental receive-only single-wire UART1 on P1.7. HDSEL receive routing
+ * and the CN3 diode path require bench validation; never enabled by default. */
+#ifndef ESC_BUS_P17_RX_EXPERIMENT
+#define ESC_BUS_P17_RX_EXPERIMENT 0
+#endif
+#if ESC_BUS_P17_RX_EXPERIMENT && !ESC_BUS_ENABLED
+#error "P17 receive experiment requires ESC_BUS_ENABLED"
+#endif
+
 /* 本节点地址，1..6。与飞控 CTRL.poll / thr[] 的索引一一对应。 */
 #ifndef ESC_BUS_NODE_ADDRESS
 #define ESC_BUS_NODE_ADDRESS		1

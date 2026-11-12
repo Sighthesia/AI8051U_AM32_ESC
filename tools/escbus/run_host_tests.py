@@ -84,7 +84,18 @@ def main() -> int:
             os.unlink(out)
         except OSError:
             pass
-    return run.returncode
+    if run.returncode != 0:
+        return run.returncode
+
+    # Exercise the same SPSC queue that the opt-in UART ISR uses.
+    with tempfile.TemporaryDirectory(prefix="escbus_ring_") as temp:
+        ring_out = os.path.join(temp, "test_ring")
+        ring_cmd = [args.cc] + BASE_FLAGS + [
+            "-I", INC, "-o", ring_out, os.path.join(HERE, "test_ring.c")]
+        built = subprocess.run(ring_cmd)
+        if built.returncode != 0:
+            return built.returncode
+        return subprocess.run([ring_out]).returncode
 
 
 if __name__ == "__main__":
