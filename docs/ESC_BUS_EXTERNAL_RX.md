@@ -78,6 +78,44 @@ every 20 kHz tick. Queue overflow discards pending data and resets the parser.
 Sustained 500 kbaud throughput and worst-case interrupt latency remain untested;
 the short zero-throttle handshake above is the current hardware evidence.
 
+## Receive-only v2 fixes and diagnostics
+
+Build the newly named variant with
+`python3 firmware/DirectApp/tools/build_escbus_rx.py --pin16-v2`.
+This does not overwrite the archived original P1.6 or P1.7 images.
+
+The original external receiver follows the zero-input path that sets
+`old_routine=1`. On the subsequent first nonzero input, its `!old_routine`
+gate skips `startMotor()` but still sets `running=1`. The v2 receiver always
+performs the first driven commutation at that transition, keeps polling mode
+selected, and enables comparator interrupts only after mode changeover.
+A host test compiles the production setInput/startMotor functions; replacing
+the fixed gate with the original reproduces the missing first-phase assertion.
+Physical rotation still requires bench verification of the newly flashed image.
+
+The original arming sound disables global interrupts for three 100 ms delays
+inside the 20 kHz interrupt. V2 uses a bounded three-stage tick sequence without
+delays or disabling EA. ARM=0, bus timeout, or nonzero input cancels the sound
+and restores the PWM prescaler/period before motor commands continue. The old
+main-loop signal-loss pseudo-reset is disabled when ESC Bus owns failsafe;
+otherwise a bus outage could ultimately reach the macro's permanent loop.
+ARM=0 and bus timeout also disable pending commutation timer interrupts.
+
+V2 retains the 10% bench PWM ceiling and default disabled DirectApp gates.
+It still sends no TEL or printf. UART priority 1 is below comparator priority 2
+and commutation priority 3, while the 20 kHz task is priority 0. ISR workload
+and physical latency are not established by code size or host tests.
+
+RAM counters `escbus_foreground_passes`, `escbus_arm_notifications`,
+`escbus_rx_overflows`, `escbus_starts` and `escbus_commutations` support
+future diagnosis. They do not transmit on the bus. Re-read their addresses
+from the exact image's map; this board has no SWD-accessible ESC runtime state
+through the flight-controller probe.
+
+`python3 tools/escbus/test_motor_state.py` runs startup/restart/cap and tone
+boundary/cancel checks. `--negative-start` proves the old gate fails the
+first-phase assertion. Existing host protocol/ring tests remain required.
+
 ## Bench safety
 
 BenchRun gates permit motor coil energization (including startup tones), but this

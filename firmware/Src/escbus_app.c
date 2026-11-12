@@ -36,6 +36,11 @@
 #include "phaseouts.h"   /* allOff */
 #include "eeprom.h"      /* LOW_VOLTAGE_CUTOFF / use_current_limit / limits */
 #include "direct_app.h"  /* direct_app_nfault_asserted */
+#if ESC_BUS_EXTERNAL_RX
+#include "escbus_tone.h"
+#include "sounds.h"
+#include "peripherals.h"
+#endif
 
 #if ESC_BUS_ENABLED
 
@@ -52,6 +57,49 @@ static uint16_t     escbusCrcErrWindow;  /* 1 s = 20000 tick 的计时 */
 static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc */
 #if ESC_BUS_EXTERNAL_RX
 static uint8_t escbusAppReady;
+static escbus_tone_t escbusTone;
+static uint8_t escbusToneApplied;
+volatile uint32_t escbus_foreground_passes;
+volatile uint16_t escbus_arm_notifications;
+volatile uint16_t escbus_rx_overflows;
+
+void escbusAppArmingToneCancel(void)
+{
+    escbus_tone_cancel(&escbusTone);
+    if (escbusToneApplied) {
+        allOff();
+        SET_PRESCALER_PWM(0);
+        SET_AUTO_RELOAD_PWM(PWM_MAX_ARR);
+        SET_DUTY_CYCLE_ALL(0);
+        escbusToneApplied = 0u;
+    }
+}
+
+void escbusAppArmingToneStart(void)
+{
+    escbus_tone_start(&escbusTone);
+    escbus_arm_notifications++;
+}
+
+uint8_t escbusAppArmingToneTick(void)
+{
+    uint8_t stage;
+    stage = escbus_tone_tick(&escbusTone,
+        (uint8_t)(armed && inputSet && escbusLinkAlive && newinput == 0 && !running),
+        (uint16_t)(LOOP_FREQUENCY_HZ / 10));
+    if (!stage) {
+        escbusAppArmingToneCancel();
+        return 0u;
+    }
+    if (stage != escbusToneApplied) {
+        SET_AUTO_RELOAD_PWM(PWM_AUTORELOAD);
+        SET_PRESCALER_PWM(stage == 1u ? 80u : (stage == 2u ? 70u : 40u));
+        setCaptureCompare();
+        (*comStepTable[2])();
+        escbusToneApplied = stage;
+    }
+    return 1u;
+}
 #endif
 
 /* --------------------------------------------------------------------------
@@ -94,6 +142,9 @@ void escbusAppInit(void)
  * -------------------------------------------------------------------------- */
 static void escbusAppEnterTimeout(void)
 {
+    /* Mask the interrupt that can re-arm the commutation timer first. */
+    maskPhaseInterrupts();
+    DISABLE_COM_TIMER_INT();
     escbusTimeouts++;
     escbusLinkAlive = 0u;
     escbusHaveCtrl = 0u;
@@ -103,17 +154,16 @@ static void escbusAppEnterTimeout(void)
     armed = 0;
     inputSet = 0;
 #if ESC_BUS_EXTERNAL_RX
+    escbusAppArmingToneCancel();
     input = 0;
     duty_cycle = duty_cycle_setpoint = 0;
     zero_input_count = armed_timeout_count = 0;
 #endif
 
     allOff();
-    maskPhaseInterrupts();
     running = 0;
 
-    /* 让既有的信号超时逻辑也认为链路断了，这样它的 0.5 s / 2 s 分支
-     * 不会在我们已经处理过之后再触发一次。 */
+    /* Bus mode excludes the legacy main-loop pseudo-reset path. */
     signaltimeout = ESC_BUS_TIMEOUT_TICKS;
 }
 
@@ -140,17 +190,21 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
      * 这里只在 ARM=0 时强制收回，绝不主动置 armed=1——那条路径必须经过
      * direct_app.c 的安全闸门。 */
     if (escbusCtrl.armed == 0u) {
+#if ESC_BUS_EXTERNAL_RX
+        maskPhaseInterrupts();
+        DISABLE_COM_TIMER_INT();
+#endif
         armed = 0;
         inputSet = 0;
         newinput = 0;
         adjusted_input = 0;
         signaltimeout = 0;
 #if ESC_BUS_EXTERNAL_RX
+        escbusAppArmingToneCancel();
         input = 0;
         duty_cycle = duty_cycle_setpoint = 0;
         zero_input_count = armed_timeout_count = 0;
         allOff();
-        maskPhaseInterrupts();
         running = 0;
 #endif
         return;
@@ -179,7 +233,12 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
     /* inputSet 表示“已确定输入类型”。收到合法 CTRL 就说明是 SERIAL_IN。 */
     inputSet = 1;
 #if ESC_BUS_EXTERNAL_RX
-    setInput();
+    if (newinput != 0) {
+        escbusAppArmingToneCancel();
+    }
+    if (!escbusTone.stage) {
+        setInput();
+    }
     if (!armed) {
         if (newinput == 0) {
             if (zero_input_count < 65535u) {
@@ -390,7 +449,9 @@ void escbusAppProcess(void)
     if (!escbusAppReady) {
         return;
     }
+    escbus_foreground_passes++;
     if (escbusUartRxOverflow()) {
+        escbus_rx_overflows++;
         escbus_rx_reset(&escbusRx);
         return;
     }

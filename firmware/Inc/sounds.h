@@ -13,6 +13,7 @@ void playDefaultTone(void);
 void playChangedTone(void);
 
 void setVolume(uint8_t volume);
+void setCaptureCompare(void);
 
 extern uint8_t beep_volume;
 

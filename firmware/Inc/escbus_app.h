@@ -38,6 +38,9 @@ void escbusAppTick(void);
 #if ESC_BUS_EXTERNAL_RX
 /* Bounded parsing outside the 20 kHz timer ISR; receive-only experiment. */
 void escbusAppProcess(void);
+void escbusAppArmingToneStart(void);
+uint8_t escbusAppArmingToneTick(void);
+void escbusAppArmingToneCancel(void);
 #endif
 
 /* 本节点地址（1..6），来自 ESC_BUS_NODE_ADDRESS。 */

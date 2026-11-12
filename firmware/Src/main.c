@@ -892,8 +892,15 @@ void getBemfState()
  *
  * map 文件证据：?PR?COMMUTATE?_?MAIN vs 其余 ?_?COMMUTATE。 */
 #if 1 /* [bisect] commutate 用 2.21 */
+#if ESC_BUS_EXTERNAL_RX
+volatile uint16_t escbus_commutations;
+volatile uint16_t escbus_starts;
+#endif
 void commutate()
 {
+#if ESC_BUS_EXTERNAL_RX
+    escbus_commutations++;
+#endif
     if (forward == 1) {
         step++;
         if (step > 6) {
@@ -974,6 +981,11 @@ void commutate()
 void PeriodElapsedCallback()
 {
     DISABLE_COM_TIMER_INT(); // disable interrupt
+#if ESC_BUS_EXTERNAL_RX
+    if (!armed || !running) {
+        return; // Ignore an already pending timer after an external stop.
+    }
+#endif
     commutate();
     commutation_interval = ((commutation_interval)+((lastzctime + thiszctime) >> 1))>>1;
   	if (!eepromBuffer.eeppack.auto_advance) {
@@ -1037,12 +1049,23 @@ void interruptRoutine()
 void startMotor()
 {
     if (running == 0) {
+#if ESC_BUS_EXTERNAL_RX
+        escbus_starts++;
+#endif
         commutate();
         commutation_interval = 10000;
         SET_INTERVAL_TIMER_COUNT(5000);
         running = 1;
     }
+#if ESC_BUS_EXTERNAL_RX
+    if (!old_routine) {
+        enableCompInterrupts();
+    } else {
+        maskPhaseInterrupts();
+    }
+#else
     enableCompInterrupts();
+#endif
 }
 #endif /* [bisect] startMotor 用原版 commutate.c */
 
@@ -1460,6 +1483,11 @@ void tenKhzRoutine()
 #ifdef USE_RGB_LED
                             setIndividualRGBLed(0,1,0);
 #endif
+#if ESC_BUS_EXTERNAL_RX
+                            if (armed) {
+                                escbusAppArmingToneStart();
+                            }
+#else
                             if ((cell_count == 0) && eepromBuffer.eeppack.low_voltage_cut_off == 1) {
                                 cell_count = battery_voltage / 370;
                                 for (i = 0; i < cell_count; i++) {
@@ -1474,6 +1502,7 @@ void tenKhzRoutine()
 															playInputTune();
 #endif
                             }
+#endif /* ESC_BUS_EXTERNAL_RX */
                             if (!servoPwm && !dshot) {
                                 eepromBuffer.eeppack.rc_car_reverse = 0;
                             }
@@ -1488,6 +1517,14 @@ void tenKhzRoutine()
             }
         }
     }
+
+#if ESC_BUS_EXTERNAL_RX
+    /* Keep UART reception and foreground parsing running during arming sound.
+     * Tone tick owns PWM only while armed at zero throttle. */
+    if (escbusAppArmingToneTick()) {
+        return;
+    }
+#endif
 
     if (eepromBuffer.eeppack.telemetry_on_interval) {
         telem_ms_count++;
@@ -2115,6 +2152,7 @@ if(zero_crosses < 5){
               tim1_arr = 250 * (CPU_FREQUENCY_MHZ/9);
           } 
         }
+#if !ESC_BUS_ENABLED
         if (signaltimeout > (LOOP_FREQUENCY_HZ >> 1)) { // half second timeout when armed;
             if (armed) {
                 allOff();
@@ -2143,6 +2181,7 @@ if(zero_crosses < 5){
                 NVIC_SystemReset();
             }
         }
+#endif /* !ESC_BUS_ENABLED: the bus owns timeout and recovery */
 #ifdef USE_CUSTOM_LED
         if ((input >= 47) && (input < 1947)) {
             if (ledcounter > (2000 >> forward)) {

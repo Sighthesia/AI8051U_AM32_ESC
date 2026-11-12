@@ -95,7 +95,10 @@ def main() -> int:
         built = subprocess.run(ring_cmd)
         if built.returncode != 0:
             return built.returncode
-        return subprocess.run([ring_out]).returncode
+        ring_result = subprocess.run([ring_out])
+        if ring_result.returncode:
+            return ring_result.returncode
+    return subprocess.run([sys.executable, os.path.join(HERE, "test_motor_state.py")]).returncode
 
 
 if __name__ == "__main__":

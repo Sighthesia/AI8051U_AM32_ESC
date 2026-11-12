@@ -29,6 +29,9 @@ ROUTES = {
               "ESC_BUS_P16_RX=1",
               "ESC Bus receive only on P1.6/CN3.2 (ordinary 8-O-1 UART), external "
               "CTRL arming, no TEL; CN3 route not yet bench-verified"),
+    "pin16-v2": ("escbus_p16_rx_v2",
+                 "ESC_BUS_P16_RX=1",
+                 "P1.6 RX only: first commutation fix, nonblocking arming tone, bus timeout recovery; 10% cap"),
     "pin17": ("escbus_p17_rx",
               "ESC_BUS_P17_RX_EXPERIMENT=1",
               "EXPERIMENTAL P1.7 HDSEL RX only, external CTRL arming, no TEL; "
@@ -40,12 +43,12 @@ def main(argv):
     force = None
     route = "pin16"
     for arg in argv:
-        if arg in ("--pin16", "--pin17"):
+        if arg in ("--pin16", "--pin17", "--pin16-v2"):
             route = arg[2:]
         elif arg.startswith("--force-archive="):
             force = arg.split("=", 1)[1]
         else:
-            print("usage: build_escbus_rx.py [--pin16|--pin17] "
+            print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2] "
                   "[--force-archive=<variant>]")
             return 2
 
