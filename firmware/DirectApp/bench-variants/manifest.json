@@ -48,6 +48,14 @@
   "description": "P1.6 RX only: first commutation fix, nonblocking arming tone, bus timeout recovery; 10% cap"
  },
  {
+  "variant": "escbus_p16_rx_v3_compact",
+  "hex": "AI8051U_BenchRun_escbus_p16_rx_v3_compact.hex",
+  "code": "18670",
+  "bytes": 60265,
+  "sha256": "433b7800137f7924eba01114f544712df25828fe53d97f322baa9297eca29e80",
+  "description": "P1.6 RX only, 12-byte compact CTRL only (no legacy decode, no dual-format unlock), 10% cap, no TEL"
+ },
+ {
   "variant": "escbus_p17_rx",
   "hex": "AI8051U_BenchRun_escbus_p17_rx.hex",
   "code": "18015",
