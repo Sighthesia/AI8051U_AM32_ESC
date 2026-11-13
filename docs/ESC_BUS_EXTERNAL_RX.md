@@ -131,18 +131,39 @@ The receive path differs from v2 in what counts as motor control. Only the fixed
 12 byte compact CTRL (`B5 EC`, CRC-16 over SEQ..THR[5]) reaches
 `escbusAppApplyCtrl`; the legacy decoder chain and the TEL transmitter are not
 instantiated, and the map lists them as uncalled segments. There is no
-automatic dual-format unlock: a stream in the other format produces no frame, so
-noise cannot switch a node between two interpretations of the same bytes.
+automatic dual-format unlock: exactly one parser is compiled in, so noise cannot
+switch a node between two interpretations of the same bytes.
 `escbus_compact_feed` resynchronises by sliding a 12 byte window one byte at a
 time, so a false sync pair inside a payload is rejected by the CRC instead of
 stepping over a real frame. SEQ is not filtered: a duplicate, jumped or wrapped
 sequence is a complete state snapshot, matching the legacy receiver.
 
+That single-parser rule is not frame-origin authentication. A compact frame has
+no type, destination or length field to check against its container, so any
+CRC-valid 12 byte window anywhere in the byte stream is accepted as motor
+control; the CRC only proves those twelve bytes are self-consistent. The
+absolute statements in `docs/ESC_BUS_PROTOCOL.md` §4.2.1 about legacy frames or
+management frames never being accepted apply to a node receiving through the
+legacy parser, which has TYPE/dst/LEN to reject them.
+`tools/escbus/test_escbus.c::test_compact_inside_legacy_mgmt` pins the known
+case: a legal legacy `PARAM_RSP` whose payload starts with a compact CTRL is
+accepted. Sending management frames to a compact CTRL-only node is an
+unsupported configuration, not a tested one.
+
+ARM still requires the zero-throttle handshake (`zero_input_count` plus
+`directAppMotorEnablePermitted()`), so no single foreign frame can spin a motor
+by itself; but an accepted frame is applied as a state snapshot with no source
+authentication, which is a weaker property than "only throttle is affected".
+
 Paired upgrade: the flight controller must select the same format with
 `SERVO_ESCB_FMT=1`, which takes effect after a reboot because the FC worker
-latches it once when it starts. A compact ESC under a legacy FC receives frames
-it cannot parse, and a legacy ESC under a compact FC sees a sync byte it does
-not accept; both stay at zero input rather than misreading throttle.
+latches it once when it starts. A compact ESC under a legacy FC cannot parse a
+legacy `CTRL` frame because the sync pair differs, so an ordinary CTRL stream
+produces no frame on the compact parser; a legacy ESC under a compact FC sees a
+sync byte it does not accept. That does not cover a legacy frame whose payload
+happens to embed a CRC-valid compact CTRL, and the current FC runtime path only
+ever emits the 8 byte legacy `CTRL` payload, so mixed sending is unsupported
+rather than proven harmless.
 
 Unchanged from v2: the 10 % `BENCH_DUTY_CEILING`, no TEL and no printf
 (`putchar` is compiled out and the transmit half is never enabled), `P1.7` left

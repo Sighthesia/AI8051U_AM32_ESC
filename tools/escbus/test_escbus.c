@@ -909,6 +909,83 @@ static void test_compact_seq_policy(void)
     }
 }
 
+/*
+ * 混格式回归：一个合法 legacy PARAM_RSP 的 32 字节载荷里内嵌一整帧 compact
+ * CTRL（ARM，六路油门全 0）。compact 解析器没有类型/目的/长度字段可以对照
+ * 容器，CRC 只证明这 12 字节自身一致，所以它会被接受。
+ *
+ * 这里断言的是“已知的解析器行为”，不是“安全接受检查”：把管理帧发给
+ * 只认 compact CTRL 的节点属于不受支持的配置。飞控侧 test_protocol.cpp
+ * 用生产 encoder 断言同一组 40 字节。
+ */
+static void test_compact_inside_legacy_mgmt(void)
+{
+    uint8_t frame[ESCBUS_MAX_FRAME];
+    escbus_compact_rx_t rx;
+    escbus_compact_ctrl_t ctrl;
+    escbus_rx_t legacy_rx;
+    escbus_frame_t legacy_frame;
+    escbus_status_t status;
+    uint16_t crc;
+    uint8_t i;
+    int found;
+    int accepted;
+
+    /* inner compact CTRL: B5 EC 21 01 00 00 00 00 00 00 crc crc */
+    frame[0] = ESCBUS_SYNC0;
+    frame[1] = ESCBUS_SYNC1;
+    frame[2] = (uint8_t)((ESCBUS_VERSION << ESCBUS_VERSION_SHIFT) | ESCBUS_TYPE_PARAM_RSP);
+    frame[3] = 0x10u;                 /* src 1 -> FC */
+    frame[4] = 0x42u;
+    frame[5] = ESCBUS_MAX_PAYLOAD;
+    for (i = 0; i < ESCBUS_MAX_PAYLOAD; i++) {
+        frame[ESCBUS_HEADER_LEN + i] = 0u;
+    }
+    frame[ESCBUS_HEADER_LEN + 0] = ESCBUS_COMPACT_SYNC0;
+    frame[ESCBUS_HEADER_LEN + 1] = ESCBUS_COMPACT_SYNC1;
+    frame[ESCBUS_HEADER_LEN + 2] = 0x21u;               /* seq */
+    frame[ESCBUS_HEADER_LEN + 3] = ESCBUS_FLAG_ARM;     /* flags */
+    crc = escbus_crc16(&frame[ESCBUS_HEADER_LEN + 2], ESCBUS_COMPACT_CRC_SPAN);
+    frame[ESCBUS_HEADER_LEN + 10] = (uint8_t)(crc >> 8);
+    frame[ESCBUS_HEADER_LEN + 11] = (uint8_t)(crc & 0xFFu);
+    crc = escbus_crc16(&frame[2], (uint8_t)(4u + ESCBUS_MAX_PAYLOAD));
+    frame[ESCBUS_HEADER_LEN + ESCBUS_MAX_PAYLOAD] = (uint8_t)(crc >> 8);
+    frame[ESCBUS_HEADER_LEN + ESCBUS_MAX_PAYLOAD + 1u] = (uint8_t)(crc & 0xFFu);
+
+    /* 容器本身是合法的 legacy 管理帧：按它的收件人（飞控，dst = 0）验收。 */
+    escbus_rx_reset(&legacy_rx);
+    status = ESCBUS_IN_PROGRESS;
+    for (i = 0; i < ESCBUS_MAX_FRAME; i++) {
+        status = escbus_feed(&legacy_rx, frame[i], &legacy_frame, ESCBUS_ADDR_FC);
+    }
+    eq_int(status, ESCBUS_OK, "内嵌用例的容器是合法 legacy PARAM_RSP");
+    eq_int(legacy_frame.type, ESCBUS_TYPE_PARAM_RSP, "容器 TYPE == PARAM_RSP");
+    eq_int(legacy_frame.len, ESCBUS_MAX_PAYLOAD, "容器 LEN == 32");
+
+    /* legacy 接收端有 dst 过滤，所以同一段字节在节点 3 上整帧被丢弃；
+     * compact 解析器没有这个字段，过滤能力不对等，这正是本用例要记录的。 */
+    escbus_rx_reset(&legacy_rx);
+    status = ESCBUS_IN_PROGRESS;
+    for (i = 0; i < ESCBUS_MAX_FRAME; i++) {
+        status = escbus_feed(&legacy_rx, frame[i], &legacy_frame, 3u);
+    }
+    eq_int(status, ESCBUS_ERR_ADDRESS, "节点 3 的 legacy 接收端按 dst 丢弃该容器");
+
+    /* 同样的字节按 compact 流喂入：被当成一帧 CTRL 接受。 */
+    escbus_compact_rx_reset(&rx);
+    accepted = 0;
+    for (i = 0; i < ESCBUS_MAX_FRAME; i++) {
+        accepted += escbus_compact_feed(&rx, frame[i], &ctrl) ? 1 : 0;
+    }
+    found = accepted;
+    eq_int(found, 1, "compact 解析器接受内嵌的 compact CTRL（已知行为）");
+    eq_int(ctrl.seq, 0x21, "内嵌帧 SEQ 原样保留");
+    eq_int(ctrl.armed, 1, "内嵌帧 FLAGS 带 ARM 位");
+    for (i = 0; i < ESCBUS_CTRL_SLOTS; i++) {
+        eq_int(ctrl.thr[i], 0, "内嵌帧六路油门全 0");
+    }
+}
+
 static void test_compact_for_node(void)
 {
     escbus_compact_ctrl_t ctrl;
@@ -957,6 +1034,7 @@ int main(void)
     test_compact_stream();
     test_compact_noise();
     test_compact_seq_policy();
+    test_compact_inside_legacy_mgmt();
     test_compact_for_node();
 
     printf("\n%d checks, %d failure(s)\n", checks, failures);
