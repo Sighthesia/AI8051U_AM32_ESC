@@ -116,6 +116,58 @@ through the flight-controller probe.
 boundary/cancel checks. `--negative-start` proves the old gate fails the
 first-phase assertion. Existing host protocol/ring tests remain required.
 
+## Compact CTRL-only variant (v3)
+
+```fish
+python3 firmware/DirectApp/tools/build_escbus_rx.py --pin16-v3-compact
+```
+
+This writes `firmware/DirectApp/bench-variants/escbus_p16_rx_v3_compact/` and
+does not overwrite the original or v2 archives. It is `ESC_BUS_P16_RX=1` plus
+`ESC_BUS_COMPACT_CTRL=1`; `targets.h` rejects the compact macro without a
+receive-only route.
+
+The receive path differs from v2 in what counts as motor control. Only the fixed
+12 byte compact CTRL (`B5 EC`, CRC-16 over SEQ..THR[5]) reaches
+`escbusAppApplyCtrl`; the legacy decoder chain and the TEL transmitter are not
+instantiated, and the map lists them as uncalled segments. There is no
+automatic dual-format unlock: a stream in the other format produces no frame, so
+noise cannot switch a node between two interpretations of the same bytes.
+`escbus_compact_feed` resynchronises by sliding a 12 byte window one byte at a
+time, so a false sync pair inside a payload is rejected by the CRC instead of
+stepping over a real frame. SEQ is not filtered: a duplicate, jumped or wrapped
+sequence is a complete state snapshot, matching the legacy receiver.
+
+Paired upgrade: the flight controller must select the same format with
+`SERVO_ESCB_FMT=1`, which takes effect after a reboot because the FC worker
+latches it once when it starts. A compact ESC under a legacy FC receives frames
+it cannot parse, and a legacy ESC under a compact FC sees a sync byte it does
+not accept; both stay at zero input rather than misreading throttle.
+
+Unchanged from v2: the 10 % `BENCH_DUTY_CEILING`, no TEL and no printf
+(`putchar` is compiled out and the transmit half is never enabled), `P1.7` left
+high-Z, and the closed DirectApp gates. The BenchRun Define field is restored
+after the build.
+
+Retained window: `escbusAppProcess` still surrounds `escbusAppHandleCompact`
+with `ET4=0`, so the 20 kHz arming/timeout tick is excluded while a decoded
+frame updates shared state. That exclusion has been narrowed but not removed
+and has never been measured; it is an unmeasured window, not a jitter fix, and
+no receive-path timing claim rests on it.
+
+```
+ESC source cd98c4f31683cbfd0a832f99429e9042fd42bd1d, archive ffb7014,
+HEX sha256 433b7800137f7924eba01114f544712df25828fe53d97f322baa9297eca29e80,
+code 18670, 0 Error(s), 168 Warning(s)
+FC source 6bdb3f13dfca3f2d9e9437343092545f7bea277f,
+ELF sha256 5ab64d3f3326e3139bd2c30e9fe33883629dccf54d17f18a5f6d2e30d346a0cb,
+HEX sha256 591da59d2b433cf6da4347bb7f9256dc418e0fe2c0807439cb12a1cf0d22c04c
+```
+
+The hashes identify build outputs. Neither image is known to be flashed and no
+compact frame has been decoded on the wire; the paired build record is in the FC
+repository at `docs/bench/escbus-compact-build.json`.
+
 ## Bench safety
 
 BenchRun gates permit motor coil energization (including startup tones), but this
