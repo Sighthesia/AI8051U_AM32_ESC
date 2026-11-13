@@ -78,8 +78,8 @@ int32_t map(int32_t x,int32_t lo,int32_t hi,int32_t a,int32_t b) {
 }
 '''
     app = ROOT / "firmware/Src/escbus_app.c"
-    timeout = app.read_text().split("static void escbusAppEnterTimeout(void)", 1)[1].split("static void escbusAppHandleCtrl", 1)[0]
-    disarm = app.read_text().split("if (escbusCtrl.armed == 0u)", 1)[1].split("return;", 1)[0]
+    timeout = app.read_text().split("static void escbusAppEnterTimeout(void)", 1)[1].split("static void escbusAppApplyCtrl", 1)[0]
+    disarm = app.read_text().split("if (armed_cmd == 0u)", 1)[1].split("return;", 1)[0]
     for stopping in (timeout, disarm):
         assert stopping.index("maskPhaseInterrupts();") < stopping.index("DISABLE_COM_TIMER_INT();")
         assert stopping.index("DISABLE_COM_TIMER_INT();") < stopping.index("allOff();")

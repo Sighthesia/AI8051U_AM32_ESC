@@ -304,6 +304,25 @@
 #error "CN3.2 and CN3.1 receive routes are mutually exclusive"
 #endif
 
+/*
+ * ESC_BUS_COMPACT_CTRL: accept only the 12-byte compact CTRL as motor control.
+ *
+ * Off by default.  When on, the legacy 16-byte CTRL is not decoded at all, so
+ * there is no way for a noise byte to switch this node between two
+ * interpretations of the same bytes.  A node built this way only works with a
+ * flight controller whose SERVO_ESCB_FMT is 1; the two formats are not
+ * auto-detected in either direction.
+ *
+ * Compact frames have no poll field and no node byte, so this option requires
+ * the receive-only external route (the ESC never transmits).
+ */
+#ifndef ESC_BUS_COMPACT_CTRL
+#define ESC_BUS_COMPACT_CTRL 0
+#endif
+#if ESC_BUS_COMPACT_CTRL && !ESC_BUS_EXTERNAL_RX
+#error "ESC_BUS_COMPACT_CTRL requires ESC_BUS_P16_RX (receive-only route)"
+#endif
+
 /* 本节点地址，1..6。与飞控 CTRL.poll / thr[] 的索引一一对应。 */
 #ifndef ESC_BUS_NODE_ADDRESS
 #define ESC_BUS_NODE_ADDRESS		1

@@ -32,6 +32,10 @@ ROUTES = {
     "pin16-v2": ("escbus_p16_rx_v2",
                  "ESC_BUS_P16_RX=1",
                  "P1.6 RX only: first commutation fix, nonblocking arming tone, bus timeout recovery; 10% cap"),
+    "pin16-v3-compact": ("escbus_p16_rx_v3_compact",
+                         "ESC_BUS_P16_RX=1,ESC_BUS_COMPACT_CTRL=1",
+                         "P1.6 RX only, 12-byte compact CTRL only (no legacy decode, no "
+                         "dual-format unlock), 10% cap, no TEL"),
     "pin17": ("escbus_p17_rx",
               "ESC_BUS_P17_RX_EXPERIMENT=1",
               "EXPERIMENTAL P1.7 HDSEL RX only, external CTRL arming, no TEL; "
@@ -43,12 +47,12 @@ def main(argv):
     force = None
     route = "pin16"
     for arg in argv:
-        if arg in ("--pin16", "--pin17", "--pin16-v2"):
+        if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
             route = arg[2:]
         elif arg.startswith("--force-archive="):
             force = arg.split("=", 1)[1]
         else:
-            print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2] "
+            print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|--pin16-v3-compact] "
                   "[--force-archive=<variant>]")
             return 2
 
@@ -96,6 +100,12 @@ def main(argv):
         "source_files_sha256": source_hashes,
         "variant": name, "source_commit": commit, "source_patch_sha256": hashlib.sha256(diff).hexdigest(),
         "hex": image.name, "sha256": digest, "defines": variants.BASE + "," + extra,
+        # The wire contract lives in the protocol header; record it explicitly so
+        # an image can be matched to the frame format it was built against.
+        "protocol_header": {
+            "path": "firmware/Inc/escbus.h",
+            "sha256": hashlib.sha256((root / "firmware/Inc/escbus.h").read_bytes()).hexdigest(),
+        },
         "hardware_verified": False, "flashed": False, "description": description,
     }
     (destination / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")

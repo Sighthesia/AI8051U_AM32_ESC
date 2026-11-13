@@ -45,13 +45,32 @@
 #if ESC_BUS_ENABLED
 
 static escbus_rx_t  escbusRx;
+#if !ESC_BUS_COMPACT_CTRL
+/* 紧凑模式下 legacy 解析结果没有消费方，声明留着会让 Keil 报未使用。 */
 static escbus_ctrl_t escbusCtrl;
+#endif
+#if ESC_BUS_COMPACT_CTRL
+/* 紧凑模式只有一套接收状态：legacy 解析器根本不实例化，所以一个字节
+ * 流不可能被两种解释交替处理。 */
+static escbus_compact_rx_t escbusCompactRx;
+static escbus_compact_ctrl_t escbusCompactCtrl;
+#endif
 static escbus_tx_t  escbusTx;
 static uint8_t      escbusHaveCtrl;      /* 是否曾经收到过合法 CTRL */
 static uint16_t     escbusIdleTicks;     /* 距离上一帧合法 CTRL 的 tick 数 */
 static uint16_t     escbusTimeouts;      /* 超时发生次数（诊断） */
 static uint8_t      escbusLinkAlive;
 static uint8_t      escbusLastSeq;
+
+/* 哪种格式在收，就报哪种格式的坏 CRC 计数。两者不会同时活动。 */
+static uint16_t escbusAppBadCrc(void)
+{
+#if ESC_BUS_COMPACT_CTRL
+    return escbusCompactRx.frames_bad_crc;
+#else
+    return escbusRx.frames_bad_crc;
+#endif
+}
 static uint8_t      escbusCrcErrRecent;  /* 最近 1 s 内出现过 CRC 错 */
 static uint16_t     escbusCrcErrWindow;  /* 1 s = 20000 tick 的计时 */
 static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc */
@@ -112,6 +131,9 @@ void escbusAppInit(void)
 {
     escbus_rx_reset(&escbusRx);
     escbus_tx_reset(&escbusTx);
+#if ESC_BUS_COMPACT_CTRL
+    escbus_compact_rx_reset(&escbusCompactRx);
+#endif
     escbusHaveCtrl = 0u;
     escbusIdleTicks = 0u;
     escbusTimeouts = 0u;
@@ -168,28 +190,25 @@ static void escbusAppEnterTimeout(void)
 }
 
 /* --------------------------------------------------------------------------
- * 处理一帧 CTRL
+ * 应用一帧已经解码且已取到本节点油门的控制命令
+ *
+ * legacy 与 compact 共用这一段：格式只影响“怎么从字节里取出 armed/brake/
+ * throttle”，取出来之后的解锁、刹车、油门与超时语义必须完全一致，否则
+ * 两个格式的安全行为会分叉。
  * -------------------------------------------------------------------------- */
-static void escbusAppHandleCtrl(const escbus_frame_t *frame)
+static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttle,
+                               uint8_t seq)
 {
-    if (escbus_decode_ctrl(frame->payload, frame->len, &escbusCtrl) == 0u) {
-        /* 长度不对或保留位非 0：丢弃，保持上一帧状态 */
-        return;
-    }
-    if (escbus_ctrl_for_node(&escbusCtrl, escbusAppAddress()) == 0u) {
-        return;
-    }
-
     escbusHaveCtrl = 1u;
     escbusIdleTicks = 0u;
     escbusLinkAlive = 1u;
-    escbusLastSeq = frame->seq;
+    escbusLastSeq = seq;
 
     /* 解锁意图。注意：ARM=1 只表示“允许解锁”，真正的 armed 仍由既有的
      * 握手（零油门持续 1 秒 + directAppMotorEnablePermitted）决定。
      * 这里只在 ARM=0 时强制收回，绝不主动置 armed=1——那条路径必须经过
      * direct_app.c 的安全闸门。 */
-    if (escbusCtrl.armed == 0u) {
+    if (armed_cmd == 0u) {
 #if ESC_BUS_EXTERNAL_RX
         maskPhaseInterrupts();
         DISABLE_COM_TIMER_INT();
@@ -212,15 +231,15 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
 
     /* 刹车：油门归零，但不收回解锁状态（AM32 的 brake_on_stop 需要
      * 保持 armed 才能主动刹车）。 */
-    if (escbusCtrl.brake != 0u) {
+    if (brake != 0u) {
         newinput = 0;
     } else {
 #if ESC_BUS_EXTERNAL_RX
         /* This port consumes normalized AM32 input, not servo microseconds. */
-        newinput = escbusCtrl.throttle == 0u ? 0 :
-            (int16_t)(47u + ((uint32_t)escbusCtrl.throttle * 2000u) / 255u);
+        newinput = throttle == 0u ? 0 :
+            (int16_t)(47u + ((uint32_t)throttle * 2000u) / 255u);
 #else
-        newinput = (int16_t)escbus_throttle_to_us(escbusCtrl.throttle);
+        newinput = (int16_t)escbus_throttle_to_us(throttle);
 #endif
     }
 
@@ -250,6 +269,36 @@ static void escbusAppHandleCtrl(const escbus_frame_t *frame)
     }
 #endif
 }
+
+/* --------------------------------------------------------------------------
+ * 处理一帧 CTRL
+ * -------------------------------------------------------------------------- */
+#if !ESC_BUS_COMPACT_CTRL
+static void escbusAppHandleCtrl(const escbus_frame_t *frame)
+{
+    if (escbus_decode_ctrl(frame->payload, frame->len, &escbusCtrl) == 0u) {
+        /* 长度不对或保留位非 0：丢弃，保持上一帧状态 */
+        return;
+    }
+    if (escbus_ctrl_for_node(&escbusCtrl, escbusAppAddress()) == 0u) {
+        return;
+    }
+
+    escbusAppApplyCtrl(escbusCtrl.armed, escbusCtrl.brake, escbusCtrl.throttle,
+                       frame->seq);
+}
+#endif /* !ESC_BUS_COMPACT_CTRL */
+
+#if ESC_BUS_COMPACT_CTRL
+/* 紧凑帧：没有 poll、没有地址，只有六个槽位与 flags。 */
+static void escbusAppHandleCompact(escbus_compact_ctrl_t *ctrl)
+{
+    if (escbus_compact_for_node(ctrl, escbusAppAddress()) == 0u) {
+        return;
+    }
+    escbusAppApplyCtrl(ctrl->armed, ctrl->brake, ctrl->throttle, ctrl->seq);
+}
+#endif /* ESC_BUS_COMPACT_CTRL */
 
 /* --------------------------------------------------------------------------
  * 遥测快照（文档 §4.3）
@@ -417,8 +466,8 @@ void escbusAppTick(void)
             escbusCrcErrRecent = 0u;
         }
     }
-    if (escbusRx.frames_bad_crc != escbusCrcErrSeen) {
-        escbusCrcErrSeen = escbusRx.frames_bad_crc;
+    if (escbusAppBadCrc() != escbusCrcErrSeen) {
+        escbusCrcErrSeen = escbusAppBadCrc();
         escbusCrcErrRecent = 1u;
         escbusCrcErrWindow = LOOP_FREQUENCY_HZ;   /* 1 s */
     }
@@ -442,7 +491,12 @@ void escbusAppTick(void)
 /* UART ISR only enqueues bytes. Parse at most eight in foreground. */
 void escbusAppProcess(void)
 {
+#if !ESC_BUS_COMPACT_CTRL
     escbus_frame_t frame;
+#endif
+#if ESC_BUS_COMPACT_CTRL
+    escbus_compact_ctrl_t ctrl;
+#endif
     uint8_t byte;
     uint8_t budget;
     uint8_t timer_enabled;
@@ -452,13 +506,27 @@ void escbusAppProcess(void)
     escbus_foreground_passes++;
     if (escbusUartRxOverflow()) {
         escbus_rx_overflows++;
+#if ESC_BUS_COMPACT_CTRL
+        escbus_compact_rx_reset(&escbusCompactRx);
+#else
         escbus_rx_reset(&escbusRx);
+#endif
         return;
     }
     for (budget = 0u; budget < ESCBUS_POLL_BUDGET; budget++) {
         if (!escbusUartRxRead(&byte)) {
             break;
         }
+#if ESC_BUS_COMPACT_CTRL
+        if (escbus_compact_feed(&escbusCompactRx, byte, &ctrl)) {
+            /* Exclude the 20 kHz arming/timeout task while changing its
+             * shared values. UART RX interrupts remain enabled. */
+            timer_enabled = ET4;
+            ET4 = 0;
+            escbusAppHandleCompact(&ctrl);
+            ET4 = timer_enabled;
+        }
+#else
         if (escbus_feed(&escbusRx, byte, &frame, escbusAppAddress()) == ESCBUS_OK &&
             frame.type == ESCBUS_TYPE_CTRL) {
             /* Exclude the 20 kHz arming/timeout task while changing its
@@ -468,6 +536,7 @@ void escbusAppProcess(void)
             escbusAppHandleCtrl(&frame);
             ET4 = timer_enabled;
         }
+#endif /* ESC_BUS_COMPACT_CTRL */
     }
 }
 #endif
@@ -485,9 +554,35 @@ uint8_t escbusAppLinkAlive(void)
     return escbusLinkAlive;
 }
 
-uint16_t escbusAppFramesOk(void)     { return escbusRx.frames_ok; }
-uint16_t escbusAppFramesBadCrc(void) { return escbusRx.frames_bad_crc; }
-uint16_t escbusAppFramesSelf(void)   { return escbusRx.frames_self; }
+uint16_t escbusAppFramesOk(void)
+{
+#if ESC_BUS_COMPACT_CTRL
+    return escbusCompactRx.frames_ok;
+#else
+    return escbusRx.frames_ok;
+#endif
+}
+
+uint16_t escbusAppFramesBadCrc(void)
+{
+#if ESC_BUS_COMPACT_CTRL
+    return escbusCompactRx.frames_bad_crc;
+#else
+    return escbusRx.frames_bad_crc;
+#endif
+}
+
+uint16_t escbusAppFramesSelf(void)
+{
+#if ESC_BUS_COMPACT_CTRL
+    /* Compact frames carry no source address, so self-echo cannot be told
+     * apart from a real frame by address.  A receive-only node never
+     * transmits, so the counter is meaningless here rather than zero-by-luck. */
+    return 0u;
+#else
+    return escbusRx.frames_self;
+#endif
+}
 uint16_t escbusAppTimeoutCount(void) { return escbusTimeouts; }
 uint8_t  escbusAppLastSeq(void)      { return escbusLastSeq; }
 
