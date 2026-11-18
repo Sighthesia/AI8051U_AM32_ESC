@@ -122,10 +122,38 @@ first-phase assertion. Existing host protocol/ring tests remain required.
 python3 firmware/DirectApp/tools/build_escbus_rx.py --pin16-v3-compact
 ```
 
-This writes `firmware/DirectApp/bench-variants/escbus_p16_rx_v3_compact/` and
-does not overwrite the original or v2 archives. It is `ESC_BUS_P16_RX=1` plus
-`ESC_BUS_COMPACT_CTRL=1`; `targets.h` rejects the compact macro without a
-receive-only route.
+This compatibility image is fixed to Node 1 / motor 1 on arm B, CW. It writes
+`firmware/DirectApp/bench-variants/escbus_p16_rx_v3_compact/` and refuses to
+alter an existing archive. It is `ESC_BUS_P16_RX=1` plus
+`ESC_BUS_COMPACT_CTRL=1`; the default `ESC_BUS_NODE_ADDRESS=1` is equivalent to
+the former explicit Node 1 define. `targets.h` rejects the compact macro without
+a receive-only route and addresses outside 1..6.
+
+## Fixed HEXA X node identity images
+
+The compact CTRL frame has no node/destination field. Each ESC therefore needs
+a distinct image with its fixed `ESC_BUS_NODE_ADDRESS`; a node consumes only its
+matching 1-based throttle slot. Build with `--node1` through `--node6`:
+
+| option | image name | node / motor | arm | propeller rotation |
+|---|---|---:|:---:|:---:|
+| `--node1` | `escbus_p16_node1_compact` | 1 | B | CW |
+| `--node2` | `escbus_p16_node2_compact` | 2 | E | CCW |
+| `--node3` | `escbus_p16_node3_compact` | 3 | F | CW |
+| `--node4` | `escbus_p16_node4_compact` | 4 | C | CCW |
+| `--node5` | `escbus_p16_node5_compact` | 5 | A | CCW |
+| `--node6` | `escbus_p16_node6_compact` | 6 | D | CW |
+
+Each image is P1.6 receive-only and compact-CTRL-only, retains the existing
+10% bench ceiling and safety gates, has no TEL/printf, and leaves P1.7
+high-impedance. Node provenance records the node, motor, arm and rotation as well
+as source and protocol hashes. Existing archive directories are never
+replaced; the builder refuses a node build if its target directory already
+exists, even when a force option is supplied. Validate the table with:
+
+```sh
+python3 firmware/DirectApp/tools/test_build_escbus_rx.py
+```
 
 The receive path differs from v2 in what counts as motor control. Only the fixed
 12 byte compact CTRL (`B5 EC`, CRC-16 over SEQ..THR[5]) reaches

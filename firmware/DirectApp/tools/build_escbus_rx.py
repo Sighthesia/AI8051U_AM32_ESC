@@ -35,30 +35,74 @@ ROUTES = {
     "pin16-v3-compact": ("escbus_p16_rx_v3_compact",
                          "ESC_BUS_P16_RX=1,ESC_BUS_COMPACT_CTRL=1",
                          "P1.6 RX only, 12-byte compact CTRL only (no legacy decode, no "
-                         "dual-format unlock), 10% cap, no TEL"),
+                         "dual-format unlock), fixed Node 1 / motor 1, arm B, CW; "
+                         "10% cap, no TEL"),
     "pin17": ("escbus_p17_rx",
               "ESC_BUS_P17_RX_EXPERIMENT=1",
               "EXPERIMENTAL P1.7 HDSEL RX only, external CTRL arming, no TEL; "
               "route not bench verified"),
 }
 
+# Node identity is a build-time constant: compact CTRL has no destination field.
+NODE_ROUTES = {
+    1: ("B", "CW"),
+    2: ("E", "CCW"),
+    3: ("F", "CW"),
+    4: ("C", "CCW"),
+    5: ("A", "CCW"),
+    6: ("D", "CW"),
+}
+
+
+def node_route(node):
+    if node not in NODE_ROUTES:
+        raise ValueError("node must be in 1..6")
+    arm, spin = NODE_ROUTES[node]
+    return ("escbus_p16_node%d_compact" % node,
+            "ESC_BUS_P16_RX=1,ESC_BUS_COMPACT_CTRL=1,ESC_BUS_NODE_ADDRESS=%d" % node,
+            "P1.6 RX only, 12-byte compact CTRL only, fixed Node %d -> motor %d, "
+            "arm %s, %s; 10%% cap, no TEL" % (node, node, arm, spin))
+
 
 def main(argv):
     force = None
     route = "pin16"
+    selected = False
+    node = None
+    node_options = {"--node%d" % address: address for address in NODE_ROUTES}
     for arg in argv:
         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
+            if selected:
+                print("select exactly one route")
+                return 2
             route = arg[2:]
+            selected = True
+        elif arg in node_options:
+            if selected:
+                print("select exactly one route")
+                return 2
+            node = node_options[arg]
+            selected = True
         elif arg.startswith("--force-archive="):
             force = arg.split("=", 1)[1]
         else:
-            print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|--pin16-v3-compact] "
+            print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|--pin16-v3-compact|--node1..--node6] "
                   "[--force-archive=<variant>]")
             return 2
 
-    name, define, description = ROUTES[route]
+    if node is not None:
+        try:
+            name, define, description = node_route(node)
+        except ValueError as exc:
+            print(str(exc))
+            return 2
+    else:
+        name, define, description = ROUTES[route]
     destination = Path(variants.OUTROOT) / name
     image = destination / ("AI8051U_BenchRun_" + name + ".hex")
+    if (node is not None or route == "pin16-v3-compact") and destination.exists():
+        print("%s archive path already exists; refusing to alter it: %s" % (name, destination))
+        return 1
     if image.is_file() and force != name:
         print("%s already holds an archived image:\n  %s\n"
               "A rebuild from the current source is a different binary under the "
@@ -66,7 +110,7 @@ def main(argv):
               % (name, image, name))
         return 1
 
-    extra = "ESC_BUS_ENABLED=1," + define + ",ESC_BUS_NODE_ADDRESS=1"
+    extra = "ESC_BUS_ENABLED=1," + define
     original = variants.read_defines()
     try:
         if not variants.build(name, extra, description):
@@ -96,6 +140,7 @@ def main(argv):
         if "/bench-variants/" not in path
         and path.endswith((".c", ".h", ".py", ".uvproj", ".a51", ".src")) and (root / path).is_file()
     }
+    identity_node = node if node is not None else (1 if route == "pin16-v3-compact" else None)
     provenance = {
         "source_files_sha256": source_hashes,
         "variant": name, "source_commit": commit, "source_patch_sha256": hashlib.sha256(diff).hexdigest(),
@@ -108,6 +153,12 @@ def main(argv):
         },
         "hardware_verified": False, "flashed": False, "description": description,
     }
+    if identity_node is not None:
+        arm, spin = NODE_ROUTES[identity_node]
+        provenance["node_identity"] = {
+            "node": identity_node, "motor": identity_node, "arm": arm, "spin": spin,
+            "compact_ctrl_has_node_field": False,
+        }
     (destination / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
     # Recompute the shared manifest from the images on disk.  Appending one entry
     # by hand would leave every other entry's recorded size unverified.
