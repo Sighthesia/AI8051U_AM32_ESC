@@ -1,0 +1,6 @@
+variant: escbus_p16_node2_compact
+description: P1.6 RX only, 12-byte compact CTRL only, fixed Node 2 -> motor 2, arm E, CCW; 10% cap, no TEL
+defines: DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,ESC_BUS_ENABLED=1,ESC_BUS_P16_RX=1,ESC_BUS_COMPACT_CTRL=1,ESC_BUS_NODE_ADDRESS=2
+edata_stack_start: 0x0003C5
+Program Size: data=26.5 edata+hdata=1194 xdata=479 const=2744 code=18670
+".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 168 Warning(s).

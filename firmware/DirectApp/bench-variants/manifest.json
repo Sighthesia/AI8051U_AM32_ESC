@@ -32,6 +32,54 @@
   "description": "the safe image -- motor enable not acknowledged, B2..B5 open, stays in directAppSafeIdleLoop()"
  },
  {
+  "variant": "escbus_p16_node1_compact",
+  "hex": "AI8051U_BenchRun_escbus_p16_node1_compact.hex",
+  "code": "18670",
+  "bytes": 60265,
+  "sha256": "433b7800137f7924eba01114f544712df25828fe53d97f322baa9297eca29e80",
+  "description": "P1.6 RX only, 12-byte compact CTRL only, fixed Node 1 -> motor 1, arm B, CW; 10% cap, no TEL"
+ },
+ {
+  "variant": "escbus_p16_node2_compact",
+  "hex": "AI8051U_BenchRun_escbus_p16_node2_compact.hex",
+  "code": "18670",
+  "bytes": 60265,
+  "sha256": "d1906636031a39969b3cc70db1d17aa80011857ba15f2c3f5b7c0f2321c3fcc6",
+  "description": "P1.6 RX only, 12-byte compact CTRL only, fixed Node 2 -> motor 2, arm E, CCW; 10% cap, no TEL"
+ },
+ {
+  "variant": "escbus_p16_node3_compact",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_compact.hex",
+  "code": "18670",
+  "bytes": 60265,
+  "sha256": "b79292c341776a85d10b796234a6e0ac385bda68e60d7a790b5857515eaa6c6d",
+  "description": "P1.6 RX only, 12-byte compact CTRL only, fixed Node 3 -> motor 3, arm F, CW; 10% cap, no TEL"
+ },
+ {
+  "variant": "escbus_p16_node4_compact",
+  "hex": "AI8051U_BenchRun_escbus_p16_node4_compact.hex",
+  "code": "18670",
+  "bytes": 60265,
+  "sha256": "72b457dbe7f8aba8e552846e660213062f20fba761f0fb4a9622f33df8fd910f",
+  "description": "P1.6 RX only, 12-byte compact CTRL only, fixed Node 4 -> motor 4, arm C, CCW; 10% cap, no TEL"
+ },
+ {
+  "variant": "escbus_p16_node5_compact",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_compact.hex",
+  "code": "18670",
+  "bytes": 60265,
+  "sha256": "bb0c8ec672f3345acf7f8f6395dafcc7cf22638846f1f486eb6aa2bdc1c22e3e",
+  "description": "P1.6 RX only, 12-byte compact CTRL only, fixed Node 5 -> motor 5, arm A, CCW; 10% cap, no TEL"
+ },
+ {
+  "variant": "escbus_p16_node6_compact",
+  "hex": "AI8051U_BenchRun_escbus_p16_node6_compact.hex",
+  "code": "18670",
+  "bytes": 60265,
+  "sha256": "a2c29d900cb1dce0206412013a8304b199d45b49cc8f634e55061b1f55afb04d",
+  "description": "P1.6 RX only, 12-byte compact CTRL only, fixed Node 6 -> motor 6, arm D, CW; 10% cap, no TEL"
+ },
+ {
   "variant": "escbus_p16_rx",
   "hex": "AI8051U_BenchRun_escbus_p16_rx.hex",
   "code": "18010",
