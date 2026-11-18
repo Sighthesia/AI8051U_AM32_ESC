@@ -4,6 +4,12 @@
     python3 firmware/DirectApp/tools/build_escbus_rx.py            # P1.6, CN3.2
     python3 firmware/DirectApp/tools/build_escbus_rx.py --pin16    # same thing
     python3 firmware/DirectApp/tools/build_escbus_rx.py --pin17    # archived experiment
+    python3 firmware/DirectApp/tools/build_escbus_rx.py --node3    # node 3 identity
+
+--node1..--node6 build the fixed compact-only image for one ESC of the six-motor
+HEXA X: same P1.6 compact CTRL parser as --pin16-v3-compact, but with
+ESC_BUS_NODE_ADDRESS taken from the route instead of the targets.h default of 1.
+Those archives are write-once (see the comment at the existence check).
 
 P1.6 is the pin the netlist wires to CN3.2, i.e. the route a standard harness
 reaches with ordinary 8-O-1 UART receive.  P1.7 is the HDSEL-on-TXD experiment
@@ -43,7 +49,14 @@ ROUTES = {
               "route not bench verified"),
 }
 
-# Node identity is a build-time constant: compact CTRL has no destination field.
+# Node identity is a build-time constant: a compact CTRL has no destination
+# field, so the receiver picks its own thr[] slot through escbusAppAddress()
+# (escbus_app.c -> escbus_compact_for_node).  One image per node, then.
+#
+# node -> (arm, spin) from the tilted HEXA X topology (hexa-x design doc):
+# node n drives pictured motor n, so the arm letter and the spin direction are
+# fixed per node and go into the archive description.  Do not reorder: the
+# flight controller broadcasts thr[node1..node6] in slot order.
 NODE_ROUTES = {
     1: ("B", "CW"),
     2: ("E", "CCW"),
@@ -55,6 +68,11 @@ NODE_ROUTES = {
 
 
 def node_route(node):
+    """(name, defines, description) for one fixed compact-only node image.
+
+    Raises ValueError outside 1..6 so a caller cannot silently fall back to a
+    node that does not exist; targets.h has the same compile-time bound.
+    """
     if node not in NODE_ROUTES:
         raise ValueError("node must be in 1..6")
     arm, spin = NODE_ROUTES[node]
@@ -77,9 +95,12 @@ def main(argv):
                 return 2
             route = arg[2:]
             selected = True
-        elif arg in node_options:
+        elif arg.startswith("--node"):
             if selected:
                 print("select exactly one route")
+                return 2
+            if arg not in node_options:
+                print("%s: node must be in 1..6" % arg)
                 return 2
             node = node_options[arg]
             selected = True
@@ -100,8 +121,14 @@ def main(argv):
         name, define, description = ROUTES[route]
     destination = Path(variants.OUTROOT) / name
     image = destination / ("AI8051U_BenchRun_" + name + ".hex")
-    if (node is not None or route == "pin16-v3-compact") and destination.exists():
-        print("%s archive path already exists; refusing to alter it: %s" % (name, destination))
+    if node is not None and destination.exists():
+        # A node image is the identity of one physical ESC.  Once archived it is
+        # never altered, not even by --force-archive and not even when the
+        # directory is empty: an empty directory under this name means a build
+        # started and did not finish, and reusing it would make the archive
+        # name say nothing about which bytes it holds.
+        print("%s archive path already exists and node images are never "
+              "overwritten (no --force-archive applies): %s" % (name, destination))
         return 1
     if image.is_file() and force != name:
         print("%s already holds an archived image:\n  %s\n"

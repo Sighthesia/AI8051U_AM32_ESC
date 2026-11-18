@@ -155,6 +155,11 @@ exists, even when a force option is supplied. Validate the table with:
 python3 firmware/DirectApp/tools/test_build_escbus_rx.py
 ```
 
+No node image is archived in this working tree yet, so this document quotes no
+HEX hash for them: a hash here would describe an image that
+`bench-variants/manifest.json` cannot verify. Build one node at a time from a
+clean source commit and commit its archive together with `provenance.json`.
+
 The receive path differs from v2 in what counts as motor control. Only the fixed
 12 byte compact CTRL (`B5 EC`, CRC-16 over SEQ..THR[5]) reaches
 `escbusAppApplyCtrl`; the legacy decoder chain and the TEL transmitter are not
