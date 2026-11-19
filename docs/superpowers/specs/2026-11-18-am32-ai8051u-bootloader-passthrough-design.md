@@ -1,7 +1,7 @@
 # AI8051U AM32 Bootloader and Flight-Controller Firmware Passthrough
 
 - **Date**: 2026-11-18, revised after independent audit
-- **Status**: User authorized implementation; implementation plan in progress; no code changes started
+- **Status**: Implementation plan approved; Task 1 gates resolved (2026-11-19). Bootstrap settings preservation is **not possible** with the current tools, so a field-installable combined image is **blocked**. No firmware, ISP or hardware change has been made.
 - **Repositories**: ESC `/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC`; FC `/home/Sighthesia/0_Files/Producing/Hardware/MCU/Infineon/ardupilot-escbus`, branch `feat/escbus-fc`
 
 ## Intent
@@ -40,7 +40,7 @@ This is a software design and host-test task only: no flashing, serial-port acce
   - BootApp code: `0xFF1000..0xFFF5FF`.
   - Bootloader-owned manifest/commit page: `0xFFF600..0xFFF7FF`.
   - Existing application settings: `0xFFF800..0xFFFFFF`; never erase/write from bootloader.
-- Reference bootloader has no verified open license in this checkout. Keep `ref/` read-only; verify license/provenance before copying code. Otherwise implement an independent adaptation and cite the source repository without copying.
+- Reference bootloader has no verified open license in this checkout. The reference tree contains no `LICENSE`, `COPYING` or `NOTICE` file and no `SPDX`/copyright headers; its header names the AlkaMotors/AT32F421 lineage, and the sibling `ref/AM32-bootloader` is GPL-3.0, but the exact port's terms and commit are undeclared. Task 1 resolved this as **no code copy**. Keep `ref/` read-only; implement an independent adaptation and cite the source repository without copying.
 
 ### Bus / FC
 
@@ -66,10 +66,24 @@ From `AP_MotorsMatrix::setup_hexa_matrix(MOTOR_FRAME_TYPE_X)`, pictured motors a
 
 Thus maintenance-label order maps to pictured motors `[1,4,6,2,3,5]`. An independent review proposed a different ordering, but it treated signed AP angles as counter-clockwise; with the repository's top-view FRD convention above, the order in this table follows directly. Preserve current Node n = pictured Motor n; service label is only an additional UID registry field. Confirm against physical silkscreen/photo before producing the registry.
 
+## Task 1 Gate Findings (2026-11-19)
+
+### Bootstrap settings: NO-GO
+
+- **The ROM ISP install necessarily erases the settings page.** The vendored `stcgal` erase command is `0x03` plus one mode byte, with no address, length, page or range operand (`tools/flash/vendor/stcgal/protocols.py:1721-1750`). The normal programming flow and `-e/--erase` both call that same primitive (`frontend.py:163-178`). `--skip-options` only skips option bytes, not erase (`frontend.py:165-168`). The AI8051U model has 64 KiB code and 0 EEPROM (`models.py:52`), and the board requires the EEPROM region to be 0, so the settings page `0xFFF800..0xFFFFFF` is inside the erased code flash (`docs/FLASHING.md` §5). The supported wrapper also refuses images whose last byte reaches `0xFFF800` (`stcgal_flash.py:235-236`), so a combined image cannot carry the page even if its contents were known.
+- **No read/backup path exists without hardware.** `stcgal` has no flash-read command; the UID arrives only in the destructive erase response and is printed only when option bytes are written, which the mandatory `--skip-options` suppresses. The running application exposes no settings channel: `PARAM_REQ/RSP` is not handled (`firmware/Src/escbus_app.c:451`; `docs/ESC_BUS_PROTOCOL.md:824`). The current 512 bytes therefore cannot be captured before the install.
+- **Ruling: a field-installable combined bootstrap image is blocked.** Source, host-only simulators, unit tests, validators and map/HEX inspection may proceed, but no combined field image may be archived or installed. Bootloader code must never erase or write `0xFFF800..0xFFFFFF`.
+
+Safe options are limited to: (S1) bench-only deterministic reprovision, only after an operator proves the page is the source-defined `BENCH` block; this is not a backup and loses tuned values; (S2) future read-only settings export over the ESC Bus plus an app-owned restore path, which needs protocol work and separately authorized hardware; (S3) operator reprovision from an authoritative record, which does not exist in this repository. Options rejected: putting settings in the ISP image, `stc-isp`/option-byte edits, and `--eeprom-image` workarounds. Details and evidence are in `docs/superpowers/ledger/2026-11-18-am32-bootloader-passthrough.md`.
+
+### Reference license: NO CODE COPY
+
+The reference tree `ref/Icey7122_AM32_AI8051U` has no license file and no SPDX/copyright markers. Its bootloader header names `https://github.com/AlkaMotors/AT32F421_AM32_Bootloader`; the sibling `ref/AM32-bootloader` is GPL-3.0 and this repository's `firmware/LICENSE` is GPL-3.0, but the exact port's license and commit are unproven. Do not copy reference source. Implement an independent adaptation from documented behavior and cite the repository path/URL. Reuse may be reconsidered only after a provenance review proves the applicable source and license.
+
 ## Goals
 
 - Produce a separately archived manual-ISP bootloader image and a separate BootApp application build with complete provenance, map, HEX, source commit and SHA256.
-- Bootstrap each ESC with a compatible BootApp in the same ISP installation flow; the current receive-only app cannot process MAINT_LOCK or UID update messages. Preserve/reprovision each ESC settings page; do not silently discard configuration if the ROM ISP erase behavior clears it.
+- Bootstrap each ESC with a compatible BootApp in the same ISP installation flow; the current receive-only app cannot process MAINT_LOCK or UID update messages. Preserve/reprovision each ESC settings page; do not silently discard configuration. Task 1 resolved this as **blocked**: the ROM ISP erase clears the page and no non-hardware read/backup path exists (see “Task 1 Gate Findings”). A field-installable combined image is not permitted.
 - Capture UID during the manual ISP bootloader-install session and verify it via bootloader HELLO; maintain an operator-reviewed registry `{UID, maintenance_label, pictured_motor, ESC_bus_node, firmware_track}`.
 - Ground-station uploader uses `SERIAL_CONTROL` only as a guarded API. AP_ESCBase owns UART session, framing, retries, timeouts and replies.
 - FC requires Disarmed state and safety gate; it sends MAINT_LOCK individually to all six ESCs and requires all ACKs before target entry. All motors are forced to zero. During transfer, non-target ESCs remain locked and silent; the FC parses and re-frames approved update messages rather than broadcasting opaque host bytes. If any ESC cannot lock, abort before target reset or erase.
@@ -82,7 +96,7 @@ Thus maintenance-label order maps to pictured motors `[1,4,6,2,3,5]`. An indepen
 
 ## Required Protocol / Entry Flow (proposal)
 
-1. **Bootstrap / enrollment**: Manual ISP installs a combined image containing the bootloader, a compatible BootApp, and a valid initial manifest. The ISP transaction erases flash, so the flow must first determine whether existing settings survive the ROM ISP erase; if not, add an explicit settings backup/restore or safe reprovision step before permitting deployment. Record each UID from the destructive ISP install response and verify via BootApp HELLO. Build per-Node BootApp variants so the existing pictured-motor Node mapping remains unchanged.
+1. **Bootstrap / enrollment**: Manual ISP installs a combined image containing the bootloader, a compatible BootApp, and a valid initial manifest. The ISP transaction erases the whole 64 KB code flash, including the `0xFFF800` settings page; Task 1 confirmed that no read/backup path exists, so this flow is **blocked for deployment**. Do not archive or install a field combined image; only source/host-only work may proceed. Bench-only deterministic reprovision is possible only with explicit operator confirmation and is not a backup. Record each UID from the destructive ISP install response and verify via BootApp HELLO; current stcgal does not print that UID under `--skip-options`, so enrollment remains manual or separately authorized. Build per-Node BootApp variants so the existing pictured-motor Node mapping remains unchanged.
 2. **Discovery and lock**: FC queries each configured Node, verifies HELLO UID equals the reviewed registry entry, then sends MAINT_LOCK individually. BootApp forces throttle to zero, disarms, stops normal CTRL application and ACKs. No simultaneous broadcast replies. If any of six nodes does not ACK, abort the update before target reset or erase.
 3. **Target entry**: FC sends ENTER carrying target UID, target Node and fresh nonce. Target app sets outputs zero and performs software reset to user bootloader. Exact `IAP_CONTR` / `SWBS=0` semantics must be confirmed from the AI8051U manual; if software reset cannot be verified, phase one requires operator power-cycle of the selected ESC rather than assumed behavior.
 4. **Boot window**: Loader listens for a bounded UID+nonce HELLO/ENTER window using a timer-based state machine. Other five locked nodes remain silent. If no handshake arrives and a valid committed app exists, run the app; if no valid manifest exists, stay in loader and wait. The RX parser must time out even when the bus is idle high and no start bit arrives.
@@ -117,10 +131,10 @@ Thus maintenance-label order maps to pictured motors `[1,4,6,2,3,5]`. An indepen
 ## Safety / Deployment Gates
 
 - **Electrical return gate**: The bus return is a diode-OR net and R30 bridges FC TX/RX; source review cannot establish contention current or valid ACK margin. Physical transfer is blocked until separately authorized scope/level measurement confirms the selected ESC can respond while FC releases the line and all other ESCs stay silent. If not confirmed, stop and redesign hardware.
-- **Flash/settings gate**: Before bootstrap, determine whether STC ROM ISP erases the current settings page. If yes, implement and test a settings backup/reprovision path; do not silently lose motor parameters or calibration.
+- **Flash/settings gate — RESOLVED, NO-GO (2026-11-19)**: STC ROM ISP via the vendored stcgal erases the whole 64 KB code flash, which contains `0xFFF800..0xFFFFFF`; `--skip-options` only skips option bytes. stcgal has no read/backup path, and the application exposes no settings channel, so the current 512 bytes cannot be preserved without hardware. A field-installable combined image is **blocked**; only source, host simulators, validators and other non-field artifacts may be produced. Safe options and evidence: `docs/superpowers/ledger/2026-11-18-am32-bootloader-passthrough.md`. Never write or erase the settings page from bootloader code.
 - **Single-bank recovery**: Manifest commit protects against booting an interrupted app, but bootloader damage still requires manual STC ISP recovery.
 - **Reset gate**: Verify software reset register behavior. If unresolved, require manual selected-ESC power cycle during the first update implementation.
-- **License gate**: Reference bootloader license/provenance is not established; no code copying until reviewed.
+- **License gate — RESOLVED, NO COPY (2026-11-19)**: `ref/Icey7122_AM32_AI8051U` has no LICENSE/COPYING/NOTICE and no SPDX/copyright headers; its header names the AlkaMotors lineage and the sibling `ref/AM32-bootloader` is GPL-3.0, but the port's own terms are undeclared. Do not copy reference code; implement independent source and cite the repository URL. Revisit only if a provenance review proves license/commit coverage.
 
 ## Implementation Sequence (only after explicit approval)
 
@@ -136,6 +150,8 @@ Thus maintenance-label order maps to pictured motors `[1,4,6,2,3,5]`. An indepen
 - [x] DeepSeek-fast audit completed; no files/hardware touched. Incorporated boot-marker/settings erase, incomplete-image boot, broadcast relay, reset parser, clock, IAP upper-bound, UART ownership, UID enrollment and boot profile findings.
 - [x] Independently verified service label order `[1,4,6,2,3,5]` from AP motor angle table and stated top-view FRD convention; the audit's alternative ordering used the opposite angle sense.
 - [x] User selected ISP bootstrap, FC passthrough, SERIAL_CONTROL API, existing bus, UID target and bounded post-reset handshake.
+- [x] Task 1 (2026-11-19): traced the vendored stcgal AI8051U ISP path; confirmed the whole-64 KB erase includes the settings page, no read/backup path exists, and the combined field image is blocked. Evidence: `docs/superpowers/ledger/2026-11-18-am32-bootloader-passthrough.md`.
+- [x] Task 1 (2026-11-19): confirmed the reference bootloader has no declared license; no code copy.
 - [ ] User reviews and explicitly approves this revised v2 design.
 - [ ] Create implementation plan after approval; implement only approved scope.
 - [ ] Run host/static/build tests; hardware remains untouched.
