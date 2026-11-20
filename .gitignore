@@ -15,3 +15,8 @@ ref/
 
 # Codegraph index cache
 .codegraph/
+
+# BootApp experimental profile outputs (non-deployable, separate build)
+firmware/BootApp/Objects/
+firmware/BootApp/Listings/
+firmware/BootApp/uv4_*.log
