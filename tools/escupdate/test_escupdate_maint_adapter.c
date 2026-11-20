@@ -687,30 +687,8 @@ static void test_full_session_and_ack_context(void)
     CHECK_U16((uint16_t)fixture.last_image_crc32,
               (uint16_t)(crc & 0xFFFFu));
 
-    /* The Task 2 session numbers DATA from 0.  A jump is refused and the
-     * DATA ACK always carries the block sequence low byte. */
-    seq++;
-    frame_init(&frame, ESCBUS_TYPE_MAINT_DATA, LOCAL_NODE, seq,
-               payload, build_data(payload, token, 1u, 0ul, test_image,
-                                   FIRST_CHUNK));
-    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
-             ESCUPDATE_MAINT_ADAPTER_ACK);
-    expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_DATA, seq);
-    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_SEQUENCE);
-    CHECK_U8(ack.series, 1u);
-    CHECK_U16(ack.token, token);
-
-    seq++;
-    frame_init(&frame, ESCBUS_TYPE_MAINT_DATA, LOCAL_NODE, seq,
-               payload, build_data(payload, token, 0u, 4ul, test_image,
-                                   FIRST_CHUNK));
-    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
-             ESCUPDATE_MAINT_ADAPTER_ACK);
-    expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_DATA, seq);
-    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_OFFSET);
-    CHECK_U8(ack.series, 0u);
-    CHECK_U16(ack.token, token);
-
+    /* The wire sequence starts at one and maps to Task 2's zero-based
+     * internal counter. Zero and jumps are refused. */
     seq++;
     frame_init(&frame, ESCBUS_TYPE_MAINT_DATA, LOCAL_NODE, seq,
                payload, build_data(payload, token, 0u, 0ul, test_image,
@@ -718,14 +696,25 @@ static void test_full_session_and_ack_context(void)
     CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
              ESCUPDATE_MAINT_ADAPTER_ACK);
     expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_DATA, seq);
-    CHECK_U8(ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_SEQUENCE);
     CHECK_U8(ack.series, 0u);
+    CHECK_U16(ack.token, 0u);
+
+    seq++;
+    frame_init(&frame, ESCBUS_TYPE_MAINT_DATA, LOCAL_NODE, seq,
+               payload, build_data(payload, token, 1u, 4ul, test_image,
+                                   FIRST_CHUNK));
+    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+             ESCUPDATE_MAINT_ADAPTER_ACK);
+    expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_DATA, seq);
+    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_OFFSET);
+    CHECK_U8(ack.series, 1u);
     CHECK_U16(ack.token, token);
 
     seq++;
     frame_init(&frame, ESCBUS_TYPE_MAINT_DATA, LOCAL_NODE, seq,
-               payload, build_data(payload, token, 1u, FIRST_CHUNK,
-                                   &test_image[FIRST_CHUNK], SECOND_CHUNK));
+               payload, build_data(payload, token, 1u, 0ul, test_image,
+                                   FIRST_CHUNK));
     CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
              ESCUPDATE_MAINT_ADAPTER_ACK);
     expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_DATA, seq);
@@ -735,7 +724,18 @@ static void test_full_session_and_ack_context(void)
 
     seq++;
     frame_init(&frame, ESCBUS_TYPE_MAINT_DATA, LOCAL_NODE, seq,
-               payload, build_data(payload, token, 2u,
+               payload, build_data(payload, token, 2u, FIRST_CHUNK,
+                                   &test_image[FIRST_CHUNK], SECOND_CHUNK));
+    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+             ESCUPDATE_MAINT_ADAPTER_ACK);
+    expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_DATA, seq);
+    CHECK_U8(ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(ack.series, 2u);
+    CHECK_U16(ack.token, token);
+
+    seq++;
+    frame_init(&frame, ESCBUS_TYPE_MAINT_DATA, LOCAL_NODE, seq,
+               payload, build_data(payload, token, 3u,
                                    FIRST_CHUNK + SECOND_CHUNK,
                                    &test_image[FIRST_CHUNK + SECOND_CHUNK],
                                    THIRD_CHUNK));
@@ -743,7 +743,7 @@ static void test_full_session_and_ack_context(void)
              ESCUPDATE_MAINT_ADAPTER_ACK);
     expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_DATA, seq);
     CHECK_U8(ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(ack.series, 2u);
+    CHECK_U8(ack.series, 3u);
     CHECK_U16(ack.token, token);
     CHECK_U16(fixture.write_calls, 3u);
 

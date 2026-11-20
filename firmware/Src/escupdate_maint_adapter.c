@@ -376,7 +376,14 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
         msg.kind = ESCUPDATE_KIND_DATA;
         msg.node = frame->dst;
         msg.token = data.token;
-        msg.sequence = data.sequence;
+        /* The wire contract starts at 1; Task 2 keeps a zero-based internal
+         * counter for compatibility with its existing host model. */
+        if (data.sequence == 0u) {
+            ack->status = ESCBUS_MAINT_ERR_SEQUENCE;
+            ack->series = 0u;
+            return ESCUPDATE_MAINT_ADAPTER_ACK;
+        }
+        msg.sequence = (uint16_t)(data.sequence - 1u);
         msg.offset = ESCUPDATE_APP_ORIGIN + data.offset;
         msg.length = (uint16_t)data.chunk_len;
         result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg,
