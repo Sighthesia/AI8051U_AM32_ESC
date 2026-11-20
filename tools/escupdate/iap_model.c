@@ -298,6 +298,17 @@ iap_result_t iap_read_crc(iap_model_t *model,
     return IAP_OK;
 }
 
+iap_result_t iap_read_bytes(iap_model_t *model,
+                            uint32_t address,
+                            uint8_t *data,
+                            uint16_t length)
+{
+    if (data == 0) {
+        return IAP_ERR_RANGE;
+    }
+    return iap_read_raw(model, address, data, length);
+}
+
 iap_result_t iap_manifest_invalidate(iap_model_t *model,
                                      const escupdate_manifest_t *pending)
 {

@@ -23,6 +23,13 @@ The BootApp window is not duplicated here: this runner imports the Task 2a
 ``escupdate_protocol.h`` to prove the C macros still equal ``APP_ORIGIN`` and
 ``APP_LIMIT``.  No Intel HEX parsing lives in this directory.
 
+The loader-transaction tests additionally compile
+``tools/escupdate/loader_transaction.c``: a host-only composition of the real
+legacy byte parser, the real typed maintenance adapter and gate, the real
+startup window policy and the RAM IAP model.  Requests are fed as wire bytes and
+replies are parsed back with a second real parser, so the ACK bytes are proven
+end to end.  Nothing in ``firmware/Bootloader`` changes for that suite.
+
 Usage:
     python3 tools/escupdate/run_host_tests.py            # build + run
     python3 tools/escupdate/run_host_tests.py --keep     # keep the binary
@@ -49,12 +56,14 @@ TEST_MAINT_C = os.path.join(HERE, "test_escupdate_maint.c")
 TEST_WINDOW_C = os.path.join(HERE, "test_escupdate_boot_window.c")
 TEST_BOOTLOADER_C = os.path.join(HERE, "test_bootloader_validation.c")
 TEST_MAINT_ADAPTER_C = os.path.join(HERE, "test_escupdate_maint_adapter.c")
+TEST_LOADER_TRANSACTION_C = os.path.join(HERE, "test_loader_transaction.c")
 SRC_C = os.path.join(REPO, "firmware", "Src", "escupdate_protocol.c")
 MAINT_C = os.path.join(REPO, "firmware", "Src", "escupdate_maint.c")
 MAINT_ADAPTER_C = os.path.join(REPO, "firmware", "Src",
                                "escupdate_maint_adapter.c")
 ESCBUS_C = os.path.join(REPO, "firmware", "Src", "escbus.c")
 IAP_MODEL_C = os.path.join(HERE, "iap_model.c")
+LOADER_TRANSACTION_C = os.path.join(HERE, "loader_transaction.c")
 BOOT_WINDOW_C = os.path.join(REPO, "firmware", "Bootloader", "Src",
                              "boot_window.c")
 BOOTLOADER_VALIDATION_C = os.path.join(
@@ -173,8 +182,9 @@ def main() -> int:
     args = parser.parse_args()
 
     for path in (TEST_C, TEST_IAP_C, TEST_MAINT_C, TEST_WINDOW_C,
-                 TEST_BOOTLOADER_C, TEST_MAINT_ADAPTER_C, SRC_C, MAINT_C,
-                 MAINT_ADAPTER_C, ESCBUS_C, IAP_MODEL_C, BOOT_WINDOW_C,
+                 TEST_BOOTLOADER_C, TEST_MAINT_ADAPTER_C,
+                 TEST_LOADER_TRANSACTION_C, SRC_C, MAINT_C, MAINT_ADAPTER_C,
+                 ESCBUS_C, IAP_MODEL_C, LOADER_TRANSACTION_C, BOOT_WINDOW_C,
                  BOOTLOADER_VALIDATION_C, IMAGE_MANIFEST):
         if not os.path.isfile(path):
             print("missing source: %s" % path)
@@ -219,6 +229,14 @@ def main() -> int:
                               [MAINT_ADAPTER_C, MAINT_C, SRC_C, ESCBUS_C,
                                IAP_MODEL_C],
                               args.keep):
+            return 1
+        if not _build_and_run(args.cc, flags, workdir,
+                              "test_loader_transaction",
+                              TEST_LOADER_TRANSACTION_C,
+                              [LOADER_TRANSACTION_C, MAINT_ADAPTER_C, MAINT_C,
+                               SRC_C, ESCBUS_C, IAP_MODEL_C, BOOT_WINDOW_C],
+                              args.keep,
+                              extra_includes=[BOOT_WINDOW_INC]):
             return 1
 
     return 0

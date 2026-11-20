@@ -177,6 +177,18 @@ iap_result_t iap_read_crc(iap_model_t *model,
                           uint32_t *crc32);
 
 /*
+ * Raw readback of `length` bytes into `data`.  This is the byte-level read the
+ * startup-window policy needs for the manifest record and the declared image;
+ * completion is reported by the return value and the bytes are only valid on
+ * IAP_OK.  It consumes the injected read-fault counter exactly like
+ * iap_read_crc(), so a failed or partial read is observable.
+ */
+iap_result_t iap_read_bytes(iap_model_t *model,
+                            uint32_t address,
+                            uint8_t *data,
+                            uint16_t length);
+
+/*
  * Invalidate: erase the manifest page, write the pending 16-byte record,
  * read it back and require that it is not decodable as committed.  OK is the
  * confirmation the caller needs before the first app erase.  The permission
