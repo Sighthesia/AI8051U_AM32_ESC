@@ -6,17 +6,24 @@
  * No transport is implemented in this increment, so this build never creates
  * or accepts a maintenance message.  The only work is:
  *
- *   1. start TMR0 as a nominal 1 us tick source;
- *   2. seed a 32-bit monotonic microsecond accumulator from a coherent sample;
- *   3. call boot_window_poll() on every pass with no RX path at all;
- *   4. stop after the one-shot boot decision or a bounded sample limit.
+ *   1. apply the product HIRC 40 MHz trim sequence with a bounded stability
+ *      wait (bootloader_clock_init);
+ *   2. start TMR0 as a nominal 1 us tick source, only when step 1 returned
+ *      success;
+ *   3. seed a 32-bit monotonic microsecond accumulator from a coherent sample;
+ *   4. call boot_window_poll() on every pass with no RX path at all;
+ *   5. stop after the one-shot boot decision or a bounded sample limit.
  *
  * The boot decision is stored in RAM only.  This file never jumps to the app,
- * resets the MCU, drives a GPIO/PWM/gate, enables an interrupt or touches an
- * IAP register.  If the coherent timer read fails, or the wait loop reaches
- * its sample limit without a policy decision, the diagnostic mode reports
- * BOOTLOADER_DIAG_TIME_UNAVAILABLE and the final state stays undecided.  It
- * must not be read as an app-boot authorization.
+ * resets the MCU, drives a GPIO/PWM/gate, enables an interrupt or issues an
+ * IAP command.  The only IAP-related register write is the IAP_TPS clock
+ * parameter inside bootloader_clock_init; there is no flash operation.  If the
+ * trim setup fails, the diagnostic mode reports
+ * BOOTLOADER_DIAG_CLOCK_UNAVAILABLE and TMR0 is never started.  If the
+ * coherent timer read fails, or the wait loop reaches its sample limit without
+ * a policy decision, the diagnostic mode reports
+ * BOOTLOADER_DIAG_TIME_UNAVAILABLE and the final state stays undecided.  None
+ * of these may be read as an app-boot authorization.
  *
  * There is deliberately no target identity here.  The policy needs a UID and
  * Node to initialize its embedded session; a reserved, non-discoverable
@@ -45,13 +52,14 @@ void main(void)
     bootloader_timer_t timer;
     boot_window_t window;
     boot_window_state_t state;
+    bootloader_clock_status_t clock_status;
     uint16_t raw;
     uint32_t now_us;
     uint32_t samples;
 
     /* No interrupt source is used: TMR0 is polled and the policy has no
      * asynchronous entry.  Keeping EA clear also means the diagnostic loop
-     * below cannot be re-entered. */
+     * below cannot be re-entered; bootloader_clock_init keeps it clear too. */
     EA = 0;
 
     bootloader_diag_mode = BOOTLOADER_DIAG_RUNNING;
@@ -59,8 +67,12 @@ void main(void)
     bootloader_diag_now_us = 0ul;
     bootloader_diag_samples = 0ul;
 
-    bootloader_timer_start();
-    if (bootloader_timer_read_raw(&raw) == 0u) {
+    /* Clock first: the timer start below refuses to run unless this returned
+     * success, and IAP_TPS is only written inside a successful sequence. */
+    clock_status = bootloader_clock_init();
+    if (bootloader_timer_start(clock_status) == 0u) {
+        bootloader_diag_mode = BOOTLOADER_DIAG_CLOCK_UNAVAILABLE;
+    } else if (bootloader_timer_read_raw(&raw) == 0u) {
         bootloader_diag_mode = BOOTLOADER_DIAG_TIME_UNAVAILABLE;
     } else {
         bootloader_timer_seed(&timer, raw);

@@ -44,6 +44,8 @@ MAP = os.path.join(BOOTLOADER_DIR, "Listings", "Bootloader",
                    "AI8051U_Bootloader.map")
 LISTING = os.path.join(BOOTLOADER_DIR, "Listings", "Bootloader",
                        "bootloader_validation.lst")
+BOOTLOADER_README = os.path.join(BOOTLOADER_DIR, "README.md")
+VALIDATION_C = os.path.join(BOOTLOADER_DIR, "Src", "bootloader_validation.c")
 TARGETS_H = os.path.join(FW, "Inc", "targets.h")
 PERIPHERALS_C = os.path.join(FW, "Mcu", "8051u", "Src", "peripherals.c")
 
@@ -75,13 +77,27 @@ EXPECTED_LIBRARIES = {"c2sxs.lib"}
 # loop and its hardware helpers must not call or expose it.
 FORBIDDEN_IDENTIFIERS = (
     "IAP_CONTR", "IAP_DATA", "IAP_ADDRL", "IAP_ADDRH", "IAP_ADDRE",
-    "IAP_TRIG", "IAP_TPS", "RSTFLAG", "SWRST",
+    "IAP_TRIG", "RSTFLAG", "SWRST",
     "UART1_Init", "UN_UART_Init", "telem_UART_Init",
     "PWMA", "PWMB", "gpio_mode_set", "GPIO_Init",
-    "DRV_ENABLE", "DRV_NFAULT", "CHIPID",
+    "DRV_ENABLE", "DRV_NFAULT",
 )
 FORBIDDEN_TRANSPORT = (
     "escupdate_session_accept", "boot_window_accept_message",
+)
+
+# The clock trim is the one permitted register-level addition, and only in the
+# hardware half of this module: CHIPID18/CHIPID24 are the die's factory 40 MHz
+# trim bytes and IAP_TPS is a clock parameter, not an IAP operation.  These
+# names are refused everywhere else in the Bootloader tree.
+CLOCK_TRIM_IDENTIFIERS = ("CHIPID18", "CHIPID24", "IAP_TPS")
+
+# Every register whose value the product's configSystemClock() sets and whose
+# value the validation clock setup must reproduce, in this order.  MCLKOCR is
+# excluded here because the product value is a build macro (see BL-16).
+CLOCK_SEQUENCE_REGISTERS = (
+    "CLKSEL", "USBCLK", "IRC48MCR", "HIRCCR", "CLKDIV", "IRTRIM",
+    "VRTRIM", "IRCBAND", "HSCLKDIV", "TFPU_CLKDIV", "DMAIR",
 )
 
 sys.path.insert(0, os.path.join(FW, "DirectApp", "tools"))
@@ -206,6 +222,43 @@ def _validation_sources() -> list[str]:
         os.path.join(BOOTLOADER_DIR, "Src", "bootloader_validation.c"),
         os.path.join(BOOTLOADER_DIR, "Inc", "bootloader_validation.h"),
     ]
+
+
+def _function_body(code_text: str, name: str) -> str:
+    """Return the brace-matched body of ``name`` from comment-free C text."""
+    match = re.search(r"\b" + re.escape(name) + r"\s*\([^)]*\)\s*\{",
+                      code_text)
+    if match is None:
+        return ""
+    depth = 0
+    for index in range(match.end() - 1, len(code_text)):
+        character = code_text[index]
+        if character == "{":
+            depth += 1
+        elif character == "}":
+            depth -= 1
+            if depth == 0:
+                return code_text[match.end():index]
+    return ""
+
+
+def _normalise_value(value: str) -> str:
+    return re.sub(r"\s+", "", value).lower()
+
+
+def _clock_sequence(body: str) -> list[tuple[str, str]]:
+    """Ordered (register, value) pairs of the clock registers in ``body``."""
+    sequence: list[tuple[str, str]] = []
+    for match in re.finditer(r"\b([A-Z][A-Z0-9_]*)\s*=\s*([^;]+);", body):
+        register = match.group(1)
+        if register in CLOCK_SEQUENCE_REGISTERS:
+            sequence.append((register, _normalise_value(match.group(2))))
+    return sequence
+
+
+def _statement_at(body: str, pattern: str) -> int:
+    match = re.search(pattern, body)
+    return match.start() if match is not None else -1
 
 
 def check_project(path: str = PROJECT) -> list[Check]:
@@ -359,7 +412,8 @@ def check_project(path: str = PROJECT) -> list[Check]:
                                     validation_code)]
     results.append(Check(
         "BL-11",
-        "Bootloader sources contain no IAP, UART, PWM/GPIO or transport path",
+        "Bootloader sources contain no IAP command, UART, PWM/GPIO or "
+        "transport path",
         not found and not found_transport
         and re.search(r"\binterrupt\s+\d", code_text) is None
         and re.search(r"\bEA\s*=\s*1\b", code_text) is None,
@@ -404,6 +458,111 @@ def check_project(path: str = PROJECT) -> list[Check]:
         and "boot_window_accept_message" not in main_code
         and "for (;;)" in main_code,
         "init/poll/read/bound/terminal-loop must all be present",
+    ))
+
+    # The clock trim is the only register-level addition allowed, and only in
+    # the hardware half of the validation module.  A CHIPID index other than
+    # the two documented trim bytes, or IAP_TPS anywhere else, fails here.
+    trim_offenders: list[str] = []
+    chipid_names: set[str] = set()
+    for path in _bootloader_sources():
+        text = _strip_c_comments(_read(path))
+        names = set(re.findall(r"\bCHIPID\d+\b", text))
+        chipid_names |= names
+        in_hardware_half = os.path.abspath(path) == os.path.abspath(VALIDATION_C)
+        for name in CLOCK_TRIM_IDENTIFIERS:
+            if name in names and not in_hardware_half:
+                trim_offenders.append("%s:%s" % (os.path.basename(path), name))
+        if "IAP_TPS" in text and not in_hardware_half:
+            trim_offenders.append("%s:IAP_TPS" % os.path.basename(path))
+    results.append(Check(
+        "BL-14",
+        "only the hardware module reads the two factory trim bytes",
+        not trim_offenders and chipid_names == {"CHIPID18", "CHIPID24"},
+        "offenders=%s chipid=%s"
+        % (trim_offenders or "none", sorted(chipid_names) or "none"),
+    ))
+
+    validation_c = _read(VALIDATION_C)
+    clock_body = _function_body(_strip_c_comments(validation_c),
+                                "bootloader_clock_init")
+    div4_at = _statement_at(clock_body, r"\bCLKDIV\s*=\s*0x04\s*;")
+    irtrim_at = _statement_at(clock_body, r"\bIRTRIM\s*=\s*CHIPID18\s*;")
+    vrtim_at = _statement_at(clock_body, r"\bVRTRIM\s*=\s*CHIPID24\s*;")
+    band_at = _statement_at(
+        clock_body, r"\bIRCBAND\s*=\s*\(\s*IRCBAND\s*&\s*0x3C\s*\)\s*\|\s*0x03\s*;")
+    div1_at = _statement_at(clock_body, r"\bCLKDIV\s*=\s*0x00\s*;")
+    iap_tps_at = _statement_at(
+        clock_body,
+        r"\bIAP_TPS\s*=\s*\(uint8_t\)\s*BOOTLOADER_CPU_FREQUENCY_MHZ\s*;")
+    clock_order = div4_at < irtrim_at < vrtim_at < band_at < div1_at < iap_tps_at
+    bounded = ("bootloader_clock_poll_step" in clock_body
+               and re.search(r"\bwhile\b", clock_body) is None)
+    interrupts_stay_off = ("__disable_irq" in clock_body
+                           and "__enable_irq" not in clock_body)
+    hirc_bound = re.search(
+        r"#define\s+BOOTLOADER_HIRC_STABLE_POLLS\s+(0x[0-9A-Fa-f]+|\d+)u",
+        header)
+    results.append(Check(
+        "BL-15",
+        "clock setup applies CHIPID18/CHIPID24 before IAP_TPS, with a "
+        "bounded HIRC wait and no interrupt enable",
+        bool(clock_body) and clock_order and bounded and interrupts_stay_off
+        and bool(hirc_bound)
+        and _statement_at(clock_body, r"\bMCLKOCR\s*=\s*0x00\s*;") < iap_tps_at
+        and _statement_at(clock_body, r"\bDMAIR\s*=\s*0x3E\s*;") < iap_tps_at,
+        "order=%s bounded=%s interrupts=%s bound=%s"
+        % (clock_order, bounded, interrupts_stay_off,
+           hirc_bound.group(1) if hirc_bound else "missing"),
+    ))
+
+    product_body = _function_body(_strip_c_comments(periph),
+                                  "configSystemClock")
+    product_sequence = _clock_sequence(product_body)
+    validation_sequence = _clock_sequence(clock_body)
+    product_iap_tps = re.search(r"\bIAP_TPS\s*=\s*CPU_FREQUENCY_MHZ\s*;",
+                                periph)
+    results.append(Check(
+        "BL-16",
+        "validation clock registers reuse the product configSystemClock "
+        "sequence value for value, in order",
+        bool(product_sequence) and product_sequence == validation_sequence
+        and bool(product_iap_tps),
+        "product=%s validation=%s product_IAP_TPS=%s"
+        % (product_sequence or "missing", validation_sequence or "missing",
+           "CPU_FREQUENCY_MHZ" if product_iap_tps else "missing"),
+    ))
+
+    timer_start_body = _function_body(_strip_c_comments(validation_c),
+                                      "bootloader_timer_start")
+    clock_init_at = _statement_at(main_code, r"\bbootloader_clock_init\s*\(\s*\)")
+    timer_start_at = _statement_at(main_code,
+                                   r"\bbootloader_timer_start\s*\(\s*clock_status\s*\)")
+    first_read_at = _statement_at(main_code,
+                                  r"\bbootloader_timer_read_raw\s*\(")
+    results.append(Check(
+        "BL-17",
+        "TMR0 starts only from a successful clock-init result",
+        clock_init_at >= 0 and timer_start_at > clock_init_at
+        and 0 <= first_read_at
+        and main_code.count("bootloader_timer_start(") == 1
+        and "BOOTLOADER_DIAG_CLOCK_UNAVAILABLE" in main_code
+        and "bootloader_clock_status_ok" in timer_start_body,
+        "clock_init@%d timer_start@%d first_read@%d calls=%d gate=%s"
+        % (clock_init_at, timer_start_at, first_read_at,
+           main_code.count("bootloader_timer_start("),
+           "in timer_start" if "bootloader_clock_status_ok" in
+           timer_start_body else "missing"),
+    ))
+
+    readme = _read(BOOTLOADER_README)
+    results.append(Check(
+        "BL-18",
+        "documentation keeps the physical clock/timing measurement as an "
+        "open gate instead of claiming it",
+        "no physical clock measurement" in readme
+        and "CHIPID18" in readme and "IAP_TPS" in readme,
+        "README=%s" % os.path.relpath(BOOTLOADER_README, REPO),
     ))
     return results
 

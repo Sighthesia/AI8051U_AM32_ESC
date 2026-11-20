@@ -2,8 +2,9 @@
  * Host tests for the bootloader validation helpers.
  *
  * firmware/Bootloader/Src/bootloader_validation.c is compiled directly.  Only
- * its pure timer and address-policy half exists under BOOTLOADER_HOST_TEST, so
- * no MCU header, register or flash access is part of this test.
+ * its pure half exists under BOOTLOADER_HOST_TEST: the timer accumulator, the
+ * bounded HIRC-stability poll/status decision and the read address policy.  No
+ * MCU header, register, clock or flash access is part of this test.
  */
 
 #include <stdio.h>
@@ -135,6 +136,71 @@ static void test_read_range_rejects(void)
     CHECK(bootloader_read_range_ok(0xFFFFFFFEul, 2u) == 0u);
 }
 
+static void test_clock_poll_reports_stable(void)
+{
+    bootloader_clock_poll_t poll;
+
+    /* Bound is a real bound, not zero and not an unbounded sentinel. */
+    CHECK(BOOTLOADER_HIRC_STABLE_POLLS != 0u);
+
+    bootloader_clock_poll_init(&poll);
+    CHECK(poll.remaining == (uint16_t)BOOTLOADER_HIRC_STABLE_POLLS);
+
+    /* Already stable: success on the first poll and no budget consumed. */
+    CHECK(bootloader_clock_poll_step(&poll, 1u) == BOOTLOADER_CLOCK_OK);
+    CHECK(poll.remaining == (uint16_t)BOOTLOADER_HIRC_STABLE_POLLS);
+
+    /* Stability observed after the bound is spent is still success: the flag
+     * is the hardware condition, the bound only limits waiting. */
+    bootloader_clock_poll_init(&poll);
+    poll.remaining = 0u;
+    CHECK(bootloader_clock_poll_step(&poll, 1u) == BOOTLOADER_CLOCK_OK);
+
+    /* Stability observed on the last pending poll is success, not timeout. */
+    bootloader_clock_poll_init(&poll);
+    poll.remaining = 1u;
+    CHECK(bootloader_clock_poll_step(&poll, 1u) == BOOTLOADER_CLOCK_OK);
+}
+
+static void test_clock_poll_times_out(void)
+{
+    bootloader_clock_poll_t poll;
+    uint32_t polled;
+    uint32_t pending;
+
+    bootloader_clock_poll_init(&poll);
+
+    /* Exactly BOOTLOADER_HIRC_STABLE_POLLS unstable polls report PENDING; the
+     * next one fails closed instead of spinning. */
+    pending = 0ul;
+    for (polled = 0ul; polled < (uint32_t)BOOTLOADER_HIRC_STABLE_POLLS;
+         polled++) {
+        if (bootloader_clock_poll_step(&poll, 0u)
+            == BOOTLOADER_CLOCK_PENDING) {
+            pending++;
+        }
+    }
+    CHECK(pending == (uint32_t)BOOTLOADER_HIRC_STABLE_POLLS);
+    CHECK(poll.remaining == 0u);
+    CHECK(bootloader_clock_poll_step(&poll, 0u)
+          == BOOTLOADER_CLOCK_HIRC_TIMEOUT);
+
+    /* Still unstable and still failed after the bound: the timeout is
+     * latched in the zero budget, never reported as success. */
+    CHECK(bootloader_clock_poll_step(&poll, 0u)
+          == BOOTLOADER_CLOCK_HIRC_TIMEOUT);
+}
+
+static void test_clock_status_gate(void)
+{
+    /* Only the explicit success value may unlock the timer start.  PENDING
+     * never escapes bootloader_clock_init() and must not be accepted if it
+     * ever did. */
+    CHECK(bootloader_clock_status_ok(BOOTLOADER_CLOCK_OK) == 1u);
+    CHECK(bootloader_clock_status_ok(BOOTLOADER_CLOCK_PENDING) == 0u);
+    CHECK(bootloader_clock_status_ok(BOOTLOADER_CLOCK_HIRC_TIMEOUT) == 0u);
+}
+
 int main(void)
 {
     test_timer_sequence();
@@ -144,6 +210,9 @@ int main(void)
     test_read_range_manifest();
     test_read_range_app_window();
     test_read_range_rejects();
+    test_clock_poll_reports_stable();
+    test_clock_poll_times_out();
+    test_clock_status_gate();
 
     if (failures != 0) {
         printf("%d check(s), %d failure(s)\n", checks, failures);
