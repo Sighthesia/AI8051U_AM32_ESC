@@ -17,6 +17,10 @@ The boot design splits the 64 KiB code flash as:
 Only the BootApp window is accepted here.  Sparse records are allowed: the
 normalized image starts at ``APP_ORIGIN`` and ends at the highest address that
 was explicitly written, and holes inside that span are filled with 0xFF.
+
+The raw file is bounded before parsing: at most ``MAX_HEX_FILE_BYTES + 1``
+bytes are read, so decoding and line splitting cannot grow with an untrusted
+file size.
 """
 
 from dataclasses import dataclass
@@ -35,6 +39,18 @@ APP_LIMIT = APP_BANK + 0xF600
 RESET_OPCODE = 0x02
 """LJMP opcode required at APP_ORIGIN."""
 
+_APP_WINDOW_BYTES = APP_LIMIT - APP_ORIGIN
+
+# One data byte in its own record needs 13 characters plus CRLF.  The 64-byte
+# allowance covers a type-04 base record (17), EOF (13), one redundant base
+# record (17), and 17 bytes of slack.  For the current 0xE600-byte window this
+# yields MAX_HEX_FILE_BYTES == 883264.
+_MAX_ONE_BYTE_DATA_RECORD_BYTES = 15
+MAX_HEX_FILE_BYTES = (
+    _APP_WINDOW_BYTES * _MAX_ONE_BYTE_DATA_RECORD_BYTES + 64
+)
+"""Largest raw HEX file accepted; at most MAX_HEX_FILE_BYTES + 1 bytes are read."""
+
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 _EOF_RECORD = 0x01
 _DATA_RECORD = 0x00
@@ -51,8 +67,9 @@ class BootAppImage:
 
     ``image_bytes`` is normalized to ``APP_ORIGIN`` through the highest
     explicitly written byte, with unwritten holes set to 0xFF.
-    ``raw_sha256`` is the digest of the file exactly as read from disk.
-    ``entry_address`` is the absolute target of the reset LJMP at
+    ``raw_sha256`` is the digest of the file exactly as read from disk, not of
+    ``image_bytes``; the HEX encoding and gap filling make them different
+    identities.  ``entry_address`` is the absolute target of the reset LJMP at
     ``APP_ORIGIN``; it has already been checked to be an explicitly populated
     byte inside the BootApp window.
     """
@@ -134,11 +151,20 @@ def validate_bootapp_hex(path, *, expected_sha256=None):
     populated byte.  This does not validate the rest of the C251 vector table,
     the ABI, or whether the image should be installed.
 
-    ``expected_sha256``, when supplied, must equal the SHA-256 of the raw file
-    bytes.  It is an identity check only, not an authorization or signature.
+    The raw file is read with a hard ``MAX_HEX_FILE_BYTES`` limit; oversized
+    input is rejected before decoding or line splitting.  ``expected_sha256``
+    is checked before the file is opened and must equal the SHA-256 of the raw
+    file bytes, not of the normalized ``image_bytes``.  It is an identity check
+    only, not an authorization or signature.
     """
-    raw = Path(path).read_bytes()
     expected = _checked_expected_digest(expected_sha256)
+    with Path(path).open("rb") as handle:
+        raw = handle.read(MAX_HEX_FILE_BYTES + 1)
+    if len(raw) > MAX_HEX_FILE_BYTES:
+        raise ImageValidationError(
+            "Intel HEX file is larger than the %d-byte limit"
+            % MAX_HEX_FILE_BYTES
+        )
     raw_sha256 = hashlib.sha256(raw).hexdigest()
     if expected is not None and raw_sha256 != expected:
         raise ImageValidationError(

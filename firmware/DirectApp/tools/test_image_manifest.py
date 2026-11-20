@@ -14,6 +14,7 @@ from image_manifest import (
     APP_BANK,
     APP_LIMIT,
     APP_ORIGIN,
+    MAX_HEX_FILE_BYTES,
     BootAppImage,
     ImageValidationError,
     validate_bootapp_hex,
@@ -167,6 +168,12 @@ class DigestTests(ValidatorTestCase):
                 with self.assertRaisesRegex(ImageValidationError, "64 hexadecimal"):
                     validate_bootapp_hex(path, expected_sha256=value)
 
+    def test_malformed_expected_digest_is_checked_before_file_read(self):
+        missing = Path(self._directory.name) / "does-not-exist.hex"
+
+        with self.assertRaisesRegex(ImageValidationError, "64 hexadecimal"):
+            validate_bootapp_hex(missing, expected_sha256="abc")
+
 
 class RecordStructureTests(ValidatorTestCase):
     def test_empty_file_is_rejected(self):
@@ -228,6 +235,34 @@ class RecordStructureTests(ValidatorTestCase):
                     make_hex(hex_record(record_type, 0, b"\x00\x00")),
                     "unsupported record type",
                 )
+
+
+class FileBoundTests(ValidatorTestCase):
+    def test_limit_admits_full_window_one_byte_record_encoding(self):
+        one_byte_data_record = hex_record(0x00, 0x1000, b"\x00") + "\r\n"
+        auxiliary_records = BASE_RECORD + "\r\n" + EOF_RECORD + "\r\n"
+        maximum_encoding = (
+            (APP_LIMIT - APP_ORIGIN) * len(one_byte_data_record)
+            + len(auxiliary_records)
+        )
+
+        self.assertLessEqual(maximum_encoding, MAX_HEX_FILE_BYTES)
+
+    def test_file_larger_than_limit_is_rejected(self):
+        path = Path(self._directory.name) / "oversize.hex"
+        with path.open("wb") as handle:
+            handle.truncate(MAX_HEX_FILE_BYTES + 1)
+
+        with self.assertRaisesRegex(ImageValidationError, "larger than"):
+            validate_bootapp_hex(path)
+
+    def test_file_at_limit_is_not_rejected_for_size(self):
+        path = Path(self._directory.name) / "at-limit.hex"
+        with path.open("wb") as handle:
+            handle.truncate(MAX_HEX_FILE_BYTES)
+
+        with self.assertRaisesRegex(ImageValidationError, "start with ':'"):
+            validate_bootapp_hex(path)
 
 
 class BaseRecordTests(ValidatorTestCase):
@@ -297,6 +332,10 @@ class EofTests(ValidatorTestCase):
     def test_duplicate_eof_is_rejected(self):
         text = make_hex(entry_record(APP_ORIGIN)) + EOF_RECORD + "\n"
         self.assert_rejected(text, "after EOF")
+
+    def test_blank_line_after_eof_is_rejected(self):
+        lines = [BASE_RECORD, entry_record(APP_ORIGIN), EOF_RECORD, ""]
+        self.assert_rejected("\n".join(lines) + "\n", "after EOF")
 
     def test_eof_before_data_is_rejected(self):
         lines = [
