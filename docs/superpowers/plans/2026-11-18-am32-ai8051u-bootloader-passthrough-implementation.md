@@ -99,7 +99,7 @@
 - BootApp C251 target uses `INTVECTOR(0x1000)` and linker reservation through settings page; DirectApp remains at `0xFF0000`.
 
 - [x] Add host IAP model tests for 512-byte boundaries, lower/upper address bounds, settings rejection, manifest invalidation before erase, full-image readback CRC, full 16-byte manifest decode, torn/pending manifest, CRC mismatch and commit-last; commit (`94f08c7`, `a3c7670`, test-strength follow-up `ee5ce20`).
-- [ ] Add BootApp project profile and validator; tests assert reset/vector at `0xFF1000`, vectors relocated, app ends before `0xFFF600`, and original DirectApp retains origin/vector configuration.
+- [x] Add BootApp project profile and validator; tests assert reset/vector at `0xFF1000`, vectors relocated, app ends before `0xFFF600`, and original DirectApp retains origin/vector configuration (`bffda27`, `9617276`, `090dabb`, `4afae80`; no-flash C251 build and 26 artifact/profile checks pass).
 - [ ] Implement bounded deadline-based boot window. Idle-high with no start bit must time out; a valid committed manifest boots app; invalid/missing/pending manifest stays in loader.
 - [ ] Remove settings-byte `0x01` jump rule and `UPDATE_EEPROM_ENABLE`; settings page remains app-owned.
 - [ ] Implement product CHIPID trim and derived `IAP_TPS`; static tests compare clock and UART setup against DirectApp settings.
