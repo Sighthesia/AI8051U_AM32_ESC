@@ -5,6 +5,9 @@ The tests compile ``firmware/Src/escupdate_protocol.c`` itself, not a copy, so
 the product state machine and manifest serializer are what is exercised.  The
 maint-gate tests add ``firmware/Src/escupdate_maint.c``, the pure
 maintenance-mode policy that sits between decoded requests and that session.
+The adapter tests add ``firmware/Src/escupdate_maint_adapter.c`` and the real
+legacy-frame decoders in ``firmware/Src/escbus.c``; the adapter is fed
+pre-decoded ``escbus_frame_t`` values and never opens a UART.
 The IAP tests additionally compile ``tools/escupdate/iap_model.c``, a host-only
 RAM flash model; it never enters a firmware target.  The startup-window tests
 compile ``firmware/Bootloader/Src/boot_window.c`` directly and use the IAP
@@ -45,8 +48,12 @@ TEST_IAP_C = os.path.join(HERE, "test_escupdate_iap.c")
 TEST_MAINT_C = os.path.join(HERE, "test_escupdate_maint.c")
 TEST_WINDOW_C = os.path.join(HERE, "test_escupdate_boot_window.c")
 TEST_BOOTLOADER_C = os.path.join(HERE, "test_bootloader_validation.c")
+TEST_MAINT_ADAPTER_C = os.path.join(HERE, "test_escupdate_maint_adapter.c")
 SRC_C = os.path.join(REPO, "firmware", "Src", "escupdate_protocol.c")
 MAINT_C = os.path.join(REPO, "firmware", "Src", "escupdate_maint.c")
+MAINT_ADAPTER_C = os.path.join(REPO, "firmware", "Src",
+                               "escupdate_maint_adapter.c")
+ESCBUS_C = os.path.join(REPO, "firmware", "Src", "escbus.c")
 IAP_MODEL_C = os.path.join(HERE, "iap_model.c")
 BOOT_WINDOW_C = os.path.join(REPO, "firmware", "Bootloader", "Src",
                              "boot_window.c")
@@ -71,6 +78,7 @@ BASE_FLAGS = [
     "-Wno-sign-conversion",
     "-DESCUPDATE_HOST_TEST",
     "-DBOOTLOADER_HOST_TEST",
+    "-DESCBUS_HOST_TEST",
 ]
 
 _LAYOUT_PROBE = """
@@ -165,7 +173,8 @@ def main() -> int:
     args = parser.parse_args()
 
     for path in (TEST_C, TEST_IAP_C, TEST_MAINT_C, TEST_WINDOW_C,
-                 TEST_BOOTLOADER_C, SRC_C, MAINT_C, IAP_MODEL_C, BOOT_WINDOW_C,
+                 TEST_BOOTLOADER_C, TEST_MAINT_ADAPTER_C, SRC_C, MAINT_C,
+                 MAINT_ADAPTER_C, ESCBUS_C, IAP_MODEL_C, BOOT_WINDOW_C,
                  BOOTLOADER_VALIDATION_C, IMAGE_MANIFEST):
         if not os.path.isfile(path):
             print("missing source: %s" % path)
@@ -203,6 +212,13 @@ def main() -> int:
                               "test_bootloader_validation",
                               TEST_BOOTLOADER_C, [BOOTLOADER_VALIDATION_C],
                               args.keep, extra_includes=[BOOT_WINDOW_INC]):
+            return 1
+        if not _build_and_run(args.cc, flags, workdir,
+                              "test_escupdate_maint_adapter",
+                              TEST_MAINT_ADAPTER_C,
+                              [MAINT_ADAPTER_C, MAINT_C, SRC_C, ESCBUS_C,
+                               IAP_MODEL_C],
+                              args.keep):
             return 1
 
     return 0
