@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AI8051U ESC UID Registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "entries"],
+  "properties": {
+    "version": { "const": 1 },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["uid", "service_label", "pictured_motor", "node", "firmware_track", "isp_provenance"],
+        "properties": {
+          "uid": { "type": "string", "pattern": "^[0-9A-Fa-f]{14}$" },
+          "service_label": { "type": "integer", "minimum": 1, "maximum": 6 },
+          "pictured_motor": { "type": "integer", "minimum": 1, "maximum": 6 },
+          "node": { "type": "integer", "minimum": 1, "maximum": 6 },
+          "firmware_track": { "type": "string", "minLength": 1 },
+          "isp_provenance": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}
