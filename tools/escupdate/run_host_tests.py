@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Build and run the pure update-protocol tests on the host.
+
+The tests compile ``firmware/Src/escupdate_protocol.c`` itself, not a copy, so
+the product state machine and manifest serializer are what is exercised.
+ESCUPDATE_HOST_TEST swaps the 8051 headers for ``<stdint.h>``; no other
+difference exists between this build and a future C251 build.
+
+The BootApp window is not duplicated here: this runner imports the Task 2a
+``image_manifest`` constants and compiles a small probe against
+``escupdate_protocol.h`` to prove the C macros still equal ``APP_ORIGIN`` and
+``APP_LIMIT``.  No Intel HEX parsing lives in this directory.
+
+Usage:
+    python3 tools/escupdate/run_host_tests.py            # build + run
+    python3 tools/escupdate/run_host_tests.py --keep     # keep the binary
+    python3 tools/escupdate/run_host_tests.py --strict   # extra gcc warnings
+
+Exit code 0 on success, 1 on build failure or a failing assertion.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+
+TEST_C = os.path.join(HERE, "test_escupdate_protocol.c")
+SRC_C = os.path.join(REPO, "firmware", "Src", "escupdate_protocol.c")
+INC = os.path.join(REPO, "firmware", "Inc")
+IMAGE_MANIFEST = os.path.join(
+    REPO, "firmware", "DirectApp", "tools", "image_manifest.py"
+)
+
+# -std=c90 mirrors Keil C251's language level.  -Wconversion catches the
+# 8/16-bit truncations that matter on the target.
+BASE_FLAGS = [
+    "-std=c90",
+    "-pedantic",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-Wconversion",
+    "-Wno-sign-conversion",
+    "-DESCUPDATE_HOST_TEST",
+]
+
+_LAYOUT_PROBE = """
+#include <stdio.h>
+#include "escupdate_protocol.h"
+
+int main(void)
+{
+    printf("%lu %lu %lu\\n",
+           (unsigned long)ESCUPDATE_APP_ORIGIN,
+           (unsigned long)ESCUPDATE_APP_LIMIT,
+           (unsigned long)ESCUPDATE_MAX_IMAGE_BYTES);
+    return 0;
+}
+"""
+
+
+def _load_image_manifest():
+    spec = importlib.util.spec_from_file_location("image_manifest",
+                                                  IMAGE_MANIFEST)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("cannot load %s" % IMAGE_MANIFEST)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _checked_layout(cc, flags, workdir):
+    """Compile the header probe and compare it with Task 2a constants."""
+    probe_c = os.path.join(workdir, "layout_probe.c")
+    probe_bin = os.path.join(workdir, "layout_probe")
+    with open(probe_c, "w", encoding="ascii") as handle:
+        handle.write(_LAYOUT_PROBE)
+
+    command = [cc] + flags + ["-I", INC, "-o", probe_bin, probe_c]
+    built = subprocess.run(command)
+    if built.returncode != 0:
+        raise RuntimeError("layout probe build failed")
+
+    output = subprocess.run([probe_bin], check=True,
+                            capture_output=True, text=True).stdout.strip()
+    try:
+        origin, limit, max_image = (int(value) for value in output.split())
+    except ValueError as error:
+        raise RuntimeError("unexpected layout probe output: %r" % output) from error
+
+    manifest = _load_image_manifest()
+    expected_max = manifest.APP_LIMIT - manifest.APP_ORIGIN
+    if (origin, limit, max_image) != (manifest.APP_ORIGIN,
+                                      manifest.APP_LIMIT,
+                                      expected_max):
+        raise RuntimeError(
+            "escupdate_protocol.h layout (0x%06X, 0x%06X, 0x%X) does not "
+            "match image_manifest.py (0x%06X, 0x%06X, 0x%X)"
+            % (origin, limit, max_image, manifest.APP_ORIGIN,
+               manifest.APP_LIMIT, expected_max)
+        )
+    print("layout: APP_ORIGIN=0x%06X APP_LIMIT=0x%06X max_image=0x%X "
+          "(from image_manifest.py)" % (origin, limit, max_image))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--keep", action="store_true",
+                        help="keep the built binary in tools/escupdate")
+    parser.add_argument("--strict", action="store_true",
+                        help="add -Wcast-align=strict, -Wshadow and "
+                             "-Wstrict-prototypes")
+    parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
+    args = parser.parse_args()
+
+    for path in (TEST_C, SRC_C, IMAGE_MANIFEST):
+        if not os.path.isfile(path):
+            print("missing source: %s" % path)
+            return 1
+
+    flags = list(BASE_FLAGS)
+    if args.strict:
+        flags += ["-Wcast-align=strict", "-Wshadow", "-Wstrict-prototypes"]
+
+    with tempfile.TemporaryDirectory(prefix="escupdate_build_") as workdir:
+        try:
+            _checked_layout(args.cc, flags, workdir)
+        except RuntimeError as error:
+            print(error)
+            return 1
+
+        if args.keep:
+            out = os.path.join(HERE, "test_escupdate_protocol")
+        else:
+            out = os.path.join(workdir, "test_escupdate_protocol")
+
+        command = [args.cc] + flags + [
+            "-I", INC, "-o", out, TEST_C, SRC_C
+        ]
+        print(" ".join(command))
+        result = subprocess.run(command)
+        if result.returncode != 0:
+            print("\nbuild failed")
+            return 1
+
+        print()
+        ran = subprocess.run([out])
+        if ran.returncode != 0:
+            return ran.returncode
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
