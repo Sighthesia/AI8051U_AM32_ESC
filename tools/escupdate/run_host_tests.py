@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build and run the pure update-protocol tests on the host.
+"""Build and run the pure update and host IAP-model tests.
 
 The tests compile ``firmware/Src/escupdate_protocol.c`` itself, not a copy, so
-the product state machine and manifest serializer are what is exercised.
-ESCUPDATE_HOST_TEST swaps the 8051 headers for ``<stdint.h>``; no other
-difference exists between this build and a future C251 build.
+the product state machine and manifest serializer are what is exercised.  The
+IAP tests additionally compile ``tools/escupdate/iap_model.c``, a host-only
+RAM flash model; it never enters a firmware target.  ESCUPDATE_HOST_TEST swaps
+the 8051 headers for ``<stdint.h>``.
 
 The BootApp window is not duplicated here: this runner imports the Task 2a
 ``image_manifest`` constants and compiles a small probe against
@@ -32,7 +33,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 
 TEST_C = os.path.join(HERE, "test_escupdate_protocol.c")
+TEST_IAP_C = os.path.join(HERE, "test_escupdate_iap.c")
 SRC_C = os.path.join(REPO, "firmware", "Src", "escupdate_protocol.c")
+IAP_MODEL_C = os.path.join(HERE, "iap_model.c")
 INC = os.path.join(REPO, "firmware", "Inc")
 IMAGE_MANIFEST = os.path.join(
     REPO, "firmware", "DirectApp", "tools", "image_manifest.py"
@@ -74,6 +77,26 @@ def _load_image_manifest():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _build_and_run(cc, flags, workdir, name, test_c, extra_sources, keep):
+    if keep:
+        out = os.path.join(HERE, name)
+    else:
+        out = os.path.join(workdir, name)
+
+    command = [cc] + flags + [
+        "-I", INC, "-o", out, test_c
+    ] + extra_sources
+    print(" ".join(command))
+    result = subprocess.run(command)
+    if result.returncode != 0:
+        print("\nbuild failed: %s" % name)
+        return False
+
+    print()
+    ran = subprocess.run([out])
+    return ran.returncode == 0
 
 
 def _checked_layout(cc, flags, workdir):
@@ -120,7 +143,7 @@ def main() -> int:
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     args = parser.parse_args()
 
-    for path in (TEST_C, SRC_C, IMAGE_MANIFEST):
+    for path in (TEST_C, TEST_IAP_C, SRC_C, IAP_MODEL_C, IMAGE_MANIFEST):
         if not os.path.isfile(path):
             print("missing source: %s" % path)
             return 1
@@ -136,24 +159,14 @@ def main() -> int:
             print(error)
             return 1
 
-        if args.keep:
-            out = os.path.join(HERE, "test_escupdate_protocol")
-        else:
-            out = os.path.join(workdir, "test_escupdate_protocol")
-
-        command = [args.cc] + flags + [
-            "-I", INC, "-o", out, TEST_C, SRC_C
-        ]
-        print(" ".join(command))
-        result = subprocess.run(command)
-        if result.returncode != 0:
-            print("\nbuild failed")
+        if not _build_and_run(args.cc, flags, workdir,
+                              "test_escupdate_protocol", TEST_C,
+                              [SRC_C], args.keep):
             return 1
-
-        print()
-        ran = subprocess.run([out])
-        if ran.returncode != 0:
-            return ran.returncode
+        if not _build_and_run(args.cc, flags, workdir,
+                              "test_escupdate_iap", TEST_IAP_C,
+                              [IAP_MODEL_C, SRC_C], args.keep):
+            return 1
 
     return 0
 
