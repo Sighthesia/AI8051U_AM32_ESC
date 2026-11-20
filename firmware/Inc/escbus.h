@@ -3,9 +3,10 @@
  *
  * ESC Bus v1 的接收端实现，见 docs/ESC_BUS_PROTOCOL.md。
  *
- * 本文件只做三件事：把字节流切回帧、校验、把 CTRL 帧解码成油门与状态。
- * 它不碰硬件、不碰 UART、不碰电机——这样同一份代码能在 Keil C251 和
- * 宿主机 gcc 上各编译一次，测试才能真正跑到产品代码。
+ * 本文件只做四件事：把字节流切回帧、校验、把 CTRL 帧解码成油门与状态，
+ * 以及维护/更新通道的载荷编解码（文档 §6.4）。它不碰硬件、不碰 UART、
+ * 不碰 IAP、不碰电机——这样同一份代码能在 Keil C251 和宿主机 gcc 上各
+ * 编译一次，测试才能真正跑到产品代码。
  *
  * C251 约束（不是风格偏好）：
  *   - C90：变量必须在块首声明，不能有 // 注释之外的 C99 语法
@@ -235,6 +236,203 @@ uint8_t escbus_decode_compact(const uint8_t *buf, uint8_t len,
 
 /* 按节点地址取本节点的油门，addr 必须是 1..6。 */
 uint8_t escbus_compact_for_node(escbus_compact_ctrl_t *ctrl, uint8_t addr);
+
+/* --------------------------------------------------------------------------
+ * 维护 / 更新通道（文档 §6.4）
+ *
+ * 与 CTRL/TEL/PARAM_REQ/PARAM_RSP/NODE_CMD/NODE_INFO/NODE_ACK 完全分开的
+ * 一组 TYPE。判据只有一条：TYPE 落在 MAINT_LOCK..MAINT_ACK 之间才是维护帧，
+ * CTRL 解码器只在 TYPE=CTRL 时被调用，所以维护帧不可能被当成油门。
+ *
+ * 线格式规则（逐条都在文档 §6.4 有对应表）：
+ *   - 维护帧只能单播：请求 src=0x0、dst=1..6；应答 src=1..6、dst=0x0。
+ *     没有广播维护帧，全体节点先锁死是调用方（飞控）策略，不是线格式。
+ *   - 只有被寻址的节点回 MAINT_ACK；没有独立的 ERR 帧，失败也是 ACK。
+ *   - 多字节字段小端，与其余帧一致；CRC-16 覆盖 TYPE..PAYLOAD，高字节先发。
+ *   - 载荷总长必须 <= ESCBUS_MAX_PAYLOAD（32）。DATA 的 22 字节块上限
+ *     (ESCUPDATE_MAX_CHUNK_BYTES) 加 8 字节头是 30，留 2 字节余量。
+ *
+ * 本层只做“结构是否成立”：长度、node 范围、chunk_len 与 LEN 是否一致、
+ * 状态码是否已知。token/nonce/UID 的内容判定属于会话语义（Task 2 的
+ * escupdate_session_accept），不在编解码器里重复实现。
+ */
+#define ESCBUS_TYPE_MAINT_LOCK     0x08u
+#define ESCBUS_TYPE_MAINT_HELLO    0x09u
+#define ESCBUS_TYPE_MAINT_ENTER    0x0Au
+#define ESCBUS_TYPE_MAINT_ERASE    0x0Bu
+#define ESCBUS_TYPE_MAINT_DATA     0x0Cu
+#define ESCBUS_TYPE_MAINT_VERIFY   0x0Du
+#define ESCBUS_TYPE_MAINT_RUN      0x0Eu
+#define ESCBUS_TYPE_MAINT_ABORT    0x0Fu
+#define ESCBUS_TYPE_MAINT_EXIT     0x10u
+#define ESCBUS_TYPE_MAINT_ACK      0x11u
+
+#define ESCBUS_MAINT_FIRST_REQUEST ESCBUS_TYPE_MAINT_LOCK
+#define ESCBUS_MAINT_LAST_REQUEST  ESCBUS_TYPE_MAINT_EXIT
+
+/* 载荷长度。DATA 是唯一变长的：8 字节头 + chunk_len 字节。 */
+#define ESCBUS_MAINT_LOCK_LEN       1u
+#define ESCBUS_MAINT_HELLO_LEN      8u   /* node(1) uid(7) */
+#define ESCBUS_MAINT_ENTER_LEN      10u  /* node(1) uid(7) nonce(2) */
+#define ESCBUS_MAINT_ERASE_LEN      8u   /* token(2) image_length(2) image_crc32(4) */
+#define ESCBUS_MAINT_DATA_HEADER_LEN 8u  /* token(2) sequence(2) offset(3) chunk_len(1) */
+#define ESCBUS_MAINT_DATA_MAX_CHUNK 22u  /* 与 ESCUPDATE_MAX_CHUNK_BYTES 相同 */
+#define ESCBUS_MAINT_DATA_MAX_LEN   (ESCBUS_MAINT_DATA_HEADER_LEN + ESCBUS_MAINT_DATA_MAX_CHUNK)
+#define ESCBUS_MAINT_TOKEN_LEN      2u   /* VERIFY / RUN */
+#define ESCBUS_MAINT_EMPTY_LEN      0u   /* ABORT / EXIT */
+#define ESCBUS_MAINT_ACK_LEN        14u  /* request status node req_seq series token(2) uid(7) */
+
+/*
+ * ACK 状态码。0x00..0x03 是单调向上的成功阶梯，>= 0x10 一律是失败：
+ * 任何把“收到 ACK”当成“已刷写”的判断都必须先看这一位。
+ *
+ *   ACCEPTED     请求已受理；不证明擦除/写入/提交已完成
+ *   CRC_MATCHED  仅 VERIFY：整幅镜像 CRC 相符，但 manifest 提交未确认
+ *   VERIFIED     仅 VERIFY：CRC 相符且已提交的 manifest 回读一致
+ *   COMMITTED    仅 RUN：提交已确认，允许启动应用
+ */
+#define ESCBUS_MAINT_STATUS_ACCEPTED     0x00u
+#define ESCBUS_MAINT_STATUS_CRC_MATCHED  0x01u
+#define ESCBUS_MAINT_STATUS_VERIFIED     0x02u
+#define ESCBUS_MAINT_STATUS_COMMITTED    0x03u
+
+#define ESCBUS_MAINT_ERR_KIND      0x10u  /* 未知请求 TYPE */
+#define ESCBUS_MAINT_ERR_NODE      0x11u  /* dst / 载荷 node 与本机不符 */
+#define ESCBUS_MAINT_ERR_UID       0x12u  /* UID 不匹配 */
+#define ESCBUS_MAINT_ERR_STATE     0x13u  /* 当前状态不允许 */
+#define ESCBUS_MAINT_ERR_NONCE     0x14u  /* nonce 为 0 或重复 */
+#define ESCBUS_MAINT_ERR_TOKEN     0x15u  /* 会话 token 缺失/不符 */
+#define ESCBUS_MAINT_ERR_SEQUENCE  0x16u  /* 块序号重复或跳号 */
+#define ESCBUS_MAINT_ERR_OFFSET    0x17u  /* offset 不是下一个连续偏移 */
+#define ESCBUS_MAINT_ERR_LENGTH    0x18u  /* 载荷长度或 chunk_len 非法 */
+#define ESCBUS_MAINT_ERR_RANGE     0x19u  /* offset/chunk 超出应用区 */
+#define ESCBUS_MAINT_ERR_CRC       0x1Au  /* VERIFY 时镜像 CRC 不符 */
+#define ESCBUS_MAINT_ERR_MANIFEST  0x1Bu  /* manifest 非法或回读不符 */
+
+#define ESCBUS_MAINT_STATUS_FAILURE_FLAG 0x10u
+
+/*
+ * 每个操作只接受它自己的成功状态，其余一律算“还没有成功”：
+ *
+ *   MAINT_VERIFY -> VERIFIED    （CRC_MATCHED 只是 CRC 相符，不是成功）
+ *   MAINT_RUN    -> COMMITTED
+ *   其它请求     -> ACCEPTED
+ *
+ * 这条规则把“收到 ACK”和“操作完成”分开：VERIFY 收到 CRC_MATCHED、RUN 收到
+ * VERIFIED，都必须继续等待或中止，不能当成完成。
+ */
+uint8_t escbus_maint_status_is_success_for(uint8_t request, uint8_t status);
+
+/* 1 = 维护帧 TYPE（请求或 ACK）。 */
+uint8_t escbus_maint_is_type(uint8_t type);
+
+/* 1 = 维护请求 TYPE（MAINT_LOCK..MAINT_EXIT，不含 ACK）。 */
+uint8_t escbus_maint_is_request(uint8_t type);
+
+/* 1 = 该状态码是失败（bit4 置位）。 */
+uint8_t escbus_maint_status_is_failure(uint8_t status);
+
+/* 1 = 已知状态码。未知状态码一律整帧拒绝，不按“小于 0x10 即成功”猜。 */
+uint8_t escbus_maint_status_known(uint8_t status);
+
+/*
+ * 1 = 这条维护请求是发给本机的。规则同时定死三件事，缺一不可：
+ *   - TYPE 是维护请求（MAINT_LOCK..MAINT_EXIT，不含 ACK）
+ *   - src 是飞控（0x0）；节点之间、节点到飞控都不发请求
+ *   - dst 是本机单播地址；**广播不是维护请求**，全体先锁死是飞控侧逐个
+ *     单播 LOCK 并收齐 ACK 的策略，线格式不能表达成一条广播
+ * self_addr 必须是 1..6；飞控侧（0）不接受维护请求。
+ */
+uint8_t escbus_maint_request_for_me(uint8_t type, uint8_t src, uint8_t dst,
+                                    uint8_t self_addr);
+
+/* LOCK：node 必须 1..6。 */
+uint8_t escbus_maint_decode_lock(const uint8_t *payload, uint8_t len, uint8_t *node);
+
+/* HELLO：node 1..6 + uid[7]，UID 全 0 视为非法（不可能对应任何设备）。 */
+typedef struct escbus_maint_hello {
+    uint8_t node;
+    uint8_t uid[7];
+} escbus_maint_hello_t;
+uint8_t escbus_maint_decode_hello(const uint8_t *payload, uint8_t len,
+                                  escbus_maint_hello_t *out);
+
+/* ENTER：node + uid + nonce。nonce 为 0 由会话语义拒绝，不在解码器里。 */
+typedef struct escbus_maint_enter {
+    uint8_t  node;
+    uint8_t  uid[7];
+    uint16_t nonce;
+} escbus_maint_enter_t;
+uint8_t escbus_maint_decode_enter(const uint8_t *payload, uint8_t len,
+                                  escbus_maint_enter_t *out);
+
+/*
+ * ERASE：期望镜像长度与期望镜像 CRC32 是两个独立字段。
+ * 语义层把 CRC 放在 32 位 offset 字段里传递（Task 2），线格式上它就叫
+ * image_crc32，绝不写成地址。
+ */
+typedef struct escbus_maint_erase {
+    uint16_t token;
+    uint16_t image_length;
+    uint32_t image_crc32;
+} escbus_maint_erase_t;
+uint8_t escbus_maint_decode_erase(const uint8_t *payload, uint8_t len,
+                                  escbus_maint_erase_t *out);
+
+/*
+ * DATA：token + 块序号 + 24 位应用区偏移 + 块长度 + 块数据。
+ * 偏移是应用区内的偏移（0..ESCUPDATE_MAX_IMAGE_BYTES-1），不是绝对地址；
+ * 3 字节足以覆盖 0..0xE600 的应用区。
+ */
+typedef struct escbus_maint_data {
+    uint16_t token;
+    uint16_t sequence;
+    uint32_t offset;      /* 24 位，取自 3 个小端字节 */
+    uint8_t  chunk_len;   /* 1..ESCBUS_MAINT_DATA_MAX_CHUNK */
+    uint8_t  chunk[ESCBUS_MAINT_DATA_MAX_CHUNK];
+} escbus_maint_data_t;
+uint8_t escbus_maint_decode_data(const uint8_t *payload, uint8_t len,
+                                 escbus_maint_data_t *out);
+
+/* VERIFY / RUN：只有 token。 */
+uint8_t escbus_maint_decode_token(const uint8_t *payload, uint8_t len,
+                                  uint16_t *token);
+
+/* ABORT / EXIT：长度为 0。 */
+uint8_t escbus_maint_decode_empty(const uint8_t *payload, uint8_t len);
+
+/*
+ * ACK：节点对一条维护请求的唯一应答。token 只在 ENTER 成功时有效，uid 只在
+ * HELLO/ENTER 成功时有效，其余场合必须为 0；这两条由会话层填写，解码器只
+ * 原样取出，不做“是否该有值”的判断。
+ */
+typedef struct escbus_maint_ack {
+    uint8_t  request;      /* 被应答的请求 TYPE */
+    uint8_t  status;       /* 状态码 */
+    uint8_t  node;         /* 应答节点地址 1..6，等于帧头 src */
+    uint8_t  request_seq;  /* 被应答请求帧的 SEQ，原样回显 */
+    uint8_t  series;       /* DATA：块序号低字节，其余为 0 */
+    uint16_t token;        /* 会话 token：ENTER/DATA/VERIFY/RUN 有效 */
+    uint8_t  uid[7];       /* HELLO/ENTER 的节点 UID */
+} escbus_maint_ack_t;
+
+/*
+ * ACK 与请求的对应关系（飞控侧必须逐项核对，缺一不可）：
+ *   - ack.request    == 刚发出的请求 TYPE
+ *   - ack.node       == 帧头 src == 该请求的帧头 dst
+ *   - frame.dst      == 0x0（飞控）
+ *   - ack.request_seq == 该请求帧的 SEQ（陈旧应答在这里被拒绝）
+ *   - ack.token      == 会话 token（仅 ENTER/DATA/VERIFY/RUN；其余应为 0）
+ * 只有 escbus_maint_status_is_success_for(request, status) 为 1 才代表该操作
+ * 完成。token 字段的填写规则：会话相关请求成功时回显 token；LOCK/HELLO/
+ * ABORT/EXIT 填 0；ERR_TOKEN 时节点无法确认 token，填 0。
+ */
+uint8_t escbus_maint_decode_ack(const uint8_t *payload, uint8_t len,
+                                escbus_maint_ack_t *out);
+
+/* 编码一条 ACK。capacity 必须 >= ESCBUS_MAINT_ACK_LEN。 */
+uint8_t escbus_maint_encode_ack(const escbus_maint_ack_t *ack,
+                                uint8_t *out, uint8_t capacity);
 
 /* ---- CRC ---- */
 

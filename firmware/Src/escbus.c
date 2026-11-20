@@ -421,4 +421,275 @@ uint8_t escbus_compact_for_node(escbus_compact_ctrl_t *ctrl, uint8_t addr)
     return 1u;
 }
 
+/* --------------------------------------------------------------------------
+ * 维护 / 更新通道（文档 §6.4）
+ *
+ * 这一节只做结构校验：长度、node 范围、chunk_len 与 LEN 是否一致、状态码
+ * 是否已知。token/nonce/UID 的语义判定在 escupdate_session_accept() 里，
+ * 不在这里重复——否则两层各有一套规则，改一处就会不一致。
+ *
+ * 关于 CRC 字节序：与帧其余部分一致，高字节先发。ACK 的编码函数是这一层
+ * 唯一向上提供字节的函数，所以这里必须与 escbus_finish() 的读取顺序一致；
+ * 两侧宿主测试都用生成器向量断言这一点。
+ * -------------------------------------------------------------------------- */
+static uint16_t escbus_maint_le16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8));
+}
+
+static uint32_t escbus_maint_le24(const uint8_t *p)
+{
+    return (uint32_t)((uint32_t)p[0]
+                      | ((uint32_t)p[1] << 8)
+                      | ((uint32_t)p[2] << 16));
+}
+
+static uint8_t escbus_maint_node_valid(uint8_t node)
+{
+    return (uint8_t)(node >= ESCBUS_ADDR_FIRST_NODE &&
+                     node <= ESCBUS_ADDR_LAST_NODE);
+}
+
+uint8_t escbus_maint_is_type(uint8_t type)
+{
+    return (uint8_t)(type >= ESCBUS_TYPE_MAINT_LOCK &&
+                     type <= ESCBUS_TYPE_MAINT_ACK);
+}
+
+uint8_t escbus_maint_is_request(uint8_t type)
+{
+    return (uint8_t)(type >= ESCBUS_MAINT_FIRST_REQUEST &&
+                     type <= ESCBUS_MAINT_LAST_REQUEST);
+}
+
+uint8_t escbus_maint_status_is_failure(uint8_t status)
+{
+    return (uint8_t)((status & ESCBUS_MAINT_STATUS_FAILURE_FLAG) ? 1u : 0u);
+}
+
+uint8_t escbus_maint_status_is_success_for(uint8_t request, uint8_t status)
+{
+    switch (request) {
+    case ESCBUS_TYPE_MAINT_VERIFY:
+        return (uint8_t)(status == ESCBUS_MAINT_STATUS_VERIFIED ? 1u : 0u);
+    case ESCBUS_TYPE_MAINT_RUN:
+        return (uint8_t)(status == ESCBUS_MAINT_STATUS_COMMITTED ? 1u : 0u);
+    case ESCBUS_TYPE_MAINT_LOCK:
+    case ESCBUS_TYPE_MAINT_HELLO:
+    case ESCBUS_TYPE_MAINT_ENTER:
+    case ESCBUS_TYPE_MAINT_ERASE:
+    case ESCBUS_TYPE_MAINT_DATA:
+    case ESCBUS_TYPE_MAINT_ABORT:
+    case ESCBUS_TYPE_MAINT_EXIT:
+        return (uint8_t)(status == ESCBUS_MAINT_STATUS_ACCEPTED ? 1u : 0u);
+    default:
+        return 0u;
+    }
+}
+
+uint8_t escbus_maint_status_known(uint8_t status)
+{
+    if (status <= ESCBUS_MAINT_STATUS_COMMITTED) {
+        return 1u;
+    }
+    return (uint8_t)(status >= ESCBUS_MAINT_ERR_KIND &&
+                     status <= ESCBUS_MAINT_ERR_MANIFEST);
+}
+
+uint8_t escbus_maint_request_for_me(uint8_t type, uint8_t src, uint8_t dst,
+                                    uint8_t self_addr)
+{
+    if (escbus_maint_is_request(type) == 0u) {
+        return 0u;
+    }
+    if (src != ESCBUS_ADDR_FC) {
+        return 0u;
+    }
+    if (escbus_maint_node_valid(self_addr) == 0u) {
+        return 0u;
+    }
+    if (dst != self_addr) {
+        return 0u;
+    }
+    return 1u;
+}
+
+uint8_t escbus_maint_decode_lock(const uint8_t *payload, uint8_t len, uint8_t *node)
+{
+    if (len != ESCBUS_MAINT_LOCK_LEN) {
+        return 0u;
+    }
+    if (escbus_maint_node_valid(payload[0]) == 0u) {
+        return 0u;
+    }
+    *node = payload[0];
+    return 1u;
+}
+
+uint8_t escbus_maint_decode_hello(const uint8_t *payload, uint8_t len,
+                                  escbus_maint_hello_t *out)
+{
+    uint8_t i;
+    uint8_t any;
+
+    if (len != ESCBUS_MAINT_HELLO_LEN) {
+        return 0u;
+    }
+    if (escbus_maint_node_valid(payload[0]) == 0u) {
+        return 0u;
+    }
+    /* 全 0 UID 不可能对应任何设备；它只会是未初始化数据。 */
+    any = 0u;
+    for (i = 0u; i < 7u; i++) {
+        out->uid[i] = payload[1u + i];
+        any = (uint8_t)(any | out->uid[i]);
+    }
+    if (any == 0u) {
+        return 0u;
+    }
+    out->node = payload[0];
+    return 1u;
+}
+
+uint8_t escbus_maint_decode_enter(const uint8_t *payload, uint8_t len,
+                                  escbus_maint_enter_t *out)
+{
+    uint8_t i;
+    uint8_t any;
+
+    if (len != ESCBUS_MAINT_ENTER_LEN) {
+        return 0u;
+    }
+    if (escbus_maint_node_valid(payload[0]) == 0u) {
+        return 0u;
+    }
+    any = 0u;
+    for (i = 0u; i < 7u; i++) {
+        out->uid[i] = payload[1u + i];
+        any = (uint8_t)(any | out->uid[i]);
+    }
+    if (any == 0u) {
+        return 0u;
+    }
+    out->node = payload[0];
+    out->nonce = escbus_maint_le16(&payload[8]);
+    return 1u;
+}
+
+uint8_t escbus_maint_decode_erase(const uint8_t *payload, uint8_t len,
+                                  escbus_maint_erase_t *out)
+{
+    if (len != ESCBUS_MAINT_ERASE_LEN) {
+        return 0u;
+    }
+    out->token = escbus_maint_le16(&payload[0]);
+    out->image_length = escbus_maint_le16(&payload[2]);
+    out->image_crc32 = (uint32_t)((uint32_t)escbus_maint_le16(&payload[4])
+                                  | ((uint32_t)escbus_maint_le16(&payload[6]) << 16));
+    return 1u;
+}
+
+uint8_t escbus_maint_decode_data(const uint8_t *payload, uint8_t len,
+                                 escbus_maint_data_t *out)
+{
+    uint8_t i;
+    uint8_t chunk_len;
+
+    if (len < ESCBUS_MAINT_DATA_HEADER_LEN) {
+        return 0u;
+    }
+    chunk_len = payload[7];
+    if (chunk_len == 0u || chunk_len > ESCBUS_MAINT_DATA_MAX_CHUNK) {
+        return 0u;
+    }
+    /* LEN 与 chunk_len 必须一致，否则同一帧有两种读法。 */
+    if ((uint8_t)(ESCBUS_MAINT_DATA_HEADER_LEN + chunk_len) != len) {
+        return 0u;
+    }
+    out->token = escbus_maint_le16(&payload[0]);
+    out->sequence = escbus_maint_le16(&payload[2]);
+    out->offset = escbus_maint_le24(&payload[4]);
+    out->chunk_len = chunk_len;
+    for (i = 0u; i < chunk_len; i++) {
+        out->chunk[i] = payload[ESCBUS_MAINT_DATA_HEADER_LEN + i];
+    }
+    return 1u;
+}
+
+uint8_t escbus_maint_decode_token(const uint8_t *payload, uint8_t len,
+                                  uint16_t *token)
+{
+    if (len != ESCBUS_MAINT_TOKEN_LEN) {
+        return 0u;
+    }
+    *token = escbus_maint_le16(payload);
+    return 1u;
+}
+
+uint8_t escbus_maint_decode_empty(const uint8_t *payload, uint8_t len)
+{
+    (void)payload;
+    return (uint8_t)(len == ESCBUS_MAINT_EMPTY_LEN ? 1u : 0u);
+}
+
+uint8_t escbus_maint_decode_ack(const uint8_t *payload, uint8_t len,
+                                escbus_maint_ack_t *out)
+{
+    uint8_t i;
+
+    if (len != ESCBUS_MAINT_ACK_LEN) {
+        return 0u;
+    }
+    if (escbus_maint_is_request(payload[0]) == 0u) {
+        return 0u;
+    }
+    /* 未知状态码整帧拒绝：不能靠“小于 0x10 即成功”去猜一个将来新增的状态。 */
+    if (escbus_maint_status_known(payload[1]) == 0u) {
+        return 0u;
+    }
+    if (escbus_maint_node_valid(payload[2]) == 0u) {
+        return 0u;
+    }
+    out->request = payload[0];
+    out->status = payload[1];
+    out->node = payload[2];
+    out->request_seq = payload[3];
+    out->series = payload[4];
+    out->token = escbus_maint_le16(&payload[5]);
+    for (i = 0u; i < 7u; i++) {
+        out->uid[i] = payload[7u + i];
+    }
+    return 1u;
+}
+
+uint8_t escbus_maint_encode_ack(const escbus_maint_ack_t *ack,
+                                uint8_t *out, uint8_t capacity)
+{
+    uint8_t i;
+
+    if (capacity < ESCBUS_MAINT_ACK_LEN) {
+        return 0u;
+    }
+    if (escbus_maint_is_request(ack->request) == 0u) {
+        return 0u;
+    }
+    if (escbus_maint_status_known(ack->status) == 0u) {
+        return 0u;
+    }
+    if (escbus_maint_node_valid(ack->node) == 0u) {
+        return 0u;
+    }
+    out[0] = ack->request;
+    out[1] = ack->status;
+    out[2] = ack->node;
+    out[3] = ack->request_seq;
+    out[4] = ack->series;
+    out[5] = (uint8_t)(ack->token & 0xFFu);
+    out[6] = (uint8_t)(ack->token >> 8);
+    for (i = 0u; i < 7u; i++) {
+        out[7u + i] = ack->uid[i];
+    }
+    return 1u;
+}
+
 #endif /* ESC_BUS_ENABLED || ESCBUS_HOST_TEST */

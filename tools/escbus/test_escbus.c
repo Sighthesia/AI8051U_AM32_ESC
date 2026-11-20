@@ -1003,6 +1003,648 @@ static void test_compact_for_node(void)
     eq_int(ctrl.throttle, 0, "compact_for_node(7) 清零");
 }
 
+/* --------------------------------------------------------------------------
+ * 维护 / 更新通道（文档 §6.4）
+ *
+ * 权威字节仍然是 escbus_gen_maint[]（生成器输出），这里只断言：生产解码器
+ * 把同一批字节解成什么、以及每一种非法输入都被拒绕。
+ * -------------------------------------------------------------------------- */
+
+/* 语料下标。顺序就是 gen_vectors.py 的 MAINT_CORPUS 顺序。 */
+#define MV_LOCK        0
+#define MV_HELLO       1
+#define MV_ENTER       2
+#define MV_ERASE       3
+#define MV_DATA4       4
+#define MV_DATA22      5
+#define MV_VERIFY      6
+#define MV_RUN         7
+#define MV_ABORT       8
+#define MV_EXIT        9
+#define MV_ACK_LOCK    10
+#define MV_ACK_HELLO   11
+#define MV_ACK_ENTER   12
+#define MV_ACK_CRC     13
+#define MV_ACK_VERIF   14
+#define MV_ACK_DATA    15
+#define MV_ACK_RUN     16
+#define MV_ACK_ERR     17
+
+/* 喂一帧生成器字节，返回 ESCBUS_OK 的次数，最后一帧写入 *out。 */
+static int feed_maint(uint8_t index, uint8_t self_addr, escbus_frame_t *out)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    int i;
+    int got = 0;
+
+    escbus_rx_reset(&rx);
+    for (i = 0; i < (int)escbus_gen_maint_len[index]; i++) {
+        if (escbus_feed(&rx, escbus_gen_maint[index][i], &frame, self_addr) == ESCBUS_OK) {
+            *out = frame;
+            got++;
+        }
+    }
+    return got;
+}
+
+/* 重写 src/dst 并重算 CRC，用来构造“地址对但来源不对”的帧。
+ * len 是载荷长度（帧内 LEN 字节）。 */
+static void frame_set_addressing(uint8_t *frame, uint8_t len,
+                                 uint8_t src, uint8_t dst)
+{
+    uint16_t crc;
+
+    frame[3] = (uint8_t)((uint8_t)(src << 4) | dst);
+    crc = escbus_crc16(&frame[2], (uint8_t)(4u + len));
+    frame[6u + len] = (uint8_t)(crc >> 8);
+    frame[7u + len] = (uint8_t)(crc & 0xFFu);
+}
+
+/* 每一帧语料都要恰好解出一帧，字段与生成器记录一致。 */
+static void test_maint_corpus(void)
+{
+    escbus_frame_t frame;
+    uint8_t i;
+
+    eq_int(ESCBUS_GEN_MAINT_COUNT, 18, "维护语料帧数");
+    for (i = 0u; i < ESCBUS_GEN_MAINT_COUNT; i++) {
+        uint8_t self = escbus_gen_maint_dst[i];
+
+        eq_int(feed_maint(i, self, &frame), 1, "维护语料恰好解出一帧");
+        eq_int(frame.type, escbus_gen_maint_type[i], "维护语料 TYPE");
+        eq_int(frame.src, escbus_gen_maint_src[i], "维护语料 src");
+        eq_int(frame.dst, escbus_gen_maint_dst[i], "维护语料 dst");
+        eq_int(frame.seq, escbus_gen_maint_seq[i], "维护语料 seq");
+        eq_int(frame.len, escbus_gen_maint_payload_len[i], "维护语料 LEN");
+        ok(memcmp(frame.payload, escbus_gen_maint_payload[i],
+                  (size_t)frame.len) == 0, "维护语料载荷逐字节一致");
+        eq_int(escbus_maint_is_type((uint8_t)frame.type), 1, "TYPE 落在维护区间");
+        ok(frame.len <= ESCBUS_MAX_PAYLOAD, "维护载荷不超过 32 字节");
+    }
+}
+
+/* 请求解码：每个命令的字段都要等于生成器记下的值。 */
+static void test_maint_decode_requests(void)
+{
+    escbus_maint_hello_t hello;
+    escbus_maint_enter_t enter;
+    escbus_maint_erase_t erase;
+    escbus_maint_data_t data;
+    uint16_t token;
+    uint8_t node;
+    uint8_t i;
+
+    eq_int(escbus_maint_decode_lock(escbus_gen_maint_payload[MV_LOCK],
+                                    escbus_gen_maint_payload_len[MV_LOCK], &node), 1,
+           "LOCK 解码");
+    eq_int(node, ESCBUS_GEN_MAINT_NODE, "LOCK node");
+
+    eq_int(escbus_maint_decode_hello(escbus_gen_maint_payload[MV_HELLO],
+                                     escbus_gen_maint_payload_len[MV_HELLO], &hello), 1,
+           "HELLO 解码");
+    eq_int(hello.node, ESCBUS_GEN_MAINT_NODE, "HELLO node");
+    ok(memcmp(hello.uid, escbus_gen_maint_uid, 7) == 0, "HELLO uid");
+
+    eq_int(escbus_maint_decode_enter(escbus_gen_maint_payload[MV_ENTER],
+                                     escbus_gen_maint_payload_len[MV_ENTER], &enter), 1,
+           "ENTER 解码");
+    eq_int(enter.node, ESCBUS_GEN_MAINT_NODE, "ENTER node");
+    ok(memcmp(enter.uid, escbus_gen_maint_uid, 7) == 0, "ENTER uid");
+    eq_int(enter.nonce, ESCBUS_GEN_MAINT_NONCE, "ENTER nonce");
+
+    eq_int(escbus_maint_decode_erase(escbus_gen_maint_payload[MV_ERASE],
+                                     escbus_gen_maint_payload_len[MV_ERASE], &erase), 1,
+           "ERASE 解码");
+    eq_int(erase.token, ESCBUS_GEN_MAINT_TOKEN, "ERASE token");
+    eq_int(erase.image_length, ESCBUS_GEN_MAINT_IMAGE_LENGTH, "ERASE 镜像长度是独立字段");
+    ok(erase.image_crc32 == ESCBUS_GEN_MAINT_IMAGE_CRC, "ERASE 镜像 CRC 是独立字段");
+
+    eq_int(escbus_maint_decode_data(escbus_gen_maint_payload[MV_DATA4],
+                                    escbus_gen_maint_payload_len[MV_DATA4], &data), 1,
+           "DATA 4 字节解码");
+    eq_int(data.token, ESCBUS_GEN_MAINT_TOKEN, "DATA token");
+    eq_int(data.sequence, 0x0001, "DATA 块序号");
+    eq_int(data.offset, 0x000000, "DATA 24 位偏移");
+    eq_int(data.chunk_len, 4, "DATA 块长度");
+    eq_int(data.chunk[0], 0xDE, "DATA 块首字节");
+    eq_int(data.chunk[3], 0xEF, "DATA 块末字节");
+
+    /* 最大块：22 字节数据 + 8 字节头 = 30 字节载荷，仍在 32 以内；
+     * 偏移 0xE5EA + 22 = 0xE600 正好是应用区上限（ESCUPDATE_APP_LIMIT）。 */
+    eq_int(escbus_maint_decode_data(escbus_gen_maint_payload[MV_DATA22],
+                                    escbus_gen_maint_payload_len[MV_DATA22], &data), 1,
+           "DATA 最大块解码");
+    eq_int(data.chunk_len, ESCBUS_MAINT_DATA_MAX_CHUNK, "最大块长度 22");
+    eq_int(escbus_gen_maint_payload_len[MV_DATA22], 30u, "最大块载荷 30 字节");
+    eq_int(data.offset, 0xE5EA, "最大块偏移");
+    eq_int((long)data.offset + (long)data.chunk_len, 0xE600, "最大块正好到达应用区上限");
+    for (i = 0u; i < data.chunk_len; i++) {
+        eq_int(data.chunk[i], (uint8_t)(i + 1u), "最大块数据序贯");
+    }
+
+    eq_int(escbus_maint_decode_token(escbus_gen_maint_payload[MV_VERIFY],
+                                     escbus_gen_maint_payload_len[MV_VERIFY], &token), 1,
+           "VERIFY 解码");
+    eq_int(token, ESCBUS_GEN_MAINT_TOKEN, "VERIFY token");
+    eq_int(escbus_maint_decode_token(escbus_gen_maint_payload[MV_RUN],
+                                     escbus_gen_maint_payload_len[MV_RUN], &token), 1,
+           "RUN 解码");
+    eq_int(token, ESCBUS_GEN_MAINT_TOKEN, "RUN token");
+
+    eq_int(escbus_maint_decode_empty(escbus_gen_maint_payload[MV_ABORT],
+                                     escbus_gen_maint_payload_len[MV_ABORT]), 1,
+           "ABORT 解码");
+    eq_int(escbus_maint_decode_empty(escbus_gen_maint_payload[MV_EXIT],
+                                     escbus_gen_maint_payload_len[MV_EXIT]), 1,
+           "EXIT 解码");
+}
+
+/* 每个命令的长度都必须严格；多一字节少一字节都是非法帧。 */
+static void test_maint_reject_lengths(void)
+{
+    escbus_maint_hello_t hello;
+    escbus_maint_enter_t enter;
+    escbus_maint_erase_t erase;
+    escbus_maint_data_t data;
+    uint16_t token;
+    uint8_t node;
+    uint8_t buf[ESCBUS_MAINT_DATA_MAX_LEN];
+    uint8_t i;
+
+    for (i = 0u; i < ESCBUS_MAINT_DATA_MAX_LEN; i++) {
+        buf[i] = 0u;
+    }
+
+    eq_int(escbus_maint_decode_lock(buf, 0u, &node), 0, "LOCK 空载荷拒绝");
+    eq_int(escbus_maint_decode_lock(buf, 2u, &node), 0, "LOCK 超长拒绝");
+
+    eq_int(escbus_maint_decode_hello(buf, 7u, &hello), 0, "HELLO 短一字节拒绝");
+    eq_int(escbus_maint_decode_hello(buf, 9u, &hello), 0, "HELLO 多一字节拒绝");
+    eq_int(escbus_maint_decode_enter(buf, 9u, &enter), 0, "ENTER 短一字节拒绝");
+    eq_int(escbus_maint_decode_enter(buf, 11u, &enter), 0, "ENTER 多一字节拒绝");
+    eq_int(escbus_maint_decode_erase(buf, 7u, &erase), 0, "ERASE 短一字节拒绝");
+    eq_int(escbus_maint_decode_erase(buf, 9u, &erase), 0, "ERASE 多一字节拒绝");
+    eq_int(escbus_maint_decode_token(buf, 1u, &token), 0, "VERIFY/RUN 短一字节拒绝");
+    eq_int(escbus_maint_decode_token(buf, 3u, &token), 0, "VERIFY/RUN 多一字节拒绝");
+    eq_int(escbus_maint_decode_empty(buf, 1u), 0, "ABORT/EXIT 非空拒绝");
+
+    eq_int(escbus_maint_decode_data(buf, 7u, &data), 0, "DATA 短于 8 字节头拒绝");
+    memcpy(buf, escbus_gen_maint_payload[MV_DATA4], 12u);
+    eq_int(escbus_maint_decode_data(buf, 11u, &data), 0, "DATA 比 chunk_len 少一字节拒绝");
+    eq_int(escbus_maint_decode_data(buf, 13u, &data), 0, "DATA 比 chunk_len 多一字节拒绝");
+}
+
+/* 字段级非法值：node 越界、全 0 UID、chunk_len 越界。 */
+static void test_maint_reject_fields(void)
+{
+    escbus_maint_hello_t hello;
+    escbus_maint_enter_t enter;
+    escbus_maint_data_t data;
+    uint8_t buf[ESCBUS_MAINT_DATA_MAX_LEN];
+    uint8_t node;
+    uint8_t i;
+
+    for (i = 0u; i < ESCBUS_MAINT_DATA_MAX_LEN; i++) {
+        buf[i] = 0u;
+    }
+
+    memcpy(buf, escbus_gen_maint_payload[MV_LOCK], 1u);
+    buf[0] = ESCBUS_ADDR_FC;
+    eq_int(escbus_maint_decode_lock(buf, 1u, &node), 0, "LOCK node 0 拒绝");
+    buf[0] = ESCBUS_ADDR_BROADCAST;
+    eq_int(escbus_maint_decode_lock(buf, 1u, &node), 0, "LOCK 广播地址拒绝");
+    buf[0] = (uint8_t)(ESCBUS_ADDR_LAST_NODE + 1u);
+    eq_int(escbus_maint_decode_lock(buf, 1u, &node), 0, "LOCK node 7 拒绝");
+
+    memcpy(buf, escbus_gen_maint_payload[MV_HELLO], ESCBUS_MAINT_HELLO_LEN);
+    buf[0] = ESCBUS_ADDR_FC;
+    eq_int(escbus_maint_decode_hello(buf, ESCBUS_MAINT_HELLO_LEN, &hello), 0,
+           "HELLO node 0 拒绝");
+    memcpy(buf, escbus_gen_maint_payload[MV_HELLO], ESCBUS_MAINT_HELLO_LEN);
+    for (i = 1u; i < 8u; i++) {
+        buf[i] = 0u;
+    }
+    eq_int(escbus_maint_decode_hello(buf, ESCBUS_MAINT_HELLO_LEN, &hello), 0,
+           "HELLO 全 0 UID 拒绝");
+
+    memcpy(buf, escbus_gen_maint_payload[MV_ENTER], ESCBUS_MAINT_ENTER_LEN);
+    for (i = 1u; i < 8u; i++) {
+        buf[i] = 0u;
+    }
+    eq_int(escbus_maint_decode_enter(buf, ESCBUS_MAINT_ENTER_LEN, &enter), 0,
+           "ENTER 全 0 UID 拒绝");
+
+    memcpy(buf, escbus_gen_maint_payload[MV_DATA4], 12u);
+    buf[7] = 0u;
+    eq_int(escbus_maint_decode_data(buf, 8u, &data), 0, "DATA chunk_len=0 拒绝");
+    memcpy(buf, escbus_gen_maint_payload[MV_DATA4], 12u);
+    buf[7] = (uint8_t)(ESCBUS_MAINT_DATA_MAX_CHUNK + 1u);
+    eq_int(escbus_maint_decode_data(buf, 12u, &data), 0, "DATA chunk_len=23 拒绝");
+
+    /* 24 位偏移不能被截断成 16 位：三个字节全部取到原值。 */
+    memcpy(buf, escbus_gen_maint_payload[MV_DATA4], 12u);
+    buf[4] = 0xFFu;
+    buf[5] = 0xFFu;
+    buf[6] = 0xFFu;
+    eq_int(escbus_maint_decode_data(buf, 12u, &data), 1, "DATA 三字节偏移解码");
+    eq_int(data.offset, 0xFFFFFF, "DATA 偏移不被截断");
+
+    /* token 原样取出（包括 0 与 0xFFFF）。比对 token 是会话语义，不是编解码。 */
+    memcpy(buf, escbus_gen_maint_payload[MV_DATA4], 12u);
+    buf[0] = 0x00u;
+    buf[1] = 0x00u;
+    eq_int(escbus_maint_decode_data(buf, 12u, &data), 1, "DATA token 0 结构上合法");
+    eq_int(data.token, 0x0000, "DATA token 0 原样保留");
+    buf[0] = 0xFFu;
+    buf[1] = 0xFFu;
+    eq_int(escbus_maint_decode_data(buf, 12u, &data), 1, "DATA token 0xFFFF 结构上合法");
+    eq_int(data.token, 0xFFFF, "DATA token 0xFFFF 原样保留");
+}
+
+/* ACK：解码、回环编码、以及未知 request/status 的拒绝。 */
+static void test_maint_ack(void)
+{
+    escbus_maint_ack_t ack;
+    uint8_t out[ESCBUS_MAINT_ACK_LEN];
+    uint8_t buf[ESCBUS_MAINT_ACK_LEN];
+    uint8_t i;
+
+    eq_int(escbus_maint_decode_ack(escbus_gen_maint_payload[MV_ACK_LOCK],
+                                   escbus_gen_maint_payload_len[MV_ACK_LOCK], &ack), 1,
+           "ACK LOCK 解码");
+    eq_int(ack.request, ESCBUS_TYPE_MAINT_LOCK, "ACK request 字段");
+    eq_int(ack.status, ESCBUS_MAINT_STATUS_ACCEPTED, "ACK status 字段");
+    eq_int(ack.node, ESCBUS_GEN_MAINT_NODE, "ACK node 字段");
+    eq_int(ack.request_seq, 0x50, "ACK LOCK 回显请求 SEQ");
+    eq_int(ack.token, 0x0000, "ACK LOCK token 为 0");
+
+    eq_int(escbus_maint_decode_ack(escbus_gen_maint_payload[MV_ACK_ENTER],
+                                   escbus_gen_maint_payload_len[MV_ACK_ENTER], &ack), 1,
+           "ACK ENTER 解码");
+    eq_int(ack.request_seq, 0x52, "ACK ENTER 回显请求 SEQ");
+    eq_int(ack.token, ESCBUS_GEN_MAINT_TOKEN, "ACK ENTER 携带会话 token");
+    ok(memcmp(ack.uid, escbus_gen_maint_uid, 7) == 0, "ACK ENTER 携带 UID");
+
+    eq_int(escbus_maint_decode_ack(escbus_gen_maint_payload[MV_ACK_CRC],
+                                   escbus_gen_maint_payload_len[MV_ACK_CRC], &ack), 1,
+           "ACK CRC_MATCHED 解码");
+    eq_int(ack.status, ESCBUS_MAINT_STATUS_CRC_MATCHED, "ACK 状态是 CRC_MATCHED");
+    eq_int(escbus_maint_status_is_failure(ack.status), 0, "CRC_MATCHED 不是失败");
+    ok(ack.status < ESCBUS_MAINT_STATUS_VERIFIED, "CRC_MATCHED 不等于 VERIFIED");
+
+    eq_int(escbus_maint_decode_ack(escbus_gen_maint_payload[MV_ACK_VERIF],
+                                   escbus_gen_maint_payload_len[MV_ACK_VERIF], &ack), 1,
+           "ACK VERIFIED 解码");
+    eq_int(ack.status, ESCBUS_MAINT_STATUS_VERIFIED, "ACK 状态是 VERIFIED");
+
+    eq_int(escbus_maint_decode_ack(escbus_gen_maint_payload[MV_ACK_DATA],
+                                   escbus_gen_maint_payload_len[MV_ACK_DATA], &ack), 1,
+           "ACK DATA 解码");
+    eq_int(ack.request_seq, 0x54, "ACK DATA 回显请求 SEQ");
+    eq_int(ack.series, 0x01, "ACK DATA 回显块序号低字节");
+    eq_int(ack.token, ESCBUS_GEN_MAINT_TOKEN, "ACK DATA 回显会话 token");
+
+    eq_int(escbus_maint_decode_ack(escbus_gen_maint_payload[MV_ACK_RUN],
+                                   escbus_gen_maint_payload_len[MV_ACK_RUN], &ack), 1,
+           "ACK RUN 解码");
+    eq_int(ack.status, ESCBUS_MAINT_STATUS_COMMITTED, "ACK 状态是 COMMITTED");
+
+    eq_int(escbus_maint_decode_ack(escbus_gen_maint_payload[MV_ACK_ERR],
+                                   escbus_gen_maint_payload_len[MV_ACK_ERR], &ack), 1,
+           "ACK 错误帧解码");
+    eq_int(ack.status, ESCBUS_MAINT_ERR_TOKEN, "ACK 错误状态");
+    eq_int(escbus_maint_status_is_failure(ack.status), 1, "ERR_TOKEN 是失败");
+
+    /* 回环：解码生成器字节再编码，必须逐字节相等（验证 CRC 无关的字段顺序，
+     * 也验证 ACK 编码函数与解码函数是同一套字段偏移）。 */
+    for (i = 0u; i < ESCBUS_GEN_MAINT_COUNT; i++) {
+        if (escbus_gen_maint_type[i] != ESCBUS_TYPE_MAINT_ACK) {
+            continue;
+        }
+        eq_int(escbus_maint_decode_ack(escbus_gen_maint_payload[i],
+                                       escbus_gen_maint_payload_len[i], &ack), 1,
+               "ACK 语料可解码");
+        eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 1,
+               "ACK 可编码");
+        ok(memcmp(out, escbus_gen_maint_payload[i], ESCBUS_MAINT_ACK_LEN) == 0,
+           "ACK 编解码往返逐字节一致");
+    }
+
+    /* 拒绝：长度、未知 request、未知 status、node 越界。 */
+    memcpy(buf, escbus_gen_maint_payload[MV_ACK_LOCK], ESCBUS_MAINT_ACK_LEN);
+    eq_int(escbus_maint_decode_ack(buf, 13u, &ack), 0, "ACK 少一字节拒绝");
+    eq_int(escbus_maint_decode_ack(buf, 15u, &ack), 0, "ACK 多一字节拒绝");
+    buf[0] = ESCBUS_TYPE_CTRL;
+    eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
+           "ACK request=CTRL 拒绝");
+    buf[0] = ESCBUS_TYPE_MAINT_ACK;
+    eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
+           "ACK request=ACK 拒绝");
+    memcpy(buf, escbus_gen_maint_payload[MV_ACK_LOCK], ESCBUS_MAINT_ACK_LEN);
+    buf[1] = 0x04u;
+    eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
+           "ACK 未知 status 0x04 拒绝");
+    buf[1] = 0x1Cu;
+    eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
+           "ACK 未知 status 0x1C 拒绝");
+    buf[1] = 0xFFu;
+    eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
+           "ACK status 0xFF 拒绝");
+    memcpy(buf, escbus_gen_maint_payload[MV_ACK_LOCK], ESCBUS_MAINT_ACK_LEN);
+    buf[2] = ESCBUS_ADDR_FC;
+    eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
+           "ACK node 0 拒绝");
+    buf[2] = ESCBUS_ADDR_BROADCAST;
+    eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
+           "ACK 广播 node 拒绝");
+
+    /* 编码器自己的入参校验。 */
+    eq_int(escbus_maint_decode_ack(escbus_gen_maint_payload[MV_ACK_ENTER],
+                                   escbus_gen_maint_payload_len[MV_ACK_ENTER], &ack), 1,
+           "ACK ENTER 解码（供编码校验用）");
+    eq_int(escbus_maint_encode_ack(&ack, out, (uint8_t)(ESCBUS_MAINT_ACK_LEN - 1u)), 0,
+           "ACK 编码容量不足拒绝");
+    ack.request = ESCBUS_TYPE_CTRL;
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 0,
+           "ACK 编码拒绝非维护 request");
+    ack.request = ESCBUS_TYPE_MAINT_ENTER;
+    ack.status = 0x04u;
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 0,
+           "ACK 编码拒绝未知 status");
+    ack.status = ESCBUS_MAINT_STATUS_ACCEPTED;
+    ack.node = ESCBUS_ADDR_FC;
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 0,
+           "ACK 编码拒绝 node 0");
+}
+
+/* 状态阶梯与失败位：任何“ACCEPTED 就是完成了”的读法都必须失败。 */
+static void test_maint_status_rule(void)
+{
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_STATUS_ACCEPTED), 0, "ACCEPTED 不是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_STATUS_CRC_MATCHED), 0, "CRC_MATCHED 不是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_STATUS_VERIFIED), 0, "VERIFIED 不是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_STATUS_COMMITTED), 0, "COMMITTED 不是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_KIND), 1, "ERR_KIND 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_NODE), 1, "ERR_NODE 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_UID), 1, "ERR_UID 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_STATE), 1, "ERR_STATE 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_NONCE), 1, "ERR_NONCE 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_TOKEN), 1, "ERR_TOKEN 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_SEQUENCE), 1, "ERR_SEQUENCE 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_OFFSET), 1, "ERR_OFFSET 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_LENGTH), 1, "ERR_LENGTH 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_RANGE), 1, "ERR_RANGE 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_CRC), 1, "ERR_CRC 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_MANIFEST), 1, "ERR_MANIFEST 是失败");
+
+    eq_int(escbus_maint_status_known(0x04u), 0, "未知 status 0x04 不认识");
+    eq_int(escbus_maint_status_known(0x0Fu), 0, "未知 status 0x0F 不认识");
+    eq_int(escbus_maint_status_known(0x1Cu), 0, "未知 status 0x1C 不认识");
+
+    /* 只有 VERIFIED/COMMITTED 才越过“已提交”这条线；ACCEPTED 与 CRC_MATCHED 不越过。 */
+    ok(ESCBUS_MAINT_STATUS_ACCEPTED < ESCBUS_MAINT_STATUS_VERIFIED,
+       "ACCEPTED 不等于已验证");
+    ok(ESCBUS_MAINT_STATUS_CRC_MATCHED < ESCBUS_MAINT_STATUS_VERIFIED,
+       "CRC_MATCHED 不等于已验证");
+    ok(ESCBUS_MAINT_STATUS_VERIFIED < ESCBUS_MAINT_STATUS_COMMITTED,
+       "VERIFIED 与 COMMITTED 是两级");
+}
+
+/* 维护帧的寻址：只接受飞控发往本机的单播；广播维护不存在。 */
+static void test_maint_addressing(void)
+{
+    eq_int(escbus_maint_request_for_me(ESCBUS_TYPE_MAINT_LOCK, ESCBUS_ADDR_FC, 3u, 3u), 1,
+           "飞控单播到本机的 LOCK 有效");
+    eq_int(escbus_maint_request_for_me(ESCBUS_TYPE_MAINT_LOCK, ESCBUS_ADDR_FC,
+                                       ESCBUS_ADDR_BROADCAST, 3u), 0,
+           "广播 LOCK 无效（全体锁死是飞控策略）");
+    eq_int(escbus_maint_request_for_me(ESCBUS_TYPE_MAINT_LOCK, ESCBUS_ADDR_FC, 4u, 3u), 0,
+           "发给别的节点的 LOCK 无效");
+    eq_int(escbus_maint_request_for_me(ESCBUS_TYPE_MAINT_LOCK, 4u, 3u, 3u), 0,
+           "节点发出的请求无效");
+    eq_int(escbus_maint_request_for_me(ESCBUS_TYPE_CTRL, ESCBUS_ADDR_FC, 3u, 3u), 0,
+           "CTRL 不是维护请求");
+    eq_int(escbus_maint_request_for_me(ESCBUS_TYPE_MAINT_ACK, ESCBUS_ADDR_FC, 3u, 3u), 0,
+           "ACK 不是维护请求");
+    eq_int(escbus_maint_request_for_me(ESCBUS_TYPE_MAINT_LOCK, ESCBUS_ADDR_FC, 0u, 0u), 0,
+           "飞控自己不接受维护请求");
+}
+
+/* 帧层：CRC 错、截断、错地址都在进入维护层之前被拒。 */
+static void test_maint_frame_reject(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    uint8_t buf[32];
+    uint8_t len;
+    uint8_t i;
+    int got;
+
+    len = escbus_gen_maint_payload_len[MV_LOCK];
+    memcpy(buf, escbus_gen_maint[MV_LOCK], (size_t)(len + 8u));
+
+    /* CRC 变一位 */
+    buf[len + 7u] ^= 0x01u;
+    escbus_rx_reset(&rx);
+    got = 0;
+    for (i = 0u; i < (uint8_t)(len + 8u); i++) {
+        if (escbus_feed(&rx, buf[i], &frame, 3u) == ESCBUS_OK) {
+            got++;
+        }
+    }
+    eq_int(got, 0, "维护帧 CRC 变一位后整帧拒绝");
+    ok(rx.frames_bad_crc == 1u, "维护帧 CRC 错计入 bad_crc");
+
+    /* 截断：少最后一个字节 */
+    memcpy(buf, escbus_gen_maint[MV_LOCK], (size_t)(len + 8u));
+    escbus_rx_reset(&rx);
+    got = 0;
+    for (i = 0u; i < (uint8_t)(len + 7u); i++) {
+        if (escbus_feed(&rx, buf[i], &frame, 3u) == ESCBUS_OK) {
+            got++;
+        }
+    }
+    eq_int(got, 0, "截断的维护帧不产生帧");
+
+    /* 发给别的节点：帧层按 dst 丢弃，且不产生帧 */
+    memcpy(buf, escbus_gen_maint[MV_LOCK], (size_t)(len + 8u));
+    frame_set_addressing(buf, len, ESCBUS_ADDR_FC, 4u);
+    escbus_rx_reset(&rx);
+    eq_int(escbus_feed(&rx, buf[0], &frame, 3u), ESCBUS_IN_PROGRESS, "改址后仍从头收");
+    got = 0;
+    for (i = 1u; i < (uint8_t)(len + 8u); i++) {
+        if (escbus_feed(&rx, buf[i], &frame, 3u) == ESCBUS_OK) {
+            got++;
+        }
+    }
+    eq_int(got, 0, "发给别的节点的维护帧不被本机接受");
+
+    /* 广播：帧层接受（它是通用广播规则），但维护入口必须拒绝 */
+    memcpy(buf, escbus_gen_maint[MV_LOCK], (size_t)(len + 8u));
+    frame_set_addressing(buf, len, ESCBUS_ADDR_FC, ESCBUS_ADDR_BROADCAST);
+    escbus_rx_reset(&rx);
+    got = 0;
+    for (i = 0u; i < (uint8_t)(len + 8u); i++) {
+        if (escbus_feed(&rx, buf[i], &frame, 3u) == ESCBUS_OK) {
+            got++;
+        }
+    }
+    eq_int(got, 1, "帧层按通用规则接受广播帧");
+    eq_int(escbus_maint_request_for_me(frame.type, frame.src, frame.dst, 3u), 0,
+           "维护入口拒绝广播帧");
+
+    /* 本地回环：src == 本机，帧层静默丢弃 */
+    memcpy(buf, escbus_gen_maint[MV_ACK_LOCK], (size_t)(escbus_gen_maint_len[MV_ACK_LOCK]));
+    escbus_rx_reset(&rx);
+    got = 0;
+    for (i = 0u; i < escbus_gen_maint_len[MV_ACK_LOCK]; i++) {
+        if (escbus_feed(&rx, buf[i], &frame, 3u) == ESCBUS_OK) {
+            got++;
+        }
+    }
+    eq_int(got, 0, "src==本机的维护帧被丢弃");
+    eq_int(rx.frames_self, 1u, "维护帧回环计入 frames_self");
+}
+
+/* 紧凑格式与本语料的交叉观测。
+ *
+ * 注意：这里断言的是“本语料里的维护帧没有被紧凑解析器接受”，**不是**
+ * 混合流隔离证明。§4.2.1 已确认：紧凑解析器没有 TYPE/dst/LEN，只要任意
+ * 12 字节窗口满足 B5 EC + 保留位 0 + CRC 就会被当成一帧 CTRL。把
+ * legacy 与 compact 放在同一条字节流上分派，属于运行期集成问题，必须由
+ * 实际合并后的解析器测试来证明，本文件不声称已经证明。
+ */
+static void test_maint_compact_isolation(void)
+{
+    escbus_compact_rx_t crx;
+    escbus_compact_ctrl_t ctrl;
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    uint8_t i;
+    int j;
+    int accepted;
+
+    /* 维护帧不能被紧凑解析器当成油门快照 */
+    for (i = 0u; i < ESCBUS_GEN_MAINT_COUNT; i++) {
+        accepted = 0;
+        escbus_compact_rx_reset(&crx);
+        for (j = 0; j < (int)escbus_gen_maint_len[i]; j++) {
+            accepted += escbus_compact_feed(&crx, escbus_gen_maint[i][j], &ctrl) ? 1 : 0;
+        }
+        eq_int(accepted, 0, "本语料维护帧不被紧凑解析器接受（非隔离证明）");
+        eq_int(escbus_decode_compact(escbus_gen_maint[i],
+                                     escbus_gen_maint_len[i], &ctrl), 0,
+               "本语料维护帧不能被紧凑解码器解成 CTRL");
+    }
+
+    /* 紧凑帧也进不了 legacy/maintenance 解析器 */
+    escbus_rx_reset(&rx);
+    accepted = 0;
+    for (i = 0u; i < ESCBUS_GEN_COMPACT_LEN; i++) {
+        if (escbus_feed(&rx, escbus_gen_compact[0][i], &frame, 3u) == ESCBUS_OK) {
+            accepted++;
+        }
+    }
+    eq_int(accepted, 0, "紧凑帧不产生 legacy 帧（因此进不了维护层）");
+
+    /* 紧凑帧的字节也不能被维护载荷解码器当成请求 */
+    eq_int(escbus_maint_decode_lock(escbus_gen_compact[0], 1u, &frame.type), 0,
+           "紧凑帧首字节不是合法 LOCK node");
+}
+
+/* 每个 TYPE 的载荷长度都必须与文档 §6.4 的表逐项相等，且生成器语料里
+ * 实际出现的 LEN 必须等于该类型的常量。ERASE 曾经写成 9（把 CRC 的两个
+ * 字节算进去），这一组断言就是为了让那种错误在宿主测试里立即失败。 */
+static void test_maint_payload_lengths(void)
+{
+    uint8_t i;
+    uint8_t type;
+    uint8_t want;
+
+    eq_int(ESCBUS_MAINT_LOCK_LEN, 1u, "LOCK 载荷 1 字节");
+    eq_int(ESCBUS_MAINT_HELLO_LEN, 8u, "HELLO 载荷 8 字节 (node1+uid7)");
+    eq_int(ESCBUS_MAINT_ENTER_LEN, 10u, "ENTER 载荷 10 字节 (node1+uid7+nonce2)");
+    eq_int(ESCBUS_MAINT_ERASE_LEN, 8u, "ERASE 载荷 8 字节 (token2+len2+crc4)");
+    eq_int(ESCBUS_MAINT_TOKEN_LEN, 2u, "VERIFY/RUN 载荷 2 字节");
+    eq_int(ESCBUS_MAINT_EMPTY_LEN, 0u, "ABORT/EXIT 载荷 0 字节");
+    eq_int(ESCBUS_MAINT_ACK_LEN, 14u, "ACK 载荷 14 字节 (5+token2+uid7)");
+    eq_int(ESCBUS_MAINT_DATA_HEADER_LEN, 8u, "DATA 头 8 字节");
+    eq_int(ESCBUS_MAINT_DATA_MAX_CHUNK, 22u, "DATA 块上限 22 字节");
+    eq_int(ESCBUS_MAINT_DATA_MAX_LEN, 30u, "DATA 最大载荷 30 字节");
+    ok(ESCBUS_MAINT_DATA_MAX_LEN <= ESCBUS_MAX_PAYLOAD,
+       "DATA 最大载荷不超过 ESCBUS_MAX_PAYLOAD");
+
+    for (i = 0u; i < ESCBUS_GEN_MAINT_COUNT; i++) {
+        type = escbus_gen_maint_type[i];
+        switch (type) {
+        case ESCBUS_TYPE_MAINT_LOCK:   want = ESCBUS_MAINT_LOCK_LEN;   break;
+        case ESCBUS_TYPE_MAINT_HELLO:  want = ESCBUS_MAINT_HELLO_LEN;  break;
+        case ESCBUS_TYPE_MAINT_ENTER:  want = ESCBUS_MAINT_ENTER_LEN;  break;
+        case ESCBUS_TYPE_MAINT_ERASE:  want = ESCBUS_MAINT_ERASE_LEN;  break;
+        case ESCBUS_TYPE_MAINT_DATA:
+            want = (uint8_t)(ESCBUS_MAINT_DATA_HEADER_LEN +
+                             escbus_gen_maint_payload[i][7]);
+            break;
+        case ESCBUS_TYPE_MAINT_VERIFY:
+        case ESCBUS_TYPE_MAINT_RUN:    want = ESCBUS_MAINT_TOKEN_LEN;  break;
+        case ESCBUS_TYPE_MAINT_ABORT:
+        case ESCBUS_TYPE_MAINT_EXIT:   want = ESCBUS_MAINT_EMPTY_LEN;  break;
+        case ESCBUS_TYPE_MAINT_ACK:    want = ESCBUS_MAINT_ACK_LEN;    break;
+        default:                       want = 0xFFu;                   break;
+        }
+        eq_int(escbus_gen_maint_payload_len[i], want, "语料 LEN 等于该类型常量");
+        ok(want <= ESCBUS_MAX_PAYLOAD, "该类型载荷不超过 32 字节");
+    }
+}
+
+/* 每个操作只接受自己的终点状态：VERIFY 的 CRC_MATCHED 与 RUN 的 VERIFIED
+ * 都不算成功，这是“CRC 相符不等于已刷写”在线格式上的落点。 */
+static void test_maint_success_for(void)
+{
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_LOCK,
+                                              ESCBUS_MAINT_STATUS_ACCEPTED), 1,
+           "LOCK 的成功状态是 ACCEPTED");
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_DATA,
+                                              ESCBUS_MAINT_STATUS_ACCEPTED), 1,
+           "DATA 的成功状态是 ACCEPTED");
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_ENTER,
+                                              ESCBUS_MAINT_STATUS_ACCEPTED), 1,
+           "ENTER 的成功状态是 ACCEPTED");
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_VERIFY,
+                                              ESCBUS_MAINT_STATUS_VERIFIED), 1,
+           "VERIFY 的成功状态是 VERIFIED");
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_VERIFY,
+                                              ESCBUS_MAINT_STATUS_CRC_MATCHED), 0,
+           "VERIFY 收到 CRC_MATCHED 还不算成功");
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_VERIFY,
+                                              ESCBUS_MAINT_STATUS_ACCEPTED), 0,
+           "VERIFY 收到 ACCEPTED 不算成功");
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_RUN,
+                                              ESCBUS_MAINT_STATUS_COMMITTED), 1,
+           "RUN 的成功状态是 COMMITTED");
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_RUN,
+                                              ESCBUS_MAINT_STATUS_VERIFIED), 0,
+           "RUN 收到 VERIFIED 还不算成功");
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_RUN,
+                                              ESCBUS_MAINT_STATUS_ACCEPTED), 0,
+           "RUN 收到 ACCEPTED 不算成功");
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_LOCK,
+                                              ESCBUS_MAINT_STATUS_COMMITTED), 0,
+           "LOCK 不接受 COMMITTED 作为自己的成功状态");
+
+    /* 失败状态在任何操作下都不是成功。 */
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_VERIFY,
+                                              ESCBUS_MAINT_ERR_CRC), 0,
+           "VERIFY 的 ERR_CRC 不是成功");
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_MAINT_DATA,
+                                              ESCBUS_MAINT_ERR_TOKEN), 0,
+           "DATA 的 ERR_TOKEN 不是成功");
+    eq_int(escbus_maint_status_is_success_for(ESCBUS_TYPE_CTRL,
+                                              ESCBUS_MAINT_STATUS_ACCEPTED), 0,
+           "非维护请求没有维护成功状态");
+}
+
 int main(void)
 {
     test_crc();
@@ -1036,6 +1678,18 @@ int main(void)
     test_compact_seq_policy();
     test_compact_inside_legacy_mgmt();
     test_compact_for_node();
+
+    test_maint_corpus();
+    test_maint_payload_lengths();
+    test_maint_decode_requests();
+    test_maint_reject_lengths();
+    test_maint_reject_fields();
+    test_maint_ack();
+    test_maint_status_rule();
+    test_maint_success_for();
+    test_maint_addressing();
+    test_maint_frame_reject();
+    test_maint_compact_isolation();
 
     printf("\n%d checks, %d failure(s)\n", checks, failures);
     return failures ? 1 : 0;
