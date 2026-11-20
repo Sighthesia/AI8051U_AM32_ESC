@@ -248,8 +248,8 @@ escupdate_result_t escupdate_manifest_encode_committed(
 
 /* CRC32/ISO-HDLC.  escupdate_crc32() applies INIT and XOROUT. */
 uint32_t escupdate_crc32_update(uint32_t crc,
-                                const uint8_t *data,
+                                const uint8_t *bytes,
                                 uint16_t length);
-uint32_t escupdate_crc32(const uint8_t *data, uint16_t length);
+uint32_t escupdate_crc32(const uint8_t *bytes, uint16_t length);
 
 #endif /* ESCUPDATE_PROTOCOL_H */

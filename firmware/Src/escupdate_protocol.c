@@ -50,15 +50,15 @@ static void escupdate_write_le32(uint8_t *raw, uint32_t value)
 }
 
 uint32_t escupdate_crc32_update(uint32_t crc,
-                                const uint8_t *data,
+                                const uint8_t *bytes,
                                 uint16_t length)
 {
     uint16_t index;
-    uint8_t bit;
+    uint8_t bit_index;
 
     for (index = 0u; index < length; index++) {
-        crc ^= (uint32_t)data[index];
-        for (bit = 0u; bit < 8u; bit++) {
+        crc ^= (uint32_t)bytes[index];
+        for (bit_index = 0u; bit_index < 8u; bit_index++) {
             if ((crc & 1ul) != 0ul) {
                 crc = (crc >> 1) ^ ESCUPDATE_CRC32_POLY;
             } else {
@@ -69,9 +69,9 @@ uint32_t escupdate_crc32_update(uint32_t crc,
     return crc;
 }
 
-uint32_t escupdate_crc32(const uint8_t *data, uint16_t length)
+uint32_t escupdate_crc32(const uint8_t *bytes, uint16_t length)
 {
-    return escupdate_crc32_update(ESCUPDATE_CRC32_INIT, data, length)
+    return escupdate_crc32_update(ESCUPDATE_CRC32_INIT, bytes, length)
          ^ ESCUPDATE_CRC32_XOROUT;
 }
 

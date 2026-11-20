@@ -7,7 +7,11 @@ IAP tests additionally compile ``tools/escupdate/iap_model.c``, a host-only
 RAM flash model; it never enters a firmware target.  The startup-window tests
 compile ``firmware/Bootloader/Src/boot_window.c`` directly and use the IAP
 model only as a fixture for read bytes; the firmware policy has no model
-dependency.  ESCUPDATE_HOST_TEST swaps the 8051 headers for ``<stdint.h>``.
+dependency.  The bootloader validation tests compile
+``firmware/Bootloader/Src/bootloader_validation.c`` for its pure timer and
+read-range helpers only; BOOTLOADER_HOST_TEST removes the TMR0 and far-read
+half so no MCU register header is part of the host build.
+ESCUPDATE_HOST_TEST swaps the 8051 headers for ``<stdint.h>``.
 
 The BootApp window is not duplicated here: this runner imports the Task 2a
 ``image_manifest`` constants and compiles a small probe against
@@ -37,10 +41,14 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 TEST_C = os.path.join(HERE, "test_escupdate_protocol.c")
 TEST_IAP_C = os.path.join(HERE, "test_escupdate_iap.c")
 TEST_WINDOW_C = os.path.join(HERE, "test_escupdate_boot_window.c")
+TEST_BOOTLOADER_C = os.path.join(HERE, "test_bootloader_validation.c")
 SRC_C = os.path.join(REPO, "firmware", "Src", "escupdate_protocol.c")
 IAP_MODEL_C = os.path.join(HERE, "iap_model.c")
 BOOT_WINDOW_C = os.path.join(REPO, "firmware", "Bootloader", "Src",
                              "boot_window.c")
+BOOTLOADER_VALIDATION_C = os.path.join(
+    REPO, "firmware", "Bootloader", "Src", "bootloader_validation.c"
+)
 INC = os.path.join(REPO, "firmware", "Inc")
 BOOT_WINDOW_INC = os.path.join(REPO, "firmware", "Bootloader", "Inc")
 IMAGE_MANIFEST = os.path.join(
@@ -58,6 +66,7 @@ BASE_FLAGS = [
     "-Wconversion",
     "-Wno-sign-conversion",
     "-DESCUPDATE_HOST_TEST",
+    "-DBOOTLOADER_HOST_TEST",
 ]
 
 _LAYOUT_PROBE = """
@@ -151,8 +160,9 @@ def main() -> int:
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     args = parser.parse_args()
 
-    for path in (TEST_C, TEST_IAP_C, TEST_WINDOW_C, SRC_C, IAP_MODEL_C,
-                 BOOT_WINDOW_C, IMAGE_MANIFEST):
+    for path in (TEST_C, TEST_IAP_C, TEST_WINDOW_C, TEST_BOOTLOADER_C, SRC_C,
+                 IAP_MODEL_C, BOOT_WINDOW_C, BOOTLOADER_VALIDATION_C,
+                 IMAGE_MANIFEST):
         if not os.path.isfile(path):
             print("missing source: %s" % path)
             return 1
@@ -180,6 +190,11 @@ def main() -> int:
                               "test_escupdate_boot_window", TEST_WINDOW_C,
                               [BOOT_WINDOW_C, IAP_MODEL_C, SRC_C], args.keep,
                               extra_includes=[BOOT_WINDOW_INC]):
+            return 1
+        if not _build_and_run(args.cc, flags, workdir,
+                              "test_bootloader_validation",
+                              TEST_BOOTLOADER_C, [BOOTLOADER_VALIDATION_C],
+                              args.keep, extra_includes=[BOOT_WINDOW_INC]):
             return 1
 
     return 0
