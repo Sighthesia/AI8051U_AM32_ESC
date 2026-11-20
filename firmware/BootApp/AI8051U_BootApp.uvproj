@@ -322,6 +322,16 @@
       </TargetOption>
       <Groups>
         <Group>
+          <GroupName>Startup</GroupName>
+          <Files>
+            <File>
+              <FileName>START251.A51</FileName>
+              <FileType>2</FileType>
+              <FilePath>START251.A51</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
           <GroupName>Src</GroupName>
           <Files>
             <File>

@@ -34,7 +34,9 @@ def valid_bootapp_hex():
     ]) + "\n"
 
 
-VALID_MAP = """\
+VALID_MAP = r"""\
+INPUT MODULES INCLUDED:
+  .\Objects\BootApp\START251.obj (?C_START)
 FF1000H   FF1002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
 FF1003H   FF100AH   000008H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
 FF100BH   FF100DH   000003H   ---    OFFS..   CODE           ?PR?IV?1
@@ -67,7 +69,7 @@ class StaticProfileTests(TempFileMixin):
         results = vp.check_bootapp_project()
         self.assertEqual(
             [item.check_id for item in results],
-            ["BP-%02d" % number for number in range(1, 14)],
+            ["BP-%02d" % number for number in range(1, 16)],
         )
 
     def test_directapp_check_ids_are_stable(self):
@@ -184,6 +186,35 @@ class StaticProfileTests(TempFileMixin):
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-13"))
 
+    def test_missing_local_startup_entry_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<FilePath>START251.A51</FilePath>",
+            "<FilePath>START251_MISSING.A51</FilePath>",
+        )
+        self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-14"))
+
+    def test_wrong_local_startup_file_type_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<FileType>2</FileType>",
+            "<FileType>1</FileType>",
+        )
+        self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-14"))
+
+    def test_stale_reset_segment_is_rejected(self):
+        text = vp._read(vp.BOOTAPP_STARTUP)
+        self.assertIn("CSEG\tAT\t1000H", text)
+        path = self.write_text("START251.A51",
+                               text.replace("CSEG\tAT\t1000H", "CSEG\tAT\t0", 1))
+        results = vp.check_bootapp_project(startup_path=path)
+        self.assertTrue(result_failed(results, "BP-15"))
+
+    def test_missing_local_startup_source_is_rejected(self):
+        results = vp.check_bootapp_project(
+            startup_path=str(self.directory / "absent.A51"))
+        self.assertTrue(result_failed(results, "BP-15"))
+
     def test_directapp_intvector_is_rejected(self):
         path = self.mutate_project(
             DIRECTAPP_TEXT,
@@ -226,6 +257,23 @@ class ArtifactTests(TempFileMixin):
             *self.write_artifacts(valid_bootapp_hex(), map_text)
         )
         self.assertTrue(result_failed(results, "BH-03"))
+        self.assertTrue(result_failed(results, "BH-06"))
+
+    def test_map_startup_above_origin_is_rejected(self):
+        map_text = VALID_MAP.replace("FF1000H   FF1002H", "FF1010H   FF1012H")
+        results = vp.check_bootapp_artifacts(
+            *self.write_artifacts(valid_bootapp_hex(), map_text)
+        )
+        self.assertTrue(result_failed(results, "BH-06"))
+
+    def test_map_library_startup_is_rejected(self):
+        map_text = VALID_MAP.replace(
+            "START251.obj (?C_START)", "C2SXS.LIB (?C_START)"
+        )
+        results = vp.check_bootapp_artifacts(
+            *self.write_artifacts(valid_bootapp_hex(), map_text)
+        )
+        self.assertTrue(result_failed(results, "BH-07"))
 
     def test_map_application_over_manifest_page_is_rejected(self):
         map_text = VALID_MAP + (
@@ -249,16 +297,18 @@ class ArtifactTests(TempFileMixin):
         os.path.isfile(vp.BOOTAPP_HEX),
         "no local no-flash BootApp build artifact",
     )
-    def test_repository_build_is_rejected_until_reset_moves(self):
-        """The real no-flash HEX must keep failing on its 0xFF0000 startup."""
+    def test_repository_build_places_reset_at_app_origin(self):
+        """The real no-flash build uses the local START251 reset at 0xFF1000."""
         results = vp.check_bootapp_artifacts()
-        hex_result = result("BH-01", results)
-        self.assertFalse(hex_result.ok)
-        self.assertIn("outside the BootApp window", hex_result.detail)
-        self.assertIn("[0xFF0000, 0xFF0003)", hex_result.detail)
-        startup = result("BH-03", results)
-        self.assertFalse(startup.ok)
-        self.assertIn("?CO?start251?4", startup.detail)
+        for check_id in ("BH-01", "BH-03", "BH-06", "BH-07"):
+            item = result(check_id, results)
+            self.assertTrue(item.ok, "%s: %s" % (check_id, item.detail))
+        reset = result("BH-06", results)
+        self.assertIn("0xFF1000-0xFF1002", reset.detail)
+        self.assertIn("?CO?START251?4", reset.detail)
+        modules = result("BH-07", results)
+        self.assertIn("local=yes", modules.detail)
+        self.assertIn("library=no", modules.detail)
 
     def test_missing_artifacts_are_reported_not_skipped(self):
         missing = str(self.directory / "absent.hex")

@@ -4,25 +4,33 @@
 image that is intended to live at `0xFF1000` behind a future bootloader. It is
 **not a product build**, is **not deployable**, and creates no archive.
 
-## Status: blocked on the reset/startup vector
+## Status: reset/startup vector resolved; still non-deployable
 
-The profile uses `INTVECTOR(0x1000)` and `CodeBaseAddress=0xFF1000`, and the
-L251 reserve is `0xFF0000-0xFF0FFF,0xFFF600-0xFFFFFF`. A no-flash build shows:
+`START251.A51` is a BootApp-local copy of the installed Keil C251 template
+(`C251\LIB\START251.A51`). It is used only as build mechanics and is not
+copied from `ref/`; the Keil header and the original configuration EQUs are
+preserved. The sole intentional change is the reset segment address:
+`CSEG AT 0` becomes `CSEG AT 1000H`.
 
-- interrupt vectors move correctly to `0xFF100B` (vector 1), `0xFF10A3`
-  (vector 20) and `0xFF10AB` (vector 21);
-- application code starts at `0xFF1000`;
-- `?CO?start251?4` still links at `0xFF0000..0xFF0002` with
-  `LJMP 0xFF100E`, overlapping the bootloader reserve region.
+The file is listed in the profile's `Startup` group as an assembly source
+(`FileType 2`). L251 therefore resolves `?C_START` from the local
+`START251.obj` instead of `C2SXS.LIB`.
 
-Because the reset LJMP remains at `0xFF0000`, the generated HEX contains data
-below `0xFF1000` and is rejected by
-`firmware/DirectApp/tools/image_manifest.py:validate_bootapp_hex()` with
-`data range [0xFF0000, 0xFF0003) is outside the BootApp window`. Suppressing
-that startup section is not solved here; the profile remains blocked until the
-reset entry is proven at `0xFF1000` and the HEX passes the existing validator.
-Do not hand-edit the HEX, do not flash it, and do not treat the 0-error link as
-an acceptable image.
+The documented no-flash build now shows:
+
+- reset `LJMP` `02 10 0E` and `?CO?START251?4` at `0xFF1000..0xFF1002`;
+- interrupt vector 1 at `0xFF100B`, vector 20 at `0xFF10A3`, vector 21 at
+  `0xFF10AB`;
+- `?C_C51STARTUP` runtime from `0xFF100E`, followed by application code;
+- no `C2SXS.LIB (?C_START)` startup module in the map;
+- HEX data range `[0xFF1000, 0xFF52D1]`, accepted by
+  `image_manifest.validate_bootapp_hex()`.
+
+Earlier builds linked `?CO?start251?4` at `0xFF0000` with an `LJMP` to
+`0xFF100E`, so the HEX contained data below the BootApp window. That blocker is
+closed. Do not hand-edit the HEX, do not flash it, and do not treat the 0-error
+link as an authorization to install it: the profile is still an experimental,
+non-deployable build.
 
 ## What this profile does not do
 
@@ -56,12 +64,14 @@ python3 firmware/Bootloader/tools/verify_boot_profiles.py
 python3 firmware/Bootloader/tools/test_verify_boot_profiles.py
 ```
 
-`verify_boot_profiles.py` checks the project split and, when a build exists,
-runs the existing `image_manifest.validate_bootapp_hex()` parser plus the map
-rules. It intentionally reports the reset-vector overlap as a failure rather
-than weakening the range check. `--static-only` checks only the two project
-files when no build is available.
+`verify_boot_profiles.py` checks the project split, the local `START251.A51`
+reference and its `CSEG AT 1000H` reset, and, when a build exists, runs the
+existing `image_manifest.validate_bootapp_hex()` parser plus the map rules. The
+map checks require the reset section at `0xFF1000`, the relocated vectors, the
+local startup object instead of `C2SXS.LIB`, and the application below
+`0xFFF600`; they do not weaken the original app-range check.
+`--static-only` checks only the project and startup source when no build is
+available.
 
-The profile itself remains the Task 3 checkbox #2 artifact only after the
-startup vector is resolved and the HEX passes; until then the plan checkbox
-stays unchecked and this README is the blocker record.
+The profile is the Task 3 checkbox #2 artifact now that the reset entry is
+proven at `0xFF1000` and the HEX passes. It is still not a deployable image.

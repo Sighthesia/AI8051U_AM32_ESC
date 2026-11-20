@@ -10,16 +10,17 @@ The checks cover two different questions:
 * ``validate_projects`` reads the BootApp and DirectApp ``.uvproj`` files and
   proves that the configurations are separate: BootApp uses ``INTVECTOR`` and
   the app code base, DirectApp keeps its original ``0xFF0000`` origin and
-  ``0xFFF800-0xFFFFFF`` reserve.
+  ``0xFFF800-0xFFFFFF`` reserve.  It also requires the BootApp-local
+  ``START251.A51`` assembly source (reset at ``CSEG AT 1000H``) instead of the
+  toolchain library startup.
 * ``validate_artifacts`` reads an optional BootApp HEX/map pair produced by the
   documented no-flash UV4 build.  The HEX is parsed by the existing Task 2a
   ``image_manifest.validate_bootapp_hex``; this module does not implement a
   second Intel HEX parser.
 
-The known layout question is deliberately reported as a failure, not waived:
-C251 ``INTVECTOR(0x1000)`` moves the interrupt table, but the reset/startup
-module may still be linked at ``0xFF0000``.  Any HEX byte or map section below
-``0xFF1000`` is outside the BootApp window and blocks Task 3.
+The map checks require the reset section at ``0xFF1000``, the relocated
+interrupt vectors at ``0xFF100B`` and above, and the application below the
+manifest page.  A stale reset section below ``0xFF1000`` is a failure.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ REPO = os.path.dirname(FW)                        # repository root
 
 BOOTAPP_DIR = os.path.join(FW, "BootApp")
 BOOTAPP_PROJ = os.path.join(BOOTAPP_DIR, "AI8051U_BootApp.uvproj")
+BOOTAPP_STARTUP = os.path.join(BOOTAPP_DIR, "START251.A51")
 BOOTAPP_HEX = os.path.join(BOOTAPP_DIR, "Objects", "BootApp", "AI8051U_BootApp.hex")
 BOOTAPP_MAP = os.path.join(BOOTAPP_DIR, "Listings", "BootApp", "AI8051U_BootApp.map")
 DIRECTAPP_PROJ = os.path.join(FW, "DirectApp", "AI8051U_DirectApp.uvproj")
@@ -135,7 +137,8 @@ def _all_user_program_fields(target: ET.Element) -> list[tuple[str, str]]:
     return fields
 
 
-def check_bootapp_project(path: str = BOOTAPP_PROJ) -> list[Check]:
+def check_bootapp_project(path: str = BOOTAPP_PROJ,
+                          startup_path: str = BOOTAPP_STARTUP) -> list[Check]:
     """Check the BootApp profile alone; ``path`` may point to a temp copy."""
     results: list[Check] = []
     if not os.path.isfile(path):
@@ -279,6 +282,68 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ) -> list[Check]:
         use_target == "0" and update_flash == "0",
         "UseTarget=%s UpdateFlashBeforeDebugging=%s" % (use_target, update_flash),
     ))
+
+    startup_files = []
+    for file_node in target.iter("File"):
+        file_path = _text(file_node, "FilePath")
+        if os.path.basename(file_path.replace("\\", "/")).upper() != "START251.A51":
+            continue
+        startup_files.append((file_path, _text(file_node, "FileType")))
+    startup_reference_ok = False
+    startup_detail = "no START251.A51 file entry"
+    if len(startup_files) == 1:
+        file_path, file_type = startup_files[0]
+        resolved = os.path.normpath(
+            os.path.join(BOOTAPP_DIR, file_path.replace("\\", os.sep))
+        )
+        startup_reference_ok = (
+            file_path.replace("\\", "/") == "START251.A51"
+            and file_type == "2"
+            and resolved == BOOTAPP_STARTUP
+        )
+        startup_detail = "FilePath=%s FileType=%s resolved=%s" % (
+            file_path, file_type, os.path.relpath(resolved, REPO))
+    elif startup_files:
+        startup_detail = "duplicate entries: %s" % "; ".join(
+            "%s (type %s)" % item for item in startup_files)
+    results.append(Check(
+        "BP-14",
+        "project references the BootApp-local START251.A51 as an assembly source",
+        startup_reference_ok,
+        startup_detail,
+    ))
+
+    if not os.path.isfile(startup_path):
+        results.append(Check(
+            "BP-15",
+            "local START251.A51 keeps the Keil provenance and reset at 1000H",
+            False,
+            "missing %s" % os.path.relpath(startup_path, REPO),
+        ))
+    else:
+        startup_text = _read(startup_path)
+        cseg_at = [
+            match.group(1).upper()
+            for match in re.finditer(
+                r"^[ \t]*CSEG[ \t]+AT[ \t]+([0-9A-F]+)H[ \t]*$",
+                startup_text,
+                re.M | re.I,
+            )
+        ]
+        provenance_ok = (
+            "C251 Compiler package" in startup_text
+            and "Copyright KEIL ELEKTRONIK" in startup_text
+            and "not copied from ref/" in startup_text
+        )
+        reset_ok = cseg_at.count("1000") == 1 and "0" not in cseg_at
+        results.append(Check(
+            "BP-15",
+            "local START251.A51 keeps the Keil provenance and reset at 1000H",
+            provenance_ok and reset_ok,
+            "CSEG AT=%s provenance=%s"
+            % (", ".join("0x%s" % value for value in cseg_at) or "none",
+               "ok" if provenance_ok else "missing template header note"),
+        ))
     return results
 
 
@@ -415,6 +480,30 @@ def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
         "; ".join(invalid_vectors)
         or ", ".join("0x%06X %s" % (item[0], item[2]) for item in vector_rows)
         or "no ?PR?IV? sections",
+    ))
+
+    reset_rows = [
+        item for item in startup
+        if item[0] == APP_ORIGIN and item[1] == APP_ORIGIN + 2
+    ]
+    results.append(Check(
+        "BH-06",
+        "custom START251 reset section is linked at 0xFF1000",
+        len(reset_rows) == 1,
+        "; ".join("0x%06X-0x%06X %s" % item for item in reset_rows)
+        or "; ".join("0x%06X-0x%06X %s" % item for item in startup)
+        or "no ?CO?START251 section",
+    ))
+
+    local_startup = re.search(r"START251\.OBJ\s+\(\?C_START\)", text, re.I)
+    library_startup = re.search(r"C2SXS\.LIB\s+\(\?C_START\)", text, re.I)
+    results.append(Check(
+        "BH-07",
+        "map links the local START251 object, not the C2SXS library startup",
+        bool(local_startup) and not library_startup,
+        "local=%s library=%s"
+        % ("yes" if local_startup else "no",
+           "yes" if library_startup else "no"),
     ))
     return results
 
