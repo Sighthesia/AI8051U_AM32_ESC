@@ -13,6 +13,11 @@
  *   - escupdate_manifest_decode() decides whether a record is committed.
  *   - escupdate_crc32() computes the full-image readback CRC.
  *
+ * App erase/write permission is a latch: it is set only by a successful
+ * iap_manifest_invalidate() readback and revoked by every invalidation and
+ * commit attempt.  This models the loader's sequencing rule; the separate
+ * committed-record check remains in force for raw/injected records.
+ *
  * Address map, taken from the approved design and Task 2 constants:
  *
  *   [0x00FF0000, 0x00FF1000)  bootloader (conceptually; init leaves it blank)
@@ -73,6 +78,7 @@ typedef enum iap_result {
     IAP_ERR_RANGE,      /* outside the modeled flash, zero length or overflow */
     IAP_ERR_ALIGN,      /* page address is not 512-byte aligned */
     IAP_ERR_PROTECTED,  /* valid flash, but not the app region this API owns */
+    IAP_ERR_NOT_ARMED,  /* no successful invalidation readback since boundary */
     IAP_ERR_MANIFEST,   /* committed record present, or record bytes mismatch */
     IAP_ERR_PROGRAM,    /* target bytes were not erased; nothing changed */
     IAP_ERR_READ,       /* injected read failure; output is not valid */
@@ -93,15 +99,25 @@ typedef struct iap_model {
     uint32_t erase_pages_before_failure;
     uint32_t write_bytes_before_failure;
     uint32_t read_calls_before_failure;
+    /*
+     * Permission latch: reset on init, revoked at the start of every
+     * invalidation attempt and every commit attempt, set only by a successful
+     * invalidation whose exact pending record was read back.  It is volatile
+     * because this models a flag the real loader must re-check after IAP
+     * calls; fault clearing never sets it.
+     */
+    volatile uint8_t invalidation_confirmed;
 } iap_model_t;
 
-/* Blank flash (all 0xFF), zero counters, no injected faults. */
+/* Blank flash (all 0xFF), zero counters, no injected faults, app
+ * operations unarmed. */
 void iap_model_init(iap_model_t *model);
 
 /*
  * Fault injection.  Each limit counts operations from the call onwards and
  * leaves the counter exhausted after the failure; nothing re-arms implicitly.
- * iap_model_faults_clear() restores all three to IAP_MODEL_NO_LIMIT.
+ * iap_model_faults_clear() restores all three to IAP_MODEL_NO_LIMIT.  It does
+ * not arm app operations or change the invalidation latch.
  */
 void iap_model_faults_clear(iap_model_t *model);
 /* The next successful_reads read calls succeed; later calls return READ. */
@@ -113,20 +129,25 @@ void iap_model_cut_erases_after(iap_model_t *model, uint32_t pages);
 void iap_model_cut_writes_after(iap_model_t *model, uint32_t bytes);
 
 /*
- * Erase one 512-byte page.  Only pages wholly inside the app window are
- * accepted.  A committed manifest refuses app erases; the caller must first
- * make iap_manifest_invalidate() confirm that no committed record remains.
+ * Erase one 512-byte page.  Range, alignment and protection errors take
+ * precedence.  A committed manifest refuses app erases; otherwise the
+ * invalidation latch must be set.  The caller must first make
+ * iap_manifest_invalidate() confirm that no committed record remains.
  */
 iap_result_t iap_erase_page(iap_model_t *model, uint32_t page_address);
 
-/* Erase every app page, in ascending order, stopping at the first failure. */
+/*
+ * Erase every app page, in ascending order, stopping at the first failure.
+ * Requires the same confirmed invalidation as iap_erase_page().
+ */
 iap_result_t iap_erase_app(iap_model_t *model);
 
 /*
  * Program application bytes.  The range must lie wholly inside the app window;
  * loader, manifest and tail are refused with IAP_ERR_PROTECTED.  A committed
- * manifest refuses ordinary writes.  programmed_bytes counts durable bytes,
- * including a prefix left by an injected cut.
+ * manifest refuses ordinary writes; otherwise the invalidation latch must be
+ * set or IAP_ERR_NOT_ARMED is returned.  programmed_bytes counts durable
+ * bytes, including a prefix left by an injected cut.
  */
 iap_result_t iap_write_chunk(iap_model_t *model,
                              uint32_t address,
@@ -146,9 +167,13 @@ iap_result_t iap_read_crc(iap_model_t *model,
 /*
  * Invalidate: erase the manifest page, write the pending 16-byte record,
  * read it back and require that it is not decodable as committed.  OK is the
- * confirmation the caller needs before the first app erase.  A failure before
- * the page erase leaves the old committed record (and old app) intact; a
- * failure after it leaves no committed record, so the loader stays in place.
+ * confirmation the caller needs before the first app erase.  The permission
+ * latch is revoked at entry and set only after the exact pending bytes are
+ * read back successfully, so a failed erase, torn write or failed readback
+ * leaves app operations refused even after fault injection is cleared.  A
+ * failure before the page erase leaves the old committed record (and old app)
+ * intact; a failure after it leaves no committed record, so the loader stays
+ * in place.
  */
 iap_result_t iap_manifest_invalidate(iap_model_t *model,
                                      const escupdate_manifest_t *pending);
@@ -157,7 +182,10 @@ iap_result_t iap_manifest_invalidate(iap_model_t *model,
  * Commit: requires the pending record on flash to match this manifest, then
  * verifies the full declared image by readback CRC, then programs only the
  * commit field (the last two bytes).  OK is returned only after a successful
- * readback that decodes to the complete committed record.  If marker bytes
+ * readback that decodes to the complete committed record.  The permission
+ * latch is revoked at entry and is never restored here: a failed commit
+ * leaves app operations refused until a new confirmed invalidation, and a
+ * durable commit is protected by the committed-record check.  If marker bytes
  * became durable but the readback failed, this returns an error even though a
  * later reboot may accept the image; the live session must not acknowledge it.
  */

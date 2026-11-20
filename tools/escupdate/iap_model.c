@@ -182,6 +182,7 @@ void iap_model_init(iap_model_t *model)
     model->erase_pages_ok = 0ul;
     model->programmed_bytes = 0ul;
     model->read_calls_ok = 0ul;
+    model->invalidation_confirmed = 0u;
     iap_model_faults_clear(model);
 }
 
@@ -221,6 +222,9 @@ iap_result_t iap_erase_page(iap_model_t *model, uint32_t page_address)
     if (iap_committed_record_present(model) != 0u) {
         return IAP_ERR_MANIFEST;
     }
+    if (model->invalidation_confirmed == 0u) {
+        return IAP_ERR_NOT_ARMED;
+    }
     return iap_erase_page_raw(model, page_address);
 }
 
@@ -235,6 +239,9 @@ iap_result_t iap_erase_app(iap_model_t *model)
     }
     if (iap_committed_record_present(model) != 0u) {
         return IAP_ERR_MANIFEST;
+    }
+    if (model->invalidation_confirmed == 0u) {
+        return IAP_ERR_NOT_ARMED;
     }
     for (page_address = ESCUPDATE_APP_ORIGIN;
          page_address < ESCUPDATE_APP_LIMIT;
@@ -260,6 +267,9 @@ iap_result_t iap_write_chunk(iap_model_t *model,
     }
     if (iap_committed_record_present(model) != 0u) {
         return IAP_ERR_MANIFEST;
+    }
+    if (model->invalidation_confirmed == 0u) {
+        return IAP_ERR_NOT_ARMED;
     }
     return iap_program_raw(model, address, data, length);
 }
@@ -292,6 +302,9 @@ iap_result_t iap_manifest_invalidate(iap_model_t *model,
     escupdate_result_t encode_result;
     iap_result_t result;
 
+    /* Every attempt revokes; only exact readback below can restore it. */
+    model->invalidation_confirmed = 0u;
+
     encode_result = escupdate_manifest_encode_pending(pending, expected,
                                                       ESCUPDATE_MANIFEST_LEN);
     if (encode_result != ESCUPDATE_OK) {
@@ -318,6 +331,7 @@ iap_result_t iap_manifest_invalidate(iap_model_t *model,
         == ESCUPDATE_OK) {
         return IAP_ERR_MANIFEST;
     }
+    model->invalidation_confirmed = 1u;
     return IAP_OK;
 }
 
@@ -331,6 +345,9 @@ iap_result_t iap_manifest_commit(iap_model_t *model,
     escupdate_result_t encode_result;
     iap_result_t result;
     uint32_t actual_crc32;
+
+    /* Commit is a boundary: no later app operation may rely on old permission. */
+    model->invalidation_confirmed = 0u;
 
     encode_result = escupdate_manifest_encode_pending(
         manifest, pending_expected, ESCUPDATE_MANIFEST_LEN);

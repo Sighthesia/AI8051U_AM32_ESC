@@ -189,6 +189,19 @@ static void seed_flash(uint32_t address, uint8_t value, uint32_t length)
     }
 }
 
+static void seed_flash_bytes(uint32_t address,
+                             const uint8_t *data,
+                             uint16_t length)
+{
+    uint16_t index;
+    uint32_t offset;
+
+    offset = (uint32_t)(address - IAP_MODEL_FLASH_BASE);
+    for (index = 0u; index < length; index++) {
+        model.flash[offset + index] = data[index];
+    }
+}
+
 static void seed_guards(void)
 {
     seed_flash(IAP_MODEL_FLASH_BASE, 0xA5u,
@@ -269,6 +282,15 @@ static void prepare_committed(const uint8_t *image,
 {
     prepare_pending(image, length, generation, manifest);
     CHECK_RESULT(iap_manifest_commit(&model, manifest), IAP_OK);
+}
+
+/* Positive setup: a real, confirmed invalidation, never a direct latch write. */
+static void arm_app_updates(void)
+{
+    escupdate_manifest_t pending;
+
+    manifest_for(&pending, 1u, 0ul, 0x1234u);
+    CHECK_RESULT(iap_manifest_invalidate(&model, &pending), IAP_OK);
 }
 
 static uint8_t manifest_raw(uint16_t offset)
@@ -400,10 +422,14 @@ static void session_prepare_verified(escupdate_session_t *session,
 
 static void test_erase_page_alignment(void)
 {
+    uint32_t erased_before;
+
     iap_model_init(&model);
     seed_flash(ESCUPDATE_APP_ORIGIN - 512ul, 0x00u, 512ul);
     seed_flash(ESCUPDATE_APP_ORIGIN, 0x00u, 512ul);
     seed_flash(ESCUPDATE_APP_LIMIT - 512ul, 0x00u, 512ul);
+    arm_app_updates();
+    erased_before = model.erase_pages_ok;
 
     CHECK_RESULT(iap_erase_page(&model, ESCUPDATE_APP_ORIGIN + 1ul),
                  IAP_ERR_ALIGN);
@@ -426,11 +452,12 @@ static void test_erase_page_alignment(void)
     CHECK_ERASED(ESCUPDATE_APP_ORIGIN, 512ul);
     CHECK_RESULT(iap_erase_page(&model, ESCUPDATE_APP_LIMIT - 512ul), IAP_OK);
     CHECK_ERASED(ESCUPDATE_APP_LIMIT - 512ul, 512ul);
-    CHECK_U32(model.erase_pages_ok, 2ul);
+    CHECK_U32(model.erase_pages_ok, erased_before + 2ul);
 }
 
 static void test_erase_app_full(void)
 {
+    uint32_t erased_before;
     uint32_t page_count;
 
     CHECK(((ESCUPDATE_APP_LIMIT - ESCUPDATE_APP_ORIGIN)
@@ -444,12 +471,14 @@ static void test_erase_app_full(void)
                (uint32_t)ESCUPDATE_MAX_IMAGE_BYTES);
     seed_flash(IAP_MODEL_MANIFEST_ADDRESS, 0x00u, 512ul);
     seed_guards();
+    arm_app_updates();
+    erased_before = model.erase_pages_ok;
     snapshot_flash();
 
     CHECK_RESULT(iap_erase_app(&model), IAP_OK);
     CHECK_ERASED(ESCUPDATE_APP_ORIGIN,
                  (uint32_t)ESCUPDATE_MAX_IMAGE_BYTES);
-    CHECK_U32(model.erase_pages_ok, page_count);
+    CHECK_U32(model.erase_pages_ok, erased_before + page_count);
     CHECK_UNCHANGED(IAP_MODEL_FLASH_BASE,
                     ESCUPDATE_APP_ORIGIN - IAP_MODEL_FLASH_BASE);
     CHECK_UNCHANGED(IAP_MODEL_MANIFEST_ADDRESS, 512ul);
@@ -461,9 +490,12 @@ static void test_app_bounds_and_protected_regions(void)
 {
     const uint8_t data[4] = { 0x01u, 0x02u, 0x03u, 0x04u };
     uint32_t crc32;
+    uint32_t programmed_before;
 
     iap_model_init(&model);
     seed_guards();
+    arm_app_updates();
+    programmed_before = model.programmed_bytes;
     snapshot_flash();
 
     CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN - 1ul,
@@ -500,14 +532,14 @@ static void test_app_bounds_and_protected_regions(void)
     CHECK_UNCHANGED(IAP_MODEL_MANIFEST_ADDRESS, 512ul);
     CHECK_UNCHANGED(IAP_MODEL_PROTECTED_ADDRESS,
                     IAP_MODEL_FLASH_END - IAP_MODEL_PROTECTED_ADDRESS);
-    CHECK_U32(model.programmed_bytes, 0ul);
+    CHECK_U32(model.programmed_bytes, programmed_before);
 
     CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_LIMIT - 1ul, data,
                                  1u),
                  IAP_OK);
     CHECK(model.flash[ESCUPDATE_APP_LIMIT - IAP_MODEL_FLASH_BASE - 1ul]
           == data[0]);
-    CHECK_U32(model.programmed_bytes, 1ul);
+    CHECK_U32(model.programmed_bytes, programmed_before + 1ul);
 
     CHECK_RESULT(iap_read_crc(&model, ESCUPDATE_APP_ORIGIN, 0u, &crc32),
                  IAP_ERR_RANGE);
@@ -519,6 +551,137 @@ static void test_app_bounds_and_protected_regions(void)
     CHECK_RESULT(iap_read_crc(&model, IAP_MODEL_FLASH_BASE - 1ul, 1u,
                               &crc32),
                  IAP_ERR_RANGE);
+}
+
+static void test_app_ops_require_confirmed_invalidation(void)
+{
+    const uint8_t data[4] = { 0x11u, 0x22u, 0x33u, 0x44u };
+    escupdate_manifest_t pending;
+
+    /* Fresh blank RAM was never invalidated through a successful readback. */
+    iap_model_init(&model);
+    seed_guards();
+    snapshot_flash();
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_erase_page(&model, ESCUPDATE_APP_ORIGIN),
+                 IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, data, 4u),
+                 IAP_ERR_NOT_ARMED);
+    CHECK_UNCHANGED(ESCUPDATE_APP_ORIGIN, 4u);
+    CHECK_UNCHANGED(IAP_MODEL_PROTECTED_ADDRESS,
+                    IAP_MODEL_FLASH_END - IAP_MODEL_PROTECTED_ADDRESS);
+
+    /*
+     * Invalidation erase/program succeeded but its readback failed.  There is
+     * no committed record, yet no successful confirmation exists either.
+     */
+    manifest_for(&pending, 4u, 0ul, 0x2001u);
+    iap_model_fail_reads_after(&model, 0ul);
+    CHECK_RESULT(iap_manifest_invalidate(&model, &pending), IAP_ERR_READ);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_erase_page(&model, ESCUPDATE_APP_ORIGIN),
+                 IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, data, 4u),
+                 IAP_ERR_NOT_ARMED);
+    CHECK_UNCHANGED(ESCUPDATE_APP_ORIGIN, 4u);
+
+    /* Clearing fault injection must not turn the failed readback into success. */
+    iap_model_faults_clear(&model);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_erase_page(&model, ESCUPDATE_APP_ORIGIN),
+                 IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, data, 4u),
+                 IAP_ERR_NOT_ARMED);
+    CHECK_UNCHANGED(ESCUPDATE_APP_ORIGIN, 4u);
+    CHECK(iap_boot_decision(&model, &pending) == IAP_BOOT_STAY_LOADER);
+
+    /* Only a new clean invalidation and exact readback arms app operations. */
+    CHECK_RESULT(iap_manifest_invalidate(&model, &pending), IAP_OK);
+    CHECK_RESULT(iap_erase_app(&model), IAP_OK);
+    CHECK_ERASED(ESCUPDATE_APP_ORIGIN, 4u);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, data, 4u),
+                 IAP_OK);
+    CHECK(model.flash[ESCUPDATE_APP_ORIGIN - IAP_MODEL_FLASH_BASE]
+          == data[0]);
+
+    /* Torn pending write leaves no confirmation and no bootable record. */
+    iap_model_init(&model);
+    manifest_for(&pending, 4u, 0ul, 0x2002u);
+    iap_model_cut_writes_after(&model, 5ul);
+    CHECK_RESULT(iap_manifest_invalidate(&model, &pending), IAP_ERR_FAULT);
+    iap_model_faults_clear(&model);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_erase_page(&model, ESCUPDATE_APP_ORIGIN),
+                 IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, data, 4u),
+                 IAP_ERR_NOT_ARMED);
+    CHECK(iap_boot_decision(&model, &pending) == IAP_BOOT_STAY_LOADER);
+
+    /* A bad pending record revokes permission at the invalidation boundary. */
+    iap_model_init(&model);
+    arm_app_updates();
+    manifest_for(&pending, 0u, 0ul, 0x2003u);
+    CHECK_RESULT(iap_manifest_invalidate(&model, &pending),
+                 IAP_ERR_MANIFEST);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, data, 4u),
+                 IAP_ERR_NOT_ARMED);
+
+    /* Invalidation interrupted before the manifest page erase is unarmed too. */
+    iap_model_init(&model);
+    manifest_for(&pending, 4u, 0ul, 0x2004u);
+    iap_model_cut_erases_after(&model, 0ul);
+    CHECK_RESULT(iap_manifest_invalidate(&model, &pending), IAP_ERR_FAULT);
+    iap_model_faults_clear(&model);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, data, 4u),
+                 IAP_ERR_NOT_ARMED);
+}
+
+static void test_unarmed_error_precedence(void)
+{
+    const uint8_t data[4] = { 0x51u, 0x52u, 0x53u, 0x54u };
+
+    iap_model_init(&model);
+    CHECK_RESULT(iap_erase_page(&model, ESCUPDATE_APP_ORIGIN + 1ul),
+                 IAP_ERR_ALIGN);
+    CHECK_RESULT(iap_erase_page(&model, IAP_MODEL_MANIFEST_ADDRESS),
+                 IAP_ERR_PROTECTED);
+    CHECK_RESULT(iap_erase_page(&model, IAP_MODEL_FLASH_END),
+                 IAP_ERR_RANGE);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN - 1ul, data,
+                                 1u),
+                 IAP_ERR_PROTECTED);
+    CHECK_RESULT(iap_write_chunk(&model, IAP_MODEL_FLASH_END - 1ul, data,
+                                 2u),
+                 IAP_ERR_RANGE);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, data, 4u),
+                 IAP_ERR_NOT_ARMED);
+}
+
+static void test_raw_committed_record_blocks_app_ops(void)
+{
+    const uint8_t data[4] = { 0x61u, 0x62u, 0x63u, 0x64u };
+    uint8_t committed[ESCUPDATE_MANIFEST_LEN];
+    escupdate_manifest_t manifest;
+
+    iap_model_init(&model);
+    manifest_for(&manifest, 4u, 0x12345678ul, 0x3001u);
+    CHECK(escupdate_manifest_encode_committed(&manifest, committed,
+                                              ESCUPDATE_MANIFEST_LEN)
+          == ESCUPDATE_OK);
+    seed_flash_bytes(IAP_MODEL_MANIFEST_ADDRESS, committed,
+                     ESCUPDATE_MANIFEST_LEN);
+    snapshot_flash();
+
+    /* Defensive committed-record check does not depend on the latch. */
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_MANIFEST);
+    CHECK_RESULT(iap_erase_page(&model, ESCUPDATE_APP_ORIGIN),
+                 IAP_ERR_MANIFEST);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, data, 4u),
+                 IAP_ERR_MANIFEST);
+    CHECK_UNCHANGED(ESCUPDATE_APP_ORIGIN, 4u);
+    CHECK(manifest_raw(14u) == 0x5Au && manifest_raw(15u) == 0xA5u);
 }
 
 static void test_committed_manifest_blocks_generic_ops(void)
@@ -615,6 +778,12 @@ static void test_invalidation_torn_pending_bytes(void)
         CHECK(iap_boot_decision(&model, &new_manifest)
               == IAP_BOOT_STAY_LOADER);
         CHECK_UNCHANGED(ESCUPDATE_APP_ORIGIN, TEST_IMAGE_LEN);
+        iap_model_faults_clear(&model);
+        CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+        CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN,
+                                     old_image, 1u),
+                     IAP_ERR_NOT_ARMED);
+        CHECK_UNCHANGED(ESCUPDATE_APP_ORIGIN, TEST_IMAGE_LEN);
     }
 
     /* A full 16-byte pending write is a confirmed invalidation. */
@@ -639,7 +808,15 @@ static void test_invalidation_readback_failure(void)
     iap_model_fail_reads_after(&model, 0ul);
     CHECK_RESULT(iap_manifest_invalidate(&model, &new_manifest),
                  IAP_ERR_READ);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, old_image,
+                                 1u),
+                 IAP_ERR_NOT_ARMED);
     iap_model_faults_clear(&model);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, old_image,
+                                 1u),
+                 IAP_ERR_NOT_ARMED);
     CHECK_RESULT(iap_manifest_valid(&model, &new_manifest),
                  IAP_ERR_MANIFEST);
     CHECK(iap_boot_decision(&model, &new_manifest) == IAP_BOOT_STAY_LOADER);
@@ -676,8 +853,15 @@ static void test_cut_during_erase_and_partial_update(void)
     iap_model_cut_writes_after(&model, 50ul);
     CHECK_RESULT(program_image(new_image, TEST_IMAGE_LEN), IAP_ERR_FAULT);
     iap_model_faults_clear(&model);
+    snapshot_flash();
     CHECK_RESULT(iap_manifest_commit(&model, &new_manifest), IAP_ERR_CRC);
     CHECK(manifest_raw(14u) == 0xFFu && manifest_raw(15u) == 0xFFu);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, new_image,
+                                 22u),
+                 IAP_ERR_NOT_ARMED);
+    CHECK_UNCHANGED(ESCUPDATE_APP_ORIGIN,
+                    (uint32_t)ESCUPDATE_MAX_IMAGE_BYTES);
     CHECK(iap_boot_decision(&model, &new_manifest) == IAP_BOOT_STAY_LOADER);
 }
 
@@ -712,6 +896,9 @@ static void test_read_errors_and_crc_mismatch(void)
     CHECK_RESULT(program_image(image, TEST_IMAGE_LEN), IAP_OK);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_ERR_CRC);
     CHECK(manifest_raw(14u) == 0xFFu && manifest_raw(15u) == 0xFFu);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, image, 1u),
+                 IAP_ERR_NOT_ARMED);
     CHECK(iap_boot_decision(&model, &manifest) == IAP_BOOT_STAY_LOADER);
 
     /* Commit read failures before the marker leave the record pending. */
@@ -724,13 +911,17 @@ static void test_read_errors_and_crc_mismatch(void)
     iap_model_fail_reads_after(&model, 0ul);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_ERR_READ);
     CHECK(manifest_raw(14u) == 0xFFu && manifest_raw(15u) == 0xFFu);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
 
     iap_model_fail_reads_after(&model, 1ul);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_ERR_READ);
     CHECK(manifest_raw(14u) == 0xFFu && manifest_raw(15u) == 0xFFu);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, image, 1u),
+                 IAP_ERR_NOT_ARMED);
 
     iap_model_faults_clear(&model);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_OK);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_MANIFEST);
     CHECK(iap_boot_decision(&model, &manifest) == IAP_BOOT_RUN_APP);
 }
 
@@ -757,6 +948,7 @@ static void test_zero_crc_is_valid(void)
     CHECK_RESULT(iap_manifest_valid(&model, &manifest), IAP_OK);
     CHECK_U32(manifest.crc32, 0ul);
     CHECK(iap_boot_decision(&model, &manifest) == IAP_BOOT_RUN_APP);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_MANIFEST);
 
     iap_model_fail_reads_after(&model, 0ul);
     actual_crc32 = 0xDEADBEEFul;
@@ -803,12 +995,16 @@ static void test_commit_marker_last(void)
     other.generation = (uint16_t)(manifest.generation + 1u);
     CHECK_RESULT(iap_manifest_commit(&model, &other), IAP_ERR_MANIFEST);
     CHECK(manifest_raw(14u) == 0xFFu && manifest_raw(15u) == 0xFFu);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, image, 1u),
+                 IAP_ERR_NOT_ARMED);
 
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_OK);
     CHECK(manifest_raw(14u) == 0x5Au && manifest_raw(15u) == 0xA5u);
     CHECK_RESULT(iap_manifest_valid(&model, &decoded), IAP_OK);
     CHECK_MANIFEST(&decoded, &manifest);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_ERR_MANIFEST);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_MANIFEST);
     CHECK(iap_boot_decision(&model, &manifest) == IAP_BOOT_RUN_APP);
 }
 
@@ -829,10 +1025,18 @@ static void test_commit_torn_marker_bytes(void)
                          IAP_ERR_MANIFEST);
             CHECK(iap_boot_decision(&model, &manifest)
                   == IAP_BOOT_STAY_LOADER);
+            CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+            CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN,
+                                         image, 1u),
+                         IAP_ERR_NOT_ARMED);
         } else {
             CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_OK);
             CHECK(iap_boot_decision(&model, &manifest)
                   == IAP_BOOT_RUN_APP);
+            CHECK_RESULT(iap_erase_app(&model), IAP_ERR_MANIFEST);
+            CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN,
+                                         image, 1u),
+                         IAP_ERR_MANIFEST);
         }
         CHECK(manifest_raw(14u) == (cut >= 1u ? 0x5Au : 0xFFu));
         CHECK(manifest_raw(15u) == (cut >= 2u ? 0xA5u : 0xFFu));
@@ -869,12 +1073,17 @@ static void test_live_session_success(void)
     CHECK_SESSION(escupdate_session_accept(&session, &msg, 0u, &action),
                   ESCUPDATE_ERR_STATE);
 
+    snapshot_flash();
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_OK);
     CHECK_SESSION(escupdate_session_mark_committed(&session), ESCUPDATE_OK);
     CHECK_STATE(&session, ESCUPDATE_STATE_COMMITTED);
     CHECK_SESSION(escupdate_session_accept(&session, &msg, 0u, &action),
                   ESCUPDATE_OK);
     CHECK_ACTION(action, ESCUPDATE_ACTION_RUN);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_MANIFEST);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, image, 1u),
+                 IAP_ERR_MANIFEST);
+    CHECK_UNCHANGED(ESCUPDATE_APP_ORIGIN, TEST_IMAGE_LEN);
     CHECK(iap_boot_decision(&model, &manifest) == IAP_BOOT_RUN_APP);
 }
 
@@ -936,10 +1145,15 @@ static void test_live_session_vs_reboot_after_commit_readback_failure(void)
 
     message_init(&msg, ESCUPDATE_KIND_RUN);
     msg.token = SESSION_TOKEN;
+    snapshot_flash();
     iap_model_fail_reads_after(&model, 2ul);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_ERR_READ);
     CHECK(manifest_raw(14u) == 0x5Au && manifest_raw(15u) == 0xA5u);
     iap_model_faults_clear(&model);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_MANIFEST);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, image, 1u),
+                 IAP_ERR_MANIFEST);
+    CHECK_UNCHANGED(ESCUPDATE_APP_ORIGIN, TEST_IMAGE_LEN);
 
     /* Live session: CRC state is VERIFIED, but without commit readback the
      * reply layer must not report VERIFY success and RUN stays refused. */
@@ -963,6 +1177,9 @@ int main(void)
     test_erase_page_alignment();
     test_erase_app_full();
     test_app_bounds_and_protected_regions();
+    test_app_ops_require_confirmed_invalidation();
+    test_unarmed_error_precedence();
+    test_raw_committed_record_blocks_app_ops();
     test_committed_manifest_blocks_generic_ops();
     test_invalidation_before_erase_and_old_app();
     test_invalidation_torn_pending_bytes();
