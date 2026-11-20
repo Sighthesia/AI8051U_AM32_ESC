@@ -55,26 +55,29 @@
 
 ---
 
-### Task 2: Host-testable update framing, session state, and image validation
+### Task 2: Define pure update state and manifest semantics with host tests
 
 **Files:**
-- Create ESC `firmware/Inc/escupdate_protocol.h`, `firmware/Src/escupdate_protocol.c`
-- Create ESC `tools/escupdate/test_escupdate_protocol.c`, `tools/escupdate/run_host_tests.py`
-- Create ESC `firmware/DirectApp/tools/image_manifest.py`, `firmware/DirectApp/tools/test_image_manifest.py`
-- Modify ESC `firmware/Inc/targets.h` only for default-off feature guards
+- Create ESC `firmware/Inc/escupdate_protocol.h`
+- Create ESC `firmware/Src/escupdate_protocol.c`
+- Create ESC `tools/escupdate/test_escupdate_protocol.c`
+- Create ESC `tools/escupdate/run_host_tests.py`
+- Modify ESC `firmware/Inc/targets.h` only for default-off compile guards if required
+- Reuse Task 2a `firmware/DirectApp/tools/image_manifest.py`; do not duplicate HEX parsing
 
 **Interfaces:**
-- Pure C90 APIs: `escupdate_encode_frame`, `escupdate_decode_frame`, `escupdate_session_accept`, `escupdate_manifest_encode`, `escupdate_manifest_validate`.
-- Frame handshake carries protocol, command, destination Node, 7-byte UID, 4-byte nonce and CRC16. Successful HELLO returns short session token. Data frames carry type, Node, token, sequence, 24-bit app offset, length, up to 22 data bytes and CRC16 within 32-byte payload.
-- Python APIs: `validate_bootapp_hex(path)`, `build_manifest(image_bytes)`, `relocate_bootapp_hex(input, output)`; no serial I/O.
+- Pure C90 APIs: `escupdate_crc16(data, len)`, `escupdate_decode_frame(raw, raw_len, frame)`, `escupdate_encode_frame(frame, out, capacity)`, `escupdate_session_init(state, local_uid, local_node)`, `escupdate_accept(state, frame, action)`, `escupdate_manifest_decode(raw, len, manifest)`, `escupdate_manifest_encode(manifest, raw, capacity)`.
+- Protocol-state frame is an internal bounded message, not the mirrored ESCBus wire contract: `{version:u8, kind:u8, node:u8, uid[7], nonce[4], token[2], sequence:u16, offset:u24, length:u8, payload[22], crc16:u16}`. Define packed serialization manually, not C struct casts. Individual message kinds: HELLO, HELLO_REPLY, ENTER, LOCK, LOCK_ACK, ERASE_APP, DATA, VERIFY, RUN, ABORT, EXIT. Enforce max serialized frame size and 32-byte ESCBus payload limit only when adapting in Task 4; Task 2's pure frame max is 22 data bytes.
+- Session transitions: LOCK_REQUESTED→LOCKED; ENTER accepted only with configured local Node + exact UID + fresh nonzero nonce after lock; HELLO_REPLY creates a nonzero session token; DATA accepted only with matching token, strictly expected sequence/offset, in app bounds, and only after erase authorization; VERIFY→manifest pending; RUN accepted only with valid committed manifest; ABORT invalidates session and manifest.
+- Manifest fixed 16-byte little-endian record: `{magic:u32, abi:u16, image_length:u16, image_crc32:u32, generation:u16, commit:u16}`. Validity requires `magic`, known ABI, nonzero image length ≤ `APP_LIMIT-APP_ORIGIN`, commit `0xA55A`, app-range safety, and recomputed CRC32 match. Encoding to flash writes the first 14 bytes first and the commit halfword last. Settings-page bytes are never in the record.
 
-- [ ] Write failing C tests for frame CRC/length, UID/Node mismatch, stale nonce/token, duplicate/out-of-order chunks, maintenance lock, target-only replies, and fail-closed transitions.
-- [ ] Write failing Python tests for Intel HEX checksum, relocation/vector, app upper bound `0xFFF600`, settings/manifest rejection, max size and deterministic SHA256/CRC32.
-- [ ] Implement pure parsers/state logic, no UART/IAP/motor globals.
-- [ ] Implement structured HEX relocation using Intel HEX records, not string replacement.
-- [ ] Run strict host tests (`-std=c90 -Wall -Wextra -Werror -Wconversion`) and Python tests; commit.
+- [ ] Write failing C tests for CRC/frame round trip, malformed lengths, CRC mismatch, UID/Node mismatch, zero/stale nonce/token, wrong state, sequence/offset gaps/duplicates, range overflow, max chunk, manifest field validation, CRC32 failure, and commit-marker-last encoding.
+- [ ] Implement manual byte serialization in `escupdate_protocol.c`; do not cast packed wire structures.
+- [ ] Implement a small pure state machine with explicit return actions (IGNORE, REPLY, LOCK_OUTPUT, RESET_TO_BOOTLOADER, ERASE_ALLOWED, WRITE_ALLOWED, VERIFY_REQUIRED, RUN_ALLOWED, ABORTED); no UART/IAP/motor-register access.
+- [ ] Implement manifest encode/decode/check helpers and test erased (`0xFF`), torn, wrong ABI, overflow, bad CRC and valid records.
+- [ ] Run `python3 tools/escbus/run_host_tests.py` plus strict C90 compile (`-std=c90 -Wall -Wextra -Werror -Wconversion`); commit.
 
-**Completion:** All protocol/image policy tests pass without opening a port.
+**Completion:** Pure state and manifest semantics have deterministic host tests; no physical wire command IDs or flash operation are implemented yet.
 
 ---
 
