@@ -35,9 +35,12 @@
  *
  * Fail-closed rules:
  *   - The idle-high deadline is evaluated on every poll, including polls with
- *     no received byte at all.  At or after BOOT_WINDOW_TIMEOUT_US the window
- *     latches one decision and every later frame is dropped without a reply;
- *     there is no "wait for the next start bit" path.
+ *     no received byte at all; there is no "wait for the next start bit" path.
+ *     At or after BOOT_WINDOW_TIMEOUT_US the window latches one decision.  A
+ *     BOOT_APP decision is final: no maintenance frame is parsed or answered
+ *     after it.  A BOOT_LOADER decision means "stay in the loader", so the
+ *     maintenance stream keeps being served there while the window itself
+ *     stays latched and is never fed again.
  *   - An ENTER the gate refused never holds the window.  If the gate accepted
  *     an ENTER but the window did not hold, the session is aborted, the ACK is
  *     dropped and the node stays LOCKED.
@@ -114,10 +117,12 @@ boot_window_state_t loader_transaction_poll(loader_transaction_t *transaction,
  * Feed one received byte.
  *
  * Returns 1 when a reply frame is pending in the transaction, 0 otherwise.
- * The deadline is evaluated before the byte is parsed, so a frame arriving at
- * or after the deadline is dropped without a reply.  The reply is built only
- * from the gate's own ACK fields; if the ACK encoder refuses that field
- * combination, nothing is queued and the session is locked.
+ * The deadline is evaluated before the byte is parsed.  After a BOOT_APP
+ * decision the byte is dropped without a reply; after a BOOT_LOADER decision
+ * the maintenance stream is still parsed and answered, because that decision
+ * only means the loader stays in place.  The reply is built only from the
+ * gate's own ACK fields; if the ACK encoder refuses that field combination,
+ * nothing is queued and the session is locked.
  */
 uint8_t loader_transaction_feed(loader_transaction_t *transaction,
                                 uint8_t byte,

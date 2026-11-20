@@ -19,7 +19,8 @@
  * What is proven here: the ACK a node would send is produced only from the
  * gate's own decision, durable ERASE/DATA are acknowledged only after the model
  * reported the write and its readback, an idle-high deadline expires without a
- * byte, a rejected or non-target request never holds the loader, and a reboot,
+ * byte and still leaves a servable loader while a committed-image decision is
+ * final, a rejected or non-target request never holds the loader, and a reboot,
  * timeout, torn manifest or torn chunk never yields a success status or a boot
  * permission.
  *
@@ -571,20 +572,40 @@ static void test_idle_high_deadline(void)
     CHECK_U8(loader_transaction_telemetry_allowed(&transaction), 0u);
     CHECK_U8(loader_transaction_run_permitted(&transaction), 0u);
 
-    /* A latched decision wins over any later frame: no reply is produced. */
+    /* BOOT_LOADER only means "stay in the loader": the maintenance stream is
+     * still served there, and the window decision does not change. */
     len = payload_lock(payload, LOCAL_NODE);
     peer_exchange(ESCBUS_TYPE_MAINT_LOCK, LOCAL_NODE, len,
                   BOOT_DEADLINE + 6000ul, &reply);
-    CHECK_U8(reply.count, 0u);
+    CHECK_U8(reply.count, 1u);
+    CHECK_U8(reply.ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(loader_transaction_poll(&transaction, BOOT_DEADLINE + 6000ul),
+             BOOT_WINDOW_BOOT_LOADER);
     CHECK_U8(loader_transaction_force_zero(&transaction), 1u);
 
-    /* A committed image at the deadline is the only BOOT_APP case. */
+    /* A committed image at the deadline is the only BOOT_APP case, and that
+     * decision is final: no later frame is parsed or answered. */
     txn_start();
     flash_image(image_a, (uint16_t)IMAGE_LENGTH);
     flash_manifest((uint16_t)IMAGE_LENGTH,
                    escupdate_crc32(image_a, (uint16_t)IMAGE_LENGTH), 1u, 1u);
     CHECK_U8(loader_transaction_poll(&transaction, BOOT_DEADLINE),
              BOOT_WINDOW_BOOT_APP);
+    len = payload_lock(payload, LOCAL_NODE);
+    peer_exchange(ESCBUS_TYPE_MAINT_LOCK, LOCAL_NODE, len,
+                  BOOT_DEADLINE + 6000ul, &reply);
+    CHECK_U8(reply.count, 0u);
+    len = payload_hello(payload, LOCAL_NODE, local_uid);
+    peer_exchange(ESCBUS_TYPE_MAINT_HELLO, LOCAL_NODE, len,
+                  BOOT_DEADLINE + 6000ul, &reply);
+    CHECK_U8(reply.count, 0u);
+    len = payload_enter(payload, LOCAL_NODE, local_uid, SESSION_NONCE);
+    peer_exchange(ESCBUS_TYPE_MAINT_ENTER, LOCAL_NODE, len,
+                  BOOT_DEADLINE + 6000ul, &reply);
+    CHECK_U8(reply.count, 0u);
+    CHECK_U8(loader_transaction_poll(&transaction, BOOT_DEADLINE + 6000ul),
+             BOOT_WINDOW_BOOT_APP);
+    CHECK_U8(loader_transaction_force_zero(&transaction), 1u);
 
     /* A pending (torn) record is not bootable. */
     txn_start();
@@ -605,6 +626,73 @@ static void test_idle_high_deadline(void)
     flash_at(ESCUPDATE_APP_ORIGIN)[7] = (uint8_t)(image_a[7] ^ 0x01u);
     CHECK_U8(loader_transaction_poll(&transaction, BOOT_DEADLINE),
              BOOT_WINDOW_BOOT_LOADER);
+}
+
+/*
+ * BOOT_LOADER means "stay in the loader", not "stop listening": with no
+ * committed image the window expires, and the whole maintenance sequence must
+ * still be possible afterwards.  RUN stays a model-level permission and never
+ * turns the decision into BOOT_APP; a later reboot that finds the committed
+ * image does, and that decision is final.
+ */
+static void test_loader_maintenance_after_deadline(void)
+{
+    uint16_t token;
+    uint32_t crc32;
+    uint32_t late;
+
+    late = (uint32_t)(BOOT_DEADLINE + 5000ul);
+    crc32 = escupdate_crc32(image_a, (uint16_t)IMAGE_LENGTH);
+
+    txn_start();
+    CHECK_U8(loader_transaction_poll(&transaction, BOOT_DEADLINE),
+             BOOT_WINDOW_BOOT_LOADER);
+    CHECK_U8(loader_transaction_force_zero(&transaction), 1u);
+    CHECK_U8(loader_transaction_normal_allowed(&transaction), 0u);
+
+    /* LOCK, HELLO and ENTER are all sent past the deadline. */
+    token = open_session(SESSION_NONCE, late);
+    CHECK(token != 0u);
+    CHECK_U8(loader_transaction_poll(&transaction, late),
+             BOOT_WINDOW_BOOT_LOADER);
+    CHECK_U8(loader_transaction_force_zero(&transaction), 1u);
+    CHECK_U8(loader_transaction_normal_allowed(&transaction), 0u);
+
+    CHECK_U8(peer_erase(token, (uint16_t)IMAGE_LENGTH, crc32, late, &reply),
+             ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(peer_data(token, 1u, 0ul, image_a, FIRST_CHUNK, late, &reply),
+             ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(peer_data(token, 2u, (uint32_t)FIRST_CHUNK, image_a + FIRST_CHUNK,
+                       SECOND_CHUNK, late, &reply),
+             ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(peer_data(token, 3u, (uint32_t)(FIRST_CHUNK + SECOND_CHUNK),
+                       image_a + FIRST_CHUNK + SECOND_CHUNK, THIRD_CHUNK,
+                       late, &reply), ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(peer_verify(token, late, &reply),
+             ESCBUS_MAINT_STATUS_VERIFIED);
+    /* VERIFIED is not a start permission; only the COMMITTED RUN reply is. */
+    CHECK_U8(loader_transaction_run_permitted(&transaction), 0u);
+    CHECK_U8(peer_run(token, late, &reply), ESCBUS_MAINT_STATUS_COMMITTED);
+    CHECK_U8(loader_transaction_run_permitted(&transaction), 1u);
+
+    /* RUN is a permission, not a jump: the decision stays BOOT_LOADER. */
+    CHECK_U8(loader_transaction_poll(&transaction, late),
+             BOOT_WINDOW_BOOT_LOADER);
+    CHECK_U8(loader_transaction_force_zero(&transaction), 1u);
+    CHECK_BYTES(flash_at(ESCUPDATE_APP_ORIGIN), image_a,
+                (uint16_t)IMAGE_LENGTH);
+    CHECK_TAIL_PRESERVED();
+
+    /* A reboot now finds the committed image, decides BOOT_APP, and that
+     * decision is final: no maintenance frame is answered any more. */
+    loader_transaction_power_cycle(&transaction, late);
+    CHECK_U8(loader_transaction_run_permitted(&transaction), 0u);
+    CHECK_U8(loader_transaction_poll(&transaction, late + BOOT_DEADLINE),
+             BOOT_WINDOW_BOOT_APP);
+    token = open_session(SECOND_NONCE, late + BOOT_DEADLINE);
+    CHECK(token == 0u);
+    CHECK_U8(loader_transaction_poll(&transaction, late + BOOT_DEADLINE),
+             BOOT_WINDOW_BOOT_APP);
 }
 
 static void test_identity_and_frame_hygiene(void)
@@ -1287,6 +1375,7 @@ static void test_second_generation(void)
 int main(void)
 {
     test_idle_high_deadline();
+    test_loader_maintenance_after_deadline();
     test_identity_and_frame_hygiene();
     test_enter_gate_and_hold();
     test_non_target_silence();

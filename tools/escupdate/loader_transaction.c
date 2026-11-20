@@ -366,9 +366,14 @@ uint8_t loader_transaction_feed(loader_transaction_t *transaction,
         return 0u;
     }
 
-    /* Deadline first: a latched decision wins over any later byte. */
+    /*
+     * Deadline first.  Only BOOT_APP is final for this transaction: a committed
+     * image decision must not be followed by maintenance traffic.  BOOT_LOADER
+     * means "stay in the loader", so the maintenance stream keeps being served
+     * there; the window itself stays latched and is not fed again.
+     */
     state = boot_window_poll(&transaction->window, now_us);
-    if (state == BOOT_WINDOW_BOOT_APP || state == BOOT_WINDOW_BOOT_LOADER) {
+    if (state == BOOT_WINDOW_BOOT_APP) {
         return (uint8_t)(transaction->reply_len != 0u ? 1u : 0u);
     }
 
