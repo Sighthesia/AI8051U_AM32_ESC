@@ -98,7 +98,7 @@
 - Bootloader identity from `CHIPID0..6`; BootApp management callbacks force zero/disarmed and gate all normal control during MAINT_LOCK.
 - BootApp C251 target uses `INTVECTOR(0x1000)` and linker reservation through settings page; DirectApp remains at `0xFF0000`.
 
-- [ ] Add host IAP model tests for 512-byte boundaries, lower/upper address bounds, settings rejection, manifest invalidation before erase, full-image readback CRC, full 16-byte manifest decode, torn/pending manifest, CRC mismatch and commit-last.
+- [x] Add host IAP model tests for 512-byte boundaries, lower/upper address bounds, settings rejection, manifest invalidation before erase, full-image readback CRC, full 16-byte manifest decode, torn/pending manifest, CRC mismatch and commit-last; commit (`94f08c7`, `a3c7670`, test-strength follow-up `ee5ce20`).
 - [ ] Add BootApp project profile and validator; tests assert reset/vector at `0xFF1000`, vectors relocated, app ends before `0xFFF600`, and original DirectApp retains origin/vector configuration.
 - [ ] Implement bounded deadline-based boot window. Idle-high with no start bit must time out; a valid committed manifest boots app; invalid/missing/pending manifest stays in loader.
 - [ ] Remove settings-byte `0x01` jump rule and `UPDATE_EEPROM_ENABLE`; settings page remains app-owned.
