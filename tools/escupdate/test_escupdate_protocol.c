@@ -893,6 +893,35 @@ static void test_verified_run_and_run_token(void)
                  ESCUPDATE_ERR_STATE);
 }
 
+static void test_zero_crc_is_valid(void)
+{
+    escupdate_session_t session;
+    escupdate_message_t msg;
+    escupdate_action_t action;
+
+    start_receiving(&session, 1u, 0ul);
+    CHECK_RESULT(send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 1u, &action),
+                 ESCUPDATE_OK);
+    CHECK_RESULT(escupdate_session_mark_written(&session), ESCUPDATE_OK);
+
+    message_init(&msg, ESCUPDATE_KIND_VERIFY, LOCAL_NODE);
+    msg.token = SESSION_TOKEN;
+    CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
+                 ESCUPDATE_OK);
+    CHECK_RESULT(escupdate_session_mark_verified(&session, 0ul),
+                 ESCUPDATE_OK);
+    CHECK_STATE(&session, ESCUPDATE_STATE_VERIFIED);
+
+    message_init(&msg, ESCUPDATE_KIND_RUN, LOCAL_NODE);
+    msg.token = SESSION_TOKEN;
+    CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
+                 ESCUPDATE_ERR_STATE);
+    CHECK_RESULT(escupdate_session_mark_committed(&session), ESCUPDATE_OK);
+    CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
+                 ESCUPDATE_OK);
+    CHECK_ACTION(action, ESCUPDATE_ACTION_RUN);
+}
+
 static void test_abort_fail_closed(void)
 {
     escupdate_session_t session;
@@ -965,6 +994,7 @@ int main(void)
     test_verify_before_receive();
     test_run_requires_verified_manifest();
     test_verified_run_and_run_token();
+    test_zero_crc_is_valid();
     test_abort_fail_closed();
     test_unknown_kind();
 
