@@ -125,6 +125,28 @@ static void check_region_value(uint32_t address,
     }
 }
 
+static void check_region_bytes(uint32_t address,
+                               const uint8_t *expected,
+                               uint32_t length,
+                               int line)
+{
+    uint32_t index;
+    uint32_t offset;
+
+    checks++;
+    offset = (uint32_t)(address - IAP_MODEL_FLASH_BASE);
+    for (index = 0ul; index < length; index++) {
+        if (model.flash[offset + index] != expected[index]) {
+            failures++;
+            printf("FAIL line %d: 0x%06lX is 0x%02X, expected 0x%02X\n",
+                   line, (unsigned long)(address + index),
+                   (unsigned int)model.flash[offset + index],
+                   (unsigned int)expected[index]);
+            return;
+        }
+    }
+}
+
 static void check_region_unchanged(uint32_t address,
                                    uint32_t length,
                                    int line)
@@ -174,6 +196,8 @@ static void check_manifest(const escupdate_manifest_t *actual,
     check_region_value((address), 0xFFu, (length), __LINE__)
 #define CHECK_UNCHANGED(address, length) \
     check_region_unchanged((address), (length), __LINE__)
+#define CHECK_BYTES(address, expected, length) \
+    check_region_bytes((address), (expected), (length), __LINE__)
 #define CHECK_MANIFEST(actual, expected) \
     check_manifest((actual), (expected), __LINE__)
 
@@ -489,6 +513,7 @@ static void test_erase_app_full(void)
 static void test_app_bounds_and_protected_regions(void)
 {
     const uint8_t data[4] = { 0x01u, 0x02u, 0x03u, 0x04u };
+    const uint8_t overlap[2] = { 0x77u, 0x78u };
     uint32_t crc32;
     uint32_t programmed_before;
 
@@ -537,6 +562,24 @@ static void test_app_bounds_and_protected_regions(void)
     CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_LIMIT - 1ul, data,
                                  1u),
                  IAP_OK);
+    CHECK(model.flash[ESCUPDATE_APP_LIMIT - IAP_MODEL_FLASH_BASE - 1ul]
+          == data[0]);
+    CHECK_U32(model.programmed_bytes, programmed_before + 1ul);
+
+    /* Re-programming a non-erased byte is refused with no side effect. */
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_LIMIT - 1ul, data,
+                                 1u),
+                 IAP_ERR_PROGRAM);
+    CHECK(model.flash[ESCUPDATE_APP_LIMIT - IAP_MODEL_FLASH_BASE - 1ul]
+          == data[0]);
+    CHECK_U32(model.programmed_bytes, programmed_before + 1ul);
+
+    /* One non-erased byte rejects the whole chunk before the first write. */
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_LIMIT - 2ul, overlap,
+                                 2u),
+                 IAP_ERR_PROGRAM);
+    CHECK(model.flash[ESCUPDATE_APP_LIMIT - IAP_MODEL_FLASH_BASE - 2ul]
+          == 0xFFu);
     CHECK(model.flash[ESCUPDATE_APP_LIMIT - IAP_MODEL_FLASH_BASE - 1ul]
           == data[0]);
     CHECK_U32(model.programmed_bytes, programmed_before + 1ul);
@@ -829,6 +872,7 @@ static void test_cut_during_erase_and_partial_update(void)
     escupdate_manifest_t old_manifest;
     escupdate_manifest_t new_manifest;
     uint32_t erased_before;
+    uint32_t programmed_before;
 
     fill_pattern(old_image, TEST_IMAGE_LEN, 0x61u);
     fill_pattern(new_image, TEST_IMAGE_LEN, 0x81u);
@@ -850,8 +894,13 @@ static void test_cut_during_erase_and_partial_update(void)
 
     iap_model_faults_clear(&model);
     CHECK_RESULT(iap_erase_app(&model), IAP_OK);
+    programmed_before = model.programmed_bytes;
     iap_model_cut_writes_after(&model, 50ul);
     CHECK_RESULT(program_image(new_image, TEST_IMAGE_LEN), IAP_ERR_FAULT);
+    /* The cut stops at a byte boundary: exactly 50 bytes are durable. */
+    CHECK_U32(model.programmed_bytes, programmed_before + 50ul);
+    CHECK_BYTES(ESCUPDATE_APP_ORIGIN, new_image, 50ul);
+    CHECK_ERASED(ESCUPDATE_APP_ORIGIN + 50ul, TEST_IMAGE_LEN - 50ul);
     iap_model_faults_clear(&model);
     snapshot_flash();
     CHECK_RESULT(iap_manifest_commit(&model, &new_manifest), IAP_ERR_CRC);
@@ -863,6 +912,59 @@ static void test_cut_during_erase_and_partial_update(void)
     CHECK_UNCHANGED(ESCUPDATE_APP_ORIGIN,
                     (uint32_t)ESCUPDATE_MAX_IMAGE_BYTES);
     CHECK(iap_boot_decision(&model, &new_manifest) == IAP_BOOT_STAY_LOADER);
+}
+
+static void test_reboot_drops_permission_and_preserves_flash(void)
+{
+    uint8_t new_image[TEST_IMAGE_LEN];
+    uint8_t pending_raw[ESCUPDATE_MANIFEST_LEN];
+    escupdate_manifest_t manifest;
+    escupdate_manifest_t decoded;
+
+    fill_pattern(new_image, TEST_IMAGE_LEN, 0xA7u);
+    iap_model_init(&model);
+    manifest_for(&manifest, TEST_IMAGE_LEN,
+                 escupdate_crc32(new_image, TEST_IMAGE_LEN), 21u);
+    CHECK_RESULT(iap_manifest_invalidate(&model, &manifest), IAP_OK);
+
+    /* Brown-out in the middle of the app erase, then of the image write. */
+    iap_model_cut_erases_after(&model, 10ul);
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_FAULT);
+    iap_model_faults_clear(&model);
+    iap_model_cut_writes_after(&model, 50ul);
+    CHECK_RESULT(program_image(new_image, TEST_IMAGE_LEN), IAP_ERR_FAULT);
+
+    /* Durability before the reset: pending record, 50-byte prefix, blanks. */
+    CHECK(escupdate_manifest_encode_pending(&manifest, pending_raw,
+                                            ESCUPDATE_MANIFEST_LEN)
+          == ESCUPDATE_OK);
+    CHECK_BYTES(IAP_MODEL_MANIFEST_ADDRESS, pending_raw,
+                ESCUPDATE_MANIFEST_LEN);
+    CHECK_BYTES(ESCUPDATE_APP_ORIGIN, new_image, 50ul);
+    CHECK_ERASED(ESCUPDATE_APP_ORIGIN + 50ul,
+                 10ul * IAP_MODEL_PAGE_BYTES - 50ul);
+    CHECK(model.invalidation_confirmed == 1u);
+    snapshot_flash();
+
+    iap_model_reset_ram(&model);
+    CHECK_U32(model.erase_pages_ok, 0ul);
+    CHECK_U32(model.programmed_bytes, 0ul);
+    CHECK_U32(model.read_calls_ok, 0ul);
+    CHECK(model.invalidation_confirmed == 0u);
+    CHECK_U32(model.erase_pages_before_failure, IAP_MODEL_NO_LIMIT);
+    CHECK_U32(model.write_bytes_before_failure, IAP_MODEL_NO_LIMIT);
+    CHECK_U32(model.read_calls_before_failure, IAP_MODEL_NO_LIMIT);
+    /* A reset is not an erase: every durable byte survives it. */
+    CHECK_UNCHANGED(IAP_MODEL_FLASH_BASE, IAP_MODEL_FLASH_BYTES);
+
+    CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_erase_page(&model, ESCUPDATE_APP_ORIGIN),
+                 IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, new_image,
+                                 4u),
+                 IAP_ERR_NOT_ARMED);
+    CHECK_RESULT(iap_manifest_valid(&model, &decoded), IAP_ERR_MANIFEST);
+    CHECK(iap_boot_decision(&model, &manifest) == IAP_BOOT_STAY_LOADER);
 }
 
 static void test_read_errors_and_crc_mismatch(void)
@@ -1185,6 +1287,7 @@ int main(void)
     test_invalidation_torn_pending_bytes();
     test_invalidation_readback_failure();
     test_cut_during_erase_and_partial_update();
+    test_reboot_drops_permission_and_preserves_flash();
     test_read_errors_and_crc_mismatch();
     test_zero_crc_is_valid();
     test_declared_length_crc();

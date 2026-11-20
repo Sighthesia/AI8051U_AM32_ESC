@@ -42,6 +42,9 @@
  *     stop at a byte boundary and leave the programmed prefix durable.
  *   - Reads return the array contents and can fail only at whole-call
  *     granularity through the injected read counter.
+ *   - A reset boundary keeps every flash byte and loses the permission latch,
+ *     the counters and any injected fault.  iap_model_reset_ram() models that
+ *     reboot; only iap_model_init() blanks the array.
  *   - Addresses are 32-bit values; the model rejects arithmetic that leaves
  *     [0x00FF0000, 0x01000000) instead of relying on 24-bit truncation.
  *
@@ -109,9 +112,18 @@ typedef struct iap_model {
     volatile uint8_t invalidation_confirmed;
 } iap_model_t;
 
-/* Blank flash (all 0xFF), zero counters, no injected faults, app
- * operations unarmed. */
+/* Blank flash (all 0xFF) followed by iap_model_reset_ram(): zero counters, no
+ * injected faults, app operations unarmed. */
 void iap_model_init(iap_model_t *model);
+
+/*
+ * Model a reboot: flash[] is unchanged, while the permission latch, all three
+ * counters and any injected fault return to their post-init values.  Durable
+ * pending records, erased pages and written prefixes therefore survive, but
+ * the new session must confirm a fresh invalidation before it may erase or
+ * write again.
+ */
+void iap_model_reset_ram(iap_model_t *model);
 
 /*
  * Fault injection.  Each limit counts operations from the call onwards and

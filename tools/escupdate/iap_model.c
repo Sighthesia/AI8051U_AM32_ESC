@@ -172,6 +172,15 @@ static iap_result_t iap_program_raw(iap_model_t *model,
     return IAP_OK;
 }
 
+void iap_model_reset_ram(iap_model_t *model)
+{
+    model->erase_pages_ok = 0ul;
+    model->programmed_bytes = 0ul;
+    model->read_calls_ok = 0ul;
+    model->invalidation_confirmed = 0u;
+    iap_model_faults_clear(model);
+}
+
 void iap_model_init(iap_model_t *model)
 {
     uint32_t index;
@@ -179,11 +188,7 @@ void iap_model_init(iap_model_t *model)
     for (index = 0ul; index < IAP_MODEL_FLASH_BYTES; index++) {
         model->flash[index] = 0xFFu;
     }
-    model->erase_pages_ok = 0ul;
-    model->programmed_bytes = 0ul;
-    model->read_calls_ok = 0ul;
-    model->invalidation_confirmed = 0u;
-    iap_model_faults_clear(model);
+    iap_model_reset_ram(model);
 }
 
 void iap_model_faults_clear(iap_model_t *model)
