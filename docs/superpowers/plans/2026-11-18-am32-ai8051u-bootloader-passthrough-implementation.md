@@ -67,14 +67,15 @@
 
 **Interfaces:**
 - Task 2 defines semantic state and manifest bytes only; Task 4 owns actual mirrored ESCBus packet encoding/CRC16. This prevents a private frame format from diverging from the 32-byte shared bus contract.
+- `ERASE_APP` carries the expected `image_length` and `image_crc32`; for that kind the semantic 32-bit field named `offset` is the CRC carrier, explicitly not a flash address. Task 4 must encode it as a distinct wire CRC field.
 - Pure C90 APIs: `escupdate_session_init(state, local_uid[7], local_node)`, `escupdate_session_accept(state, const escupdate_message_t *msg, uint16_t issued_token, escupdate_action_t *action)`, `escupdate_session_mark_erased(state)`, `escupdate_session_mark_verified(state, actual_crc32)`, `escupdate_session_abort(state)`, `escupdate_manifest_decode(raw, len, manifest)`, `escupdate_manifest_encode_pending(manifest, raw, capacity)`, and `escupdate_manifest_encode_committed(manifest, raw, capacity)`.
 - `escupdate_message_t` is a typed semantic host/runtime object, not a packed wire struct or serializer: kind, destination Node, UID[7], nonce, token, sequence, 32-bit offset, 16-bit length. Task 4 maps it to ESCBus frames. Chunk data max is 22 bytes, leaving the outer ESCBus payload header/CRC within its 32-byte maximum.
-- Session transitions: UNLOCKED→LOCKED only for local Node; ENTER accepted only while locked with exact local UID+Node and nonzero fresh nonce; caller supplies a random nonzero 16-bit `issued_token`; ERASE_APP permitted only in active session; DATA accepted only with matching token, exact next sequence/offset, length 1..22, within `[APP_ORIGIN, APP_LIMIT)` and after erase authorization; VERIFY allowed only after expected image length is received; RUN allowed only after `mark_verified()` succeeds against manifest; ABORT returns to locked/zero-output state.
+- Session transitions: UNLOCKED→LOCKED only for local Node; ENTER accepted only while locked with exact local UID+Node and a nonzero nonce other than the immediately previous accepted nonce (`last_nonce`); caller supplies a random nonzero 16-bit `issued_token`; ERASE_APP permitted only in active session; DATA accepted only with matching token, exact next sequence/offset, length 1..22, within `[APP_ORIGIN, APP_LIMIT)` and after erase authorization; any DATA while a write is pending is refused until `mark_written()`, including one with identical metadata; VERIFY allowed only after expected image length is received; RUN allowed only after `mark_verified()` and `mark_committed()` acknowledge the full-image CRC and the committed-manifest readback; ABORT returns to locked/zero-output state and the caller keeps outputs zero and disarmed.
 - Manifest is fixed 16-byte little-endian: offsets 0..3 magic `ABM1` (`0x314D4241`), 4..5 ABI version `1`, 6..7 image length, 8..11 CRC32/ISO-HDLC (`poly=0xEDB88320`, init/xorout `0xFFFFFFFF`, `123456789`→`0xCBF43926`), 12..13 generation, 14..15 commit `0xA55A`. Pending encoding uses commit bytes `0xFF,0xFF`; committed encoding is a separate API for the caller's final commit write. Valid length is 1..`0xE600`.
 
-- [ ] Write failing C tests for session lock only at local Node, ENTER UID/Node/nonzero nonce, issued-token nonzero, token mismatch, wrong state, duplicate/gapped sequence and offset, range overflow, max chunk, ERASE authorization, VERIFY-before-receive refusal, RUN-before-verify refusal, ABORT fail-closed, CRC32 test vector, manifest byte layout/endianness, pending marker, committed marker, torn record, wrong ABI, overflow and CRC mismatch.
+- [ ] Write failing C tests for session lock only at local Node, ENTER UID/Node/nonzero nonce, issued-token nonzero, token mismatch, wrong state, duplicate/gapped sequence and offset, repeat DATA while a write is pending, range overflow, max chunk, ERASE authorization, VERIFY-before-receive refusal, RUN-before-verify refusal, ABORT fail-closed, CRC32 test vector, manifest byte layout/endianness, pending marker, committed marker, torn record, wrong ABI, overflow and CRC mismatch.
 - [ ] Implement typed semantic state and manifest helpers only; no physical frame serializer, UART, IAP, flash write or motor-register access.
-- [ ] Represent manifest commit-last via two separate serialization APIs; test pending bytes are FF FF and committed bytes A5 5A.
+- [ ] Represent manifest commit-last via two separate serialization APIs; test pending bytes are `FF FF` and the committed numeric field `0xA55A` is little-endian wire bytes `5A A5`.
 - [ ] Run strict C90 host tests with `-std=c90 -Wall -Wextra -Werror -Wconversion`; commit.
 
 **Completion:** Pure state and manifest semantics have deterministic host tests; no physical wire command IDs or flash operation are implemented yet.
@@ -92,18 +93,20 @@
 **Interfaces:**
 - IAP API: `iap_erase_app`, `iap_write_chunk`, `iap_read_crc`, `manifest_invalidate`, `manifest_commit`, `manifest_valid`.
 - Consume Task 2 manifest API/byte layout unchanged; `iap_read_crc` must use the same CRC32/ISO-HDLC parameters and fixed 16-byte manifest encoding defined there.
+- `iap_read_crc` reports read completion separately from the CRC value; zero is a valid CRC, not a failure sentinel. The BootApp aborts on any readback failure or partial range and calls `escupdate_session_mark_verified()` only with a CRC from a successful full-image readback.
+- Verify the committed record by decoding all 16 bytes with `escupdate_manifest_decode()`: `{magic, boot ABI, image length, CRC32, generation, commit}`. Pending commit bytes are `FF FF`; the committed numeric field `0xA55A` is little-endian bytes `5A A5`. Only a committed, decoded record permits a successful VERIFY/RUN acknowledgement.
 - Bootloader identity from `CHIPID0..6`; BootApp management callbacks force zero/disarmed and gate all normal control during MAINT_LOCK.
 - BootApp C251 target uses `INTVECTOR(0x1000)` and linker reservation through settings page; DirectApp remains at `0xFF0000`.
 
-- [ ] Add host IAP model tests for 512-byte boundaries, lower/upper address bounds, settings rejection, manifest invalidation before erase, torn manifest, CRC mismatch and commit-last.
+- [ ] Add host IAP model tests for 512-byte boundaries, lower/upper address bounds, settings rejection, manifest invalidation before erase, full-image readback CRC, full 16-byte manifest decode, torn/pending manifest, CRC mismatch and commit-last.
 - [ ] Add BootApp project profile and validator; tests assert reset/vector at `0xFF1000`, vectors relocated, app ends before `0xFFF600`, and original DirectApp retains origin/vector configuration.
-- [ ] Implement bounded deadline-based boot window. Idle-high with no start bit must time out; valid manifest boots app; invalid/missing manifest stays in loader.
+- [ ] Implement bounded deadline-based boot window. Idle-high with no start bit must time out; a valid committed manifest boots app; invalid/missing/pending manifest stays in loader.
 - [ ] Remove settings-byte `0x01` jump rule and `UPDATE_EEPROM_ENABLE`; settings page remains app-owned.
 - [ ] Implement product CHIPID trim and derived `IAP_TPS`; static tests compare clock and UART setup against DirectApp settings.
 - [ ] Build through Keil/Wine in no-flash mode where available; inspect map/HEX and existing static checks. Record unavailable toolchain/source license as a blocker.
 - [ ] Commit separate targets and validators; do not create/install a combined field image unless Task 1 settings gate passes.
 
-**Completion:** Separate Bootloader/BootApp source and build checks prove vector, memory and manifest bounds; no hardware use.
+**Completion:** Separate Bootloader/BootApp source and build checks prove vector, memory, manifest bounds and settings-page protection; no hardware use.
 
 ---
 
@@ -115,6 +118,8 @@
 
 **Interfaces:**
 - Maintenance messages are distinct from CTRL/compact CTRL; HELLO/ENTER target by Node+UID, data uses session token and short chunks, and only the target replies.
+- `ERASE_APP` carries the expected image length and CRC32 as distinct wire fields; the semantic CRC carrier is not a flash address and must never be encoded as one.
+- A successful VERIFY or RUN reply is withheld until the loader has committed the full 16-byte manifest and acknowledged its readback; a CRC match alone is not reported as verified.
 - `MAINT_LOCK` is addressed to each Node and disables ARM/throttle interpretation until explicit `MAINT_EXIT` after restart/handshake.
 
 - [ ] Add failing vectors/tests for every maintenance command, CRC, UID/Node mismatch, token mismatch, all-node lock barrier, non-target silence and compact-frame isolation.

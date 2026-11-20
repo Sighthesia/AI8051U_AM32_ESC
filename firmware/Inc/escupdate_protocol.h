@@ -69,7 +69,10 @@
  *   LOCK       node
  *   ENTER      node, uid[7], nonce
  *   ERASE_APP  node, token, length = expected image bytes, offset = expected
- *              image CRC32 (so the caller can write the pending manifest)
+ *              image CRC32 (the caller writes it into the pending manifest).
+ *              The offset field is a CRC carrier for this kind, not a flash
+ *              address: Task 4 must encode it as a distinct wire CRC field so
+ *              an address is never used as a CRC.
  *   DATA       node, token, sequence, offset, length = chunk bytes.  An OK
  *              result authorizes one write; the chunk is only counted after
  *              escupdate_session_mark_written().
@@ -140,8 +143,9 @@ typedef enum escupdate_state {
 
 /*
  * Session state.  Fields are observable for host tests and loader replies, but
- * only the functions below may change them.  last_nonce survives ABORT so a
- * replayed ENTER is refused across sessions.
+ * only the functions below may change them.  last_nonce survives ABORT, but
+ * only the immediately previous accepted nonce is refused; older nonces are
+ * not tracked.
  */
 typedef struct escupdate_session {
     escupdate_state_t state;
@@ -178,10 +182,10 @@ void escupdate_session_init(escupdate_session_t *state,
  * caller should perform.  A rejected message leaves the session unchanged.
  *
  * WRITE_CHUNK is an authorization, not a completion: the session counts the
- * chunk only after escupdate_session_mark_written().  A repeated identical
- * DATA while that write is pending re-issues WRITE_CHUNK so a lost reply can be
- * retried; any different DATA is refused until the caller acknowledges or
- * aborts.
+ * chunk only after escupdate_session_mark_written().  The semantic message
+ * carries no data bytes, so every DATA while a write is pending is refused,
+ * including one with identical metadata; the caller must finish that write
+ * with mark_written() or abort before sending the next contiguous chunk.
  *
  * issued_token is the random nonzero token for ENTER; it is ignored for other
  * kinds.  Every message, including ABORT, must be addressed to the local node.
@@ -203,10 +207,14 @@ escupdate_result_t escupdate_session_mark_erased(escupdate_session_t *state);
 escupdate_result_t escupdate_session_mark_written(escupdate_session_t *state);
 
 /*
- * Caller finished the VERIFY action and read back actual_crc32.  A mismatch
- * aborts the session to LOCKED and returns ESCUPDATE_ERR_CRC.  A match leaves
- * the session in VERIFIED: the CRC is good, but the committed manifest has not
- * been confirmed yet, so RUN is still refused.
+ * Caller finished the VERIFY action and read back actual_crc32.  The caller
+ * must pass a CRC produced by a successful readback of the full declared app
+ * image; a failed or incomplete readback must call
+ * escupdate_session_abort() and must not call this function.  Zero is a valid
+ * CRC, not a failure sentinel.  A mismatch aborts the session to LOCKED and
+ * returns ESCUPDATE_ERR_CRC.  A match leaves the session in VERIFIED: the CRC
+ * is good, but the committed manifest has not been confirmed yet, so RUN is
+ * still refused.
  */
 escupdate_result_t escupdate_session_mark_verified(escupdate_session_t *state,
                                                    uint32_t actual_crc32);
@@ -218,7 +226,11 @@ escupdate_result_t escupdate_session_mark_verified(escupdate_session_t *state,
  */
 escupdate_result_t escupdate_session_mark_committed(escupdate_session_t *state);
 
-/* Drop all session material and return to LOCKED.  Safe from any state. */
+/*
+ * Drop all session material and return to LOCKED.  Safe from any state.  The
+ * caller must keep the output zero and disarmed; ABORT does not restore normal
+ * control.
+ */
 void escupdate_session_abort(escupdate_session_t *state);
 
 /* Decode a committed 16-byte record.  Pending or torn bytes are rejected. */

@@ -249,14 +249,8 @@ escupdate_result_t escupdate_session_accept(escupdate_session_t *state,
             return ESCUPDATE_ERR_TOKEN;
         }
         if (state->write_pending != 0u) {
-            /* Re-issue the same write authorization; a different chunk must
-             * wait for mark_written() or an abort. */
-            if (msg->sequence == state->next_sequence
-                && msg->offset == state->next_offset
-                && msg->length == state->pending_length) {
-                *action = ESCUPDATE_ACTION_WRITE_CHUNK;
-                return ESCUPDATE_OK;
-            }
+            /* The semantic message carries no data bytes, so a repeat cannot
+             * be proven identical; refuse every DATA until mark_written(). */
             return ESCUPDATE_ERR_STATE;
         }
         if (msg->sequence != state->next_sequence) {

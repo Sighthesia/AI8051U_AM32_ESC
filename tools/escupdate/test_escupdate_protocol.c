@@ -633,10 +633,17 @@ static void test_data_sequence_and_offset(void)
     CHECK_U16(session.write_pending, 1u);
     CHECK_U16(session.pending_length, 22u);
 
-    /* A lost reply may retransmit the same authorized chunk. */
+    /* The semantic message carries no data bytes: a repeat with identical
+     * metadata is refused and must not advance receive progress. */
+    action = ESCUPDATE_ACTION_NONE;
     CHECK_RESULT(send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 22u, &action),
-                 ESCUPDATE_OK);
-    CHECK_ACTION(action, ESCUPDATE_ACTION_WRITE_CHUNK);
+                 ESCUPDATE_ERR_STATE);
+    CHECK_ACTION(action, ESCUPDATE_ACTION_NONE);
+    CHECK_U16(session.next_sequence, 0u);
+    CHECK_U32(session.next_offset, ESCUPDATE_APP_ORIGIN);
+    CHECK_U16(session.received, 0u);
+    CHECK_U16(session.write_pending, 1u);
+    CHECK_U16(session.pending_length, 22u);
     CHECK_RESULT(send_data(&session, 1u, ESCUPDATE_APP_ORIGIN + 22ul, 22u,
                            &action),
                  ESCUPDATE_ERR_STATE);
@@ -683,6 +690,12 @@ static void test_pending_write_requires_ack(void)
     CHECK_RESULT(send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 22u, &action),
                  ESCUPDATE_OK);
     CHECK_U16(session.received, 0u);
+
+    /* Same metadata is not re-authorized while the write is pending. */
+    CHECK_RESULT(send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 22u, &action),
+                 ESCUPDATE_ERR_STATE);
+    CHECK_U16(session.received, 0u);
+    CHECK_U16(session.write_pending, 1u);
 
     message_init(&msg, ESCUPDATE_KIND_VERIFY, LOCAL_NODE);
     msg.token = SESSION_TOKEN;
@@ -956,6 +969,10 @@ int main(void)
     test_unknown_kind();
 
     printf("%d checks, %d failures\n", checks, failures);
+    if (checks == 0) {
+        printf("FAIL: no checks ran\n");
+        return 1;
+    }
     if (failures != 0) {
         return 1;
     }
