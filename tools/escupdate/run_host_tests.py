@@ -4,8 +4,10 @@
 The tests compile ``firmware/Src/escupdate_protocol.c`` itself, not a copy, so
 the product state machine and manifest serializer are what is exercised.  The
 IAP tests additionally compile ``tools/escupdate/iap_model.c``, a host-only
-RAM flash model; it never enters a firmware target.  ESCUPDATE_HOST_TEST swaps
-the 8051 headers for ``<stdint.h>``.
+RAM flash model; it never enters a firmware target.  The startup-window tests
+compile ``firmware/Bootloader/Src/boot_window.c`` directly and use the IAP
+model only as a fixture for read bytes; the firmware policy has no model
+dependency.  ESCUPDATE_HOST_TEST swaps the 8051 headers for ``<stdint.h>``.
 
 The BootApp window is not duplicated here: this runner imports the Task 2a
 ``image_manifest`` constants and compiles a small probe against
@@ -34,9 +36,13 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 
 TEST_C = os.path.join(HERE, "test_escupdate_protocol.c")
 TEST_IAP_C = os.path.join(HERE, "test_escupdate_iap.c")
+TEST_WINDOW_C = os.path.join(HERE, "test_escupdate_boot_window.c")
 SRC_C = os.path.join(REPO, "firmware", "Src", "escupdate_protocol.c")
 IAP_MODEL_C = os.path.join(HERE, "iap_model.c")
+BOOT_WINDOW_C = os.path.join(REPO, "firmware", "Bootloader", "Src",
+                             "boot_window.c")
 INC = os.path.join(REPO, "firmware", "Inc")
+BOOT_WINDOW_INC = os.path.join(REPO, "firmware", "Bootloader", "Inc")
 IMAGE_MANIFEST = os.path.join(
     REPO, "firmware", "DirectApp", "tools", "image_manifest.py"
 )
@@ -79,15 +85,17 @@ def _load_image_manifest():
     return module
 
 
-def _build_and_run(cc, flags, workdir, name, test_c, extra_sources, keep):
+def _build_and_run(cc, flags, workdir, name, test_c, extra_sources, keep,
+                   extra_includes=()):
     if keep:
         out = os.path.join(HERE, name)
     else:
         out = os.path.join(workdir, name)
 
-    command = [cc] + flags + [
-        "-I", INC, "-o", out, test_c
-    ] + extra_sources
+    command = [cc] + flags
+    for include in (INC,) + tuple(extra_includes):
+        command += ["-I", include]
+    command += ["-o", out, test_c] + extra_sources
     print(" ".join(command))
     result = subprocess.run(command)
     if result.returncode != 0:
@@ -143,7 +151,8 @@ def main() -> int:
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     args = parser.parse_args()
 
-    for path in (TEST_C, TEST_IAP_C, SRC_C, IAP_MODEL_C, IMAGE_MANIFEST):
+    for path in (TEST_C, TEST_IAP_C, TEST_WINDOW_C, SRC_C, IAP_MODEL_C,
+                 BOOT_WINDOW_C, IMAGE_MANIFEST):
         if not os.path.isfile(path):
             print("missing source: %s" % path)
             return 1
@@ -166,6 +175,11 @@ def main() -> int:
         if not _build_and_run(args.cc, flags, workdir,
                               "test_escupdate_iap", TEST_IAP_C,
                               [IAP_MODEL_C, SRC_C], args.keep):
+            return 1
+        if not _build_and_run(args.cc, flags, workdir,
+                              "test_escupdate_boot_window", TEST_WINDOW_C,
+                              [BOOT_WINDOW_C, IAP_MODEL_C, SRC_C], args.keep,
+                              extra_includes=[BOOT_WINDOW_INC]):
             return 1
 
     return 0
