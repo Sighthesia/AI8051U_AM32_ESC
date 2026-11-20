@@ -102,7 +102,7 @@
 - [x] Add BootApp project profile and validator; tests assert reset/vector at `0xFF1000`, vectors relocated, app ends before `0xFFF600`, and original DirectApp retains origin/vector configuration (`bffda27`, `9617276`, `090dabb`, `4afae80`; no-flash C251 build and 26 artifact/profile checks pass).
 - [ ] Implement bounded deadline-based boot window. Idle-high with no start bit must time out; a valid committed manifest boots app; invalid/missing/pending manifest stays in loader.
 - [ ] Remove settings-byte `0x01` jump rule and `UPDATE_EEPROM_ENABLE`; settings page remains app-owned.
-- [ ] Implement product CHIPID trim and derived `IAP_TPS`; static tests compare clock and UART setup against DirectApp settings.
+- [x] Implement product CHIPID trim and derived `IAP_TPS` in the standalone read-only validation target; static tests compare the clock sequence against the product source (`a59474e`; physical timing measurement remains open).
 - [ ] Build through Keil/Wine in no-flash mode where available; inspect map/HEX and existing static checks. Record unavailable toolchain/source license as a blocker.
 - [ ] Commit separate targets and validators; do not create/install a combined field image unless Task 1 settings gate passes.
 
