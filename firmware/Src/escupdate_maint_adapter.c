@@ -274,7 +274,7 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
     escbus_maint_hello_t hello;
     escbus_maint_enter_t enter;
     escbus_maint_erase_t erase;
-    escbus_maint_data_t data;
+    escbus_maint_data_t block;
 
     if (escupdateMaintAdapterReady == 0u || frame == 0 || ack == 0) {
         return ESCUPDATE_MAINT_ADAPTER_IGNORED;
@@ -369,27 +369,27 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
         return ESCUPDATE_MAINT_ADAPTER_ACK;
 
     case ESCBUS_TYPE_MAINT_DATA:
-        if (escbus_maint_decode_data(frame->payload, frame->len, &data) == 0u) {
+        if (escbus_maint_decode_data(frame->payload, frame->len, &block) == 0u) {
             return ESCUPDATE_MAINT_ADAPTER_IGNORED;
         }
         escupdateMaintAdapterClearMessage(&msg);
         msg.kind = ESCUPDATE_KIND_DATA;
         msg.node = frame->dst;
-        msg.token = data.token;
+        msg.token = block.token;
         /* The wire contract starts at 1; Task 2 keeps a zero-based internal
          * counter for compatibility with its existing host model. */
-        if (data.sequence == 0u) {
+        if (block.sequence == 0u) {
             ack->status = ESCBUS_MAINT_ERR_SEQUENCE;
             ack->series = 0u;
             return ESCUPDATE_MAINT_ADAPTER_ACK;
         }
-        msg.sequence = (uint16_t)(data.sequence - 1u);
-        msg.offset = ESCUPDATE_APP_ORIGIN + data.offset;
-        msg.length = (uint16_t)data.chunk_len;
+        msg.sequence = (uint16_t)(block.sequence - 1u);
+        msg.offset = ESCUPDATE_APP_ORIGIN + block.offset;
+        msg.length = (uint16_t)block.chunk_len;
         result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg,
-                                        data.chunk, data.chunk_len, 0u);
+                                        block.chunk, block.chunk_len, 0u);
         ack->status = escupdateMaintAdapterStatus(result, request);
-        ack->series = (uint8_t)(data.sequence & 0xFFu);
+        ack->series = (uint8_t)(block.sequence & 0xFFu);
         escupdateMaintAdapterEchoToken(ack, ack->status);
         return ESCUPDATE_MAINT_ADAPTER_ACK;
 

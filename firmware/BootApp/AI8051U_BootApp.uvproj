@@ -270,9 +270,9 @@
             <AcaOpt>0</AcaOpt>
             <VariousControls>
               <MiscControls>INTVECTOR(0x1000)</MiscControls>
-              <Define></Define>
+              <Define>ESC_BUS_ENABLED=1</Define>
               <Undefine></Undefine>
-              <IncludePath>..\Inc;..\Mcu\8051u\Inc;..\AM32Core\compat</IncludePath>
+              <IncludePath>..\Inc;..\BootApp\Inc;..\Bootloader\Inc;..\Mcu\8051u\Inc;..\AM32Core\compat</IncludePath>
             </VariousControls>
           </C251>
           <Ax51>
@@ -332,122 +332,52 @@
           </Files>
         </Group>
         <Group>
-          <GroupName>Src</GroupName>
+          <GroupName>BootApp</GroupName>
           <Files>
             <File>
-              <FileName>main.c</FileName>
+              <FileName>bootapp_main.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Src\main.c</FilePath>
+              <FilePath>Src\bootapp_main.c</FilePath>
             </File>
             <File>
-              <FileName>direct_app.c</FileName>
+              <FileName>bootapp_maintenance.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Src\direct_app.c</FilePath>
+              <FilePath>Src\bootapp_maintenance.c</FilePath>
             </File>
-            <File>
-              <FileName>direct_app_hooks.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Src\direct_app_hooks.c</FilePath>
-            </File>
-            <File>
-              <FileName>bench_run.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Src\bench_run.c</FilePath>
-            </File>
-            <File>
-              <FileName>functions.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Src\functions.c</FilePath>
-            </File>
-            <File>
-              <FileName>servo.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Src\servo.c</FilePath>
-            </File>
-            <File>
-              <FileName>sounds.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Src\sounds.c</FilePath>
-            </File>
-            <File>
-              <FileName>kiss_telemetry.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Src\kiss_telemetry.c</FilePath>
-            </File>
-            <File>
-              <FileName>ushot.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Src\ushot.c</FilePath>
-            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>Maintenance</GroupName>
+          <Files>
             <File>
               <FileName>escbus.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\escbus.c</FilePath>
             </File>
             <File>
-              <FileName>escbus_app.c</FileName>
+              <FileName>escupdate_protocol.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Src\escbus_app.c</FilePath>
+              <FilePath>..\Src\escupdate_protocol.c</FilePath>
             </File>
             <File>
-              <FileName>escbus_tx.c</FileName>
+              <FileName>escupdate_maint.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Src\escbus_tx.c</FilePath>
+              <FilePath>..\Src\escupdate_maint.c</FilePath>
+            </File>
+            <File>
+              <FileName>escupdate_maint_adapter.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\escupdate_maint_adapter.c</FilePath>
             </File>
           </Files>
         </Group>
         <Group>
-          <GroupName>8051u</GroupName>
+          <GroupName>LoaderCompileOnly</GroupName>
           <Files>
             <File>
-              <FileName>am32_221_contract.c</FileName>
+              <FileName>boot_window.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\am32_221_contract.c</FilePath>
-            </File>
-            <File>
-              <FileName>commutate.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\commutate.c</FilePath>
-            </File>
-            <File>
-              <FileName>eeprom.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\eeprom.c</FilePath>
-            </File>
-            <File>
-              <FileName>input.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\input.c</FilePath>
-            </File>
-            <File>
-              <FileName>peripherals.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\peripherals.c</FilePath>
-            </File>
-            <File>
-              <FileName>phaseouts.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\phaseouts.c</FilePath>
-            </File>
-            <File>
-              <FileName>stc8051u_it.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\stc8051u_it.c</FilePath>
-            </File>
-            <File>
-              <FileName>mcu.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\mcu.c</FilePath>
-            </File>
-            <File>
-              <FileName>adc.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\adc.c</FilePath>
-            </File>
-            <File>
-              <FileName>uart.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Mcu\8051u\Src\uart.c</FilePath>
+              <FilePath>..\Bootloader\Src\boot_window.c</FilePath>
             </File>
           </Files>
         </Group>

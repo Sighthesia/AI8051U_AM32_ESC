@@ -37,6 +37,15 @@ def valid_bootapp_hex():
 VALID_MAP = r"""\
 INPUT MODULES INCLUDED:
   .\Objects\BootApp\START251.obj (?C_START)
+  .\Objects\BootApp\bootapp_main.obj (bootapp_main)
+  .\Objects\BootApp\bootapp_maintenance.obj (bootapp_maintenance)
+  .\Objects\BootApp\escbus.obj (escbus)
+  .\Objects\BootApp\escupdate_protocol.obj (escupdate_protocol)
+  .\Objects\BootApp\escupdate_maint.obj (escupdate_maint)
+  .\Objects\BootApp\escupdate_maint_adapter.obj (escupdate_maint_adapter)
+  .\Objects\BootApp\boot_window.obj (boot_window)
+ACTIVE MEMORY CLASSES OF MODULE:  .\Objects\BootApp\AI8051U_BootApp (?C_START)
+MEMORY MAP OF MODULE:
 FF1000H   FF1002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
 FF1003H   FF100AH   000008H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
 FF100BH   FF100DH   000003H   ---    OFFS..   CODE           ?PR?IV?1
@@ -69,7 +78,7 @@ class StaticProfileTests(TempFileMixin):
         results = vp.check_bootapp_project()
         self.assertEqual(
             [item.check_id for item in results],
-            ["BP-%02d" % number for number in range(1, 16)],
+            ["BP-%02d" % number for number in range(1, 20)],
         )
 
     def test_directapp_check_ids_are_stable(self):
@@ -136,21 +145,95 @@ class StaticProfileTests(TempFileMixin):
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-08"))
 
-    def test_missing_source_is_rejected(self):
+    def test_directapp_motor_source_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "..\\Src\\main.c",
-            "..\\Src\\bootapp_main_missing.c",
-        )
-        self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-09"))
-
-    def test_bootapp_specific_source_is_rejected(self):
-        path = self.mutate_project(
-            BOOTAPP_TEXT,
-            "..\\Src\\main.c",
-            "Src\\bootapp_main.c",
+            "<FilePath>Src\\bootapp_main.c</FilePath>",
+            "<FilePath>..\\Src\\main.c</FilePath>",
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-10"))
+
+    def test_missing_maintenance_source_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<FilePath>..\\Bootloader\\Src\\boot_window.c</FilePath>",
+            "<FilePath>..\\Bootloader\\Src\\boot_window_missing.c</FilePath>",
+        )
+        results = vp.check_bootapp_project(path)
+        self.assertTrue(result_failed(results, "BP-09"))
+        self.assertTrue(result_failed(results, "BP-10"))
+
+    def test_bench_define_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<Define>ESC_BUS_ENABLED=1</Define>",
+            "<Define>ESC_BUS_ENABLED=1,DIRECT_APP_BENCH_RUN=1</Define>",
+        )
+        self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-16"))
+
+    def test_motor_acknowledgement_define_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<Define>ESC_BUS_ENABLED=1</Define>",
+            "<Define>ESC_BUS_ENABLED=1,DIRECT_APP_MOTOR_ENABLE_ACK=1</Define>",
+        )
+        self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-16"))
+
+    def test_compact_ctrl_define_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<Define>ESC_BUS_ENABLED=1</Define>",
+            "<Define>ESC_BUS_ENABLED=1,ESC_BUS_COMPACT_CTRL=1</Define>",
+        )
+        self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-16"))
+
+    def test_missing_bootloader_include_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<IncludePath>..\\Inc;..\\BootApp\\Inc;..\\Bootloader\\Inc;"
+            "..\\Mcu\\8051u\\Inc;..\\AM32Core\\compat</IncludePath>",
+            "<IncludePath>..\\Inc;..\\BootApp\\Inc;..\\Mcu\\8051u\\Inc;"
+            "..\\AM32Core\\compat</IncludePath>",
+        )
+        self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-17"))
+
+    def test_uart_source_mix_in_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<FilePath>..\\Src\\escbus.c</FilePath>",
+            "<FilePath>..\\Mcu\\8051u\\Src\\uart.c</FilePath>",
+        )
+        results = vp.check_bootapp_project(path)
+        self.assertTrue(result_failed(results, "BP-10"))
+        self.assertTrue(result_failed(results, "BP-18"))
+
+    def test_iap_source_mix_in_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<FilePath>..\\Src\\escbus.c</FilePath>",
+            "<FilePath>..\\Mcu\\8051u\\Src\\eeprom.c</FilePath>",
+        )
+        results = vp.check_bootapp_project(path)
+        self.assertTrue(result_failed(results, "BP-10"))
+        self.assertTrue(result_failed(results, "BP-18"))
+
+    def test_host_loader_transaction_mix_in_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<FilePath>Src\\bootapp_main.c</FilePath>",
+            "<FilePath>..\\..\\tools\\escupdate\\loader_transaction.c</FilePath>",
+        )
+        results = vp.check_bootapp_project(path)
+        self.assertTrue(result_failed(results, "BP-19"))
+
+    def test_host_iap_model_mix_in_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<FilePath>Src\\bootapp_main.c</FilePath>",
+            "<FilePath>..\\..\\tools\\escupdate\\iap_model.c</FilePath>",
+        )
+        results = vp.check_bootapp_project(path)
+        self.assertTrue(result_failed(results, "BP-19"))
 
     def test_after_make_user_program_is_rejected(self):
         path = self.mutate_project(
@@ -241,6 +324,38 @@ class ArtifactTests(TempFileMixin):
         results = vp.check_bootapp_artifacts(*self.write_artifacts(valid_bootapp_hex()))
         self.assertEqual([item.check_id for item in results if not item.ok], [])
 
+    def test_map_without_interrupt_handler_passes(self):
+        map_text = VALID_MAP.replace(
+            "FF100BH   FF100DH   000003H   ---    OFFS..   CODE           ?PR?IV?1\n",
+            "",
+        )
+        results = vp.check_bootapp_artifacts(
+            *self.write_artifacts(valid_bootapp_hex(), map_text)
+        )
+        self.assertEqual([item.check_id for item in results if not item.ok], [])
+        self.assertIn("no ?PR?IV? sections", result("BH-05", results).detail)
+
+    def test_map_with_motor_object_is_rejected(self):
+        map_text = VALID_MAP.replace(
+            "  .\\Objects\\BootApp\\escbus.obj (escbus)\n",
+            "  .\\Objects\\BootApp\\escbus.obj (escbus)\n"
+            "  .\\Objects\\BootApp\\main.obj (main)\n",
+        )
+        results = vp.check_bootapp_artifacts(
+            *self.write_artifacts(valid_bootapp_hex(), map_text)
+        )
+        self.assertTrue(result_failed(results, "BH-08"))
+
+    def test_map_without_maintenance_object_is_rejected(self):
+        map_text = VALID_MAP.replace(
+            "  .\\Objects\\BootApp\\boot_window.obj (boot_window)\n",
+            "",
+        )
+        results = vp.check_bootapp_artifacts(
+            *self.write_artifacts(valid_bootapp_hex(), map_text)
+        )
+        self.assertTrue(result_failed(results, "BH-08"))
+
     def test_hex_below_app_origin_is_rejected_by_existing_validator(self):
         text = valid_bootapp_hex().replace(
             hex_record(0x00, 0x1000, b"\x02\x10\x03\x22\x22"),
@@ -300,7 +415,7 @@ class ArtifactTests(TempFileMixin):
     def test_repository_build_places_reset_at_app_origin(self):
         """The real no-flash build uses the local START251 reset at 0xFF1000."""
         results = vp.check_bootapp_artifacts()
-        for check_id in ("BH-01", "BH-03", "BH-06", "BH-07"):
+        for check_id in ("BH-01", "BH-03", "BH-06", "BH-07", "BH-08"):
             item = result(check_id, results)
             self.assertTrue(item.ok, "%s: %s" % (check_id, item.detail))
         reset = result("BH-06", results)
@@ -309,6 +424,8 @@ class ArtifactTests(TempFileMixin):
         modules = result("BH-07", results)
         self.assertIn("local=yes", modules.detail)
         self.assertIn("library=no", modules.detail)
+        objects = result("BH-08", results)
+        self.assertIn("bootapp_maintenance", objects.detail)
 
     def test_missing_artifacts_are_reported_not_skipped(self):
         missing = str(self.directory / "absent.hex")

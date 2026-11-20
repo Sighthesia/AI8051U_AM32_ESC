@@ -18,9 +18,19 @@ The checks cover two different questions:
   ``image_manifest.validate_bootapp_hex``; this module does not implement a
   second Intel HEX parser.
 
-The map checks require the reset section at ``0xFF1000``, the relocated
-interrupt vectors at ``0xFF100B`` and above, and the application below the
-manifest page.  A stale reset section below ``0xFF1000`` is a failure.
+The map checks require the reset section at ``0xFF1000``, every interrupt
+vector that exists at the ``INTVECTOR(0x1000)`` slot, and the application below
+the manifest page.  A stale reset section below ``0xFF1000`` is a failure.
+The maintenance-only profile links no interrupt handler, so an empty vector
+table is expected; a vector that does appear must still match the formula.
+
+The maintenance-boundary checks (``BP-16`` .. ``BP-19``, ``BH-08``) prove that
+the C251 compile input is exactly the non-host source set the host-tested
+loader transaction composes: the legacy parser, the typed maintenance adapter
+and gate, the protocol layer and the boot window.  They reject the DirectApp
+motor sources, the host RAM IAP model and the host-only loader transaction,
+and they reject any bench/motor define.  ``BH-08`` repeats the same set check
+against the linked map when a build exists.
 """
 
 from __future__ import annotations
@@ -41,6 +51,55 @@ BOOTAPP_STARTUP = os.path.join(BOOTAPP_DIR, "START251.A51")
 BOOTAPP_HEX = os.path.join(BOOTAPP_DIR, "Objects", "BootApp", "AI8051U_BootApp.hex")
 BOOTAPP_MAP = os.path.join(BOOTAPP_DIR, "Listings", "BootApp", "AI8051U_BootApp.map")
 DIRECTAPP_PROJ = os.path.join(FW, "DirectApp", "AI8051U_DirectApp.uvproj")
+
+# The BootApp profile is a maintenance compile boundary, not a product image.
+# These are the non-host sources the host-tested loader transaction composes:
+# the entry, the legacy parser, the protocol layer, the typed maintenance
+# adapter/gate and the loader boot window (linked for compile coverage only).
+BOOTAPP_EXPECTED_SOURCES = {
+    "start251.a51",
+    "src/bootapp_main.c",
+    "src/bootapp_maintenance.c",
+    "../src/escbus.c",
+    "../src/escupdate_protocol.c",
+    "../src/escupdate_maint.c",
+    "../src/escupdate_maint_adapter.c",
+    "../bootloader/src/boot_window.c",
+}
+BOOTAPP_EXPECTED_OBJECTS = {
+    "start251",
+    "bootapp_main",
+    "bootapp_maintenance",
+    "escbus",
+    "escupdate_protocol",
+    "escupdate_maint",
+    "escupdate_maint_adapter",
+    "boot_window",
+}
+BOOTAPP_REQUIRED_INCLUDES = {
+    "..\\Inc",
+    "..\\BootApp\\Inc",
+    "..\\Bootloader\\Inc",
+}
+# Only the legacy parser is enabled.  Compact CTRL, the receive-only routes,
+# bench builds and every motor/acknowledgement define stay out of this profile.
+BOOTAPP_FORBIDDEN_DEFINE_FRAGMENTS = (
+    "DIRECT_APP_", "BENCH", "MOTOR", "COMPACT",
+    "ESC_BUS_P16_RX", "ESC_BUS_P17_RX_EXPERIMENT", "USE_MAKE", "HOST_TEST",
+)
+BOOTAPP_HOST_ONLY_FRAGMENTS = ("loader_transaction", "iap_model",
+                              "tools/escupdate", "tools\\escupdate")
+# Identifiers that would mean this compile boundary had grown IAP, UART TX,
+# reset/jump or output hardware.  Comments are stripped before the scan.
+BOOTAPP_FORBIDDEN_IDENTIFIERS = (
+    "IAP_CONTR", "IAP_DATA", "IAP_ADDRL", "IAP_ADDRH", "IAP_ADDRE",
+    "IAP_TRIG", "IAP_TPS",
+    "RSTFLAG", "SWRST", "SWBS",
+    "SBUF", "SCON", "UART1_Init", "UN_UART_Init", "telem_UART_Init",
+    "printf",
+    "PWMA", "PWMB", "gpio_mode_set", "GPIO_Init",
+    "DRV_ENABLE", "DRV_NFAULT",
+)
 
 APP_ORIGIN = 0x00FF1000
 APP_LIMIT = 0x00FFF600
@@ -124,6 +183,23 @@ def _covers(ranges: list[tuple[int, int]], start: int, end: int) -> bool:
 
 def _c251_controls(target: ET.Element) -> list[str]:
     return [node.text or "" for node in target.iter("MiscControls")]
+
+
+def _c251_text(target: ET.Element, tag: str) -> str:
+    node = target.find("TargetOption/Target251/C251/VariousControls/" + tag)
+    return (node.text or "").strip() if node is not None else ""
+
+
+def _normalise_project_path(value: str) -> str:
+    path = value.replace("\\", "/").strip().lower()
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+def _strip_c_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    return re.sub(r"//[^\n]*", " ", text)
 
 
 def _all_user_program_fields(target: ET.Element) -> list[tuple[str, str]]:
@@ -241,15 +317,24 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ,
         or "%d files" % len(paths),
     ))
 
-    # The profile must not contain a BootApp runtime that does not exist yet.
-    # Referencing only existing application sources keeps the profile honest
-    # about the fact that the current application still inherits DirectApp.
-    bootapp_sources = [p for p in paths if "bootapp" in p.lower()]
+    # The compile input must be exactly the maintenance boundary.  Listing the
+    # DirectApp motor sources here would make this profile a relocated motor
+    # application again; listing the host model or loader transaction would
+    # pull host-only code into C251.
+    source_paths = [p for p in paths if p.lower().endswith((".c", ".a51"))]
+    normalised_sources = [_normalise_project_path(item) for item in source_paths]
+    found = set(normalised_sources)
+    duplicates = sorted({item for item in normalised_sources
+                         if normalised_sources.count(item) > 1})
+    missing_sources = sorted(BOOTAPP_EXPECTED_SOURCES - found)
+    extra_sources = sorted(found - BOOTAPP_EXPECTED_SOURCES)
     results.append(Check(
         "BP-10",
-        "no missing BootApp-specific source is referenced",
-        not bootapp_sources,
-        "; ".join(bootapp_sources),
+        "compile input is exactly the maintenance source set",
+        not missing_sources and not extra_sources and not duplicates,
+        "missing=%s extra=%s duplicate=%s"
+        % (missing_sources or "none", extra_sources or "none",
+           duplicates or "none"),
     ))
 
     user_fields = _all_user_program_fields(target)
@@ -344,6 +429,87 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ,
             % (", ".join("0x%s" % value for value in cseg_at) or "none",
                "ok" if provenance_ok else "missing template header note"),
         ))
+    define_text = _c251_text(target, "Define")
+    define_tokens = [token for token in re.split(r"[,;\s]+", define_text)
+                     if token]
+    forbidden_defines = [token for token in define_tokens
+                         if any(fragment in token.upper()
+                                for fragment in BOOTAPP_FORBIDDEN_DEFINE_FRAGMENTS)]
+    results.append(Check(
+        "BP-16",
+        "C251 defines enable only the legacy ESC Bus parser",
+        define_tokens == ["ESC_BUS_ENABLED=1"] and not forbidden_defines,
+        "Define=%r forbidden=%s" % (define_text, forbidden_defines or "none"),
+    ))
+
+    include_text = _c251_text(target, "IncludePath")
+    include_entries = [item.strip() for item in include_text.split(";")
+                       if item.strip()]
+    resolved_includes = []
+    unresolved_includes = []
+    for item in include_entries:
+        resolved = os.path.normpath(
+            os.path.join(BOOTAPP_DIR, item.replace("\\", os.sep)))
+        if (os.path.isdir(resolved)
+                and os.path.commonpath([FW, resolved]) == FW):
+            resolved_includes.append(item.replace("/", "\\").rstrip("\\"))
+        else:
+            unresolved_includes.append(item)
+    results.append(Check(
+        "BP-17",
+        "include path covers the shared, BootApp and Bootloader headers",
+        BOOTAPP_REQUIRED_INCLUDES <= set(resolved_includes)
+        and not unresolved_includes,
+        "IncludePath=%r unresolved=%s"
+        % (include_text, unresolved_includes or "none"),
+    ))
+
+    c_paths = []
+    for item in paths:
+        if not item.lower().endswith(".c"):
+            continue
+        resolved = os.path.normpath(
+            os.path.join(BOOTAPP_DIR, item.replace("\\", os.sep)))
+        # Missing or out-of-tree files are reported by BP-09/BP-19; they are
+        # not read here.
+        if (os.path.isfile(resolved)
+                and os.path.commonpath([FW, resolved]) == FW):
+            c_paths.append(resolved)
+    code_text = _strip_c_comments("\n".join(_read(item) for item in c_paths))
+    found_identifiers = [name for name in BOOTAPP_FORBIDDEN_IDENTIFIERS
+                         if re.search(r"\b" + re.escape(name) + r"\b",
+                                      code_text)]
+    interrupt_use = re.search(r"\binterrupt\s+\d", code_text)
+    ea_enable = re.search(r"\bEA\s*=\s*1\b", code_text)
+    results.append(Check(
+        "BP-18",
+        "profile sources contain no IAP, UART, jump/reset or output path",
+        not found_identifiers and interrupt_use is None and ea_enable is None,
+        "hardware=%s interrupt=%s ea=%s"
+        % (found_identifiers or "none",
+           "yes" if interrupt_use else "no",
+           "yes" if ea_enable else "no"),
+    ))
+
+    host_only_paths = [item for item in paths
+                       if any(fragment in _normalise_project_path(item)
+                              for fragment in BOOTAPP_HOST_ONLY_FRAGMENTS)]
+    entry_includes = []
+    for item in ("Src\\bootapp_main.c", "Src\\bootapp_maintenance.c"):
+        entry_path = os.path.join(BOOTAPP_DIR, item.replace("\\", os.sep))
+        if os.path.isfile(entry_path):
+            entry_code = _strip_c_comments(_read(entry_path))
+            entry_includes += [name for name in ("loader_transaction.h",
+                                                 "iap_model.h")
+                               if name in entry_code]
+    results.append(Check(
+        "BP-19",
+        "host-only loader transaction and RAM IAP model stay out of C251",
+        not host_only_paths and not entry_includes,
+        "project=%s includes=%s"
+        % (host_only_paths or "none", entry_includes or "none"),
+    ))
+
     return results
 
 
@@ -405,6 +571,19 @@ def _parse_map_segments(text: str) -> list[tuple[int, int, str]]:
             continue
         segments.append((start, end, symbol))
     return segments
+
+
+def _map_object_modules(text: str) -> set[str] | None:
+    """Return the linked ``.obj`` names from an L251 map, or None."""
+    marker = "INPUT MODULES INCLUDED:"
+    if marker not in text:
+        return None
+    section = text.split(marker, 1)[1]
+    for stop in ("ACTIVE MEMORY CLASSES", "MEMORY MAP OF MODULE"):
+        if stop in section:
+            section = section.split(stop, 1)[0]
+    return {name.lower() for name in
+            re.findall(r"([A-Za-z0-9_]+)\.obj", section, re.I)}
 
 
 def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
@@ -475,11 +654,11 @@ def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
                                    % (symbol, start, expected))
     results.append(Check(
         "BH-05",
-        "interrupt vectors use INTVECTOR(0x1000), none below 0xFF1000",
-        bool(vector_rows) and not invalid_vectors,
+        "any interrupt vector uses INTVECTOR(0x1000), none below 0xFF1000",
+        not invalid_vectors,
         "; ".join(invalid_vectors)
         or ", ".join("0x%06X %s" % (item[0], item[2]) for item in vector_rows)
-        or "no ?PR?IV? sections",
+        or "no ?PR?IV? sections (profile links no interrupt handler)",
     ))
 
     reset_rows = [
@@ -504,6 +683,18 @@ def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
         "local=%s library=%s"
         % ("yes" if local_startup else "no",
            "yes" if library_startup else "no"),
+    ))
+
+    objects = _map_object_modules(text)
+    missing_objects = sorted(BOOTAPP_EXPECTED_OBJECTS - (objects or set()))
+    extra_objects = sorted((objects or set()) - BOOTAPP_EXPECTED_OBJECTS)
+    results.append(Check(
+        "BH-08",
+        "map links exactly the maintenance object set",
+        objects is not None and not missing_objects and not extra_objects,
+        "objects=%s missing=%s extra=%s"
+        % (objects if objects is not None else "no INPUT MODULES section",
+           missing_objects or "none", extra_objects or "none"),
     ))
     return results
 
