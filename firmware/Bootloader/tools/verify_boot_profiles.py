@@ -270,6 +270,15 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ) -> list[Check]:
         "FlashUtilSpec=%r FlashDriverDll=%r UseExternalTool=%s RunIndependent=%s"
         % (flash_spec, flash_dll, use_external, run_independent),
     ))
+
+    use_target = _text(target, "UseTarget")
+    update_flash = _text(target, "UpdateFlashBeforeDebugging")
+    results.append(Check(
+        "BP-13",
+        "target debug hardware and flash-before-debugging are disabled",
+        use_target == "0" and update_flash == "0",
+        "UseTarget=%s UpdateFlashBeforeDebugging=%s" % (use_target, update_flash),
+    ))
     return results
 
 

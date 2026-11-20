@@ -67,7 +67,7 @@ class StaticProfileTests(TempFileMixin):
         results = vp.check_bootapp_project()
         self.assertEqual(
             [item.check_id for item in results],
-            ["BP-%02d" % number for number in range(1, 13)],
+            ["BP-%02d" % number for number in range(1, 14)],
         )
 
     def test_directapp_check_ids_are_stable(self):
@@ -167,6 +167,22 @@ class StaticProfileTests(TempFileMixin):
             "<UseExternalTool>1</UseExternalTool>",
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-12"))
+
+    def test_target_debug_hardware_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<UseTarget>0</UseTarget>",
+            "<UseTarget>1</UseTarget>",
+        )
+        self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-13"))
+
+    def test_flash_before_debugging_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<UpdateFlashBeforeDebugging>0</UpdateFlashBeforeDebugging>",
+            "<UpdateFlashBeforeDebugging>1</UpdateFlashBeforeDebugging>",
+        )
+        self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-13"))
 
     def test_directapp_intvector_is_rejected(self):
         path = self.mutate_project(

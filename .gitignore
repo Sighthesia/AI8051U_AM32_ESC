@@ -20,3 +20,6 @@ ref/
 firmware/BootApp/Objects/
 firmware/BootApp/Listings/
 firmware/BootApp/uv4_*.log
+
+# BootApp validator host-test cache
+firmware/Bootloader/tools/__pycache__/
