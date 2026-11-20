@@ -662,10 +662,25 @@ uint8_t escbus_maint_decode_ack(const uint8_t *payload, uint8_t len,
     return 1u;
 }
 
+/* 1 = uid 全 0。 */
+static uint8_t escbus_maint_uid_zero(const uint8_t uid[7])
+{
+    uint8_t i;
+    uint8_t any;
+
+    any = 0u;
+    for (i = 0u; i < 7u; i++) {
+        any = (uint8_t)(any | uid[i]);
+    }
+    return (uint8_t)(any == 0u ? 1u : 0u);
+}
+
 uint8_t escbus_maint_encode_ack(const escbus_maint_ack_t *ack,
                                 uint8_t *out, uint8_t capacity)
 {
     uint8_t i;
+    uint8_t success;
+    uint8_t identity;
 
     if (capacity < ESCBUS_MAINT_ACK_LEN) {
         return 0u;
@@ -678,6 +693,41 @@ uint8_t escbus_maint_encode_ack(const escbus_maint_ack_t *ack,
     }
     if (escbus_maint_node_valid(ack->node) == 0u) {
         return 0u;
+    }
+
+    /*
+     * 字段组合校验。这一层只守编码器自己知道的规则，目的是让错误的应答
+     * 根本发不出去；飞控侧仍然要逐项核对（见 escbus.h 的 ACK 说明）。
+     */
+    success = (uint8_t)(ack->status < ESCBUS_MAINT_STATUS_FAILURE_FLAG ? 1u : 0u);
+    identity = (uint8_t)((ack->request == ESCBUS_TYPE_MAINT_HELLO ||
+                          ack->request == ESCBUS_TYPE_MAINT_ENTER) ? 1u : 0u);
+
+    /* UID 只在 HELLO/ENTER 成功时出现。 */
+    if (identity != 0u && success != 0u) {
+        if (escbus_maint_uid_zero(ack->uid) != 0u) {
+            return 0u;
+        }
+    } else if (escbus_maint_uid_zero(ack->uid) == 0u) {
+        return 0u;
+    }
+
+    /* ENTER 成功必须签发新的非零 token。 */
+    if (ack->request == ESCBUS_TYPE_MAINT_ENTER && success != 0u &&
+        ack->token == 0u) {
+        return 0u;
+    }
+
+    if (ack->status == ESCBUS_MAINT_ERR_TOKEN && ack->token != 0u) {
+        return 0u;
+    }
+    if (ack->request == ESCBUS_TYPE_MAINT_LOCK ||
+        ack->request == ESCBUS_TYPE_MAINT_HELLO ||
+        ack->request == ESCBUS_TYPE_MAINT_ABORT ||
+        ack->request == ESCBUS_TYPE_MAINT_EXIT) {
+        if (ack->token != 0u) {
+            return 0u;
+        }
     }
     out[0] = ack->request;
     out[1] = ack->status;

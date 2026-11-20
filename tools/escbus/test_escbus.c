@@ -1645,6 +1645,94 @@ static void test_maint_success_for(void)
            "非维护请求没有维护成功状态");
 }
 
+/* ACK 字段组合：编码器必须拒绝会让飞控误判的组合。
+ *
+ * 这些规则是飞控侧匹配器的另一半：ENTER 成功签发新 token、HELLO/ENTER 成功
+ * 才带 UID、LOCK/HELLO/ABORT/EXIT 不带 token、ERR_TOKEN 必须零 token。
+ * 编码器只守它自己知道的规则；token 回显要由匹配器核对。 */
+static void test_maint_ack_context_rules(void)
+{
+    escbus_maint_ack_t ack;
+    uint8_t out[ESCBUS_MAINT_ACK_LEN];
+    uint8_t i;
+
+    for (i = 0u; i < ESCBUS_MAINT_ACK_LEN; i++) {
+        out[i] = 0u;
+    }
+    memset(&ack, 0, sizeof(ack));
+    ack.node = ESCBUS_GEN_MAINT_NODE;
+    ack.status = ESCBUS_MAINT_STATUS_ACCEPTED;
+
+    /* ENTER 成功必须签发新的非零 token。 */
+    ack.request = ESCBUS_TYPE_MAINT_ENTER;
+    memcpy(ack.uid, escbus_gen_maint_uid, 7);
+    ack.token = 0u;
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 0,
+           "ENTER 成功但 token 为 0 拒绝编码");
+    ack.token = ESCBUS_GEN_MAINT_TOKEN;
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 1,
+           "ENTER 成功且 token 非 0 可编码");
+
+    /* HELLO 成功必须带 UID，且不带 token。 */
+    ack.request = ESCBUS_TYPE_MAINT_HELLO;
+    ack.token = 0u;
+    memset(ack.uid, 0, 7);
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 0,
+           "HELLO 成功但 UID 全 0 拒绝编码");
+    memcpy(ack.uid, escbus_gen_maint_uid, 7);
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 1,
+           "HELLO 成功带 UID 可编码");
+    ack.token = ESCBUS_GEN_MAINT_TOKEN;
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 0,
+           "HELLO 应答带 token 拒绝编码");
+
+    /* ENTER 失败不得泄露 UID（UID 只在成功时出现）。 */
+    ack.request = ESCBUS_TYPE_MAINT_ENTER;
+    ack.status = ESCBUS_MAINT_ERR_UID;
+    ack.token = 0u;
+    memcpy(ack.uid, escbus_gen_maint_uid, 7);
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 0,
+           "ENTER 失败带 UID 拒绝编码");
+    memset(ack.uid, 0, 7);
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 1,
+           "ENTER 失败不带 UID 可编码");
+
+    /* LOCK / ABORT / EXIT 不带 token，也不带 UID。 */
+    ack.status = ESCBUS_MAINT_STATUS_ACCEPTED;
+    ack.request = ESCBUS_TYPE_MAINT_LOCK;
+    ack.token = ESCBUS_GEN_MAINT_TOKEN;
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 0,
+           "LOCK 应答带 token 拒绝编码");
+    ack.token = 0u;
+    memcpy(ack.uid, escbus_gen_maint_uid, 7);
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 0,
+           "LOCK 应答带 UID 拒绝编码");
+    memset(ack.uid, 0, 7);
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 1,
+           "LOCK 应答不带 token/UID 可编码");
+    ack.request = ESCBUS_TYPE_MAINT_EXIT;
+    ack.token = ESCBUS_GEN_MAINT_TOKEN;
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 0,
+           "EXIT 应答带 token 拒绝编码");
+
+    /* 会话请求的有效应答可以回显非零 token。 */
+    ack.request = ESCBUS_TYPE_MAINT_DATA;
+    ack.token = ESCBUS_GEN_MAINT_TOKEN;
+    ack.series = 0x01u;
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 1,
+           "DATA 有效应答可回显 token");
+
+    /* ERR_TOKEN 必须零 token，否则就是自相矛盾的应答。 */
+    ack.request = ESCBUS_TYPE_MAINT_DATA;
+    ack.status = ESCBUS_MAINT_ERR_TOKEN;
+    ack.token = ESCBUS_GEN_MAINT_TOKEN;
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 0,
+           "ERR_TOKEN 带非零 token 拒绝编码");
+    ack.token = 0u;
+    eq_int(escbus_maint_encode_ack(&ack, out, ESCBUS_MAINT_ACK_LEN), 1,
+           "ERR_TOKEN 零 token 可编码");
+}
+
 int main(void)
 {
     test_crc();
@@ -1685,6 +1773,7 @@ int main(void)
     test_maint_reject_lengths();
     test_maint_reject_fields();
     test_maint_ack();
+    test_maint_ack_context_rules();
     test_maint_status_rule();
     test_maint_success_for();
     test_maint_addressing();

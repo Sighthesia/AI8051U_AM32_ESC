@@ -412,20 +412,29 @@ typedef struct escbus_maint_ack {
     uint8_t  node;         /* 应答节点地址 1..6，等于帧头 src */
     uint8_t  request_seq;  /* 被应答请求帧的 SEQ，原样回显 */
     uint8_t  series;       /* DATA：块序号低字节，其余为 0 */
-    uint16_t token;        /* 会话 token：ENTER/DATA/VERIFY/RUN 有效 */
-    uint8_t  uid[7];       /* HELLO/ENTER 的节点 UID */
+    uint16_t token;        /* 见下：ENTER 签发的新 token / 会话请求回显 */
+    uint8_t  uid[7];       /* HELLO/ENTER 成功的节点 UID，其余全 0 */
 } escbus_maint_ack_t;
 
 /*
  * ACK 与请求的对应关系（飞控侧必须逐项核对，缺一不可）：
- *   - ack.request    == 刚发出的请求 TYPE
- *   - ack.node       == 帧头 src == 该请求的帧头 dst
- *   - frame.dst      == 0x0（飞控）
+ *   - ack.request     == 刚发出的请求 TYPE
+ *   - ack.node        == 帧头 src == 该请求的帧头 dst
+ *   - frame.dst       == 0x0（飞控）
  *   - ack.request_seq == 该请求帧的 SEQ（陈旧应答在这里被拒绝）
- *   - ack.token      == 会话 token（仅 ENTER/DATA/VERIFY/RUN；其余应为 0）
+ *   - ack.series      == DATA 的块序号低字节；其余请求必须为 0
  * 只有 escbus_maint_status_is_success_for(request, status) 为 1 才代表该操作
- * 完成。token 字段的填写规则：会话相关请求成功时回显 token；LOCK/HELLO/
- * ABORT/EXIT 填 0；ERR_TOKEN 时节点无法确认 token，填 0。
+ * 完成；VERIFY 的 CRC_MATCHED 只是进度，必须继续等终态应答。
+ *
+ * token 字段按请求类型填写：
+ *   - ENTER 成功：节点**新签发**的非零会话 token。发送 ENTER 时无法预知它，
+ *     飞控只能从这条应答里取。
+ *   - ERASE/DATA/VERIFY/RUN 的有效应答：回显现有会话 token。
+ *   - LOCK/HELLO/ABORT/EXIT：0。
+ *   - ERR_TOKEN：0，并且永远不算成功。
+ *
+ * uid 字段只在 HELLO/ENTER 成功时携带节点 UID；其余应答必须全 0。
+ * 编码器会拒绝违反上述组合的 ACK，避免运行期把错误组合发上线。
  */
 uint8_t escbus_maint_decode_ack(const uint8_t *payload, uint8_t len,
                                 escbus_maint_ack_t *out);
