@@ -1,0 +1,535 @@
+/*
+ * bootloader_iap.c
+ *
+ * Protected application-update sequencing.  See bootloader_iap.h for the
+ * memory map, the address rules and the durable-readback contract.  This
+ * translation unit performs no I/O and touches no MCU register: every flash
+ * command goes through the injected bootloader_iap_flash_t.
+ */
+
+#include "bootloader_iap.h"
+
+/* ---- Small helpers ---- */
+
+static uint8_t bootloader_iap_bytes_equal(const uint8_t *left,
+                                          const uint8_t *right,
+                                          uint16_t length)
+{
+    uint16_t index;
+
+    for (index = 0u; index < length; index++) {
+        if (left[index] != right[index]) {
+            return 0u;
+        }
+    }
+    return 1u;
+}
+
+static uint8_t bootloader_iap_bytes_erased(const uint8_t *bytes,
+                                           uint16_t length)
+{
+    uint16_t index;
+
+    for (index = 0u; index < length; index++) {
+        if (bytes[index] != 0xFFu) {
+            return 0u;
+        }
+    }
+    return 1u;
+}
+
+/* A refused request never reached the flash, so it must not destroy the
+ * invalidation latch.  Only an operation that could have changed durable
+ * state revokes it. */
+static uint8_t bootloader_iap_failure_is_durable(
+    bootloader_iap_result_t result)
+{
+    if (result == BOOTLOADER_IAP_ERR_IO
+        || result == BOOTLOADER_IAP_ERR_READBACK
+        || result == BOOTLOADER_IAP_ERR_PROTECTED
+        || result == BOOTLOADER_IAP_ERR_ALIGN) {
+        return 1u;
+    }
+    return 0u;
+}
+
+static uint8_t bootloader_iap_backend_ready(const bootloader_iap_t *iap)
+{
+    if (iap == 0 || iap->flash == 0) {
+        return 0u;
+    }
+    if (iap->flash->erase_page == 0 || iap->flash->program == 0
+        || iap->flash->read == 0) {
+        return 0u;
+    }
+    return 1u;
+}
+
+/* One checked raw read.  Completion is the result code; byte values never
+ * signal failure. */
+static bootloader_iap_result_t bootloader_iap_read_raw(bootloader_iap_t *iap,
+                                                       uint32_t address,
+                                                       uint8_t *bytes,
+                                                       uint16_t length)
+{
+    if (bootloader_iap_backend_ready(iap) == 0u || bytes == 0) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    if (bootloader_iap_flash_range_ok(address, (uint32_t)length) == 0u) {
+        return BOOTLOADER_IAP_ERR_RANGE;
+    }
+    if (iap->flash->read(iap->flash->context, address, bytes, length) == 0u) {
+        return BOOTLOADER_IAP_ERR_IO;
+    }
+    return BOOTLOADER_IAP_OK;
+}
+
+/* ---- Pure address policy ---- */
+
+uint8_t bootloader_iap_flash_range_ok(uint32_t address, uint32_t length)
+{
+    if (length == 0ul) {
+        return 0u;
+    }
+    if (address < BOOTLOADER_IAP_FLASH_BASE
+        || address >= BOOTLOADER_IAP_FLASH_END) {
+        return 0u;
+    }
+    /* 32-bit subtraction cannot wrap here because address is below the end. */
+    if (length > BOOTLOADER_IAP_FLASH_END - address) {
+        return 0u;
+    }
+    return 1u;
+}
+
+uint8_t bootloader_iap_app_range_ok(uint32_t address, uint32_t length)
+{
+    if (length == 0ul) {
+        return 0u;
+    }
+    if (address < ESCUPDATE_APP_ORIGIN || address >= ESCUPDATE_APP_LIMIT) {
+        return 0u;
+    }
+    /* Upper end is exclusive: a request ending exactly at APP_LIMIT is inside
+     * the application and must not touch the manifest page. */
+    if (length > ESCUPDATE_APP_LIMIT - address) {
+        return 0u;
+    }
+    return 1u;
+}
+
+uint8_t bootloader_iap_app_write_ok(uint32_t address, uint16_t length)
+{
+    if (length == 0u || length > BOOTLOADER_IAP_MAX_CHUNK_BYTES) {
+        return 0u;
+    }
+    return bootloader_iap_app_range_ok(address, (uint32_t)length);
+}
+
+uint8_t bootloader_iap_app_erase_page_ok(uint32_t page_address)
+{
+    if ((page_address % BOOTLOADER_IAP_PAGE_BYTES) != 0ul) {
+        return 0u;
+    }
+    /* The page itself must be wholly inside the application window.  A page
+     * that starts below APP_ORIGIN or ends above APP_LIMIT is refused. */
+    if (page_address < ESCUPDATE_APP_ORIGIN) {
+        return 0u;
+    }
+    if (page_address > ESCUPDATE_APP_LIMIT - BOOTLOADER_IAP_PAGE_BYTES) {
+        return 0u;
+    }
+    return 1u;
+}
+
+uint8_t bootloader_iap_manifest_record_ok(uint32_t address, uint16_t length)
+{
+    if (address != BOOTLOADER_IAP_MANIFEST_ADDRESS) {
+        return 0u;
+    }
+    if (length != ESCUPDATE_MANIFEST_LEN) {
+        return 0u;
+    }
+    return 1u;
+}
+
+uint8_t bootloader_iap_manifest_page_ok(uint32_t page_address)
+{
+    if (page_address != BOOTLOADER_IAP_MANIFEST_ADDRESS) {
+        return 0u;
+    }
+    if (page_address >= BOOTLOADER_IAP_PROTECTED_START) {
+        return 0u;
+    }
+    return 1u;
+}
+
+/* ---- Lifecycle ---- */
+
+void bootloader_iap_init(bootloader_iap_t *iap,
+                         const bootloader_iap_flash_t *flash)
+{
+    if (iap == 0) {
+        return;
+    }
+    iap->flash = flash;
+    iap->armed = 0u;
+}
+
+uint8_t bootloader_iap_armed(const bootloader_iap_t *iap)
+{
+    if (iap == 0) {
+        return 0u;
+    }
+    return iap->armed;
+}
+
+/* ---- Manifest invalidation ---- */
+
+bootloader_iap_result_t bootloader_iap_manifest_invalidate(
+    bootloader_iap_t *iap, const escupdate_manifest_t *pending)
+{
+    uint8_t pending_bytes[ESCUPDATE_MANIFEST_LEN];
+    uint8_t readback[ESCUPDATE_MANIFEST_LEN];
+    escupdate_manifest_t decoded;
+
+    if (iap == 0) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    /* Revoke first: a failed attempt must never leave application erase or
+     * program enabled. */
+    iap->armed = 0u;
+
+    if (pending == 0) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    if (bootloader_iap_backend_ready(iap) == 0u) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    /* Encodes magic, ABI and the image-length bound; the generation and CRC
+     * are accepted as given and the commit field becomes FF FF. */
+    if (escupdate_manifest_encode_pending(pending, pending_bytes,
+                                          ESCUPDATE_MANIFEST_LEN)
+        != ESCUPDATE_OK) {
+        return BOOTLOADER_IAP_ERR_MANIFEST;
+    }
+    if (bootloader_iap_manifest_page_ok(BOOTLOADER_IAP_MANIFEST_ADDRESS)
+        == 0u) {
+        return BOOTLOADER_IAP_ERR_PROTECTED;
+    }
+
+    if (iap->flash->erase_page(iap->flash->context,
+                               BOOTLOADER_IAP_MANIFEST_ADDRESS) == 0u) {
+        return BOOTLOADER_IAP_ERR_IO;
+    }
+    if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
+                                readback, ESCUPDATE_MANIFEST_LEN)
+        != BOOTLOADER_IAP_OK) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+    /* The old record must be gone before the pending record is programmed;
+     * a page that did not erase would otherwise keep a committed image. */
+    if (bootloader_iap_bytes_erased(readback, ESCUPDATE_MANIFEST_LEN) == 0u) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+
+    if (iap->flash->program(iap->flash->context,
+                            BOOTLOADER_IAP_MANIFEST_ADDRESS,
+                            pending_bytes, ESCUPDATE_MANIFEST_LEN) == 0u) {
+        return BOOTLOADER_IAP_ERR_IO;
+    }
+    if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
+                                readback, ESCUPDATE_MANIFEST_LEN)
+        != BOOTLOADER_IAP_OK) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+    if (bootloader_iap_bytes_equal(readback, pending_bytes,
+                                   ESCUPDATE_MANIFEST_LEN) == 0u) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+    /* A pending record must never decode as committed.  If it does, the
+     * module refuses to arm rather than trust an unexpected commit marker. */
+    if (escupdate_manifest_decode(readback, ESCUPDATE_MANIFEST_LEN, &decoded)
+        == ESCUPDATE_OK) {
+        return BOOTLOADER_IAP_ERR_MANIFEST;
+    }
+
+    iap->armed = 1u;
+    return BOOTLOADER_IAP_OK;
+}
+
+/* ---- Application erase and program ---- */
+
+/* Body of one erase attempt.  A failure is turned into a revoked latch by the
+ * caller: a partially erased window must never be written on the strength of
+ * the previous invalidation. */
+static bootloader_iap_result_t bootloader_iap_erase_app_body(
+    bootloader_iap_t *iap)
+{
+    uint8_t block[BOOTLOADER_IAP_READ_BLOCK_BYTES];
+    uint32_t page;
+    uint32_t offset;
+
+    page = ESCUPDATE_APP_ORIGIN;
+    while (page < ESCUPDATE_APP_LIMIT) {
+        if (bootloader_iap_app_erase_page_ok(page) == 0u) {
+            return BOOTLOADER_IAP_ERR_PROTECTED;
+        }
+        if (iap->flash->erase_page(iap->flash->context, page) == 0u) {
+            return BOOTLOADER_IAP_ERR_IO;
+        }
+        /* Read the whole page back before moving on: an erase that did not
+         * complete must not be reported as durable. */
+        offset = 0ul;
+        while (offset < BOOTLOADER_IAP_PAGE_BYTES) {
+            if (bootloader_iap_read_raw(
+                    iap, page + offset, block,
+                    (uint16_t)BOOTLOADER_IAP_READ_BLOCK_BYTES)
+                != BOOTLOADER_IAP_OK) {
+                return BOOTLOADER_IAP_ERR_READBACK;
+            }
+            if (bootloader_iap_bytes_erased(
+                    block, (uint16_t)BOOTLOADER_IAP_READ_BLOCK_BYTES) == 0u) {
+                return BOOTLOADER_IAP_ERR_READBACK;
+            }
+            offset += BOOTLOADER_IAP_READ_BLOCK_BYTES;
+        }
+        page += BOOTLOADER_IAP_PAGE_BYTES;
+    }
+    return BOOTLOADER_IAP_OK;
+}
+
+bootloader_iap_result_t bootloader_iap_erase_app(bootloader_iap_t *iap)
+{
+    bootloader_iap_result_t result;
+
+    if (bootloader_iap_backend_ready(iap) == 0u) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    if (iap->armed == 0u) {
+        return BOOTLOADER_IAP_ERR_NOT_ARMED;
+    }
+    result = bootloader_iap_erase_app_body(iap);
+    if (bootloader_iap_failure_is_durable(result) != 0u) {
+        iap->armed = 0u;
+    }
+    return result;
+}
+
+/* Body of one program attempt.  A failed command, a durable prefix or a
+ * mismatching readback revokes the latch in the caller. */
+static bootloader_iap_result_t bootloader_iap_write_chunk_body(
+    bootloader_iap_t *iap, uint32_t address, const uint8_t *bytes,
+    uint16_t length)
+{
+    uint8_t readback[BOOTLOADER_IAP_MAX_CHUNK_BYTES];
+
+    if (bootloader_iap_app_write_ok(address, length) == 0u) {
+        return BOOTLOADER_IAP_ERR_RANGE;
+    }
+    if (iap->flash->program(iap->flash->context, address, bytes, length)
+        == 0u) {
+        return BOOTLOADER_IAP_ERR_IO;
+    }
+    if (bootloader_iap_read_raw(iap, address, readback, length)
+        != BOOTLOADER_IAP_OK) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+    if (bootloader_iap_bytes_equal(readback, bytes, length) == 0u) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+    return BOOTLOADER_IAP_OK;
+}
+
+bootloader_iap_result_t bootloader_iap_write_chunk(bootloader_iap_t *iap,
+                                                   uint32_t address,
+                                                   const uint8_t *bytes,
+                                                   uint16_t length)
+{
+    bootloader_iap_result_t result;
+
+    if (bootloader_iap_backend_ready(iap) == 0u || bytes == 0) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    if (iap->armed == 0u) {
+        return BOOTLOADER_IAP_ERR_NOT_ARMED;
+    }
+    result = bootloader_iap_write_chunk_body(iap, address, bytes, length);
+    if (bootloader_iap_failure_is_durable(result) != 0u) {
+        iap->armed = 0u;
+    }
+    return result;
+}
+
+/* ---- Image CRC readback ---- */
+
+bootloader_iap_result_t bootloader_iap_read_crc(bootloader_iap_t *iap,
+                                                uint32_t address,
+                                                uint16_t length,
+                                                uint32_t *crc32)
+{
+    uint8_t block[BOOTLOADER_IAP_READ_BLOCK_BYTES];
+    uint32_t crc;
+    uint16_t offset;
+    uint16_t chunk;
+    uint16_t remaining;
+
+    if (bootloader_iap_backend_ready(iap) == 0u || crc32 == 0) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    if (bootloader_iap_app_range_ok(address, (uint32_t)length) == 0u) {
+        return BOOTLOADER_IAP_ERR_RANGE;
+    }
+
+    crc = ESCUPDATE_CRC32_INIT;
+    offset = 0u;
+    while (offset < length) {
+        remaining = (uint16_t)(length - offset);
+        if (remaining > (uint16_t)BOOTLOADER_IAP_READ_BLOCK_BYTES) {
+            chunk = (uint16_t)BOOTLOADER_IAP_READ_BLOCK_BYTES;
+        } else {
+            chunk = remaining;
+        }
+        if (bootloader_iap_read_raw(iap, address + (uint32_t)offset, block,
+                                    chunk) != BOOTLOADER_IAP_OK) {
+            return BOOTLOADER_IAP_ERR_READBACK;
+        }
+        crc = escupdate_crc32_update(crc, block, chunk);
+        offset = (uint16_t)(offset + chunk);
+    }
+    crc ^= ESCUPDATE_CRC32_XOROUT;
+    /* Written only after every byte was read; zero is a valid value. */
+    *crc32 = crc;
+    return BOOTLOADER_IAP_OK;
+}
+
+/* ---- Manifest commit ---- */
+
+bootloader_iap_result_t bootloader_iap_manifest_commit(
+    bootloader_iap_t *iap, const escupdate_manifest_t *manifest)
+{
+    uint8_t pending_bytes[ESCUPDATE_MANIFEST_LEN];
+    uint8_t committed_bytes[ESCUPDATE_MANIFEST_LEN];
+    uint8_t readback[ESCUPDATE_MANIFEST_LEN];
+    escupdate_manifest_t decoded;
+    bootloader_iap_result_t result;
+    uint32_t actual_crc;
+
+    if (iap == 0) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    /* Commit ends the update: application erase/program is refused afterwards
+     * even if the commit itself fails. */
+    iap->armed = 0u;
+
+    if (manifest == 0 || bootloader_iap_backend_ready(iap) == 0u) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    if (escupdate_manifest_encode_pending(manifest, pending_bytes,
+                                          ESCUPDATE_MANIFEST_LEN)
+        != ESCUPDATE_OK) {
+        return BOOTLOADER_IAP_ERR_MANIFEST;
+    }
+    if (escupdate_manifest_encode_committed(manifest, committed_bytes,
+                                            ESCUPDATE_MANIFEST_LEN)
+        != ESCUPDATE_OK) {
+        return BOOTLOADER_IAP_ERR_MANIFEST;
+    }
+
+    /* The record on flash must be the pending record for this image.  A torn,
+     * missing or different record must never be committed. */
+    if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
+                                readback, ESCUPDATE_MANIFEST_LEN)
+        != BOOTLOADER_IAP_OK) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+    if (bootloader_iap_bytes_equal(readback, pending_bytes,
+                                   ESCUPDATE_MANIFEST_LEN) == 0u) {
+        return BOOTLOADER_IAP_ERR_MANIFEST;
+    }
+
+    /* Full declared-image readback before the commit marker is durable. */
+    result = bootloader_iap_read_crc(iap, ESCUPDATE_APP_ORIGIN,
+                                     manifest->image_length, &actual_crc);
+    if (result != BOOTLOADER_IAP_OK) {
+        return result;
+    }
+    if (actual_crc != manifest->crc32) {
+        return BOOTLOADER_IAP_ERR_CRC;
+    }
+
+    /* Commit last and only the commit field: bytes 0..13 stay as programmed
+     * by the pending record.  A flash cell can only be programmed once from
+     * 1 to 0, so rewriting the whole record would be wrong even if it
+     * happened to read back. */
+    if (iap->flash->program(iap->flash->context,
+                            BOOTLOADER_IAP_MANIFEST_ADDRESS
+                            + BOOTLOADER_IAP_COMMIT_OFFSET,
+                            &committed_bytes[BOOTLOADER_IAP_COMMIT_OFFSET],
+                            BOOTLOADER_IAP_COMMIT_BYTES) == 0u) {
+        return BOOTLOADER_IAP_ERR_IO;
+    }
+
+    if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
+                                readback, ESCUPDATE_MANIFEST_LEN)
+        != BOOTLOADER_IAP_OK) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+    if (escupdate_manifest_decode(readback, ESCUPDATE_MANIFEST_LEN, &decoded)
+        != ESCUPDATE_OK) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+    if (decoded.magic != manifest->magic
+        || decoded.abi != manifest->abi
+        || decoded.image_length != manifest->image_length
+        || decoded.crc32 != manifest->crc32
+        || decoded.generation != manifest->generation) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+    return BOOTLOADER_IAP_OK;
+}
+
+bootloader_iap_result_t bootloader_iap_manifest_valid(
+    bootloader_iap_t *iap, escupdate_manifest_t *manifest)
+{
+    uint8_t readback[ESCUPDATE_MANIFEST_LEN];
+
+    if (manifest == 0) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
+                                readback, ESCUPDATE_MANIFEST_LEN)
+        != BOOTLOADER_IAP_OK) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+    if (escupdate_manifest_decode(readback, ESCUPDATE_MANIFEST_LEN, manifest)
+        != ESCUPDATE_OK) {
+        return BOOTLOADER_IAP_ERR_MANIFEST;
+    }
+    return BOOTLOADER_IAP_OK;
+}
+
+/* ---- Boot decision ---- */
+
+uint8_t bootloader_iap_boot_check(bootloader_iap_t *iap,
+                                  escupdate_manifest_t *manifest)
+{
+    escupdate_manifest_t decoded;
+    uint32_t actual_crc;
+
+    if (bootloader_iap_manifest_valid(iap, &decoded) != BOOTLOADER_IAP_OK) {
+        return 0u;
+    }
+    if (bootloader_iap_read_crc(iap, ESCUPDATE_APP_ORIGIN,
+                                decoded.image_length, &actual_crc)
+        != BOOTLOADER_IAP_OK) {
+        return 0u;
+    }
+    if (actual_crc != decoded.crc32) {
+        return 0u;
+    }
+    if (manifest != 0) {
+        *manifest = decoded;
+    }
+    return 1u;
+}

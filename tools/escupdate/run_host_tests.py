@@ -36,6 +36,12 @@ the real parser, adapter, gate and protocol layer.  They prove that the entry
 stays fail-closed with no injected durable callbacks and that no reply byte is
 encoded or sent; the host RAM IAP model is not part of that build.
 
+The bootloader-IAP tests compile ``firmware/Bootloader/Src/bootloader_iap.c``
+itself with a RAM flash fixture behind the injected
+``bootloader_iap_flash_t``.  They exercise the 24-bit range/overflow policy,
+512-byte erase boundaries, manifest invalidate/commit order, torn programs,
+failed readbacks and the zero-CRC value without touching an IAP register.
+
 Usage:
     python3 tools/escupdate/run_host_tests.py            # build + run
     python3 tools/escupdate/run_host_tests.py --keep     # keep the binary
@@ -64,6 +70,7 @@ TEST_BOOTLOADER_C = os.path.join(HERE, "test_bootloader_validation.c")
 TEST_MAINT_ADAPTER_C = os.path.join(HERE, "test_escupdate_maint_adapter.c")
 TEST_LOADER_TRANSACTION_C = os.path.join(HERE, "test_loader_transaction.c")
 TEST_BOOTAPP_MAINT_C = os.path.join(HERE, "test_bootapp_maintenance.c")
+TEST_BOOTLOADER_IAP_C = os.path.join(HERE, "test_bootloader_iap.c")
 SRC_C = os.path.join(REPO, "firmware", "Src", "escupdate_protocol.c")
 MAINT_C = os.path.join(REPO, "firmware", "Src", "escupdate_maint.c")
 MAINT_ADAPTER_C = os.path.join(REPO, "firmware", "Src",
@@ -79,6 +86,10 @@ BOOTAPP_INC = os.path.join(REPO, "firmware", "BootApp", "Inc")
 BOOTLOADER_VALIDATION_C = os.path.join(
     REPO, "firmware", "Bootloader", "Src", "bootloader_validation.c"
 )
+BOOTLOADER_IAP_C = os.path.join(
+    REPO, "firmware", "Bootloader", "Src", "bootloader_iap.c"
+)
+BOOTLOADER_INC = os.path.join(REPO, "firmware", "Bootloader", "Inc")
 INC = os.path.join(REPO, "firmware", "Inc")
 BOOT_WINDOW_INC = os.path.join(REPO, "firmware", "Bootloader", "Inc")
 IMAGE_MANIFEST = os.path.join(
@@ -193,10 +204,11 @@ def main() -> int:
 
     for path in (TEST_C, TEST_IAP_C, TEST_MAINT_C, TEST_WINDOW_C,
                  TEST_BOOTLOADER_C, TEST_MAINT_ADAPTER_C,
-                 TEST_LOADER_TRANSACTION_C, TEST_BOOTAPP_MAINT_C, SRC_C,
-                 MAINT_C, MAINT_ADAPTER_C, ESCBUS_C, IAP_MODEL_C,
-                 LOADER_TRANSACTION_C, BOOT_WINDOW_C, BOOTAPP_MAINT_C,
-                 BOOTLOADER_VALIDATION_C, IMAGE_MANIFEST):
+                 TEST_LOADER_TRANSACTION_C, TEST_BOOTAPP_MAINT_C,
+                 TEST_BOOTLOADER_IAP_C, SRC_C, MAINT_C, MAINT_ADAPTER_C,
+                 ESCBUS_C, IAP_MODEL_C, LOADER_TRANSACTION_C, BOOT_WINDOW_C,
+                 BOOTAPP_MAINT_C, BOOTLOADER_VALIDATION_C, BOOTLOADER_IAP_C,
+                 IMAGE_MANIFEST):
         if not os.path.isfile(path):
             print("missing source: %s" % path)
             return 1
@@ -256,6 +268,11 @@ def main() -> int:
                                SRC_C, ESCBUS_C],
                               args.keep,
                               extra_includes=[BOOTAPP_INC]):
+            return 1
+        if not _build_and_run(args.cc, flags, workdir,
+                              "test_bootloader_iap", TEST_BOOTLOADER_IAP_C,
+                              [BOOTLOADER_IAP_C, SRC_C], args.keep,
+                              extra_includes=[BOOTLOADER_INC]):
             return 1
 
     return 0
