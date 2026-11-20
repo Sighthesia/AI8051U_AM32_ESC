@@ -66,16 +66,16 @@
 - Reuse Task 2a `firmware/DirectApp/tools/image_manifest.py`; do not duplicate HEX parsing
 
 **Interfaces:**
-- Pure C90 APIs: `escupdate_crc16(data, len)`, `escupdate_decode_frame(raw, raw_len, frame)`, `escupdate_encode_frame(frame, out, capacity)`, `escupdate_session_init(state, local_uid, local_node)`, `escupdate_accept(state, frame, action)`, `escupdate_manifest_decode(raw, len, manifest)`, `escupdate_manifest_encode(manifest, raw, capacity)`.
-- Protocol-state frame is an internal bounded message, not the mirrored ESCBus wire contract: `{version:u8, kind:u8, node:u8, uid[7], nonce[4], token[2], sequence:u16, offset:u24, length:u8, payload[22], crc16:u16}`. Define packed serialization manually, not C struct casts. Individual message kinds: HELLO, HELLO_REPLY, ENTER, LOCK, LOCK_ACK, ERASE_APP, DATA, VERIFY, RUN, ABORT, EXIT. Enforce max serialized frame size and 32-byte ESCBus payload limit only when adapting in Task 4; Task 2's pure frame max is 22 data bytes.
-- Session transitions: LOCK_REQUESTED→LOCKED; ENTER accepted only with configured local Node + exact UID + fresh nonzero nonce after lock; HELLO_REPLY creates a nonzero session token; DATA accepted only with matching token, strictly expected sequence/offset, in app bounds, and only after erase authorization; VERIFY→manifest pending; RUN accepted only with valid committed manifest; ABORT invalidates session and manifest.
-- Manifest fixed 16-byte little-endian record: `{magic:u32, abi:u16, image_length:u16, image_crc32:u32, generation:u16, commit:u16}`. Validity requires `magic`, known ABI, nonzero image length ≤ `APP_LIMIT-APP_ORIGIN`, commit `0xA55A`, app-range safety, and recomputed CRC32 match. Encoding to flash writes the first 14 bytes first and the commit halfword last. Settings-page bytes are never in the record.
+- Task 2 defines semantic state and manifest bytes only; Task 4 owns actual mirrored ESCBus packet encoding/CRC16. This prevents a private frame format from diverging from the 32-byte shared bus contract.
+- Pure C90 APIs: `escupdate_session_init(state, local_uid[7], local_node)`, `escupdate_session_accept(state, const escupdate_message_t *msg, uint16_t issued_token, escupdate_action_t *action)`, `escupdate_session_mark_erased(state)`, `escupdate_session_mark_verified(state, actual_crc32)`, `escupdate_session_abort(state)`, `escupdate_manifest_decode(raw, len, manifest)`, `escupdate_manifest_encode_pending(manifest, raw, capacity)`, and `escupdate_manifest_encode_committed(manifest, raw, capacity)`.
+- `escupdate_message_t` is a typed semantic host/runtime object, not a packed wire struct or serializer: kind, destination Node, UID[7], nonce, token, sequence, 32-bit offset, 16-bit length. Task 4 maps it to ESCBus frames. Chunk data max is 22 bytes, leaving the outer ESCBus payload header/CRC within its 32-byte maximum.
+- Session transitions: UNLOCKED→LOCKED only for local Node; ENTER accepted only while locked with exact local UID+Node and nonzero fresh nonce; caller supplies a random nonzero 16-bit `issued_token`; ERASE_APP permitted only in active session; DATA accepted only with matching token, exact next sequence/offset, length 1..22, within `[APP_ORIGIN, APP_LIMIT)` and after erase authorization; VERIFY allowed only after expected image length is received; RUN allowed only after `mark_verified()` succeeds against manifest; ABORT returns to locked/zero-output state.
+- Manifest is fixed 16-byte little-endian: offsets 0..3 magic `ABM1` (`0x314D4241`), 4..5 ABI version `1`, 6..7 image length, 8..11 CRC32/ISO-HDLC (`poly=0xEDB88320`, init/xorout `0xFFFFFFFF`, `123456789`→`0xCBF43926`), 12..13 generation, 14..15 commit `0xA55A`. Pending encoding uses commit bytes `0xFF,0xFF`; committed encoding is a separate API for the caller's final commit write. Valid length is 1..`0xE600`.
 
-- [ ] Write failing C tests for CRC/frame round trip, malformed lengths, CRC mismatch, UID/Node mismatch, zero/stale nonce/token, wrong state, sequence/offset gaps/duplicates, range overflow, max chunk, manifest field validation, CRC32 failure, and commit-marker-last encoding.
-- [ ] Implement manual byte serialization in `escupdate_protocol.c`; do not cast packed wire structures.
-- [ ] Implement a small pure state machine with explicit return actions (IGNORE, REPLY, LOCK_OUTPUT, RESET_TO_BOOTLOADER, ERASE_ALLOWED, WRITE_ALLOWED, VERIFY_REQUIRED, RUN_ALLOWED, ABORTED); no UART/IAP/motor-register access.
-- [ ] Implement manifest encode/decode/check helpers and test erased (`0xFF`), torn, wrong ABI, overflow, bad CRC and valid records.
-- [ ] Run `python3 tools/escbus/run_host_tests.py` plus strict C90 compile (`-std=c90 -Wall -Wextra -Werror -Wconversion`); commit.
+- [ ] Write failing C tests for session lock only at local Node, ENTER UID/Node/nonzero nonce, issued-token nonzero, token mismatch, wrong state, duplicate/gapped sequence and offset, range overflow, max chunk, ERASE authorization, VERIFY-before-receive refusal, RUN-before-verify refusal, ABORT fail-closed, CRC32 test vector, manifest byte layout/endianness, pending marker, committed marker, torn record, wrong ABI, overflow and CRC mismatch.
+- [ ] Implement typed semantic state and manifest helpers only; no physical frame serializer, UART, IAP, flash write or motor-register access.
+- [ ] Represent manifest commit-last via two separate serialization APIs; test pending bytes are FF FF and committed bytes A5 5A.
+- [ ] Run strict C90 host tests with `-std=c90 -Wall -Wextra -Werror -Wconversion`; commit.
 
 **Completion:** Pure state and manifest semantics have deterministic host tests; no physical wire command IDs or flash operation are implemented yet.
 
@@ -91,6 +91,7 @@
 
 **Interfaces:**
 - IAP API: `iap_erase_app`, `iap_write_chunk`, `iap_read_crc`, `manifest_invalidate`, `manifest_commit`, `manifest_valid`.
+- Consume Task 2 manifest API/byte layout unchanged; `iap_read_crc` must use the same CRC32/ISO-HDLC parameters and fixed 16-byte manifest encoding defined there.
 - Bootloader identity from `CHIPID0..6`; BootApp management callbacks force zero/disarmed and gate all normal control during MAINT_LOCK.
 - BootApp C251 target uses `INTVECTOR(0x1000)` and linker reservation through settings page; DirectApp remains at `0xFF0000`.
 
