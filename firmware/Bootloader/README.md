@@ -161,8 +161,8 @@ python3 -B tools/escupdate/run_host_tests.py --strict
 
 `verify_bootloader_validation.py` checks the project split, the default
 startup, the reserved tail, the exact source/module set, the absence of
-IAP-command/UART/PWM/GPIO/transport identifiers, and the timer/clock
-assumption. For the clock it additionally proves that only
+IAP-command/UART/PWM/GPIO/transport identifiers in this profile's own sources,
+and the timer/clock assumption. For the clock it additionally proves that only
 `bootloader_validation.c` may name `CHIPID18`, `CHIPID24` or `IAP_TPS`, that the
 trim writes precede the `IAP_TPS` write and the bounded HIRC poll replaces the
 product's unbounded wait, that `EA` is disabled and never re-enabled, that
@@ -173,6 +173,17 @@ Task 2a HEX record decoder and requires every data byte to stay inside
 `[0xFF0000, 0xFF1000)`. It reads the C251 assembly listing for the far-read
 pointer/load sequence. The app, manifest and settings ranges are absent from
 both artifacts.
+
+The register prohibitions have two scopes. `BL-11` and `BL-14` are claims about
+the `BootloaderValidation` profile's own sources; the C251 target runtime
+(`bootloader_iap_c251.c`, `bootloader_hw_c251.c`, `bootloader_target_main.c`,
+`bootloader_runtime.c`, `bootloader_handoff_mailbox.c`) is exactly where those
+registers belong and is not linked into this profile. Its no-write proof is
+code rather than a scan: `bootloader_iap_c251_write_range_ok()` refuses the
+loader window, the protected tail and any wrapped request, and the
+`test_bootloader_runtime` suite covers its boundaries. `BL-29` is the
+tree-wide invariant and stays unscoped: no `.c`/`.h` below
+`firmware/Bootloader` may declare an `interrupt n` handler or set `EA = 1`.
 
 Current evidence from the clean rebuild:
 

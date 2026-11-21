@@ -1,0 +1,177 @@
+/*
+ * bootloader_target_main.c
+ *
+ * The C251 loader's reset entry point.
+ *
+ * Order, and why each step is where it is:
+ *
+ *   1. bootloader_hw_safe_outputs() first, before the clock, the UART or any
+ *      flash access.  Whatever the previous cycle left in the PWM/port
+ *      registers, the six gate signals and DRV_ENABLE are non-driving before
+ *      the loader does anything that could take time.
+ *   2. bootloader_clock_init() + bootloader_timer_start(): the 1 us TMR0 tick.
+ *      A failed trim or a failed timer start parks the loader with the outputs
+ *      safe -- a loader without a time source cannot evaluate a deadline, so it
+ *      must not decide to boot.
+ *   3. bootloader_hw_read_uid() then bootloader_hw_uart_init(): identity
+ *      before transport, so no frame is ever answered with a placeholder UID.
+ *   4. bootloader_handoff_mailbox_take(): consume the warm-hand-off mailbox
+ *      once.  This is a hint from the previous reset, never an authorisation.
+ *   5. bootloader_runtime_init(): the engine, with the real C251 IAP backend
+ *      and the real hardware callbacks.
+ *   6. the main loop: TMR0 -> now_us, bootloader_runtime_poll() every pass
+ *      (that scheduled call is what expires the startup window), then one
+ *      polled UART1 byte if there is one.
+ *
+ * What is deliberately NOT wired here yet:
+ *
+ *   - Nothing calls bootloader_handoff_mailbox_write() in the target.  The
+ *     writer exists and is host-tested, but no target path has been approved
+ *     to arm a warm hand-off yet, so the mailbox is consumed and never filled
+ *     on the device.  A mailbox that is never written is a cold boot every
+ *     cycle, which is the fail-closed direction.
+ *   - Nothing calls bootloader_soft_reset().  The loader either transfers to a
+ *     verified application or stays in the loader; it does not reset itself.
+ *   - The R2 trampoline table (bootloader_vectors.a51) is not referenced from
+ *     here.  It is placed by the linker at the fixed hardware slots and is only
+ *     reachable once the application runs with interrupts enabled; the loader
+ *     itself keeps EA clear and takes no interrupt.
+ *   - No deployable image is built by this file.  Adding it to a Keil target is
+ *     a separate, measurable step: the merged loader size is what decides the
+ *     application origin, and that measurement does not exist yet.
+ */
+
+#include "bootloader_handoff.h"
+#include "bootloader_hw_c251.h"
+#include "bootloader_iap_c251.h"
+#include "bootloader_runtime.h"
+
+/*
+ * This node's ESC Bus unicast address, 1..6.  A build-time choice, not a
+ * runtime probe: the flight controller addresses one node at a time and the
+ * loader has no other way to learn which one it is.
+ */
+#ifndef BOOTLOADER_NODE_ID
+#define BOOTLOADER_NODE_ID 1u
+#endif
+
+#if (BOOTLOADER_NODE_ID < 1) || (BOOTLOADER_NODE_ID > 6)
+#error "BOOTLOADER_NODE_ID must be the ESC Bus unicast address 1..6"
+#endif
+
+/* 1 us TMR0 accumulator, shared by the main loop and the frame transmitter. */
+static bootloader_timer_t bootloaderTargetTimer;
+
+/*
+ * The engine is EDATA, not XDATA and not the default space.
+ *
+ *   - The default space is DATA (0x00..0x7F, 128 bytes) and C251 refuses the
+ *     ~190-byte object with C172 "segment too big".
+ *   - XDATA is a different memory space, and every bootloader_runtime_*
+ *     parameter is a default-model pointer; C251 reports an xdata object handed
+ *     to one as C150 ('xdata' pointer converted to 'edata' pointer), which is a
+ *     real pointer-width conversion rather than a cosmetic warning.
+ *
+ * EDATA (0x00..0x7FF on this part) matches the default pointer space and has
+ * room.  Its cost is part of what the merged loader measurement has to show
+ * before any application origin is chosen.
+ */
+static bootloader_runtime_t edata bootloaderTargetRuntime;
+
+/*
+ * Terminal safe state.  Reached when the loader cannot obtain a time source or
+ * cannot read it coherently: it keeps re-forcing the non-driving output state
+ * and never makes a boot decision.
+ */
+static void bootloader_target_park(void)
+{
+    for (;;) {
+        bootloader_hw_safe_outputs();
+    }
+}
+
+/* ---- Injected hardware callbacks ---- */
+
+static uint8_t bootloader_target_confirm_outputs_safe(void *context)
+{
+    (void)context;
+    bootloader_hw_safe_outputs();
+    return bootloader_hw_outputs_are_safe();
+}
+
+static uint8_t bootloader_target_tx_frame(void *context, const uint8_t *bytes,
+                                          uint8_t length)
+{
+    (void)context;
+    return bootloader_hw_uart_send_frame(bytes, length,
+                                         &bootloaderTargetTimer);
+}
+
+static void bootloader_target_handoff_app(void *context)
+{
+    (void)context;
+    bootloader_hw_quiesce_for_handoff();
+    /* Never returns.  If it somehow did, the loader must not resume: park with
+     * the outputs safe rather than keep servicing a session whose application
+     * has already been started once. */
+    bootloader_handoff_jump();
+    bootloader_target_park();
+}
+
+void main(void)
+{
+    bootloader_clock_status_t clock_status;
+    bootloader_handoff_mailbox_t warm_entry;
+    bootloader_runtime_io_t io;
+    uint8_t uid[BOOTLOADER_HW_UID_LEN];
+    uint8_t warm_ok;
+    uint8_t byte;
+    uint16_t raw;
+    uint32_t now_us;
+
+    /* No interrupt is ever enabled: EA is cleared here and again by every
+     * module that must not be preempted. */
+    EA = 0;
+
+    bootloader_hw_safe_outputs();
+
+    clock_status = bootloader_clock_init();
+    if (bootloader_timer_start(clock_status) == 0u) {
+        bootloader_target_park();
+    }
+    if (bootloader_timer_read_raw(&raw) == 0u) {
+        bootloader_target_park();
+    }
+    bootloader_timer_seed(&bootloaderTargetTimer, raw);
+
+    /* CHIPID read fills all seven bytes; there is no zero fallback in
+     * firmware.  An unreadable UID becomes all-zero, which the maintenance
+     * gate refuses for every operation. */
+    bootloader_hw_read_uid(uid);
+
+    bootloader_hw_uart_init();
+
+    warm_ok = bootloader_handoff_mailbox_take(&warm_entry);
+
+    io.context = 0;
+    io.flash = bootloader_iap_c251_flash_ops();
+    io.confirm_outputs_safe = bootloader_target_confirm_outputs_safe;
+    io.tx_frame = bootloader_target_tx_frame;
+    io.handoff_app = bootloader_target_handoff_app;
+
+    bootloader_runtime_init(&bootloaderTargetRuntime,
+                            (uint8_t)BOOTLOADER_NODE_ID, uid, 0ul, &io,
+                            (warm_ok != 0u) ? &warm_entry : 0);
+
+    for (;;) {
+        if (bootloader_timer_read_raw(&raw) == 0u) {
+            bootloader_target_park();
+        }
+        now_us = bootloader_timer_advance(&bootloaderTargetTimer, raw);
+        (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
+        if (bootloader_hw_uart_poll_rx(&byte) != 0u) {
+            (void)bootloader_runtime_feed_byte(&bootloaderTargetRuntime, byte,
+                                              now_us);
+        }
+    }
+}

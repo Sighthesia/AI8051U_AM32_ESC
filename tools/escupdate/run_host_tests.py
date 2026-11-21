@@ -42,6 +42,17 @@ itself with a RAM flash fixture behind the injected
 512-byte erase boundaries, manifest invalidate/commit order, torn programs,
 failed readbacks and the zero-CRC value without touching an IAP register.
 
+The bootloader-runtime tests compile the C251 loader engine
+(``firmware/Bootloader/Src/bootloader_runtime.c``) unchanged, with every
+hardware action injected: the RAM flash fixture is the byte source, the frame
+sink is a buffer and the hand-off is a callback counter.  They add the C251 IAP
+backend's write-range half, the hand-off mailbox codec, the startup-window read
+policy and the whole ESC Bus / maintenance stack.  Requests are wire bytes and
+answers are parsed back with a second real parser.  Nothing in
+``firmware/Bootloader/Src`` changes for that suite, and the C251-only halves of
+``bootloader_iap_c251.c``, ``bootloader_hw_c251.c`` and
+``bootloader_target_main.c`` stay out of the host build entirely.
+
 Usage:
     python3 tools/escupdate/run_host_tests.py            # build + run
     python3 tools/escupdate/run_host_tests.py --keep     # keep the binary
@@ -71,6 +82,8 @@ TEST_MAINT_ADAPTER_C = os.path.join(HERE, "test_escupdate_maint_adapter.c")
 TEST_LOADER_TRANSACTION_C = os.path.join(HERE, "test_loader_transaction.c")
 TEST_BOOTAPP_MAINT_C = os.path.join(HERE, "test_bootapp_maintenance.c")
 TEST_BOOTLOADER_IAP_C = os.path.join(HERE, "test_bootloader_iap.c")
+TEST_BOOTLOADER_RUNTIME_C = os.path.join(HERE,
+                                        "test_bootloader_runtime.c")
 SRC_C = os.path.join(REPO, "firmware", "Src", "escupdate_protocol.c")
 MAINT_C = os.path.join(REPO, "firmware", "Src", "escupdate_maint.c")
 MAINT_ADAPTER_C = os.path.join(REPO, "firmware", "Src",
@@ -88,6 +101,15 @@ BOOTLOADER_VALIDATION_C = os.path.join(
 )
 BOOTLOADER_IAP_C = os.path.join(
     REPO, "firmware", "Bootloader", "Src", "bootloader_iap.c"
+)
+BOOTLOADER_IAP_C251_C = os.path.join(
+    REPO, "firmware", "Bootloader", "Src", "bootloader_iap_c251.c"
+)
+BOOTLOADER_HANDOFF_MAILBOX_C = os.path.join(
+    REPO, "firmware", "Bootloader", "Src", "bootloader_handoff_mailbox.c"
+)
+BOOTLOADER_RUNTIME_C = os.path.join(
+    REPO, "firmware", "Bootloader", "Src", "bootloader_runtime.c"
 )
 BOOTLOADER_INC = os.path.join(REPO, "firmware", "Bootloader", "Inc")
 INC = os.path.join(REPO, "firmware", "Inc")
@@ -205,10 +227,12 @@ def main() -> int:
     for path in (TEST_C, TEST_IAP_C, TEST_MAINT_C, TEST_WINDOW_C,
                  TEST_BOOTLOADER_C, TEST_MAINT_ADAPTER_C,
                  TEST_LOADER_TRANSACTION_C, TEST_BOOTAPP_MAINT_C,
-                 TEST_BOOTLOADER_IAP_C, SRC_C, MAINT_C, MAINT_ADAPTER_C,
-                 ESCBUS_C, IAP_MODEL_C, LOADER_TRANSACTION_C, BOOT_WINDOW_C,
-                 BOOTAPP_MAINT_C, BOOTLOADER_VALIDATION_C, BOOTLOADER_IAP_C,
-                 IMAGE_MANIFEST):
+                 TEST_BOOTLOADER_IAP_C, TEST_BOOTLOADER_RUNTIME_C, SRC_C,
+                 MAINT_C, MAINT_ADAPTER_C, ESCBUS_C, IAP_MODEL_C,
+                 LOADER_TRANSACTION_C, BOOT_WINDOW_C, BOOTAPP_MAINT_C,
+                 BOOTLOADER_VALIDATION_C, BOOTLOADER_IAP_C,
+                 BOOTLOADER_IAP_C251_C, BOOTLOADER_HANDOFF_MAILBOX_C,
+                 BOOTLOADER_RUNTIME_C, IMAGE_MANIFEST):
         if not os.path.isfile(path):
             print("missing source: %s" % path)
             return 1
@@ -273,6 +297,15 @@ def main() -> int:
                               "test_bootloader_iap", TEST_BOOTLOADER_IAP_C,
                               [BOOTLOADER_IAP_C, SRC_C], args.keep,
                               extra_includes=[BOOTLOADER_INC]):
+            return 1
+        if not _build_and_run(
+                args.cc, flags, workdir, "test_bootloader_runtime",
+                TEST_BOOTLOADER_RUNTIME_C,
+                [BOOTLOADER_RUNTIME_C, BOOTLOADER_IAP_C,
+                 BOOTLOADER_IAP_C251_C, BOOTLOADER_HANDOFF_MAILBOX_C,
+                 BOOTLOADER_VALIDATION_C, BOOT_WINDOW_C, MAINT_ADAPTER_C,
+                 MAINT_C, SRC_C, ESCBUS_C],
+                args.keep, extra_includes=[BOOTLOADER_INC]):
             return 1
 
     return 0

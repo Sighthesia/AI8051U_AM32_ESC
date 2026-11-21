@@ -1,0 +1,242 @@
+/*
+ * bootloader_hw_c251.c
+ *
+ * Board-level services for the C251 loader.  See bootloader_hw_c251.h for the
+ * safe-output state, the CTRL_TX electrical rule and the UART settings.
+ *
+ * This file is target-only: every statement below reads or writes an MCU
+ * register, so nothing here is compiled for the host tests.
+ *
+ * What this file does NOT prove, and must not be read as proving:
+ *
+ *   - that the diode-OR on CN3.1 behaves as described.  The open-drain window
+ *     is the code's rule, derived from the netlist; no bench measurement of bus
+ *     contention or of the return path exists;
+ *   - that 500 000 baud 8-O-1 is reached.  The reload value is arithmetic from
+ *     the 40 MHz trim, and the trim itself is a static assumption (see
+ *     bootloader_validation.h);
+ *   - that releasing P1.7 before the stop bit finishes can never truncate a
+ *     frame.  The 30 us wait is a margin over the 2 us stop bit, not a
+ *     measurement;
+ *   - that the gate driver is actually disabled.  bootloader_hw_outputs_are_safe
+ *     reads back the port latches only.
+ */
+
+#include "bootloader_hw_c251.h"
+
+#ifndef BOOTLOADER_HOST_TEST
+
+#include "mcu.h"
+
+/* ---- Safe output state ---- */
+
+void bootloader_hw_safe_outputs(void)
+{
+    EA = 0;
+
+    /* DRV_ENABLE first and through the latch before the mode changes, so the
+     * pin is never left floating through an intermediate configuration. */
+    P35 = 0;
+    P3M1 &= (uint8_t)~BOOTLOADER_HW_DRV_ENABLE_MASK;
+    P3M0 |= (uint8_t)BOOTLOADER_HW_DRV_ENABLE_MASK;
+    P35 = 0;
+
+    /* Six MOSFET gate signals: push-pull LOW. */
+    P0 &= (uint8_t)~BOOTLOADER_HW_MOSFET_MASK;
+    P0M1 &= (uint8_t)~BOOTLOADER_HW_MOSFET_MASK;
+    P0M0 |= (uint8_t)BOOTLOADER_HW_MOSFET_MASK;
+    P0 &= (uint8_t)~BOOTLOADER_HW_MOSFET_MASK;
+
+    /* The PWM blocks can re-drive those pins from their own enable registers,
+     * so stopping the counters is part of making the latches above stick.
+     * PWMA/PWMB are XFR registers: EAXFR must be set to reach them. */
+    P_SW2 |= 0x80u;
+    PWMA_ENO = 0u;
+    PWMB_ENO = 0u;
+    PWMA_CR1 = 0u;
+    PWMB_CR1 = 0u;
+
+    /* Comparator off (CMPEN and CMPOE both clear).  B1 is already closed in the
+     * product, so this net is a plain GPIO there; clearing the block removes
+     * the one remaining way the loader could be re-entered asynchronously. */
+    CMPCR1 = 0u;
+}
+
+uint8_t bootloader_hw_outputs_are_safe(void)
+{
+    if (P35 != 0) {
+        return 0u;
+    }
+    if ((P0 & (uint8_t)BOOTLOADER_HW_MOSFET_MASK) != 0u) {
+        return 0u;
+    }
+    return 1u;
+}
+
+/* ---- UID ---- */
+
+void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
+{
+    if (uid == 0) {
+        return;
+    }
+    /* CHIPID0..CHIPID6 live in the 0x7EFDxx extension area: EAXFR required. */
+    P_SW2 |= 0x80u;
+    uid[0] = CHIPID0;
+    uid[1] = CHIPID1;
+    uid[2] = CHIPID2;
+    uid[3] = CHIPID3;
+    uid[4] = CHIPID4;
+    uid[5] = CHIPID5;
+    uid[6] = CHIPID6;
+}
+
+/* ---- UART1 on CN3, polled ---- */
+
+void bootloader_hw_uart_init(void)
+{
+    EA = 0;
+
+    /* Mode 3 (9-bit, variable baud, REN set), timer 2 at 1T as the baud
+     * generator, T2 started, odd parity enabled: the product's frame format. */
+    SCON = BOOTLOADER_HW_UART_SCON;
+    AUXR |= BOOTLOADER_HW_UART_AUXR_SET;
+    T2L = BOOTLOADER_HW_UART_T2L;
+    T2H = BOOTLOADER_HW_UART_T2H;
+    AUXR |= BOOTLOADER_HW_UART_AUXR_START;
+    USARTCR2 = BOOTLOADER_HW_UART_CR2;
+
+    /* No UART interrupt: the loader polls RI, and EA stays clear. */
+    ES = 0;
+    RI = 0;
+    TI = 0;
+
+    /* CN3 route, then both pins released as high-impedance inputs. */
+    P_SW1 = (uint8_t)((P_SW1 & BOOTLOADER_HW_UART_S1_MASK)
+                      | BOOTLOADER_HW_UART_S1_VALUE);
+    P1M1 |= (uint8_t)BOOTLOADER_HW_CN3_MASK;
+    P1M0 &= (uint8_t)~BOOTLOADER_HW_CN3_MASK;
+    P1 |= (uint8_t)BOOTLOADER_HW_CN3_MASK;
+}
+
+uint8_t bootloader_hw_uart_poll_rx(uint8_t *byte)
+{
+    uint8_t value;
+
+    if (byte == 0) {
+        return 0u;
+    }
+    if (RI == 0) {
+        return 0u;
+    }
+    value = SBUF;
+    RI = 0;
+    *byte = value;
+    return 1u;
+}
+
+/* Put P1.7 back into high-impedance input: the at-rest state of CTRL_TX. */
+static void bootloader_hw_release_tx(void)
+{
+    P1M1 |= (uint8_t)BOOTLOADER_HW_TX_PIN_MASK;
+    P1M0 &= (uint8_t)~BOOTLOADER_HW_TX_PIN_MASK;
+    P1 |= (uint8_t)BOOTLOADER_HW_TX_PIN_MASK;
+}
+
+/* Wait `microseconds` counts of the free-running 1 us TMR0.  Returns 0 when the
+ * timer cannot be read coherently or the bound is exhausted, which means the
+ * tick source is not usable and an elapsed time must not be guessed. */
+static uint8_t bootloader_hw_wait_us(uint16_t microseconds)
+{
+    uint16_t start;
+    uint16_t current;
+    uint32_t polls;
+
+    if (bootloader_timer_read_raw(&start) == 0u) {
+        return 0u;
+    }
+    polls = 0ul;
+    for (;;) {
+        if (bootloader_timer_read_raw(&current) == 0u) {
+            return 0u;
+        }
+        /* Unsigned 16-bit subtraction: one counter rollover is harmless. */
+        if ((uint16_t)(current - start) >= microseconds) {
+            return 1u;
+        }
+        polls++;
+        if (polls >= BOOTLOADER_HW_DELAY_POLL_LIMIT) {
+            return 0u;
+        }
+    }
+}
+
+uint8_t bootloader_hw_uart_send_frame(const uint8_t *bytes, uint8_t length,
+                                      bootloader_timer_t *timer)
+{
+    uint8_t index;
+    uint16_t polls;
+
+    if (timer == 0 || bytes == 0 || length == 0u) {
+        return 0u;
+    }
+    if (length > (uint8_t)BOOTLOADER_HW_TX_MAX_BYTES) {
+        return 0u;
+    }
+
+    EA = 0;
+
+    /* Drive P1.7 for this frame only: open-drain (M1=1, M0=1) pulls the shared
+     * CTRL_TX line low without ever driving it high against the other side. */
+    P1 |= (uint8_t)BOOTLOADER_HW_TX_PIN_MASK;
+    P1M1 |= (uint8_t)BOOTLOADER_HW_TX_PIN_MASK;
+    P1M0 |= (uint8_t)BOOTLOADER_HW_TX_PIN_MASK;
+
+    for (index = 0u; index < length; index++) {
+        SBUF = bytes[index];
+        polls = 0u;
+        while (TI == 0) {
+            polls++;
+            if (polls >= (uint16_t)BOOTLOADER_HW_TI_POLL_LIMIT) {
+                /* The byte never finished: do not leave the pin driven. */
+                TI = 0;
+                bootloader_hw_release_tx();
+                return 0u;
+            }
+        }
+        TI = 0;
+    }
+
+    /* TI rises at the start of the stop bit, so the last byte is still on the
+     * wire.  Wait the frame out before the open-drain driver disappears. */
+    if (bootloader_hw_wait_us((uint16_t)BOOTLOADER_HW_STOP_BIT_US) == 0u) {
+        bootloader_hw_release_tx();
+        return 0u;
+    }
+    bootloader_hw_release_tx();
+    return 1u;
+}
+
+/* ---- Hand-off quiesce ---- */
+
+void bootloader_hw_quiesce_for_handoff(void)
+{
+    EA = 0;
+    /* TMR0 first: the application reconfigures it for commutation timing, and
+     * a running 1T counter would otherwise keep counting into its setup. */
+    TR0 = 0;
+    /* UART1 off: SCON mode 0 clears REN, so no start bit can be received, and
+     * T2R stops the baud generator. */
+    SCON = 0;
+    AUXR &= (uint8_t)~BOOTLOADER_HW_UART_AUXR_START;
+    bootloader_hw_release_tx();
+    /* IAP disabled: no command may survive into the application. */
+    IAP_CONTR = 0;
+    /* DRV_ENABLE stays low across the jump. */
+    P35 = 0;
+    P3M1 &= (uint8_t)~BOOTLOADER_HW_DRV_ENABLE_MASK;
+    P3M0 |= (uint8_t)BOOTLOADER_HW_DRV_ENABLE_MASK;
+    P35 = 0;
+}
+
+#endif /* BOOTLOADER_HOST_TEST */

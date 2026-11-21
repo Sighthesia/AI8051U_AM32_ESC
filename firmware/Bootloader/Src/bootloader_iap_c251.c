@@ -1,0 +1,185 @@
+/*
+ * bootloader_iap_c251.c
+ *
+ * Physical C251 IAP backend.  See bootloader_iap_c251.h for the hardware
+ * rules and the register sequence.  The range helper is compiled for the host
+ * tests as well; the register half exists only in the C251 target.
+ *
+ * This file writes no manifest, encodes no frame and performs no transport,
+ * jump or reset.  It never erases or programs outside
+ * [ESCUPDATE_APP_ORIGIN, BOOTLOADER_IAP_PROTECTED_START).
+ */
+
+#include "bootloader_iap_c251.h"
+
+uint8_t bootloader_iap_c251_write_range_ok(uint32_t address, uint32_t length)
+{
+    uint32_t end;
+
+    if (length == 0ul) {
+        return 0u;
+    }
+    /* Below the application origin is the loader itself; it is reachable
+     * only through a full-chip ISP, never through this driver. */
+    if (address < ESCUPDATE_APP_ORIGIN) {
+        return 0u;
+    }
+    /* 32-bit addition: a request that wraps must be refused, not truncated
+     * to 24 bits. */
+    end = address + length;
+    if (end < address) {
+        return 0u;
+    }
+    /* Upper end is exclusive.  This single comparison also refuses every
+     * address at or above 0x01000000, because such a range always ends above
+     * the protected start. */
+    if (end > BOOTLOADER_IAP_PROTECTED_START) {
+        return 0u;
+    }
+    return 1u;
+}
+
+#ifndef BOOTLOADER_HOST_TEST
+
+#include "mcu.h"
+
+/* Return the IAP block to its idle, disabled state.  Called after every
+ * command, successful or not, so a rejected command cannot leave the
+ * controller armed for the next one. */
+static void bootloader_iap_c251_disable(void)
+{
+    IAP_CONTR = 0;
+    IAP_CMD = 0;
+    IAP_TRIG = 0;
+    IAP_ADDRE = 0;
+    IAP_ADDRH = 0xFFu;
+    IAP_ADDRL = 0xFFu;
+}
+
+/* Start one command with a 24-bit address already loaded.  The four NOPs are
+ * the manual's settling requirement after the trigger handshake. */
+static void bootloader_iap_c251_trigger(void)
+{
+    IAP_TRIG = BOOTLOADER_IAP_C251_TRIGGER_1;
+    IAP_TRIG = BOOTLOADER_IAP_C251_TRIGGER_2;
+    _nop_();
+    _nop_();
+    _nop_();
+    _nop_();
+}
+
+static void bootloader_iap_c251_set_address(uint32_t address)
+{
+    IAP_ADDRE = (uint8_t)(address >> 16);
+    IAP_ADDRH = (uint8_t)(address >> 8);
+    IAP_ADDRL = (uint8_t)address;
+}
+
+static uint8_t bootloader_iap_c251_erase_page(void *context,
+                                             uint32_t page_address)
+{
+    uint8_t failed;
+
+    /* C251 reports the standard unused-parameter cast as C138. */
+    (void)context;
+
+    EA = 0;
+    if ((page_address & (BOOTLOADER_IAP_C251_PAGE_BYTES - 1ul)) != 0ul) {
+        return 0u;
+    }
+    if (bootloader_iap_c251_write_range_ok(page_address,
+                                          BOOTLOADER_IAP_C251_PAGE_BYTES)
+        == 0u) {
+        return 0u;
+    }
+
+    CMD_FAIL = 0;
+    IAP_CONTR = BOOTLOADER_IAP_C251_ENABLE;
+    IAP_CMD = BOOTLOADER_IAP_C251_CMD_ERASE;
+    bootloader_iap_c251_set_address(page_address);
+    bootloader_iap_c251_trigger();
+    /* Single shot: CMD_FAIL is sticky and only software clears it, so a wait
+     * loop would never terminate on a refused command. */
+    failed = (uint8_t)CMD_FAIL;
+    bootloader_iap_c251_disable();
+    return (uint8_t)(failed != 0u ? 0u : 1u);
+}
+
+static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
+                                           const uint8_t *bytes,
+                                           uint16_t length)
+{
+    uint16_t index;
+    uint8_t failed;
+    uint32_t current;
+
+    (void)context;
+
+    EA = 0;
+    if (bytes == 0 || length == 0u) {
+        return 0u;
+    }
+    if (bootloader_iap_c251_write_range_ok(address, (uint32_t)length) == 0u) {
+        return 0u;
+    }
+
+    IAP_CONTR = BOOTLOADER_IAP_C251_ENABLE;
+    IAP_CMD = BOOTLOADER_IAP_C251_CMD_PROGRAM;
+    for (index = 0u; index < length; index++) {
+        current = address + (uint32_t)index;
+        CMD_FAIL = 0;
+        bootloader_iap_c251_set_address(current);
+        IAP_DATA = bytes[index];
+        bootloader_iap_c251_trigger();
+        failed = (uint8_t)CMD_FAIL;
+        if (failed != 0u) {
+            /* A durable prefix must never be reported as a completed write:
+             * stop here and fail, so bootloader_iap.c's readback disagrees
+             * with the request instead of trusting a partial program. */
+            bootloader_iap_c251_disable();
+            return 0u;
+        }
+    }
+    bootloader_iap_c251_disable();
+    return 1u;
+}
+
+static uint8_t bootloader_iap_c251_read(void *context, uint32_t address,
+                                        uint8_t *bytes, uint16_t length)
+{
+    const uint8_t volatile far *source;
+    uint16_t index;
+
+    (void)context;
+
+    if (bytes == 0) {
+        return 0u;
+    }
+    if (bootloader_iap_flash_range_ok(address, (uint32_t)length) == 0u) {
+        return 0u;
+    }
+
+    /* C251 far pointers are 24-bit, and the range policy above proved the
+     * 32-bit address fits the 24-bit code space, so this cast cannot discard
+     * a bank bit for an accepted request.  The explicit byte loop avoids
+     * memcpy(), whose 16-bit object-size limit would truncate the length. */
+    source = (const uint8_t volatile far *)address;
+    for (index = 0u; index < length; index++) {
+        bytes[index] = source[index];
+    }
+    return 1u;
+}
+
+static const bootloader_iap_flash_t bootloader_iap_c251_ops = {
+    0,
+    bootloader_iap_c251_erase_page,
+    bootloader_iap_c251_program,
+    bootloader_iap_c251_read
+};
+
+const bootloader_iap_flash_t *bootloader_iap_c251_flash_ops(void)
+{
+    return &bootloader_iap_c251_ops;
+}
+
+#endif /* BOOTLOADER_HOST_TEST */

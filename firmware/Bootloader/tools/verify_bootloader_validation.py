@@ -7,10 +7,30 @@ independent jobs:
 * ``check_project`` inspects ``AI8051U_Bootloader.uvproj`` and the Bootloader
   source tree.  It proves that the target uses the toolchain default startup at
   ``0xFF0000``, reserves everything from ``0xFF1000`` upward, links only the
-  four expected sources, and contains no transport, IAP, GPIO/PWM/UART, reset
-  or jump path.  It also ties the 1 us timer assumption to the product's
-  ``CPU_FREQUENCY_MHZ``/``TMR0_Init()`` configuration and to
+  four expected sources, and that *this profile* contains no transport, IAP,
+  GPIO/PWM/UART, reset or jump path.  It also ties the 1 us timer assumption to
+  the product's ``CPU_FREQUENCY_MHZ``/``TMR0_Init()`` configuration and to
   ``bootloader_validation.h``.
+
+The register prohibitions have two scopes, and the difference is deliberate:
+
+* ``BL-11`` and ``BL-14`` are claims about the ``BootloaderValidation``
+  profile's own sources (``PROFILE_SOURCES``): no IAP/UART/PWM/GPIO/pin-driver
+  identifier, and ``CHIPID18``/``CHIPID24`` as the only CHIPID bytes.  The C251
+  loader runtime (``bootloader_iap_c251.c``, ``bootloader_hw_c251.c``,
+  ``bootloader_target_main.c``, ``bootloader_runtime.c``,
+  ``bootloader_handoff_mailbox.c``) is precisely where those registers are
+  supposed to appear, and it is not linked into this profile.  Its own
+  no-write proof is code, not a scan:
+  ``bootloader_iap_c251_write_range_ok()`` refuses the loader window, the
+  protected tail and any wrapped request, and is covered by the
+  ``bootloader_iap_c251_write_range_ok`` cases in
+  ``tools/escupdate/test_bootloader_runtime.c``.
+* ``BL-29`` is the repository-wide invariant and stays unscoped: no ``.c``/``.h``
+  file below ``firmware/Bootloader`` may declare an ``interrupt n`` handler or
+  set ``EA = 1``.  The loader runs with interrupts off from reset to the
+  hand-off, and that has to hold for every file in the tree, not just the
+  validation profile.
 * ``check_artifacts`` parses the optional HEX/map pair from the documented UV4
   build.  Intel HEX records are decoded with the existing Task 2a
   ``image_manifest._parse_record`` (this module does not add a second HEX
@@ -223,6 +243,23 @@ def _validation_sources() -> list[str]:
         os.path.join(BOOTLOADER_DIR, "Inc", "bootloader_validation.h"),
     ]
 
+def _profile_sources() -> list[str]:
+    """Every source the ``BootloaderValidation`` profile is made of.
+
+    BL-11's identifier scan and BL-14's CHIPID rule are about this profile, so
+    they read this set and not the whole directory.  The pure shared policy
+    (``boot_window.c``) is included because the profile links it; the C251
+    target runtime is not, because it is not part of this profile and is
+    supposed to name exactly the registers BL-11 forbids here.
+    """
+    return [
+        os.path.join(BOOTLOADER_DIR, "Src", "bootloader_main.c"),
+        os.path.join(BOOTLOADER_DIR, "Src", "bootloader_validation.c"),
+        os.path.join(BOOTLOADER_DIR, "Src", "boot_window.c"),
+        os.path.join(BOOTLOADER_DIR, "Inc", "bootloader_validation.h"),
+        os.path.join(BOOTLOADER_DIR, "Inc", "boot_window.h"),
+    ]
+
 
 def _function_body(code_text: str, name: str) -> str:
     """Return the brace-matched body of ``name`` from comment-free C text."""
@@ -401,24 +438,41 @@ def check_project(path: str = PROJECT) -> list[Check]:
            user_fields or "none"),
     ))
 
-    source_text = "\n".join(_read(item) for item in _bootloader_sources())
-    code_text = _strip_c_comments(source_text)
+    # Two scopes, both fail-closed.  BL-11 is about the validation profile's own
+    # sources; BL-29 is the tree-wide "no interrupt, EA stays clear" invariant.
+    found: list[str] = []
+    for path in _profile_sources():
+        profile_code = _strip_c_comments(_read(path))
+        found += ["%s:%s" % (os.path.basename(path), name)
+                  for name in FORBIDDEN_IDENTIFIERS
+                  if re.search(r"\b" + re.escape(name) + r"\b", profile_code)]
     validation_text = "\n".join(_read(item) for item in _validation_sources())
     validation_code = _strip_c_comments(validation_text)
-    found = [name for name in FORBIDDEN_IDENTIFIERS
-             if re.search(r"\b" + re.escape(name) + r"\b", code_text)]
     found_transport = [name for name in FORBIDDEN_TRANSPORT
                        if re.search(r"\b" + re.escape(name) + r"\b",
                                     validation_code)]
     results.append(Check(
         "BL-11",
-        "Bootloader sources contain no IAP command, UART, PWM/GPIO or "
+        "validation profile sources contain no IAP command, UART, PWM/GPIO or "
         "transport path",
-        not found and not found_transport
-        and re.search(r"\binterrupt\s+\d", code_text) is None
-        and re.search(r"\bEA\s*=\s*1\b", code_text) is None,
+        not found and not found_transport,
         "hardware=%s transport=%s"
         % (found or "none", found_transport or "none"),
+    ))
+
+    interrupt_offenders: list[str] = []
+    for path in _bootloader_sources():
+        tree_code = _strip_c_comments(_read(path))
+        if re.search(r"\binterrupt\s+\d", tree_code) is not None:
+            interrupt_offenders.append("%s:interrupt"
+                                       % os.path.basename(path))
+        if re.search(r"\bEA\s*=\s*1\b", tree_code) is not None:
+            interrupt_offenders.append("%s:EA=1" % os.path.basename(path))
+    results.append(Check(
+        "BL-29",
+        "no Bootloader source declares an interrupt handler or sets EA",
+        not interrupt_offenders,
+        "offenders=%s" % (interrupt_offenders or "none"),
     ))
 
     header = _read(os.path.join(BOOTLOADER_DIR, "Inc",
@@ -465,7 +519,7 @@ def check_project(path: str = PROJECT) -> list[Check]:
     # the two documented trim bytes, or IAP_TPS anywhere else, fails here.
     trim_offenders: list[str] = []
     chipid_names: set[str] = set()
-    for path in _bootloader_sources():
+    for path in _profile_sources():
         text = _strip_c_comments(_read(path))
         names = set(re.findall(r"\bCHIPID\d+\b", text))
         chipid_names |= names
@@ -477,7 +531,7 @@ def check_project(path: str = PROJECT) -> list[Check]:
             trim_offenders.append("%s:IAP_TPS" % os.path.basename(path))
     results.append(Check(
         "BL-14",
-        "only the hardware module reads the two factory trim bytes",
+        "the validation profile reads only the two factory trim bytes",
         not trim_offenders and chipid_names == {"CHIPID18", "CHIPID24"},
         "offenders=%s chipid=%s"
         % (trim_offenders or "none", sorted(chipid_names) or "none"),
