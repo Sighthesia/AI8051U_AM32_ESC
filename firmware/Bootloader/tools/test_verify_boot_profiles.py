@@ -653,6 +653,212 @@ class CapacityTests(TempFileMixin):
         self.assertIn("against the unchanged 0x%06X" % vp.APP_ORIGIN, verdict)
 
 
+# The G6 v2 identity record escupdate_identity_encode(0x00FF5000, 1, ...)
+# produces, byte for byte: "ABIR", format 1, reserved 0, image ABI 1, the
+# 0x00FF5000 link origin and CRC32/ISO-HDLC 0x9852D8BD over the first 12 bytes.
+IDENTITY_RECORD = bytes([
+    0x41, 0x42, 0x49, 0x52,
+    0x01, 0x00,
+    0x01, 0x00,
+    0x00, 0x50, 0xFF, 0x00,
+    0xBD, 0xD8, 0x52, 0x98,
+])
+
+# Section rows of a relocated 0xFF5000 BootApp link, shaped exactly like the
+# measured C251 map (see firmware/Bootloader/FULL_TARGET_MEASUREMENT.md):
+# the local START251 reset at the origin, the interrupt entries at
+# APP_ORIGIN + 3 + 8n, and the identity record as its own absolute section.
+IDENTITY_MAP = """\
+INPUT MODULES INCLUDED:
+  .\\Objects\\BootApp\\START251.obj (?C_START)
+  .\\Objects\\BootApp\\main.obj (main)
+FF5000H   FF5002H   000003H   ---    OFFS..   CODE           ?CO?START251?4
+FF5003H   FF500AH   000008H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
+FF500BH   FF500DH   000003H   ---    OFFS..   CODE           ?PR?IV?1
+FF50A3H   FF50A5H   000003H   ---    OFFS..   CODE           ?PR?IV?20
+FF50ABH   FF50ADH   000003H   ---    OFFS..   CODE           ?PR?IV?21
+FF5200H   FF520FH   000010H   BYTE   AT..     CODE           ?PR?BOOTAPPID
+FF5210H   FF52FFH   0000F0H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
+Program Size: data=26.5 edata+hdata=1223 xdata=497 const=2744 code=23134
+"""
+
+
+def identity_hex(record=IDENTITY_RECORD, identity_offset=0x200):
+    """Relocated HEX carrying the reset LJMP and one explicit identity record."""
+    return "\n".join([
+        hex_record(0x04, 0, b"\x00\xFF"),
+        hex_record(0x00, 0x5000, b"\x02\x50\x03"),
+        hex_record(0x00, 0x5000 + identity_offset, record),
+        hex_record(0x01, 0),
+    ]) + "\n"
+
+
+class IdentityRecordTests(TempFileMixin):
+    """BH-09..BH-13 must pass a real relocated link and fail every G8/G9 drift."""
+
+    def identity(self, map_text=IDENTITY_MAP, hex_text="", origin=0x00FF5000,
+                 **kwargs):
+        return vp.check_bh09_identity_record(
+            map_text, hex_text or identity_hex(), origin, **kwargs)
+
+    def test_identity_check_ids_are_stable(self):
+        self.assertEqual(
+            [item.check_id for item in self.identity()],
+            ["BH-%02d" % number for number in range(9, 14)],
+        )
+
+    def test_relocated_fixture_passes_every_identity_check(self):
+        results = self.identity()
+        self.assertEqual([item.check_id for item in results if not item.ok], [])
+        self.assertIn("0xFF5200-0xFF520F len=16 BYTE AT.. CODE",
+                      result("BH-09", results).detail)
+        self.assertIn("0xFF5000-0xFF5002", result("BH-10", results).detail)
+        self.assertIn("16/16 bytes explicit at 0xFF5200",
+                      result("BH-13", results).detail)
+
+    def test_moved_identity_section_is_rejected(self):
+        text = IDENTITY_MAP.replace("FF5200H   FF520FH", "FF5300H   FF530FH")
+        results = self.identity(map_text=text)
+        self.assertTrue(result_failed(results, "BH-09"))
+        self.assertIn("0xFF5300-0xFF530F", result("BH-09", results).detail)
+
+    def test_identity_length_is_rejected(self):
+        text = (IDENTITY_MAP
+                .replace("FF5200H   FF520FH", "FF5200H   FF520EH")
+                .replace("000010H   BYTE   AT..", "00000FH   BYTE   AT.."))
+        self.assertTrue(result_failed(self.identity(map_text=text), "BH-09"))
+
+    def test_identity_type_byte_is_rejected(self):
+        """A section that is not a BYTE record is not an identity record."""
+        text = IDENTITY_MAP.replace("000010H   BYTE   AT..",
+                                    "000010H   ---    AT..")
+        self.assertTrue(result_failed(self.identity(map_text=text), "BH-09"))
+
+    def test_identity_relocation_is_rejected(self):
+        """OFFS.. means the linker allocated it; the record must be absolute."""
+        text = IDENTITY_MAP.replace("000010H   BYTE   AT..",
+                                    "000010H   BYTE   OFFS..")
+        self.assertTrue(result_failed(self.identity(map_text=text), "BH-09"))
+
+    def test_identity_class_is_rejected(self):
+        text = IDENTITY_MAP.replace("000010H   BYTE   AT..     CODE",
+                                    "000010H   BYTE   AT..     HCONST")
+        self.assertTrue(result_failed(self.identity(map_text=text), "BH-09"))
+
+    def test_duplicate_identity_section_is_rejected(self):
+        text = IDENTITY_MAP + (
+            "FF5400H   FF540FH   000010H   BYTE   AT..     CODE           "
+            "?PR?BOOTAPPID\n"
+        )
+        results = self.identity(map_text=text)
+        self.assertTrue(result_failed(results, "BH-09"))
+        self.assertIn("2 ?PR?BOOTAPPID section(s)",
+                      result("BH-09", results).detail)
+
+    def test_missing_identity_section_is_rejected(self):
+        text = IDENTITY_MAP.replace(
+            "FF5200H   FF520FH   000010H   BYTE   AT..     CODE           "
+            "?PR?BOOTAPPID\n", "")
+        results = self.identity(map_text=text)
+        self.assertTrue(result_failed(results, "BH-09"))
+        self.assertIn("0 ?PR?BOOTAPPID section(s)",
+                      result("BH-09", results).detail)
+
+    def test_stale_startup_reset_is_rejected(self):
+        text = IDENTITY_MAP.replace("FF5000H   FF5002H", "FF4000H   FF4002H", 1)
+        results = self.identity(map_text=text)
+        self.assertTrue(result_failed(results, "BH-10"))
+        self.assertIn("0xFF5000-0xFF5002", result("BH-10", results).detail)
+
+    def test_startup_relocation_is_rejected(self):
+        text = IDENTITY_MAP.replace(
+            "FF5000H   FF5002H   000003H   ---    OFFS..",
+            "FF5000H   FF5002H   000003H   ---    AT..  ")
+        self.assertTrue(result_failed(self.identity(map_text=text), "BH-10"))
+
+    def test_warning_l30_is_rejected(self):
+        clean = self.identity()
+        self.assertTrue(result("BH-11", clean).ok)
+        results = self.identity(link_log="*** WARNING L30: SEGMENT TOO LARGE\n")
+        self.assertTrue(result_failed(results, "BH-11"))
+        self.assertIn("WARNING L30 in link log",
+                      result("BH-11", results).detail)
+
+    def test_warning_l30_in_the_map_is_rejected(self):
+        text = IDENTITY_MAP + "*** WARNING L30: SEGMENT TOO LARGE\n"
+        results = self.identity(map_text=text)
+        self.assertTrue(result_failed(results, "BH-11"))
+        self.assertIn("WARNING L30 in map", result("BH-11", results).detail)
+
+    def test_overlap_is_rejected(self):
+        text = IDENTITY_MAP + (
+            "*** OVERLAP ***\n"
+            "FF5200H   FF520FH   000010H   BYTE   AT..     CODE           "
+            "?PR?BOOTAPPID\n"
+        )
+        results = self.identity(map_text=text)
+        self.assertTrue(result_failed(results, "BH-11"))
+        self.assertIn("overlap=yes", result("BH-11", results).detail)
+
+    def test_identity_inside_the_vector_window_is_rejected(self):
+        """0xFF5100 sits inside [0xFF5003, 0xFF5103), which the loader owns."""
+        text = IDENTITY_MAP.replace("FF5200H   FF520FH", "FF5100H   FF510FH")
+        results = self.identity(map_text=text, identity_offset=0x100,
+                                hex_text=identity_hex(identity_offset=0x100))
+        self.assertTrue(result("BH-09", results).ok,
+                        result("BH-09", results).detail)
+        self.assertTrue(result_failed(results, "BH-12"))
+        self.assertIn("outside=no", result("BH-12", results).detail)
+
+    def test_identity_at_the_manifest_page_is_rejected(self):
+        text = IDENTITY_MAP.replace("FF5200H   FF520FH", "FFF600H   FFF60FH")
+        results = self.identity(map_text=text, identity_offset=0xA600,
+                                hex_text=identity_hex(identity_offset=0xA600))
+        self.assertTrue(result_failed(results, "BH-12"))
+        self.assertIn("below_manifest_page=0xFFF600=no",
+                      result("BH-12", results).detail)
+
+    def test_missing_explicit_hex_byte_is_rejected(self):
+        """A hole filled by the loader at run time is not an image record."""
+        text = "\n".join([
+            hex_record(0x04, 0, b"\x00\xFF"),
+            hex_record(0x00, 0x5000, b"\x02\x50\x03"),
+            hex_record(0x00, 0x5200, IDENTITY_RECORD[:8]),
+            hex_record(0x00, 0x5209, IDENTITY_RECORD[9:]),
+            hex_record(0x01, 0),
+        ]) + "\n"
+        results = self.identity(hex_text=text)
+        self.assertTrue(result_failed(results, "BH-13"))
+        self.assertIn("missing 0xFF5208", result("BH-13", results).detail)
+
+    def test_hex_with_a_bad_checksum_is_rejected(self):
+        text = identity_hex().replace(
+            hex_record(0x00, 0x5200, IDENTITY_RECORD),
+            hex_record(0x00, 0x5200, IDENTITY_RECORD)[:-2] + "00",
+        )
+        results = self.identity(hex_text=text)
+        self.assertTrue(result_failed(results, "BH-13"))
+        self.assertIn("checksum mismatch", result("BH-13", results).detail)
+
+    def test_stale_app_origin_is_rejected_and_restore_passes(self):
+        """The validator's origin is the contract, so a stale value fails."""
+        stale = self.identity(origin=vp.APP_ORIGIN)
+        self.assertTrue(result_failed(stale, "BH-09"))
+        self.assertTrue(result_failed(stale, "BH-10"))
+        self.assertIn("0xFF1200-0xFF120F", result("BH-09", stale).detail)
+        restored = self.identity(origin=0x00FF5000)
+        self.assertEqual(
+            [item.check_id for item in restored if not item.ok], [])
+
+    def test_record_size_disagreeing_with_the_map_row_is_rejected(self):
+        """A 12-byte row is not the 16-byte record even at the right address."""
+        text = IDENTITY_MAP.replace("FF5200H   FF520FH   000010H",
+                                    "FF5200H   FF520BH   000010H")
+        results = self.identity(map_text=text, record_size=12)
+        self.assertTrue(result_failed(results, "BH-09"))
+        self.assertIn("len=12", result("BH-09", results).detail)
+
+
 def result(check_id, results):
     for item in results:
         if item.check_id == check_id:

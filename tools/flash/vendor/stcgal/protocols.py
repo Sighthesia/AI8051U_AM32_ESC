@@ -1749,6 +1749,13 @@ class Stc15Protocol(Stc15AProtocol):
         if not self.uid:
             raise StcProtocolException("UID is missing")
 
+        # Print the 7-byte UID that this erase reply just supplied.  The erase
+        # response is the only place the BSL hands it over, so printing it here
+        # costs no extra command, no extra erase and no option write: the flash
+        # run that was happening anyway now also reports the identity a flight
+        # controller binds a session to.
+        print("MCU UID: " + self.uid.hex().upper())
+
     def program_flash(self, data):
         """Program the MCU's flash memory."""
 

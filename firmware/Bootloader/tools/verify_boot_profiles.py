@@ -32,6 +32,19 @@ motor sources, the host RAM IAP model and the host-only loader transaction,
 and they reject any bench/motor define.  ``BH-08`` repeats the same set check
 against the linked map when a build exists.
 
+The identity-record checks (``BH-09`` .. ``BH-13``) validate one linked map+HEX
+pair of *any* origin against the G8/G9 marker contract: the ``?PR?BOOTAPPID``
+record must be its own absolute ``BYTE AT..`` CODE section at
+``APP_ORIGIN + 0x200``, the ``?CO?START251?4`` reset section must be the
+relocated startup at ``APP_ORIGIN``, the link must carry no ``WARNING L30`` and
+no ``*** OVERLAP ***``, the record must stay outside the 32-slot trampoline
+window the loader owns and below the manifest page, and the HEX must contain
+all 16 of those bytes explicitly.  They are not part of the default run: the
+current BootApp maintenance profile is not a product image and carries no
+identity record.  ``--identity-map``/``--identity-hex`` runs them against a
+measured pair; ``firmware/Bootloader/FULL_TARGET_MEASUREMENT.md`` records the
+``0xFF5000`` candidate they were proven against.
+
 The capacity checks (``BC-01`` .. ``BC-08``) answer one further question: can
 the fixed loader window ``[0xFF0000, 0xFF1000)`` hold that boundary?  They
 measure the loader's own no-flash image and the BootApp maintenance image from
@@ -140,8 +153,29 @@ PROTECTED_LIMIT = 0x01000000
 VECTOR_OFFSET = 0x1000
 VECTOR_INTERVAL = 8
 
+# The BootApp identity record of the G6 v2 image contract: 16 bytes of "ABIR"
+# magic, record format, image ABI, link origin and CRC32 at APP_ORIGIN + 0x200.
+# These are ESCUPDATE_IDENTITY_OFFSET / ESCUPDATE_IDENTITY_LEN in
+# firmware/Inc/escupdate_protocol.h; tools/escupdate/check_layout_constants.py
+# is what keeps that header and this validator on the same numbers.
+BOOTAPP_IDENTITY_OFFSET = 0x200
+BOOTAPP_IDENTITY_BYTES = 16
+BOOTAPP_IDENTITY_SYMBOL = "?PR?BOOTAPPID"
+BOOTAPP_STARTUP_SYMBOL = "?CO?START251?4"
+# C251 INTERRUPT(n) accepts n = 0..31, so the loader's trampoline table has 32
+# slots at APP_ORIGIN + 3 + 8n and the identity record must clear all of them.
+BOOTAPP_VECTOR_SLOTS = 32
+RESET_LJMP_BYTES = 3
+
 sys.path.insert(0, os.path.join(FW, "DirectApp", "tools"))
-from image_manifest import ImageValidationError, validate_bootapp_hex  # noqa: E402
+# ``_parse_record`` is the Task 2a record-level Intel HEX parser (checksum,
+# declared length, hex digits).  It is private but it is the only parser in
+# this tree; reusing it keeps this module from growing a second one.
+from image_manifest import (  # noqa: E402
+    ImageValidationError,
+    _parse_record,
+    validate_bootapp_hex,
+)
 
 
 @dataclass(frozen=True)
@@ -608,24 +642,66 @@ def check_directapp_project(path: str = DIRECTAPP_PROJ) -> list[Check]:
     return results
 
 
+@dataclass(frozen=True)
+class MapRow:
+    """One section row of an L251 memory map, with the map's own columns.
+
+    The identity checks need the data-type, relocation and memory-class columns
+    that ``_parse_map_segments`` discards: ``AT..`` is what proves a section was
+    placed at an absolute address rather than allocated by the linker, and
+    ``BYTE`` is what proves the section is a byte record and not a relocation
+    stub.
+    """
+
+    start: int
+    end: int
+    length: int
+    data_type: str
+    relocation: str
+    section_class: str
+    symbol: str
+
+    @property
+    def span(self) -> int:
+        return self.end - self.start + 1
+
+    def describe(self) -> str:
+        return ("0x%06X-0x%06X len=%d %s %s %s %s"
+                % (self.start, self.end, self.length, self.data_type,
+                   self.relocation, self.section_class, self.symbol))
+
+
+_MAP_ROW_RE = re.compile(
+    r"^\s*([0-9A-F]{6,8})H\s+([0-9A-F]{6,8})H\s+([0-9A-F]{1,8})H"
+    r"\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$"
+)
+
+
+def _parse_map_rows(text: str) -> list[MapRow]:
+    """Return every section row of an L251 map; GAP and RESERVED rows are out."""
+    rows: list[MapRow] = []
+    for line in text.splitlines():
+        if "**GAP**" in line or "RESERVED" in line:
+            continue
+        match = _MAP_ROW_RE.match(line)
+        if match is None:
+            continue
+        rows.append(MapRow(
+            start=int(match.group(1), 16),
+            end=int(match.group(2), 16),
+            length=int(match.group(3), 16),
+            data_type=match.group(4),
+            relocation=match.group(5),
+            section_class=match.group(6),
+            symbol=match.group(7),
+        ))
+    return rows
+
+
 def _parse_map_segments(text: str) -> list[tuple[int, int, str]]:
     """Return ``(start, end, symbol)`` for code sections in an L251 map."""
-    segments: list[tuple[int, int, str]] = []
-    pattern = re.compile(
-        r"^\s*([0-9A-F]{6,8})H\s+([0-9A-F]{6,8})H\s+[0-9A-F]+H\s+.*?"
-        r"(?:\bCODE\b|\bHCONST\b)\s+(\S+)\s*$"
-    )
-    for line in text.splitlines():
-        match = pattern.match(line)
-        if not match:
-            continue
-        start = int(match.group(1), 16)
-        end = int(match.group(2), 16)
-        symbol = match.group(3)
-        if "RESERVED" in line or "GAP" in line:
-            continue
-        segments.append((start, end, symbol))
-    return segments
+    return [(row.start, row.end, row.symbol) for row in _parse_map_rows(text)
+            if row.section_class in ("CODE", "HCONST")]
 
 
 def _map_object_modules(text: str) -> set[str] | None:
@@ -750,6 +826,167 @@ def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
         "objects=%s missing=%s extra=%s"
         % (objects if objects is not None else "no INPUT MODULES section",
            missing_objects or "none", extra_objects or "none"),
+    ))
+    return results
+
+
+def _hex_explicit_bytes(hex_text: str) -> dict[int, int]:
+    """Return ``{absolute address: byte}`` for a HEX file's data records.
+
+    The record-level rules (checksum, declared length, hexadecimal digits) are
+    the Task 2a ``image_manifest._parse_record``.  Only the base-address
+    folding is local, and it has to be: ``validate_bootapp_hex`` is bound to
+    ``APP_ORIGIN = 0xFF1000`` and to its own reset-vector rule, so it cannot
+    read an image relocated to another origin.
+    """
+    explicit: dict[int, int] = {}
+    base = 0
+    for line_number, line in enumerate(hex_text.splitlines(), 1):
+        if not line.strip():
+            continue
+        offset, record_type, data = _parse_record(line, line_number)
+        if record_type == 0x00:
+            for index, value in enumerate(data):
+                explicit[base + offset + index] = value
+        elif record_type == 0x02:
+            base = int.from_bytes(data, "big") << 4
+        elif record_type == 0x04:
+            base = int.from_bytes(data, "big") << 16
+        elif record_type == 0x01:
+            break
+    return explicit
+
+
+def check_bh09_identity_record(
+    map_text: str,
+    hex_text: str,
+    app_origin: int,
+    identity_offset: int = BOOTAPP_IDENTITY_OFFSET,
+    record_size: int = BOOTAPP_IDENTITY_BYTES,
+    link_log: str = "",
+) -> list[Check]:
+    """Prove one linked BootApp map+HEX pair carries the marker identity record.
+
+    The five questions are the G8/G9 review of one image, and every one of them
+    is answered from the artifacts alone:
+
+    * ``BH-09`` the identity record is exactly one absolute ``BYTE AT..`` CODE
+      section of ``record_size`` bytes at ``app_origin + identity_offset``;
+    * ``BH-10`` the reset section is the relocated local START251 at
+      ``app_origin``, with ``OFFS..`` relocation and its three reset bytes;
+    * ``BH-11`` the link ran without ``WARNING L30`` and without
+      ``*** OVERLAP ***``;
+    * ``BH-12`` the record clears the 32-slot trampoline window the loader owns
+      and ends below the manifest page ``0xFFF600``;
+    * ``BH-13`` the HEX contains every one of those bytes explicitly, so the
+      record is image data and not something the loader could synthesize.
+
+    ``app_origin`` is the caller's expectation, so a stale value fails here:
+    that is how a moved layout is caught.  ``link_log`` is the linker's own
+    stdout when it is available; the map repeats the same warning lines, so
+    both are searched.
+    """
+    results: list[Check] = []
+    identity_address = app_origin + identity_offset
+    record_end = identity_address + record_size - 1
+    rows = _parse_map_rows(map_text)
+
+    identity_rows = [row for row in rows
+                     if row.symbol.upper() == BOOTAPP_IDENTITY_SYMBOL]
+    if len(identity_rows) == 1:
+        row = identity_rows[0]
+        identity_ok = (
+            row.start == identity_address
+            and row.end == record_end
+            and row.length == record_size
+            and row.span == record_size
+            and row.data_type.upper() == "BYTE"
+            and row.relocation.upper() == "AT.."
+            and row.section_class.upper() == "CODE"
+        )
+        identity_detail = "%s; expected 0x%06X-0x%06X len=%d BYTE AT.. CODE" % (
+            row.describe(), identity_address, record_end, record_size)
+    else:
+        identity_ok = False
+        identity_detail = "%d %s section(s): %s" % (
+            len(identity_rows), BOOTAPP_IDENTITY_SYMBOL,
+            "; ".join(row.describe() for row in identity_rows) or "none")
+    results.append(Check(
+        "BH-09",
+        "identity record is one absolute BYTE AT.. CODE section at "
+        "APP_ORIGIN + 0x%X" % identity_offset,
+        identity_ok,
+        identity_detail,
+    ))
+
+    startup_rows = [row for row in rows
+                    if row.symbol.upper() == BOOTAPP_STARTUP_SYMBOL.upper()]
+    reset_end = app_origin + RESET_LJMP_BYTES - 1
+    startup_ok = (
+        len(startup_rows) == 1
+        and startup_rows[0].start == app_origin
+        and startup_rows[0].end == reset_end
+        and startup_rows[0].relocation.upper() == "OFFS.."
+        and startup_rows[0].section_class.upper() == "CODE"
+    )
+    results.append(Check(
+        "BH-10",
+        "relocated START251 reset section is at APP_ORIGIN and is OFFS.. CODE",
+        startup_ok,
+        (startup_rows[0].describe() if len(startup_rows) == 1
+         else "%d %s section(s): %s" % (
+             len(startup_rows), BOOTAPP_STARTUP_SYMBOL,
+             "; ".join(row.describe() for row in startup_rows) or "none"))
+        + "; expected 0x%06X-0x%06X OFFS.. CODE" % (app_origin, reset_end),
+    ))
+
+    l30_sources = [name for name, source in (("link log", link_log),
+                                             ("map", map_text))
+                   if "WARNING L30" in source]
+    overlap = "*** OVERLAP ***" in map_text
+    results.append(Check(
+        "BH-11",
+        "link ran without WARNING L30 and without *** OVERLAP ***",
+        not l30_sources and not overlap,
+        "WARNING L30 in %s; overlap=%s"
+        % (", ".join(l30_sources) or "neither", _yes(overlap)),
+    ))
+
+    vector_window = (app_origin + RESET_LJMP_BYTES,
+                     app_origin + RESET_LJMP_BYTES
+                     + VECTOR_INTERVAL * BOOTAPP_VECTOR_SLOTS)
+    outside_vectors = (record_end < vector_window[0]
+                       or identity_address >= vector_window[1])
+    below_manifest = record_end < APP_LIMIT
+    results.append(Check(
+        "BH-12",
+        "identity record clears the trampoline window and the manifest page",
+        outside_vectors and below_manifest,
+        "record=0x%06X-0x%06X vector_window=0x%06X-0x%06X outside=%s "
+        "below_manifest_page=0x%06X=%s"
+        % (identity_address, record_end, vector_window[0], vector_window[1] - 1,
+           _yes(outside_vectors), APP_LIMIT, _yes(below_manifest)),
+    ))
+
+    try:
+        explicit = _hex_explicit_bytes(hex_text)
+    except ImageValidationError as error:
+        hex_ok = False
+        hex_detail = "HEX does not parse: %s" % error
+    else:
+        missing = [address for address in range(identity_address, record_end + 1)
+                   if address not in explicit]
+        hex_ok = not missing
+        hex_detail = "%d/%d bytes explicit at 0x%06X" % (
+            record_size - len(missing), record_size, identity_address)
+        if missing:
+            hex_detail += "; missing " + ", ".join("0x%06X" % address
+                                                  for address in missing)
+    results.append(Check(
+        "BH-13",
+        "HEX carries every identity-record byte explicitly",
+        hex_ok,
+        hex_detail,
     ))
     return results
 
@@ -1066,12 +1303,29 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--static-only", action="store_true",
                         help="skip the optional HEX/map artifact and capacity "
                              "checks")
+    parser.add_argument("--identity-map",
+                        help="linked BootApp map to check as an identity-record "
+                             "carrier (BH-09..BH-13)")
+    parser.add_argument("--identity-hex",
+                        help="HEX belonging to --identity-map")
+    parser.add_argument("--identity-origin", default="0xFF1000",
+                        help="expected BootApp origin for --identity-map "
+                             "(default 0xFF1000)")
     args = parser.parse_args(argv)
 
     results = validate_projects()
     if not args.static_only:
         results += check_bootapp_artifacts()
         results += check_loader_capacity()
+    if args.identity_map or args.identity_hex:
+        if not (args.identity_map and args.identity_hex):
+            parser.error("--identity-map and --identity-hex must be given together")
+        try:
+            origin = int(args.identity_origin, 0)
+        except ValueError:
+            parser.error("--identity-origin must be an integer, e.g. 0xFF5000")
+        results += check_bh09_identity_record(
+            _read(args.identity_map), _read(args.identity_hex), origin)
 
     width = max(len(item.check_id) for item in results)
     for item in results:
