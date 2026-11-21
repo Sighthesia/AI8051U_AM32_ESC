@@ -17,6 +17,11 @@ from unittest import mock
 
 import upload_serial_control as uploader
 
+try:
+    from pymavlink import mavutil as pymavlink_mavutil
+except ImportError:
+    pymavlink_mavutil = None
+
 
 UID = "11223344556677"
 UID_BYTES = bytes.fromhex(UID)
@@ -99,6 +104,35 @@ class FakeLink:
         if timeout_s > 0:
             self.clock.advance(timeout_s)
         return None
+
+    def close(self):
+        self.closed = True
+
+
+class FakeMavlink:
+    """The ``mavfile.mav`` MAVLink object: only ``serial_control_send``."""
+
+    def __init__(self):
+        self.sent = []
+
+    def serial_control_send(self, device, flags, timeout, baudrate, count, data):
+        self.sent.append((device, flags, timeout, baudrate, count, bytes(data)))
+
+
+class FakeMavfile:
+    """Outer object returned by ``mavutil.mavlink_connection()``."""
+
+    def __init__(self):
+        self.mav = FakeMavlink()
+        self.target_system = 0
+        self.target_component = 0
+        self.reply = None
+        self.kwargs = None
+        self.closed = False
+
+    def recv_match(self, **kwargs):
+        self.kwargs = kwargs
+        return self.reply
 
     def close(self):
         self.closed = True
@@ -944,31 +978,24 @@ class LiveEntryPointTests(unittest.TestCase):
         self.assertTrue(fake_link.closed)
 
     def test_mavlink_adapter_sends_zero_flags_baudrate_and_timeout(self):
-        class FakeMav:
-            def __init__(self):
-                self.sent = []
-                self.reply = None
-                self.kwargs = None
-                self.closed = False
+        mavfile = FakeMavfile()
+        link = uploader.MavlinkSerialControlLink(mavfile, 255, 190, 1, 1)
+        self.assertEqual(mavfile.target_system, 1)
+        self.assertEqual(mavfile.target_component, 1)
 
-            def serial_control_send(self, device, flags, timeout, baudrate, count, data):
-                self.sent.append((device, flags, timeout, baudrate, count, bytes(data)))
-
-            def recv_match(self, **kwargs):
-                self.kwargs = kwargs
-                return self.reply
-
-            def close(self):
-                self.closed = True
-
-        mav = FakeMav()
-        link = uploader.MavlinkSerialControlLink(mav, 255, 190, 1, 1)
-        payload = uploader.SessionRequest(uploader.SESSION_BEGIN, 1, UID_BYTES).encode()
+        begin = uploader.SessionRequest(uploader.SESSION_BEGIN, 1, UID_BYTES)
+        payload = begin.encode()
         link.send(FC_DEVICE, payload)
-        self.assertEqual(mav.sent, [(FC_DEVICE, 0, 0, 0, 9, payload)])
+        self.assertEqual(
+            mavfile.mav.sent,
+            [(FC_DEVICE, 0, 0, 0, 9,
+              payload + bytes(uploader.SERIAL_CONTROL_MAX_DATA - len(payload)))],
+        )
         with self.assertRaises(ValueError):
             link.send(FC_DEVICE, b"\x00" * 9)
-        self.assertEqual(len(mav.sent), 1)
+        self.assertEqual(len(mavfile.mav.sent), 1)
+
+        reply_data = make_result(begin, uploader.RESULT_COMPLETED).data
 
         class FakeMessage:
             device = FC_DEVICE
@@ -976,10 +1003,7 @@ class LiveEntryPointTests(unittest.TestCase):
             baudrate = 0
             timeout = 0
             count = 20
-            data = list(make_result(
-                uploader.SessionRequest(uploader.SESSION_BEGIN, 1, UID_BYTES),
-                uploader.RESULT_COMPLETED,
-            ).data)
+            data = list(reply_data) + [0] * (uploader.SERIAL_CONTROL_MAX_DATA - len(reply_data))
 
             def get_srcSystem(self):
                 return 1
@@ -987,17 +1011,116 @@ class LiveEntryPointTests(unittest.TestCase):
             def get_srcComponent(self):
                 return 1
 
-        mav.reply = FakeMessage()
+        mavfile.reply = FakeMessage()
         message = link.receive(0.5)
         self.assertEqual(message.device, FC_DEVICE)
         self.assertEqual(message.flags, uploader.SERIAL_CONTROL_FLAG_REPLY)
         self.assertEqual(message.count, 20)
-        self.assertEqual(message.data, bytes(FakeMessage.data))
+        self.assertEqual(message.data, bytes(reply_data))
         self.assertEqual(message.source_system, 1)
         self.assertEqual(message.source_component, 1)
-        self.assertEqual(mav.kwargs["type"], "SERIAL_CONTROL")
+        self.assertTrue(uploader.parse_result_reply(
+            message, FC_DEVICE, FC_SOURCE).matches(begin))
+        self.assertEqual(mavfile.kwargs["type"], "SERIAL_CONTROL")
+        self.assertTrue(mavfile.kwargs["blocking"])
+        self.assertEqual(mavfile.kwargs["timeout"], 0.5)
+
+        mavfile.reply = None
+        self.assertIsNone(link.receive(0.0))
+        self.assertFalse(mavfile.kwargs["blocking"])
+        self.assertIsNone(mavfile.kwargs["timeout"])
+
         link.close()
-        self.assertTrue(mav.closed)
+        self.assertTrue(mavfile.closed)
+
+    @unittest.skipIf(pymavlink_mavutil is None, "pymavlink is not installed")
+    def test_mavlink_adapter_uses_real_pymavlink_objects_without_a_port(self):
+        mavutil = pymavlink_mavutil
+
+        class MemoryMavfile(mavutil.mavfile):
+            def __init__(self, source_system, source_component):
+                self.written = bytearray()
+                self.incoming = bytearray()
+                self.was_closed = False
+                super().__init__(None, "memory:",
+                                 source_system=source_system,
+                                 source_component=source_component)
+
+            def write(self, buf):
+                self.written.extend(buf)
+
+            def recv(self, n=None):
+                if not self.incoming:
+                    return b""
+                if n is None or n > len(self.incoming):
+                    n = len(self.incoming)
+                chunk = bytes(self.incoming[:n])
+                del self.incoming[:n]
+                return chunk
+
+            def close(self):
+                self.was_closed = True
+
+        mavfile = MemoryMavfile(*GCS_SOURCE)
+        link = uploader.MavlinkSerialControlLink(mavfile, *GCS_SOURCE, *FC_SOURCE)
+        self.assertEqual((mavfile.target_system, mavfile.target_component), FC_SOURCE)
+
+        erase = uploader.TransferRequest(
+            uploader.TRANSFER_ERASE, 3, UID_BYTES,
+            image_length=9, image_crc32=0xCBF43926,
+        )
+        link.send(FC_DEVICE, erase.encode())
+
+        parser = mavutil.mavlink.MAVLink(None)
+        parser.robust_parsing = True
+        sent = parser.parse_buffer(bytes(mavfile.written))
+        self.assertEqual(len(sent), 1)
+        message = sent[0]
+        self.assertEqual(message.get_type(), "SERIAL_CONTROL")
+        self.assertEqual(
+            (message.device, message.flags, message.timeout,
+             message.baudrate, message.count),
+            (FC_DEVICE, 0, 0, 0, len(erase.encode())),
+        )
+        self.assertEqual(bytes(message.data[:message.count]), erase.encode())
+        self.assertEqual(len(message.data), uploader.SERIAL_CONTROL_MAX_DATA)
+        self.assertEqual(
+            (message.get_srcSystem(), message.get_srcComponent()), GCS_SOURCE)
+
+        class Sink:
+            def __init__(self):
+                self.buf = bytearray()
+
+            def write(self, buf):
+                self.buf.extend(buf)
+
+            def flush(self):
+                pass
+
+        begin = uploader.SessionRequest(uploader.SESSION_BEGIN, 1, UID_BYTES)
+        reply = make_result(begin, uploader.RESULT_COMPLETED)
+        sink = Sink()
+        fc_mav = mavutil.mavlink.MAVLink(sink, srcSystem=FC_SOURCE[0],
+                                        srcComponent=FC_SOURCE[1])
+        fc_mav.serial_control_send(
+            FC_DEVICE, uploader.SERIAL_CONTROL_FLAG_REPLY, 0, 0,
+            len(reply.data),
+            list(reply.data) + [0] * (uploader.SERIAL_CONTROL_MAX_DATA - len(reply.data)),
+        )
+        mavfile.incoming.extend(sink.buf)
+
+        converted = link.receive(0.5)
+        self.assertEqual(converted.device, FC_DEVICE)
+        self.assertEqual(converted.flags, uploader.SERIAL_CONTROL_FLAG_REPLY)
+        self.assertEqual(converted.count, len(reply.data))
+        self.assertEqual(converted.data, reply.data)
+        self.assertEqual((converted.source_system, converted.source_component),
+                         FC_SOURCE)
+        self.assertTrue(uploader.parse_result_reply(
+            converted, FC_DEVICE, FC_SOURCE).matches(begin))
+
+        link.close()
+        self.assertTrue(mavfile.was_closed)
 
     def test_missing_pymavlink_fails_before_opening_anything(self):
         with mock.patch.dict(sys.modules, {"pymavlink": None}):

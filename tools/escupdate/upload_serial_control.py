@@ -589,9 +589,10 @@ class UploadReport:
             "limitations": [
                 "Software-only: no physical ESC Bus, flight-controller "
                 "SERIAL_CONTROL transfer, or ESC-side update path has been validated.",
-                "The flight controller performs six per-node LOCK, HELLO and ENTER "
-                "internally after BEGIN is admitted; this client only observes the "
-                "bounded BEGIN result and cannot verify those individual acknowledgements.",
+                "The flight controller locks all six nodes and then performs HELLO "
+                "and ENTER for the target node internally after BEGIN is admitted; "
+                "this client only observes the bounded BEGIN result and cannot "
+                "verify those individual acknowledgements.",
                 "The current FC update session has no accepted EXIT/recovery path; "
                 "after RUN COMPLETED, output remains blocked until an external "
                 "restart/recovery.",
@@ -787,7 +788,12 @@ class UpdateUploader:
 
 
 class MavlinkSerialControlLink:
-    """MAVLink adapter used only by the explicit live entry point."""
+    """MAVLink adapter used only by the explicit live entry point.
+
+    ``mav`` is the ``mavfile`` returned by ``mavutil.mavlink_connection()``.
+    Its ``recv_match()`` and ``target_system``/``target_component`` live on the
+    mavfile, while outgoing messages are built by ``mavfile.mav``.
+    """
 
     def __init__(self, mav: Any, source_system: int, source_component: int,
                  target_system: int, target_component: int):
@@ -806,7 +812,11 @@ class MavlinkSerialControlLink:
             raise ValueError("SERIAL_CONTROL payload length must be 1..70")
         if parse_typed_request(data) is None:
             raise ValueError("only the typed FC update request contract may be sent")
-        self._mav.serial_control_send(int(device), 0, 0, 0, len(data), list(data))
+        # SERIAL_CONTROL.data is a fixed 70-byte MAVLink array; pymavlink's
+        # encoder indexes all 70 entries even when count is smaller.
+        wire_data = data + bytes(SERIAL_CONTROL_MAX_DATA - len(data))
+        self._mav.mav.serial_control_send(
+            int(device), 0, 0, 0, len(data), list(wire_data))
 
     def receive(self, timeout_s: float) -> SerialControlMessage | None:
         blocking = timeout_s > 0

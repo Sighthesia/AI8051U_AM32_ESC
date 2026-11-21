@@ -125,9 +125,10 @@ transfer windows, so a reachable FC reports its own terminal result first.
 
 ### What the client does not claim
 
-- The FC performs the six per-node LOCK, HELLO and ENTER sequence internally
-  after BEGIN is admitted. The host only observes the bounded BEGIN result; it
-  does not see or verify the six LOCK acknowledgements, HELLO or ENTER.
+- The FC locks all six nodes and then performs HELLO and ENTER for the target
+  node internally after BEGIN is admitted. The host only observes the bounded
+  BEGIN result; it does not see or verify the six LOCK acknowledgements, HELLO
+  or ENTER.
 - The current FC update session has no accepted EXIT/recovery path. After RUN
   `COMPLETED`, the client reports `fc_session_exit_supported: false` and
   `normal_output_restored: false`; output remains blocked until an external
