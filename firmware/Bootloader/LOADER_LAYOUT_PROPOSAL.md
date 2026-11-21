@@ -1,15 +1,21 @@
 # Bootloader / BootApp layout proposal (PROPOSAL — NOT APPROVED, NOT IMPLEMENTED)
 
 Status: **proposal only.** Nothing in this document is approved, built or
-implemented. No layout constant was changed for it, no project file was edited,
-no image was linked, no ISP operation was performed and no hardware was
-touched. This file adds no deployable or installable artifact, and it must not
-be read as evidence that one exists.
+implemented. `ESCUPDATE_APP_ORIGIN` is **not approved and not changed**: it is
+still `0x00FF1000` in `firmware/Inc/escupdate_protocol.h` and in
+`firmware/DirectApp/tools/image_manifest.py`. The manifest page
+`[0xFFF600, 0xFFF800)` and the protected tail `[0xFFF800, 0x1000000)` also stay
+fixed. No project file was edited, no image was linked or completed, no ISP
+operation was performed and no hardware was touched. This file adds no
+deployable or installable artifact, and it must not be read as evidence that
+one exists.
 
-Baseline: commit `a96e497` (`feat(bootloader): refuse the 4 KiB loader window
-with measured capacity checks`). The measured refusal this proposal starts from
-is `LOADER_WINDOW_CAPACITY.md` and the `BC-01`..`BC-08` checks in
-`tools/verify_boot_profiles.py`.
+Baseline: `2879390` (`docs(bootloader): name the two measured origin floors`),
+on top of `43219d8`, `2aadcb3`, `870a844` and the capacity refusal `a96e497`
+(`feat(bootloader): refuse the 4 KiB loader window with measured capacity
+checks`). The measured refusal this proposal starts from is
+`LOADER_WINDOW_CAPACITY.md` and the `BC-01`..`BC-08` checks in
+`verify_boot_profiles.py`.
 
 Audience: whoever owns `ESCUPDATE_APP_ORIGIN` in both repositories, because the
 loader window and the application origin are one shared contract, not a
@@ -27,15 +33,19 @@ a margin that no assignment of the remaining bytes can close:
 | BootApp maintenance boundary alone | **9,944 B** | `AI8051U_BootApp.map`, `code=9928 const=16` |
 | Shortfall vs the whole window | **5,848 B** | `LOADER_WINDOW_CAPACITY.md` §4 |
 | Shortfall vs the current free space | **9,224 B** | same |
-| Hardware vector slots | `0xFF0003 + 8n`, **empty** in both maps | no `?PR?IV?` section in either map |
+| Hardware vector slots | `0xFF0003 + 8n`, **not free** | neither loader map has a `?PR?IV?` section, but `AI8051U_Bootloader.map` starts ordinary code at `FF0003H` (`?PR?ESCUPDATE_SESSION_ACCEPT?_?ESCUPDATE_PROTOCOL`, `000365H`) and `AI8051U_BootApp.map` starts ordinary code at `FF1003H` (`?PR?ESCUPDATE_MAINT_ADAPTER_HANDLE?_?ESCUPDATE_MAINT_ADAPT`, `0004E9H`) |
 
 Two facts from §3 of that record decide this proposal's shape:
 
 1. The 9,944 B figure is a **lower bound**. It deliberately excludes the
-   loader-only sources (`bootloader_main.c`, `bootloader_validation.c`,
-   `bootloader_iap.c`, 787 B measured), the C251 IAP backend that does not
+   loader-only code (`?PR?MAIN?BOOTLOADER_MAIN` 248 B + the
+   `bootloader_validation.c` clock/timer/range helpers 532 B + placeholder-UID
+   constants 7 B = the measured 787 B), the C251 IAP backend that does not
    exist yet, and the product UART/eeprom driver, transport, vector trampoline
    and app hand-off, which none of the current loader profiles link.
+   `bootloader_iap.c` is **not** part of the 787 B: neither loader profile links
+   it, it appears in neither map, and its cost is unmeasured rather than
+   counted.
 2. `0xFF2800` and `0xFF2A00` are **floors, not candidate addresses**.
    `0xFF2800` is the maintenance-boundary-alone floor: the page-aligned ceil
    of 9,944 B. `0xFF2A00` is that floor plus the measured 787-byte loader-only
@@ -63,13 +73,43 @@ The components that must be in that merged link before any origin is chosen:
 | Component | State today | Why it changes the size |
 |---|---|---|
 | C251 IAP backend driving `IAP_CONTR`/`IAP_CMD`/`IAP_TPS` | does not exist; `bootloader_iap.c` implements sequencing against injected `bootloader_iap_flash_t` callbacks only | page program/erase/readback loops, retry and status decoding are new code |
-| UART driver and transport | product `firmware/Mcu/8051u/Src/uart.c` + `eeprom.c` are linked only by DirectApp | ring buffer, ISR or polled byte path, per-byte timing |
-| Hardware-vector trampoline table | not written; the BootApp uses `INTVECTOR(0x1000)` only for its own relocated `?PR?IV?` table, and no loader slot table exists | the loader must place a 3-byte `LJMP` at every live `0xFF0003+8n` slot; that block is inside the loader window and is not in the 787-byte measurement |
-| Loader→app hand-off | not written | SP reload, `EA` state, manifest decode, jump; also the ABI constant the BootApp must agree on |
+| UART driver and transport | product `firmware/Mcu/8051u/Src/uart.c` + `eeprom.c` are linked only by DirectApp; that file's receive ISR is compiled only under `ESC_BUS_EXTERNAL_RX`, which the current product build does not define | ring buffer, ISR or polled byte path, per-byte timing — none of it measured |
+| Hardware-vector trampoline table | not written; the BootApp uses `INTVECTOR(0x1000)` only for its own relocated `?PR?IV?` table, and no loader slot table exists. The fixed slots are **not** dead bytes: both maps begin ordinary code at the window base | the loader must place a 3-byte `LJMP` at every implemented `0xFF0003+8n` slot, which displaces or repacks the code currently linked there; that block is inside the loader window, so neither the 787-byte measurement nor the 9,944-byte boundary includes its cost |
+| Loader→app hand-off | not written | SP reload, `EA` state, manifest decode, reset-vector check, jump; also the ABI constant the BootApp must agree on |
 | Boot-window policy call site with transport | `boot_window_poll()` exists, called with no RX path | unchanged size, but it is what the transport feeds |
 
 Until that link exists, the only honest statement is the one in the capacity
 record: the merged size is unknown and larger than 9,944 B.
+
+### 1.2 The loader cannot currently tell an app built for another origin
+
+Moving the origin is **not** self-protecting, and this is the fact that decides
+the gate set in §6. The update path today carries no origin and no image ABI:
+
+- the ERASE message carries `image_length` and `image_crc32` only, and its
+  `offset` field is documented as a CRC carrier for that kind, not an address
+  (`firmware/Inc/escupdate_protocol.h`);
+- the sender writes app bytes by adding `ESCUPDATE_APP_ORIGIN` to the session
+  block offset (`firmware/Src/escupdate_maint_adapter.c`), so a BootApp built
+  for the old origin is written at relative offsets into the new one with no
+  error;
+- `bootloader_iap_manifest_commit()`
+  (`firmware/Bootloader/Src/bootloader_iap.c`) verifies that the pending record
+  equals what it re-encodes plus a full-image CRC, and the record it encodes
+  carries the loader's own `ESCUPDATE_MANIFEST_ABI`; neither field identifies an
+  origin;
+- `boot_window_decide()` (`firmware/Bootloader/Src/boot_window.c`) and
+  `bootloader_iap_boot_check()` decode the manifest and compare a CRC; neither
+  reads the reset vector at all;
+- the only reset-vector rule in the tree is the **host-only** HEX validator
+  `validate_bootapp_hex()` in
+  `firmware/DirectApp/tools/image_manifest.py`. It runs on a file before an
+  install and is linked into neither the loader nor the BootApp.
+
+So an image built for the old origin keeps a valid CRC, commits, and is then
+started through its stale `LJMP` operand. The loader must gain a real check
+(§6 G6), or the wire/manifest must gain a trusted origin/ABI — which is a
+protocol change and is not part of this proposal.
 
 ## 2. Layout proposal
 
@@ -83,8 +123,8 @@ them, and the acceptance gates in §6 fail closed if any of them changes:
 | Hardware reset entry | `0xFF0000..0xFF0002` | silicon / loader | `LJMP` to loader startup, measured `02 0C AB` today |
 | Hardware interrupt slots | `0xFF0003 + 8n` | loader (R2); see §2.3 | never assigned to the app in this proposal |
 | Bootloader | `[0xFF0000, APP_ORIGIN)` | loader | never erased or programmed by anything but full-chip ISP |
-| Application / BootApp | `[APP_ORIGIN, 0xFFF600)` | app image named by the manifest | the only region the loader may erase/program |
-| Manifest page | `[0xFFF600, 0xFFF800)` | loader | one 512 B page; 16-byte record at `0xFFF600`, committed last |
+| Application / BootApp | `[APP_ORIGIN, 0xFFF600)` | app image named by the manifest | the only **application** region the loader may erase/program (`bootloader_iap_app_range_ok` / `bootloader_iap_app_erase_page_ok`) |
+| Manifest page | `[0xFFF600, 0xFFF800)` | loader | the loader's only other writable region: one 512 B page (`bootloader_iap_manifest_page_ok`); 16-byte record at `0xFFF600`, committed last |
 | Protected tail / settings | `[0xFFF800, 0x1000000)` | application | never erased or programmed by loader, BootApp or manifest code |
 
 The manifest page and the protected tail are **not** part of this decision. They
@@ -118,9 +158,14 @@ Derived consequences, all of which must be updated in one commit (§5):
 | `firmware/Inc/escupdate_protocol.h` | `ESCUPDATE_APP_ORIGIN` | `MAX_IMAGE_BYTES` and every range check derive from it |
 | `firmware/DirectApp/tools/image_manifest.py` | `APP_ORIGIN = APP_BANK + 0x1000` → new offset; `APP_LIMIT` unchanged | the HEX validator accepts only `[APP_ORIGIN, APP_LIMIT)` |
 | `firmware/BootApp/AI8051U_BootApp.uvproj` | `CodeBaseAddress`, `INTVECTOR(APP_ORIGIN - 0xFF0000)` (today `0x1000`), `ReserveString = 0xFF0000-<origin-1>,0xFFF600-0xFFFFFF` | it must be *impossible* to link a BootApp below its own origin |
+| `firmware/BootApp/START251.A51` | `CSEG AT 1000H` → `CSEG AT <origin offset>H` | this segment emits the reset `LJMP`; `CodeBaseAddress` and `INTVECTOR` do not move it, so changing only those two leaves the reset entry at `0xFF1000` |
+| `firmware/Bootloader/tools/verify_boot_profiles.py`, `test_verify_boot_profiles.py`, `verify_bootloader_validation.py` | the hardcoded `APP_ORIGIN`/`VECTOR_OFFSET`/reset-section values and the docstrings that quote `0xFF1000`/`1000H` | they assert the *old* origin; left alone they either fail loudly or keep passing against a stale constant |
+| `firmware/Bootloader/Src/bootloader_iap.c`, `firmware/Bootloader/Src/boot_window.c` | new reset-vector check before the commit and at every boot (§1.2, §6 G6) | the CRC range is derived from the origin but nothing today rejects an old-origin image |
+| `firmware/Src/escupdate_protocol.c`, `firmware/Src/escupdate_maint_adapter.c` | no literal change expected: `next_offset` and the block offsets already derive from `ESCUPDATE_APP_ORIGIN` | must be re-read, not assumed, because they compile the origin into the CRC range and the sender's offsets |
 | `firmware/Bootloader/AI8051U_Bootloader.uvproj` | `ReserveString = <origin>-0xFFFFFF` | the loader must be *prevented* from linking into the app window |
-| `tools/escupdate/run_host_tests.py` | layout assertion reads the macros and Python constants and compares | existing guard, must keep comparing the real pair |
-| flight-controller repo | mirrored constants/doc if it carries them | `python3 tools/escbus/check_sync.py --other <fc>` must stay PASS |
+| `tools/escupdate/run_host_tests.py` | layout assertion reads the macros and Python constants and compares | existing guard, must keep comparing the real pair; it is ESC-local, so it cannot see the flight-controller copy (§3.5) |
+| `tools/escupdate/check_layout_constants.py` (new) | paired check across ESC header, Python constants, both projects, `START251.A51` and the flight-controller constant | `check_sync.py` does not read any of these constants (§3.5) |
+| flight-controller repo | `libraries/AP_ESCBase/ESCBase_UpdateSession.h` `UPDATE_MAX_IMAGE_LENGTH`, mirrored doc if it carries one | the value is hardcoded there, not derived, and not compared by any current check |
 
 Note the asymmetry: the loader's reserve is `[origin, 0x1000000)` — it must not
 link into the app window *or* the manifest/tail. The BootApp's reserve is
@@ -149,37 +194,57 @@ two mechanisms are therefore not interchangeable:
 | **R1 — relocated app table only** | the app links its `?PR?IV?` table at `APP_ORIGIN + 3 + 8n`; no loader-owned slot code | no loader-window bytes for vectors | only safe for an app that never enables an interrupt; hardware would otherwise enter whatever the loader linked at `0xFF0003+8n` |
 | **R2 — loader-owned trampolines (required for the product app)** | the loader places an `LJMP` at every implemented hardware slot `0xFF0003+8n`; the target is the app's relocated entry `APP_ORIGIN + 3 + 8n` | 3 bytes per implemented slot at 8-byte spacing, permanently inside the loader window; the block spans up to the highest implemented vector | requires `APP_ORIGIN` (or the derived slot base) as a shared constant and must be counted in the merged measurement |
 
-Both current maps show **zero** `?PR?IV?` sections because the BootApp profile is
-the maintenance boundary only and links no interrupt handler. That is not
-evidence that the product app can run without interrupts: the AM32 core enables
-TMR0, TMR4, comparator and UART interrupts, so **R1 is not viable for the app
-this loader exists to boot**. The reference bootloader implements exactly R2:
-its `isr.asm` emits a 3-byte `LJMP` at each `0003H + 8n` slot to `1000H +` the
-same offset. **Proposal default: R2**, with the trampoline table included in the
+Both loader maps show **zero** `?PR?IV?` sections because the BootApp profile is
+the maintenance boundary only and links no interrupt handler. That says nothing
+about the slots themselves: with no `?PR?IV?` table, both maps still begin
+ordinary code at the window base (`?PR?ESCUPDATE_SESSION_ACCEPT` at `FF0003H`
+in `AI8051U_Bootloader.map`, `?PR?ESCUPDATE_MAINT_ADAPTER_HANDLE` at `FF1003H`
+in `AI8051U_BootApp.map`). An R2 table has to displace or repack that code, and
+that repacking is part of the merged measurement.
+
+The product app's vector set is measured rather than assumed: the linked
+product map `firmware/DirectApp/bench-variants/escbus_p16_rx/firmware.map`
+carries `?PR?IV?1` at `FF000BH`, `?PR?IV?4` at `FF0023H`, `?PR?IV?20` at
+`FF00A3H` and `?PR?IV?21` at `FF00ABH` — the T0, UART1, T4 and comparator
+entries this product uses. The UART entry is conditional on the build, not
+unconditional: the receive ISR in `firmware/Mcu/8051u/Src/uart.c` is compiled
+only under `ESC_BUS_EXTERNAL_RX`, which the current product build does not
+define. Four entries are already enough that **R1 is not viable for the app this
+loader exists to boot**, because the app cannot be relied on to run with every
+interrupt disabled. The reference bootloader implements exactly R2: its
+`isr.asm` emits a 3-byte `LJMP` at each `0003H + 8n` slot to `1000H +` the same
+offset. **Proposal default: R2**, with the trampoline table included in the
 merged loader measurement; R1 remains recorded only as the degenerate
 no-interrupt case.
 
 The consequence for the loader is a hard invariant, not a preference: **the
-loader image never enables an interrupt** (`EA` stays clear from reset through
-hand-off, which the current validation image already proves statically in
-`verify_bootloader_validation.py`). Under R1 the hardware slots are dead bytes
-inside the loader window; under R2 they are live trampolines. Either way they
-cannot be reclaimed for general code, and the capacity record's 9,944-byte
-lower bound does not include the R2 block.
+loader image never enables an interrupt**. That is a property of the current
+validation image (`EA` clear, no handler linked) and of what
+`verify_bootloader_validation.py` checks in it; it is not yet a proof about a
+hand-off, because the validation profile contains no hand-off. The invariant
+becomes testable only when the hand-off exists (§6 G5). Under R1 the fixed slots
+hold whatever the loader linked there and are never a safe entry; under R2 they
+are deliberate trampolines. Either way they cannot be reclaimed for general
+code, and the capacity record's 9,944-byte lower bound does not include the R2
+block.
 
 The hand-off itself is part of the proposal's minimum loader contract:
 
 1. manifest decoded and committed (`magic`, ABI, length, CRC32, generation,
-   commit `0xA55A`) and the image CRC verified by full readback;
+   commit `0xA55A`), the image CRC verified by full readback, and — before that
+   commit became durable — the three bytes at `APP_ORIGIN` read and checked:
+   `0x02` followed by a target inside `[APP_ORIGIN, APP_LIMIT)` (§6 G6);
 2. `EA` clear, `SP` reset to the C251 startup value, no loader-owned peripheral
    left in a state the app does not re-initialise;
 3. `LJMP` to the `LJMP` at `APP_ORIGIN` (i.e. the app's own reset entry), never
    directly into app code and never into a middle of an image;
 4. no return path: the loader's post-jump state does not matter.
 
-Because step 3 requires the app's first byte to be `0x02` with a target inside
-`[APP_ORIGIN, APP_LIMIT)`, `image_manifest.py`'s existing reset-vector rule is
-already the validator for it.
+Step 3 needs the app's first byte to be `0x02` with a target inside
+`[APP_ORIGIN, APP_LIMIT)`. `image_manifest.py`'s existing rule checks that on a
+host file, which is a pre-install convenience for the operator; the loader has
+no equivalent check today (§1.2), so the rule is a requirement to be
+implemented (§6 G6), not an existing guarantee.
 
 ## 3. Responsibility split, BootApp self-update, recovery, compatibility
 
@@ -216,8 +281,9 @@ that to an app-side BootApp.
 - **Updating *to* an image that drops the maintenance contract** — allowed by
   the loader only if the manifest/OEM ABI says so; if the flight controller is
   expected to keep the passthrough capability, the install must refuse an image
-  whose ABI does not match. This proposal makes it an explicit gate (§6, G6)
-  rather than an implicit assumption.
+  whose ABI does not match. The manifest ABI identifies the *contract*, not the
+  origin: an origin mismatch is invisible to it (§1.2), which is why the
+  reset-vector gate (§6 G6) is separate from any ABI check.
 
 ### 3.3 Single-bank failure recovery
 
@@ -229,8 +295,8 @@ must satisfy:
 | power loss during app erase/program | manifest pending (`FFFF`) or absent → loader stays in loader | resend the update; app never runs partially |
 | app CRC mismatch at boot | loader stays in loader, one-shot decision latched | resend the update |
 | torn manifest write | commit bytes not `5A A5` → decoder rejects | resend the update and re-commit |
-| loader erased or corrupted | reset enters garbage; no loader | **full-chip ISP only** (manual, no software path) |
-| manifest page erased by a bug | no valid manifest → loader forever in loader mode | re-commit an image over the transport, or ISP |
+| loader erased or corrupted | reset enters garbage; no loader | **full-chip ISP only** (manual, no software path) — and that ISP path is itself **currently blocked** by the Task 1 settings gate (§3.6) |
+| manifest page erased by a bug | no valid manifest → loader forever in loader mode | re-commit an image over the transport; the ISP fallback is blocked as above |
 | settings page damaged | app config lost, motor behaviour undefined | out of scope for the loader; Task 1 gate still blocks install |
 
 The two "only ISP" rows are why the acceptance gates in §6 include a static
@@ -246,8 +312,10 @@ them:
 - every archived bench image and DirectApp's `DirectApp` target link at
   `0xFF0000` with no `INTVECTOR` and no `CodeBaseAddress`, i.e. they are
   full-chip images that own the loader window's address space;
-- they cannot be installed by the loader (their reset `LJMP` is at `0xFF0000`,
-  not at `APP_ORIGIN`, so `image_manifest.py` rejects them by construction);
+- they cannot be installed by the loader: their reset `LJMP` is at `0xFF0000`,
+  not at `APP_ORIGIN`, so `image_manifest.validate_bootapp_hex()` rejects them
+  on the host by construction. The loader itself has no reset-vector check yet
+  (§1.2), so that rejection is a host-tool property, not a loader guarantee;
 - installing them requires full-chip ISP, which destroys the loader, and that is
   acceptable only as a bench action with the existing gates (`ss15hold`,
   `manifest.json`, `KEEP_IMAGES`/`PROTECTED_SHA` untouched);
@@ -261,38 +329,70 @@ of the archived ones, and is explicitly out of scope here.
 
 ### 3.5 Flight-controller shared constants
 
-`ESCUPDATE_APP_ORIGIN` / `ESCUPDATE_APP_LIMIT` are a two-repository contract. Any
-origin change must land as one reviewable unit and pass:
+`ESCUPDATE_APP_ORIGIN` / `ESCUPDATE_APP_LIMIT` are a two-repository contract, and
+`tools/escbus/check_sync.py` does **not** cover it. That script compares the two
+copies of `docs/ESC_BUS_PROTOCOL.md`, the two copies of
+`tools/escbus/gen_vectors.py` and the frames quoted in the document. It never
+reads `firmware/Inc/escupdate_protocol.h` or any flight-controller constant, so
+its PASS says nothing about `APP_ORIGIN` or `ESCUPDATE_MAX_IMAGE_BYTES`.
 
-```bash
-python3 tools/escbus/check_sync.py            # two ESC copies of the protocol doc + generator
-python3 tools/escbus/check_sync.py --other <fc-repo>
-python3 -B tools/escupdate/run_host_tests.py  # C macros vs Python constants
+The flight-controller side is a separate hardcoded number. In
+`libraries/AP_ESCBase/ESCBase_UpdateSession.h`,
+`UPDATE_MAX_IMAGE_LENGTH = 0xE600` is written out with the comment
+`// ESCUPDATE_MAX_IMAGE_BYTES`; nothing derives it and nothing compares it with
+the ESC header. That file exists in flight-controller commit `fce1a2585c`, which
+is **not** the branch checked out for this proposal (`feat/mt9v034-capture`), so
+its current value is an unverified input that must be re-read before any change.
+`tools/escupdate/run_host_tests.py` compares the ESC header against the ESC
+Python constants only and cannot see that copy.
+
+A new, explicit paired check is therefore part of the change set (§5), not an
+existing guarantee:
+
+```text
+tools/escupdate/check_layout_constants.py   (to be written)
+  firmware/Inc/escupdate_protocol.h                   APP_ORIGIN / LIMIT / MAX
+  firmware/DirectApp/tools/image_manifest.py          APP_ORIGIN / APP_LIMIT
+  firmware/BootApp/AI8051U_BootApp.uvproj             CodeBaseAddress / INTVECTOR / ReserveString
+  firmware/BootApp/START251.A51                       CSEG AT
+  firmware/Bootloader/AI8051U_Bootloader.uvproj       ReserveString
+  <fc>/libraries/AP_ESCBase/ESCBase_UpdateSession.h   UPDATE_MAX_IMAGE_LENGTH
 ```
+
+It must fail closed on a missing file, a missing constant and any disagreement,
+follow the `check_sync.py` shape (including `--other <fc-repo>`), and get the
+same negative verification as every other gate (inject a wrong value → FAIL →
+restore → PASS).
 
 The FC side must not learn the new origin by guessing: it either receives it in
 the ESC HELLO/INFO reply or reads it from the mirrored constant, and the ESC's
-own range checks are authoritative. A version-skewed FC that composes an image
-for the old origin must be refused by the loader's manifest length/CRC checks,
-not silently accepted.
+own range checks are authoritative. An image composed for the old origin is
+**not** refused by the manifest today — its length and CRC are both valid — so
+the refusal has to come from the loader's reset-vector check (§1.2, §6 G6) once
+that exists. No part of this proposal may be read as claiming that check is
+already in place.
 
 ### 3.6 Settings page and ISP: NO-GO stays in force
 
 Nothing in this proposal changes the Task 1 ruling:
 
 - the vendored `stcgal` erase carries no address/length/page operand, so an
-  install cannot spare `[0xFFF800, 0x1000000)`;
+  install **cannot be range-limited**. The extent the erase really reaches over
+  `[0xFFF800, 0x1000000)` is unconfirmed: this proposal does not claim it
+  necessarily erases the settings page, only that it cannot be shown to spare
+  it;
 - there is no read/backup path for the 512-byte settings page;
-- therefore **every install and recovery with the current tools stays blocked**
+- therefore **every install and recovery with the current tools stays NO-GO**
   (loader-only, app-only and combined alike), and no deployable package may be
-  prepared.
+  prepared. The gate is "the settings page cannot be proven to survive", which
+  stands on its own and does not depend on the measured extent.
 
-The settings page also constrains the layout: because the tool's erase is
-unrestricted, *every* install — including the first bootstrap install of the
-bootloader itself — reaches the settings page. A bigger loader window makes the
-install no easier and no harder; it does make the wasted work larger if the gate
-is resolved differently later, which is one more reason not to pre-commit an
-origin.
+The settings page also constrains the layout: because the erase cannot be
+bounded, *every* install — including the first bootstrap install of the
+bootloader itself — is exposed to that unproven region. A bigger loader window
+makes the install no easier and no harder; it does make the wasted work larger
+if the gate is resolved differently later, which is one more reason not to
+pre-commit an origin.
 
 ## 4. Options
 
@@ -318,11 +418,14 @@ without the maintenance state; that is a separate decision).
   measured floors in the capacity record, growth is **at least 6,144 B** (`0xFF2800`)
   and realistically more once the IAP backend and UART driver are in; the
   minimum app capacity falls from 58,880 B accordingly and must be re-checked
-  against the actual AM32 image size, which is the binding constraint nobody has
-  measured yet.
-- **Benefit:** only option that yields an independent loader with update
-  capability, i.e. the property the whole design was approved for. Recovery
-  after a corrupt app does not require a working app.
+  against the image that will actually be installed, which is the binding
+  constraint. No relocated BootApp image has been measured; the recorded
+  DirectApp sizes are full-chip sizes and are not that measurement.
+- **Benefit:** it is the only option whose window is derived from a real merged
+  measurement, and it keeps the loader independent of the app for recovery, so a
+  corrupt app can still be replaced over the transport. (Option C also keeps a
+  self-sufficient loader, but with an unmeasured number; Option B gives the
+  independence up.)
 - **Risk:** the app-window shrink is the real decision, not the origin itself;
   if the merged loader grows past ~`0xFF3400`, the remaining app window may not
   hold the AM32 image. That has to be measured, not assumed.
@@ -341,9 +444,9 @@ an update by itself.
 - **Benefit:** no layout change at all; no risk to archived images; smallest
   possible diff to the shared constants (none).
 - **Verdict:** rejected as the primary direction. It is recorded because it is
-  the only option that is implementable *today* without a merged measurement,
-  and it is a legitimate fallback if the merged loader cannot fit alongside a
-  workable app image.
+  the only option that changes **no** shared constant and needs no merged
+  measurement at all, and it is a legitimate fallback if the merged loader
+  cannot fit alongside a workable app image.
 
 ### Option C — reserve generous slack now (fixed window, no measurement)
 
@@ -358,8 +461,9 @@ merged loader is expected to fit without a second contract change.
   matter if the merge is blocked for a long time.
 - **Verdict:** rejected. It is a guess dressed as a decision, and the capacity
   record's whole point is that guesses about this layout have been wrong before.
-  It is only defensible if a measurement is *impossible* rather than merely
-  unfinished.
+  Like Option B it needs no measurement, which is exactly what makes it
+  dangerous: it is achievable today and unjustified today. It is only defensible
+  if a measurement is *impossible* rather than merely unfinished.
 
 ### Recommendation
 
@@ -368,10 +472,11 @@ part of the recommendation rather than of Option A generally:
 
 1. the origin is chosen from a **merged loader map**, never from the measured
    floors (`0xFF2800`, `0xFF2A00` are thereby excluded as final values);
-2. before that origin is committed to the shared headers, the **actual app image
-   size** is measured and checked against the reduced app window — otherwise
-   Option A can be "approved" into a layout that cannot hold the only image it
-   is supposed to run, i.e. Option B's problem with Option A's cost.
+2. before that origin is committed to the shared headers, the **image that will
+   actually be installed** is measured and checked against the reduced app
+   window — otherwise Option A can be "approved" into a layout that cannot hold
+   the only image it is supposed to run, i.e. Option B's problem with Option A's
+   cost. No relocated BootApp image has been measured yet.
 
 If condition 2 fails, the fallback is Option B with an explicit, written
 acknowledgement that loader-independent recovery is not provided.
@@ -385,13 +490,19 @@ Listed so the scope is reviewable, not as an implementation plan:
 | `firmware/Inc/escupdate_protocol.h` | `ESCUPDATE_APP_ORIGIN` (and the derived `ESCUPDATE_MAX_IMAGE_BYTES`) |
 | `firmware/Bootloader/AI8051U_Bootloader.uvproj` | `ReserveString` start |
 | `firmware/BootApp/AI8051U_BootApp.uvproj` | `CodeBaseAddress`, `INTVECTOR(APP_ORIGIN - 0xFF0000)`, `ReserveString` |
-| `firmware/Bootloader/Src/` new trampoline source | fixed-slot `LJMP` table at `0xFF0003+8n` targeting `APP_ORIGIN+3+8n`; counted in the merged map |
-| `firmware/DirectApp/tools/image_manifest.py` | `APP_ORIGIN` derivation and the region table in the docstring |
-| `firmware/Bootloader/tools/verify_boot_profiles.py` | the meaning of `BC-01`'s window derivation and `BH-05`'s vector-base formula; the capacity verdict flips from REFUSED to a measured fit |
+| `firmware/BootApp/START251.A51` | `CSEG AT 1000H` → `CSEG AT <origin offset>H`; the reset `LJMP` comes from this segment, not from `CodeBaseAddress`/`INTVECTOR` |
+| `firmware/Bootloader/Src/` new trampoline source | fixed-slot `LJMP` table at `0xFF0003+8n` targeting `APP_ORIGIN+3+8n`; counted in the merged map, including the repacking of the code now linked at the window base |
+| `firmware/Bootloader/Src/bootloader_iap.c` | reset-vector check before the commit marker is programmed (§6 G6) — new code, not a constant |
+| `firmware/Bootloader/Src/boot_window.c` | reset-vector re-check in `boot_window_decide()` on every boot (§6 G6) — new code |
+| `firmware/DirectApp/tools/image_manifest.py` | `APP_ORIGIN` derivation and the region table in the docstring; its reset-vector rule stays host-only |
+| `firmware/Bootloader/tools/verify_boot_profiles.py`, `test_verify_boot_profiles.py` | the hardcoded origin/vector-base/reset-section values behind `BC-01`, `BH-05`, `BP-*`; the capacity verdict flips from REFUSED to a measured fit only under G1 |
+| `firmware/Bootloader/tools/verify_bootloader_validation.py` | the asserted reset section (`0x1000`) and the quoted images it checks |
 | `firmware/Bootloader/LOADER_WINDOW_CAPACITY.md` | superseded by a merged measurement, not deleted |
-| `tools/escupdate/run_host_tests.py` | only if the assertion shape changes; it already compares macros to Python |
-| `docs/ESC_BUS_PROTOCOL.md` + FC copy, FC driver constants | kept byte-identical, `check_sync.py --other` PASS |
-| `firmware/DirectApp/**`, `bench-variants/**`, `manifest.json`, `ref/` | **no change** |
+| `tools/escupdate/run_host_tests.py` | the macro/Python layout pair; only its expected values, if the assertion shape already reads the constants |
+| `tools/escupdate/check_layout_constants.py` (new) | paired ESC/FC constant check (§3.5): header, `image_manifest.py`, both `.uvproj`, `START251.A51`, FC `UPDATE_MAX_IMAGE_LENGTH` |
+| `<fc>/libraries/AP_ESCBase/ESCBase_UpdateSession.h` | `UPDATE_MAX_IMAGE_LENGTH` (hardcoded, currently `0xE600` in commit `fce1a2585c`) |
+| `docs/ESC_BUS_PROTOCOL.md` + FC copy | kept byte-identical, `check_sync.py --other` PASS — but that check does **not** cover the layout constants. It changes **only if** the wire/manifest is extended with a trusted origin/ABI (§6 G6 alternative), which is a protocol change and not part of this proposal |
+| `firmware/DirectApp/**` (except `tools/image_manifest.py`), `bench-variants/**`, `manifest.json`, `ref/` | **no change** |
 
 ## 6. Non-negotiable acceptance gates
 
@@ -426,18 +537,39 @@ it can fail.
   in the merged loader map and lies entirely below `APP_ORIGIN`; the loader
   enables no interrupt; the hand-off sequence is traceable in the listing. A
   bench hand-off measurement is a separate, later gate.
-- **G6 — ABI and compatibility.** `ESCUPDATE_MANIFEST_ABI` / boot ABI reflects
-  the new origin, and an image built for the old origin is refused by the
-  manifest/CRC path rather than mis-run. Archived images and DirectApp stay
-  byte-identical (`verify_direct_app.py` = `0 failure(s)`, `manifest.json`
-  unmodified, `ref/` untouched per `C-01`).
-- **G7 — two-repository sync.** `check_sync.py` (both copies of the protocol
-  doc and the vector generator) and `check_sync.py --other <fc>` PASS in the same
-  commit as the constants; `run_host_tests.py`'s layout assertion passes against
-  the new pair.
+- **G6 — the loader enforces the image's origin itself.** This does not exist
+  today (§1.2); it is new code, not a description of current behaviour. Three
+  parts, all required:
+  1. before the commit marker is programmed, the loader reads the three bytes at
+     `ESCUPDATE_APP_ORIGIN`, requires `0x02` and a jump target inside
+     `[APP_ORIGIN, APP_LIMIT)`, and fails the update (the manifest stays
+     pending or absent) otherwise;
+  2. every boot performs the same three-byte check inside
+     `boot_window_decide()`, independently of the CRC, so a manifest committed
+     by a different loader cannot start a stale-origin image;
+  3. the host-only rule in `image_manifest.validate_bootapp_hex()` is **not**
+     counted as either part — a host file check is not loader protection.
+  The alternative, extending the wire/manifest with a trusted origin or image
+  ABI, is a protocol change (§5) and only supersedes 1–2 if it is equally
+  fail-closed; it is not proposed here. Archived images and DirectApp must stay
+  byte-identical under all of this (`verify_direct_app.py` = `0 failure(s)`,
+  `manifest.json` unmodified, `ref/` untouched per `C-01`).
+- **G7 — paired constants, two repositories.** `check_sync.py` compares the two
+  copies of the protocol document and the vector generator; it does not read
+  `ESCUPDATE_APP_ORIGIN`, `ESCUPDATE_APP_LIMIT` or `ESCUPDATE_MAX_IMAGE_BYTES`,
+  and `tools/escupdate/run_host_tests.py` compares only the ESC header against
+  the ESC Python constants. The new `tools/escupdate/check_layout_constants.py`
+  (§3.5, §5) must compare the ESC header, `image_manifest.py`, both `.uvproj`
+  files, `START251.A51` and the flight-controller `UPDATE_MAX_IMAGE_LENGTH`, and
+  must land in the same commit as the constants. `check_sync.py` and
+  `check_sync.py --other <fc>` stay PASS, and the paired check gets the same
+  negative verification as G3.
 - **G8 — host tests, no hardware.** New arithmetic/range host tests for the new
   origin, including the "image shorter than window" and "request straddles
-  `0xFFF600`" cases. No ISP, no port, no motor; `--run` is never passed.
+  `0xFFF600`" cases, plus the G6 reset-vector cases: image shorter than three
+  bytes, first byte not `0x02`, target below `APP_ORIGIN`, target at
+  `APP_LIMIT`, target at `APP_LIMIT-1`, and a read error on the first three
+  bytes. No ISP, no port, no motor; `--run` is never passed.
 
 G5's bench item and the Task 1 settings gate are the two things this proposal
 deliberately leaves open: it cannot be completed, only reviewed.
@@ -448,6 +580,16 @@ deliberately leaves open: it cannot be completed, only reviewed.
   protocol header or source file was changed for it.
 - No merged loader exists; no functional loader map exists; no deployable or
   installable image exists; nothing here may be flashed.
+- No claim that an old-origin image is refused today. It is not: the ERASE wire
+  carries no origin or ABI and the loader checks only the pending record and a
+  CRC (§1.2). G6 is the missing work, not an existing property.
+- No relocated BootApp image has been measured. The archived DirectApp sizes
+  are full-chip sizes and are not a measurement of a relocated BootApp.
+- No claim that the ISP erase physically reaches the settings page. The NO-GO
+  rests on that extent being unprovable, which is sufficient on its own (§3.6).
+- No `EA` invariant across a hand-off: the validation profile contains no
+  hand-off, and its `EA`-clear property is a statement about that image only
+  (§2.3).
 - `0xFF2800` and `0xFF2A00` are measured floors — maintenance boundary alone,
   and boundary plus the 787-byte loader-only code — not addresses.
 - No hardware behaviour: no IAP command executed, no page erased or programmed,
@@ -474,7 +616,8 @@ python3 -B firmware/Bootloader/tools/verify_bootloader_validation.py
 On the unmodified layout the expected results are `39 checks, 0 failure(s)`,
 `Ran 58 tests ... OK`, and `27 checks, 0 failure(s)`. A different verdict
 without gates G1–G8 being satisfied is the failure this document is meant to
-make visible.
+make visible. `tools/escupdate/check_layout_constants.py` (G7) does not exist
+yet; until it does, nothing checks the flight-controller constant.
 
 `BC-01`..`BC-08` must still report the 4 KiB REFUSED verdict with the same
 numbers, because nothing in this proposal moved a constant. If a future
