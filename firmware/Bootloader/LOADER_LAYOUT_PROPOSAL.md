@@ -27,12 +27,25 @@ scratch builds also measured the µVision `CodeBaseAddress` field as inert, so
 The **exact** `ESCUPDATE_APP_ORIGIN` and the **exact** identity-record encoding
 remain unapproved. This document fixes the shape of the check and its evidence
 chain, not a number or a byte layout. Two ABI names are used at proposal level
-only: `ESCUPDATE_MANIFEST_ABI` is the existing wire/storage format ABI of the
-16-byte manifest record (`firmware/Inc/escupdate_protocol.h`, currently `1`),
-and `ESCUPDATE_IMAGE_ABI` is a **proposal placeholder** for a separate
-image/layout contract (origin, hardware-slot convention, identity-record
-encoding). Neither its name, width nor value is approved, and no such constant
-exists in either repository today.
+only: `ESCUPDATE_MANIFEST_ABI` is the wire/storage format version of the
+manifest record (`firmware/Inc/escupdate_protocol.h`, currently `1`, which
+identifies exactly the 16-byte layout decoded by
+`escupdate_manifest_decode()`), and `ESCUPDATE_IMAGE_ABI` is a **proposal
+placeholder** for a separate image/layout contract (origin, hardware-slot
+convention, identity-record encoding). Neither its name, width nor value is
+approved, and no such constant exists in either repository today.
+
+G6 changes the manifest record's length and layout (it adds the target origin
+and image ABI), and a changed record length/layout is a **new manifest format**:
+it cannot keep `ESCUPDATE_MANIFEST_ABI = 1`, because that value is the only
+field that distinguishes one record layout from another and a decoder given the
+wrong layout would misinterpret bytes rather than refuse them. The new format
+therefore needs its own manifest-format version. **No numeric value for it is
+assigned by this document**; it is fixed in the same change that changes the
+record. Both sides must refuse a version they do not implement — a new loader
+refuses a legacy `1` record and a legacy consumer refuses the new one — instead
+of reinterpreting it. This is a manifest-format change, not an image change:
+`ESCUPDATE_IMAGE_ABI` stays a separate contract.
 
 Baseline: `eab8682` (`docs(bootloader): correct the layout proposal against
 loader evidence`), on top of `2879390`, `43219d8`, `2aadcb3`, `870a844` and
@@ -172,7 +185,7 @@ them, and the acceptance gates in §6 fail closed if any of them changes:
 | Hardware interrupt slots | `0xFF0003 + 8n` | loader (R2); see §2.3 | never assigned to the app in this proposal |
 | Bootloader | `[0xFF0000, APP_ORIGIN)` | loader | never erased or programmed by anything but full-chip ISP |
 | Application / BootApp | `[APP_ORIGIN, 0xFFF600)` | app image named by the manifest | the only **application** region the loader may erase/program (`bootloader_iap_app_range_ok` / `bootloader_iap_app_erase_page_ok`) |
-| Manifest page | `[0xFFF600, 0xFFF800)` | loader | the loader's only other writable region: one 512 B page (`bootloader_iap_manifest_page_ok`); 16-byte record at `0xFFF600`, committed last |
+| Manifest page | `[0xFFF600, 0xFFF800)` | loader | the loader's only other writable region: one 512 B page (`bootloader_iap_manifest_page_ok`); one manifest record at `0xFFF600`, committed last. The **page** is the invariant, not the record length: today the record is 16 B at `ESCUPDATE_MANIFEST_ABI = 1`, and G6's longer record is a new manifest format that must carry a new manifest-format version (§2.4) |
 | Protected tail / settings | `[0xFFF800, 0x1000000)` | application | never erased or programmed by loader, BootApp or manifest code |
 
 The manifest page is **loader-writable by design** and is not a protected
@@ -213,14 +226,14 @@ Derived consequences, all of which must be updated in one commit (§5):
 |---|---|---|
 | `firmware/Inc/escupdate_protocol.h` | `ESCUPDATE_APP_ORIGIN` | `MAX_IMAGE_BYTES` and every range check derive from it |
 | `firmware/DirectApp/tools/image_manifest.py` | `APP_ORIGIN = APP_BANK + 0x1000` → new offset; `APP_LIMIT` unchanged | the HEX validator accepts only `[APP_ORIGIN, APP_LIMIT)` |
-| `firmware/BootApp/AI8051U_BootApp.uvproj` | `INTVECTOR(APP_ORIGIN - 0xFF0000)` (today `0x1000`), `ReserveString = 0xFF0000-<origin-1>,0xFFF600-0xFFFFFF`; **not** `CodeBaseAddress` | `ReserveString` is what makes it *impossible* to link a BootApp below its own origin; the placement itself must come from the segment offsets and be read back from the map (§2.4, G9) |
+| `firmware/BootApp/AI8051U_BootApp.uvproj` | `INTVECTOR(APP_ORIGIN - 0xFF0000)` (today `0x1000`), `ReserveString = 0xFF0000-<origin-1>,0xFFF600-0xFFFFFF`; **not** `CodeBaseAddress` | `ReserveString` declares which ranges the link is meant to leave alone, but it is **not** a hard guard: L251 `RESERVE` refuses nothing, it reports `*** WARNING L30: MEMORY SPACE OVERLAP` (and `*** OVERLAP ***` in the map) when an absolute `AT` segment lands in a reserved range, and the link still completes. A BootApp linked below its own origin can therefore be produced and merely warned about — including through the reset `CSEG AT` and the `?PR?BOOTAPPID SEGMENT CODE AT` segment, which are absolute. The guarantee is the clean map/HEX required by G9 (`BH-09`) and `BH-05`: no `*** OVERLAP ***` row, no `L30` warning, reset and marker at their exact addresses. Placement itself must come from the segment offsets and be read back from the map (§2.4, G9) |
 | `firmware/BootApp/START251.A51` | `CSEG AT 1000H` → `CSEG AT <origin offset>H`, plus a second named absolute segment after the reset pair, `?PR?BOOTAPPID SEGMENT CODE AT (APP_ORIGIN_REC + IDENTITY_OFFSET)` (§2.4, G9) | this file carries the measured placement controls: `CSEG AT` moves the reset `LJMP`, `SEGMENT CODE AT` places the identity record at a full 24-bit address, and neither `INTVECTOR` nor `CodeBaseAddress` moves the reset |
-| `firmware/Bootloader/tools/verify_boot_profiles.py`, `test_verify_boot_profiles.py`, `verify_bootloader_validation.py` | the hardcoded `APP_ORIGIN`/`VECTOR_OFFSET`/reset-section values and the docstrings that quote `0xFF1000`/`1000H`, plus the new `BH-09` marker map/HEX gate | they assert the *old* origin; left alone they either fail loudly or keep passing against a stale constant |
+| `firmware/Bootloader/tools/verify_boot_profiles.py`, `test_verify_boot_profiles.py`, `verify_bootloader_validation.py` | the hardcoded `APP_ORIGIN`/`VECTOR_OFFSET`/reset-section values and the docstrings that quote `0xFF1000`/`1000H`, plus the new `BH-09` marker map/HEX gate and its `WARNING L30` / `*** OVERLAP ***` detection | they assert the *old* origin; left alone they either fail loudly or keep passing against a stale constant |
 | `firmware/Bootloader/Src/bootloader_iap.c`, `firmware/Bootloader/Src/boot_window.c` | manifest target origin/image-ABI comparison and image origin-identity record validation at commit and at every boot; `image_length` floor before the record read (§2.4, §6 G6) | the CRC range is derived from the origin but nothing today rejects an old-origin image; this layer owns the **durable** checks, not the declaration check |
-| `firmware/Inc/escupdate_maint.h`, `firmware/Src/escupdate_maint.c`, `firmware/Src/escupdate_maint_adapter.c` | the pre-erase declared origin/image-ABI comparison and the identity length floor, before any durable callback, plus carrying both fields in the semantic message and the `erase_app` callback (§2.4) | this is where ERASE is admitted and where `erase_app` is invoked, so a check that lives only in the Bootloader files runs **after** the app window is already erased. `bootloader_iap` never sees the declaration |
-| `firmware/Inc/escupdate_protocol.h`, `firmware/Src/escupdate_protocol.c` | `ESCUPDATE_APP_ORIGIN`; `ESCUPDATE_IMAGE_ABI` (proposal name); `escupdate_message_t` ERASE target-origin/image-ABI fields; `escupdate_session_t` retention; `escupdate_manifest_t` origin/image-ABI fields and `ESCUPDATE_MANIFEST_LEN`/encode/decode (§2.4) | the manifest format and the semantic message are the two carriers between the wire and the commit; a field missing here cannot reach the Bootloader check |
+| `firmware/Inc/escupdate_maint.h`, `firmware/Src/escupdate_maint.c`, `firmware/Src/escupdate_maint_adapter.c` | the pre-erase declared origin/image-ABI comparison and the identity length floor **before `escupdate_session_accept()`** (so a refusal changes no session state) and before any durable callback, plus carrying both fields in the semantic message and the `erase_app` callback (§2.4) | this is where ERASE is admitted and where `erase_app` is invoked, so a check that lives only in the Bootloader files runs **after** the app window is already erased. `bootloader_iap` never sees the declaration |
+| `firmware/Inc/escupdate_protocol.h`, `firmware/Src/escupdate_protocol.c` | `ESCUPDATE_APP_ORIGIN`; `ESCUPDATE_IMAGE_ABI` (proposal name); `escupdate_message_t` ERASE target-origin/image-ABI fields; `escupdate_session_t` retention; `escupdate_manifest_t` origin/image-ABI fields and `ESCUPDATE_MANIFEST_LEN`/encode/decode with a **new manifest-format version** for the new length/layout (§2.4) | the manifest format and the semantic message are the two carriers between the wire and the commit; a field missing here cannot reach the Bootloader check, and a widened record under the old version cannot be told apart from the 16-byte one |
 | `tools/escupdate/loader_transaction.h`, `tools/escupdate/loader_transaction.c` | the host transaction's pending and committed manifest builders, and the erase callback it passes to the gate (§2.4) | it composes the real gate with the real record builders; left unchanged it builds manifests without the new fields and its tests would prove a shape the product cannot use |
-| `firmware/Bootloader/AI8051U_Bootloader.uvproj` | `ReserveString = <origin>-0xFFFFFF` | the loader must be *prevented* from linking into the app window |
+| `firmware/Bootloader/AI8051U_Bootloader.uvproj` | `ReserveString = <origin>-0xFFFFFF` | the loader is meant not to link into the app window; as with the BootApp side this is a declaration that L251 enforces only by warning (`L30`), so the map/HEX must be checked, not the reserve |
 | `tools/escupdate/run_host_tests.py` | layout assertion reads the macros and Python constants and compares | existing guard, must keep comparing the real pair; it is ESC-local, so it cannot see the flight-controller copy (§3.5) |
 | `tools/escupdate/check_layout_constants.py` (new) | paired check across ESC header, Python constants, both projects, `START251.A51`, `ESCUPDATE_IMAGE_ABI`, the identity-record offset/size and the flight-controller origin/image ABI/maximum | `check_sync.py` does not read any of these constants (§3.5) |
 | flight-controller repo | `libraries/AP_ESCBase/ESCBase_UpdateSession.h` `UPDATE_MAX_IMAGE_LENGTH`, plus the origin and image-ABI constants the proposal adds, mirrored doc if it carries one | the maximum length is hardcoded there, not derived, and not compared by any current check; a maximum alone cannot identify a target origin or image ABI (§3.5) |
@@ -246,11 +259,16 @@ offsets, or by an explicitly documented `CLASSES(CODE(...))` control whose
 base those offsets are relative to, and the result must always be asserted
 from the map (G9); a change that touches only `CodeBaseAddress` moves nothing.
 
-Note the asymmetry: the loader's reserve is `[origin, 0x1000000)` — it must not
-link into the app window *or* the manifest/tail. The BootApp's reserve is
-`[0xFF0000, origin)` plus `[0xFFF600, 0x1000000)` — it must not link into the
-loader or the manifest/tail. Both directions are needed; today only the
-BootApp side is expressed that way.
+Note the asymmetry: the loader's reserve is `[origin, 0x1000000)` — it is not
+meant to link into the app window *or* the manifest/tail. The BootApp's reserve
+is `[0xFF0000, origin)` plus `[0xFFF600, 0x1000000)` — it is not meant to link
+into the loader or the manifest/tail. Both directions are needed; today only the
+BootApp side is expressed that way. Neither reserve is a link barrier: an
+absolute `AT` segment that lands in a reserved range produces
+`*** WARNING L30: MEMORY SPACE OVERLAP` plus `*** OVERLAP ***` in the map and
+the link still completes with exit status 0, so "a reserved range makes it
+impossible to link there" is not a property this proposal relies on. The
+enforcement is the clean map/HEX in G3/G9.
 
 ### 2.3 Hardware vectors, relocation and the trampoline question
 
@@ -271,7 +289,23 @@ two mechanisms are therefore not interchangeable:
 | Mechanism | How it works | Cost | Consequence |
 |---|---|---|---|
 | **R1 — relocated app table only** | the app links its `?PR?IV?` table at `APP_ORIGIN + 3 + 8n`; no loader-owned slot code | no loader-window bytes for vectors | only safe for an app that never enables an interrupt; hardware would otherwise enter whatever the loader linked at `0xFF0003+8n` |
-| **R2 — loader-owned trampolines (required for the product app)** | the loader places an `LJMP` at every implemented hardware slot `0xFF0003+8n`; the target is the app's relocated entry `APP_ORIGIN + 3 + 8n` | 3 bytes per implemented slot at 8-byte spacing, permanently inside the loader window; the block spans up to the highest implemented vector | requires `APP_ORIGIN` (or the derived slot base) as a shared constant and must be counted in the merged measurement |
+| **R2 — loader-owned trampolines (required for the product app)** | the loader places an `LJMP` at every implemented hardware slot `0xFF0003+8n`; the target is the app's relocated entry `APP_ORIGIN + 3 + 8n`, so the 16-bit operand written at the slot is `APP_ORIGIN + 3 + 8n - 0xFF0000` | 3 bytes per implemented slot at 8-byte spacing, permanently inside the loader window; the block spans up to the highest implemented vector | requires `APP_ORIGIN` (or the derived slot base) as a shared constant and must be counted in the merged measurement |
+
+Three different 16-bit operands appear in this design and only one of them is
+the reset/vector base offset:
+
+| Operand | Value for `APP_ORIGIN = 0xFF2A00`, slot `n` | Where it belongs |
+|---|---|---|
+| `CSEG AT` / `INTVECTOR(...)` base offset | `2A00H` (`APP_ORIGIN - 0xFF0000`) | the app's own startup and its `?PR?IV?` table placement |
+| reset `LJMP` operand at `APP_ORIGIN` | the app's entry, produced by the link — not this formula | the app image's first three bytes |
+| trampoline `LJMP` operand at `0xFF0003 + 8n` | `2A03H + 8n` (`APP_ORIGIN + 3 + 8n - 0xFF0000`) | each loader-owned slot, and it changes with `n` |
+
+Using the base offset as the trampoline operand would send **every** slot to the
+app's reset entry instead of to its own vector entry — the gate's target check
+must therefore compare against `APP_ORIGIN + 3 + 8n`, not against
+`APP_ORIGIN` or `APP_ORIGIN - 0xFF0000`. The encoding shape is confirmed by the
+archived BootApp: `02 34 9C` at `0xFF1000` is `LJMP 0xFF349C`, i.e. the operand
+bytes are the low 16 bits of an absolute target, not a class-relative offset.
 
 The two current maintenance maps show **zero** `?PR?IV?` sections because each
 profile is a maintenance boundary only and links no interrupt handler. That
@@ -366,13 +400,31 @@ The identity must be a fixed-size record built into the image itself:
 | record check | detects a torn or partially programmed record; in addition to the whole-image CRC | algorithm unapproved |
 
 The record carries the **image ABI**; the manifest separately carries the
-existing **manifest-format ABI** (`ESCUPDATE_MANIFEST_ABI`, the 16-byte
-record's storage format). G6 stores and compares both, which is why the
-proposal keeps two names: `ESCUPDATE_MANIFEST_ABI` stays the manifest
-wire/storage format (value `1` today, unchanged by this proposal) and
+**manifest-format ABI** (`ESCUPDATE_MANIFEST_ABI`, which today versions the
+16-byte record layout). G6 stores and compares both, which is why the proposal
+keeps two names: `ESCUPDATE_MANIFEST_ABI` stays the manifest-format version and
 `ESCUPDATE_IMAGE_ABI` is the origin/build contract (new name, value
 unapproved). Reusing one number for both would silently tie a manifest layout
 change to an image rebuild and make one of the two checks meaningless.
+
+G6's longer record is a **different manifest format**, so it needs a new
+manifest-format version; that value is not assigned here. What the change must
+not do is keep `1` for the widened record: `escupdate_manifest_decode()`
+requires `decoded.abi == ESCUPDATE_MANIFEST_ABI` and `len ==
+ESCUPDATE_MANIFEST_LEN` against a fixed byte layout, so reusing `1` would make
+the ABI field unable to tell the layouts apart and leave the only remaining
+discriminator — the length — doing a job it was not defined for. The same
+change must therefore: bump the manifest-format version for the new record
+length/layout; have every decoder refuse a version it does not implement,
+including refusing a legacy `1` record rather than reinterpreting its bytes;
+and keep the commit field's byte position consistent across the pieces that
+encode it — `BOOTLOADER_IAP_COMMIT_OFFSET = 14` with
+`BOOTLOADER_IAP_COMMIT_BYTES = 2` in `firmware/Bootloader/Inc/bootloader_iap.h`
+and the commit at `ESCUPDATE_MANIFEST_LEN - 2` in
+`tools/escupdate/iap_model.c`. Those two spellings agree only at the current
+length; a widened record must define **one** commit offset used by the header,
+the product decoder and the host model, because a divergence would put the
+marker where neither the invalidation readback nor the boot check expects it.
 
 The record lives at `APP_ORIGIN + IDENTITY_OFFSET`. `IDENTITY_OFFSET` is a
 shared constant, is not `0..2` (those bytes are the reset `LJMP`), and the
@@ -449,12 +501,16 @@ name is exactly `?PR?BOOTAPPID`; it starts at exactly
 `APP_ORIGIN + IDENTITY_OFFSET`; its length is exactly `record_size`; its map
 row carries `BYTE AT..` in memory class `CODE` (byte-aligned, absolute
 placement); the reset section is
-still `APP_ORIGIN`–`APP_ORIGIN + 2` with `OFFS..`; no `L30` segment and no
-overlap appears; the marker lies wholly outside the reserved vector window
-(G5) and ends below `0xFFF600`; and every record byte is an explicit HEX
+still `APP_ORIGIN`–`APP_ORIGIN + 2` with `OFFS..`; the link output carries no
+`WARNING L30` and the map carries no `*** OVERLAP ***` row, so the map/HEX is
+clean rather than merely complete; the marker lies wholly outside the reserved
+vector window (G5) and ends below `0xFFF600`; and every record byte is an
+explicit HEX
 record, not a hole. The negative test must move the segment, change its length,
 drop it, move `APP_ORIGIN` without moving it, and overlap it with the reset
-pair or the vector window, observing FAIL before restoring PASS.
+pair or the vector window, observing FAIL before restoring PASS. An overlap
+case is a **warning-only** link (`RESERVE` does not refuse it), so `BH-09` has
+to detect `L30`/`*** OVERLAP ***` itself; a clean exit code proves nothing.
 On the host, `validate_bootapp_hex()` must require every record byte to be
 explicitly present at `APP_ORIGIN + IDENTITY_OFFSET`, decode it, and require
 `origin == APP_ORIGIN`, a supported encoding version, the expected image ABI
@@ -491,6 +547,23 @@ short image leaves the current manifest and the running app untouched — the
 loader returns the failure and calls no durable callback at all. Only an ERASE
 that passes all three may reach `erase_app`.
 
+**The check must run before the session accepts the ERASE, not just before the
+callback.** `escupdate_session_accept()` (`firmware/Src/escupdate_protocol.c`)
+is the call that moves the session from `ACTIVE` to `ERASING`, and ERASE is
+accepted only in `ACTIVE`; it reads `msg->length` into `session.image_length`
+and returns `ESCUPDATE_OK` before `escupdate_maint_accept_erase()` ever reaches
+`erase_app`. So a declaration check placed between the two — the natural
+reading of "before the durable callback" — would refuse **after** the state
+change: the session would already be `ERASING`, a retransmitted ERASE would be
+rejected with `ESCUPDATE_ERR_STATE`, and "resend ERASE" would not work. The
+check therefore reads the declaration and `length` from the message and runs
+**before** `escupdate_session_accept()`, so a refusal performs no state change
+and no durable callback. On refusal the caller receives a failure result and
+the ESC does not replay or retry the request on its own; the flight controller
+resends with a matching declaration, and is free to treat the refusal as fatal
+and run its own fail-closed recovery (lock, re-`ENTER`, or no update at all)
+without needing anything from the ESC.
+
 That comparison cannot live only in `bootloader_iap.c`. It must happen in the
 ESC semantic/update path that admits ERASE and invokes the durable callback —
 `escupdate_maint_accept_erase()` in `firmware/Src/escupdate_maint.c`, or the
@@ -505,11 +578,11 @@ The fields have to travel the whole way, and every hop is a real change:
 |---|---|---|
 | Wire payload | `escbus_maint_erase_t { token, image_length, image_crc32 }`, decoded by `escbus_maint_decode_erase()` (`firmware/Inc/escbus.h`, `firmware/Src/escbus.c`) | adds the target origin and image ABI, and the payload length changes |
 | Semantic message | `escupdate_message_t` (`firmware/Inc/escupdate_protocol.h`) carries ERASE as `length = image_length`, `offset = image_crc32` and nothing else | adds the same two values; `escupdate_session_t` retains them for the later hops |
-| Gate comparison | `escupdate_maint_accept_erase()` passes `gate->session.image_length`/`image_crc32` straight to the callback | compares origin, image ABI and the length floor first, and refuses without calling the callback |
+| Gate comparison | `escupdate_maint_accept_erase()` calls `escupdate_session_accept()` first (which moves `ACTIVE` → `ERASING`), then passes `gate->session.image_length`/`image_crc32` straight to the callback | compares the message's declared origin, image ABI and the length floor **before** `escupdate_session_accept()`, so a refusal changes no session state and calls no callback |
 | Durable callback | `escupdate_maint_erase_fn(void *context, uint16_t image_length, uint32_t image_crc32)` (`firmware/Inc/escupdate_maint.h`) | must carry the declared target origin and image ABI as well; the exact parameter order/types are unapproved, but an API without the two values cannot satisfy G6 |
 | Adapter | `escupdate_maint_adapter.c` copies `erase.image_length`/`erase.image_crc32` into the message | also copies the two new payload fields |
 | Host transaction | `tools/escupdate/loader_transaction.c` builds the pending record in the erase callback and the committed record in `commit_manifest` from `magic`, `abi = ESCUPDATE_MANIFEST_ABI`, length, CRC and generation | both builders also write the target origin and image ABI the request declared |
-| Manifest record | `escupdate_manifest_t { magic, abi, image_length, crc32, generation }`, `ESCUPDATE_MANIFEST_LEN = 16`, `escupdate_manifest_encode_pending()`/`encode_committed()`/`decode()` | adds target origin and image ABI fields and a new length; `abi` keeps its manifest-format meaning |
+| Manifest record | `escupdate_manifest_t { magic, abi, image_length, crc32, generation }`, `ESCUPDATE_MANIFEST_LEN = 16`, `ESCUPDATE_MANIFEST_ABI = 1`, `escupdate_manifest_encode_pending()`/`encode_committed()`/`decode()`, commit field at `BOOTLOADER_IAP_COMMIT_OFFSET = 14` (`firmware/Bootloader/Inc/bootloader_iap.h`) and at `ESCUPDATE_MANIFEST_LEN - 2` (`tools/escupdate/iap_model.c`) | adds target origin and image ABI fields and a new length; the new length/layout takes a **new manifest-format version** (value unapproved) and every decoder refuses the versions it does not implement, legacy `1` included; one commit offset is defined once and used by the header, the product encode/decode and the host model (`BOOTLOADER_IAP_COMMIT_OFFSET`, `BOOTLOADER_IAP_COMMIT_BYTES`, `ESCUPDATE_MANIFEST_LEN`) |
 | Bootloader | `bootloader_iap_manifest_commit()` compares the pending record with its own re-encode plus a CRC; `boot_window_decide()`/`bootloader_iap_boot_check()` decode it and compare a CRC | compares the manifest's origin/image ABI with the record and with its compiled values at commit and at every boot |
 
 Until every hop exists, no part of G6 is implemented. `bootloader_iap.c` can
@@ -542,7 +615,24 @@ programmed, `bootloader_iap_manifest_commit()` reads the record back from
 flash (not from the sender's buffer), validates it against the loader's
 compiled origin/image ABI, requires the manifest's recorded target origin and
 image ABI to agree with the record, and only then accepts the CRC and commits.
-A read failure or a failed commit leaves the manifest pending or absent. The
+The two failure classes after that point are not the same and the proposal does
+not merge them. A failure **before the commit field is programmed** — a
+pending-record read failure, a record or CRC mismatch, a failed length floor —
+leaves the manifest pending: bytes `0..13` are never rewritten, the commit
+field still holds `0xFFFF`, and the record still decodes as pending. A failure
+**at or after the commit-field program, including a failed readback of it**,
+leaves the durable state **unknown**, because the two marker bytes may already
+be written even though the module reported an error. That case must not be
+described as leaving a pending or absent manifest, as a lock that survives a
+reset, or as needing an erase to clean up: none of those follows from the
+marker having possibly landed. What holds there is weaker and provable — the
+failure is reported, no success ACK is sent, the session never enters its live
+`RUN` state in that power cycle, and no automatic replay is attempted. A later
+independent boot then applies the ordinary boot policy to whatever is in
+flash: a durable marker whose manifest format, recorded origin/image ABI,
+length floor, record content and whole-image CRC all verify may start the
+image — that is a fully verified committed image, not a stale one — and
+anything that does not verify keeps the loader in loader mode. The
 loader never writes the record separately, so the install path cannot relabel
 an old image.
 
@@ -580,7 +670,9 @@ case this design covers.
 
 **Unapproved.** `IDENTITY_OFFSET`, record size, magic bytes, field widths and
 endianness, record-check algorithm, the `ESCUPDATE_IMAGE_ABI` name and value,
-the pre-erase wire encoding of origin/image ABI, the manifest encoding/length and the
+the pre-erase wire encoding of origin/image ABI, the manifest encoding/length,
+the manifest-format version number that length requires, the commit offset the
+widened record uses, and the
 final `APP_ORIGIN` are all unapproved. G8 must pin the record encoding with
 host tests before it is used. No BootApp image contains the record, no loader
 code reads one, and no protocol document carries the pre-erase field today:
@@ -636,9 +728,10 @@ must satisfy:
 | power loss during app erase/program | manifest pending (`FFFF`) or absent → loader stays in loader | resend the update; app never runs partially |
 | app CRC mismatch at boot | loader stays in loader, one-shot decision latched | resend the update |
 | torn manifest write | commit bytes not `5A A5` → decoder rejects | resend the update and re-commit |
-| **wrong pre-erase origin/image-ABI declaration** (G6) | no durable callback runs: the manifest page is not invalidated and the app window is not erased; the running app stays intact | resend ERASE with the declaration that matches the loader; nothing to repair |
-| **truthful declaration, lying image payload** (wrong or short identity record, G6) | the app window **is** erased, the commit is refused, the manifest stays pending or absent and the loader stays in loader mode | retry from ERASE with a correct image; the old app cannot be restored without the transport |
-| **record read failure or commit failure** (G6) | pending/absent manifest, loader mode | retry; the commit marker is only programmed once the record and CRC pass |
+| **wrong pre-erase origin/image-ABI declaration** (G6) | the declaration and length check runs before `escupdate_session_accept()`, so no durable callback runs, the manifest page is not invalidated, the app window is not erased, and the session does not leave `ACTIVE`; the running app stays intact | the ESC sends no automatic replay; the FC resends ERASE with the declaration that matches the loader, which the unchanged `ACTIVE` session can accept. No lock/`ENTER` cycle and no repair is required by the ESC, though the FC may run its own fail-closed recovery instead |
+| **truthful declaration, lying image payload** (wrong or short identity record, G6) | the app window **is** erased, the commit is refused at the record/CRC check **before the commit field is programmed**, so the marker stays `0xFFFF`, the manifest decodes as pending and the loader stays in loader mode | retry from ERASE with a correct image; the old app cannot be restored without the transport |
+| **record/CRC failure before the commit field is programmed** (G6) | pending manifest (commit field still `0xFFFF`), loader mode | retry from ERASE with a correct image; the marker is only programmed once the record and CRC pass |
+| **commit field programmed, then program/readback failure** (G6) | durable state **unknown**: the marker may or may not be live; no success ACK is sent and the session does not reach live `RUN` in that power cycle | no automatic replay and no erase added by this proposal; if a later independent boot finds a marker that verifies completely, ordinary boot policy may start that image, otherwise the loader stays in loader mode |
 | **committed record mismatch at boot** (G6) | loader stays in loader; the app is never started | resend the image or repair the manifest over the transport |
 | loader erased or corrupted | reset enters garbage; no loader | **full-chip ISP only** (manual, no software path) — and that ISP path is itself **currently NO-GO** under the Task 1 settings gate (§3.6) |
 | manifest page erased by a bug | no valid manifest → loader stays in loader mode | re-commit an image over the transport; no ISP step is needed or admissible for this row |
@@ -877,21 +970,23 @@ none of them is approved by this document.
 
 | File | Change |
 |---|---|
-| `firmware/Inc/escupdate_protocol.h` | `ESCUPDATE_APP_ORIGIN` and `ESCUPDATE_MAX_IMAGE_BYTES`; `ESCUPDATE_IMAGE_ABI` (proposal name, separate from the unchanged `ESCUPDATE_MANIFEST_ABI`); identity-record offset/size constants; ERASE target origin/image-ABI fields in `escupdate_message_t`/`escupdate_session_t`; `escupdate_manifest_t` target origin/image-ABI fields and the resulting `ESCUPDATE_MANIFEST_LEN` change. Exact names, values and encodings unapproved |
+| `firmware/Inc/escupdate_protocol.h` | `ESCUPDATE_APP_ORIGIN` and `ESCUPDATE_MAX_IMAGE_BYTES`; `ESCUPDATE_IMAGE_ABI` (proposal name, separate from the manifest-format ABI); a **new `ESCUPDATE_MANIFEST_ABI` value** for the new record length/layout (the current `1` identifies only the 16-byte layout) and the one commit offset the header, product and host model share; identity-record offset/size constants; ERASE target origin/image-ABI fields in `escupdate_message_t`/`escupdate_session_t`; `escupdate_manifest_t` target origin/image-ABI fields and the resulting `ESCUPDATE_MANIFEST_LEN` change. Exact names, values and encodings unapproved |
 | `firmware/Inc/escbus.h`, `firmware/Src/escbus.c` **(protocol)** | ERASE payload struct (`escbus_maint_erase_t`), decoder (`escbus_maint_decode_erase()`) and encoder: target origin + image ABI |
 | `tools/escbus/gen_vectors.py` and the generated frame vectors **(protocol)** | ERASE vector with target origin and image ABI; `check_sync.py` must stay PASS with the FC copy |
-| `firmware/Src/escupdate_protocol.c` **(protocol)** | ERASE accepts and retains target origin and image ABI; manifest encode/decode carries them |
+| `firmware/Src/escupdate_protocol.c` **(protocol)** | ERASE accepts and retains target origin and image ABI; manifest encode/decode carries them under the new manifest-format version, and `escupdate_manifest_decode()` refuses any version it does not implement (legacy `1` included) instead of decoding it as the new layout |
 | `firmware/Inc/escupdate_maint.h` **(protocol)** | `escupdate_maint_erase_fn` gains the declared target origin and image ABI, so the durable callback carries what the pre-erase check admitted; exact parameter order/types unapproved |
-| `firmware/Src/escupdate_maint.c`, `firmware/Src/escupdate_maint_adapter.c` **(protocol)** | `escupdate_maint_accept_erase()` compares the declared origin and image ABI and the `IDENTITY_OFFSET + record_size` length floor **before** invoking `erase_app`, and refuses without calling any durable callback; the adapter decodes and forwards the two new ERASE payload fields into `escupdate_message_t` |
+| `firmware/Src/escupdate_maint.c`, `firmware/Src/escupdate_maint_adapter.c` **(protocol)** | `escupdate_maint_accept_erase()` compares the declared origin and image ABI and the `IDENTITY_OFFSET + record_size` length floor **before `escupdate_session_accept()`** (which is what moves `ACTIVE` → `ERASING`), so a refusal neither changes session state nor calls a durable callback, and a corrected ERASE can still be accepted; the adapter decodes and forwards the two new ERASE payload fields into `escupdate_message_t` |
 | `firmware/Bootloader/AI8051U_Bootloader.uvproj` | `ReserveString` start |
-| `firmware/BootApp/AI8051U_BootApp.uvproj` | `INTVECTOR(APP_ORIGIN - 0xFF0000)` and `ReserveString`. `CodeBaseAddress` is not a relocation control (§2.2); if the field is retained it must agree with the map-proved CODE base and must never be the only place the origin appears |
+| `firmware/BootApp/AI8051U_BootApp.uvproj` | `INTVECTOR(APP_ORIGIN - 0xFF0000)` and `ReserveString`. `ReserveString` is a declaration, not a guard: L251 only warns (`*** WARNING L30` / `*** OVERLAP ***`) and still links, so the origin is enforced by the clean map/HEX in G9, not by the reserve. `CodeBaseAddress` is not a relocation control (§2.2); if the field is retained it must agree with the map-proved CODE base and must never be the only place the origin appears |
 | `firmware/BootApp/START251.A51` | `CSEG AT 1000H` → `CSEG AT <origin offset>H` (the reset `LJMP` comes from this segment, not from `INTVECTOR`), plus the `?PR?BOOTAPPID SEGMENT CODE AT (APP_ORIGIN_REC + IDENTITY_OFFSET)` / `RSEG` / `DB` record segment declared **after** the reset pair (§2.4, G9) |
-| `firmware/Bootloader/Src/` new trampoline source | fixed-slot `LJMP` table at `0xFF0003+8n` targeting `APP_ORIGIN+3+8n`; counted in the merged map, including the repacking of the code now linked at the window base |
+| `firmware/Bootloader/Src/` new trampoline source | fixed-slot `LJMP` table at `0xFF0003+8n` whose operand is `APP_ORIGIN + 3 + 8n - 0xFF0000` (decoding to `APP_ORIGIN + 3 + 8n`, not to `APP_ORIGIN` and not to the `INTVECTOR` base offset `APP_ORIGIN - 0xFF0000`); counted in the merged map, including the repacking of the code now linked at the window base |
 | `firmware/Bootloader/Src/bootloader_iap.c` | manifest target origin/image-ABI comparison and the identity record read back from flash before the commit marker is programmed: require the length floor, validate magic/version/origin/image ABI/check and match the manifest's recorded target origin/image ABI (§2.4, §6 G6) — new code, not a constant. The pre-erase declaration check itself is in the ESC path above, not here |
 | `firmware/Bootloader/Src/boot_window.c` | recorded target origin/image-ABI check plus the same record validation in `boot_window_decide()` on every boot, in addition to the manifest CRC (§2.4, §6 G6) — new code |
-| `tools/escupdate/loader_transaction.h`, `tools/escupdate/loader_transaction.c` | the host transaction's pending and committed manifest builders and its `erase_app` callback must carry the declared target origin and image ABI (§2.4); the callback returns FAILED without touching the model when the declaration does not match |
+| `firmware/Bootloader/Inc/bootloader_iap.h` | `BOOTLOADER_IAP_COMMIT_OFFSET`/`BOOTLOADER_IAP_COMMIT_BYTES` and the manifest-length constants: the commit offset moves with the widened record and must be defined once, used by the invalidation readback, the commit program and the boot decode | it currently hardcodes `14`/`2` for the 16-byte record; left alone it writes and reads the marker at an offset the new layout does not use |
+| `tools/escupdate/iap_model.c` | the host flash model's manifest sizes and its commit position (`ESCUPDATE_MANIFEST_LEN - 2`) must use the same single commit offset as the header, so the model proves the product's marker location rather than a second spelling of it | the model lives in a different expression from the product; at the current length they agree, and a widened record silently makes them disagree |
+| `tools/escupdate/loader_transaction.h`, `tools/escupdate/loader_transaction.c` | the host transaction's pending and committed manifest builders and its `erase_app` callback must carry the declared target origin and image ABI (§2.4), emit the new manifest-format version, and refuse a declaration mismatch before any model change; the callback returns FAILED without touching the model when the declaration does not match |
 | `firmware/DirectApp/tools/image_manifest.py` | `APP_ORIGIN` derivation, the region table in the docstring, and validation of the literal identity record at the fixed address; its reset-vector rule stays a host-only container check |
-| `firmware/Bootloader/tools/verify_boot_profiles.py`, `test_verify_boot_profiles.py` | the hardcoded origin/vector-base/reset-section values behind `BC-01`, `BH-05`, `BP-*`; the new `BH-09` gate for the `?PR?BOOTAPPID` section at `APP_ORIGIN + IDENTITY_OFFSET` with the negative map/HEX tests of G8/G9; the capacity verdict flips from REFUSED to a measured fit only under G1 |
+| `firmware/Bootloader/tools/verify_boot_profiles.py`, `test_verify_boot_profiles.py` | the hardcoded origin/vector-base/reset-section values behind `BC-01`, `BH-05`, `BP-*`; the new `BH-09` gate for the `?PR?BOOTAPPID` section at `APP_ORIGIN + IDENTITY_OFFSET`, including its `WARNING L30` / `*** OVERLAP ***` and missing-section detection, with the negative map/HEX tests of G8/G9; the capacity verdict flips from REFUSED to a measured fit only under G1 |
 | `firmware/Bootloader/tools/verify_bootloader_validation.py` | the asserted reset section (`0x1000`) and the quoted images it checks |
 | `firmware/Bootloader/LOADER_WINDOW_CAPACITY.md` | superseded by a merged measurement, not deleted |
 | `tools/escupdate/run_host_tests.py` | the macro/Python layout pair and the identity-record constants; pre-erase refusal, record, commit and boot cases; only its expected values, if the assertion shape already reads the constants |
@@ -940,10 +1035,16 @@ it can fail.
   programs `[0xFF0000, APP_ORIGIN)`) is the same gate.
 - **G5 — vector/hand-off evidence.** The map shows the reset `LJMP` at
   `0xFF0000` and, for the app, at `APP_ORIGIN`; the loader contains a 3-byte
-  `LJMP` at every implemented hardware slot `0xFF0003 + 8n`, targeting the
-  app's relocated entry `APP_ORIGIN + 3 + 8n` (the C251 operand is
-  `APP_ORIGIN - 0xFF0000`, not `APP_ORIGIN`); the trampoline block is counted
-  in the merged loader map and lies entirely below `APP_ORIGIN`.
+  `LJMP` at every implemented hardware slot `0xFF0003 + 8n` whose 16-bit
+  operand targets the app's relocated entry `APP_ORIGIN + 3 + 8n - 0xFF0000`,
+  so the decoded target is `APP_ORIGIN + 3 + 8n` and changes with `n`. That
+  operand is **not** the `INTVECTOR(...)`/`CSEG AT` operand
+  `APP_ORIGIN - 0xFF0000`, which is a base offset from the CODE class base and
+  names the app's reset entry: using it at a slot would send every vector to
+  the app reset instead of to its own entry, and the gate must decode each slot
+  operand and compare it against `APP_ORIGIN + 3 + 8n`, not against
+  `APP_ORIGIN` or against the base offset. The trampoline block is counted in
+  the merged loader map and lies entirely below `APP_ORIGIN`.
 
   The current maps are the reason this is about displacement, not spare bytes.
   Neither links a `?PR?IV?` section, yet `AI8051U_Bootloader.map` starts
@@ -961,11 +1062,22 @@ it can fail.
   be relied on to report a collision with a later absolute segment, so the
   placement rule must be **static**: the identity record at
   `APP_ORIGIN + IDENTITY_OFFSET` must lie entirely outside
-  `[APP_ORIGIN + 3, APP_ORIGIN + 3 + 8 * (VECTOR_MAX + 1))`, where
-  `VECTOR_MAX` is the largest vector number the C251 `INTVECTOR` table can
-  place for this part — fixed from the toolchain/part definition, not from the
-  currently linked handlers, and unapproved here. `BH-09` fails closed if that
-  range cannot be established (G9).
+  `[APP_ORIGIN + 3, APP_ORIGIN + 3 + 8 * (VECTOR_MAX + 1))`.
+
+  `VECTOR_MAX` is a **compiler** limit, not a silicon one, and the two must not
+  be conflated. C251 `INTERRUPT(n)` accepts indices `0..31`, so the `INTVECTOR`
+  table can place at most 32 entries, and `firmware/Mcu/8051u/Src/stc8051u_it.c`
+  states exactly that: the AI8051U also exposes vectors `32+` (P4INT = 41,
+  `DMA_UR1T` = 50, `DMA_UR1R` = 51, the ones that file keeps masked) which
+  cannot be encoded by C251 at all. The gate therefore establishes
+  `VECTOR_MAX = 31` from the compiler's index range and the source's stated
+  `0..31`, reserves `[APP_ORIGIN + 3, APP_ORIGIN + 3 + 8 * 32)`, and proves
+  coverage for those 32 compiler indices only. It must not claim the part's
+  full interrupt set, must not assume every silicon slot is reachable or
+  supported, and must not assume that a vector the part exposes above 31 would
+  arrive anywhere the trampolines could serve. If a real app ever needs one, a
+  different transfer mechanism is required and this proposal does not provide
+  it. `BH-09` fails closed if the reserved range cannot be established (G9).
 
   The loader must run with `EA = 0` from reset through the hand-off `LJMP` and
   enable no interrupt. The current validation image's `EA`-clear property is a
@@ -995,7 +1107,17 @@ it can fail.
      alone is not fail-closed: the old app would already be gone when the image
      record is first readable. The length floor belongs in this same check
      because ERASE already carries `image_length`; without it a short image with
-     a correct origin/image ABI is erased and then rejected at commit. This is a
+     a correct origin/image ABI is erased and then rejected at commit.
+
+     The check must also run **before `escupdate_session_accept()`**, not merely
+     before `erase_app`. That call is what moves the session `ACTIVE` →
+     `ERASING` (ERASE is accepted only in `ACTIVE`), so a check placed after it
+     would refuse with the session already advanced: a second ERASE would then
+     fail with `ESCUPDATE_ERR_STATE` and "resend ERASE" would be false. The
+     check reads the declaration and `length` from the semantic message, so a
+     refusal changes no session state and calls no callback; the ESC sends no
+     automatic replay, and the FC may either resend into the still-`ACTIVE`
+     session or run its own fail-closed recovery. This is a
      wire/manifest/protocol change across every hop listed in §2.4
      (`escbus_maint_erase_t`, `escupdate_message_t`,
      `escupdate_maint_erase_fn`, the adapter, the host transaction, the
@@ -1026,13 +1148,25 @@ it can fail.
      ABI to agree with the record, and requires
      `image_length >= IDENTITY_OFFSET + record_size`. The full-image CRC is
      computed from flash over `[APP_ORIGIN, APP_ORIGIN + image_length)` and
-     therefore covers the record. A record read failure or a failed commit
-     leaves the manifest pending or absent. The loader never writes the record
+     therefore covers the record. Failures before the commit field is
+     programmed leave the manifest pending (bytes `0..13` are never rewritten,
+     the marker stays `0xFFFF`). A failure at or after the commit-field program
+     — an error return, or a failed readback of the two marker bytes — leaves
+     the durable state **unknown**, so G6 does not claim a pending or absent
+     manifest, a persistent lock or an added erase for it; it requires only
+     that the failure is reported, that no success ACK is sent, that the
+     session does not reach live `RUN` in that power cycle, and that no replay
+     is automatic. A later independent boot applies the ordinary boot policy: a
+     durable marker that passes the complete check may start that image, and
+     anything else stays in loader mode. The loader never writes the record
      separately, so the install path cannot relabel an old image.
   4. **Every boot.** `boot_window_decide()` and
      `bootloader_iap_boot_check()` must decode the manifest, require its
-     recorded target origin and image ABI to equal the loader's compiled
-     values, require `image_length` to cover the record, validate the record at
+     manifest-format version to be one the loader implements (a legacy `1`
+     record and an unknown version are both refused, not reinterpreted),
+     require its recorded target origin and image ABI to equal the loader's
+     compiled values, require `image_length` to cover the record, validate the
+     record at
      the fixed address, and then verify the full-image CRC before returning
      BOOT_APP. A record mismatch, a read failure or a CRC mismatch keeps the
      loader in loader mode, so a manifest committed by a different loader — or
@@ -1072,24 +1206,44 @@ it can fail.
   origin, including the "image shorter than window" and "request straddles
   `0xFFF600`" cases, plus the G6 cases. Pre-erase: ERASE with wrong origin,
   wrong image ABI or a missing field is refused before any durable callback —
-  neither the manifest-invalidation nor the erase callback is invoked, and the
-  model/current app is byte-identical afterwards; ERASE with the correct
-  declaration is the only one that reaches them. **Pre-erase short length:**
-  ERASE with the correct origin and image ABI but
+  neither the manifest-invalidation nor the erase callback is invoked, the
+  model/current app is byte-identical afterwards, and the session state is
+  unchanged (still `ACTIVE`, because the check runs before
+  `escupdate_session_accept()`); ERASE with the correct
+  declaration is the only one that reaches them, and a second, corrected ERASE
+  is accepted without a lock/`ENTER` cycle. The refusal path sends nothing on
+  its own — no automatic replay — and the case must also assert that the
+  session did not advance to `ERASING`, since a check placed after
+  `escupdate_session_accept()` would pass the callback assertions and still
+  break the retry. **Pre-erase short length:** ERASE with the correct origin
+  and image ABI but
   `image_length < IDENTITY_OFFSET + record_size` is refused with the same
-  no-callback, app-intact result — it must not be erased first and rejected at
-  commit. Record (truthful declaration, lying payload): record absent or a
-  `0xFF` hole at the fixed address; bad magic; bad encoding version; literal
+  no-callback, state-unchanged, app-intact result — it must not be erased first
+  and rejected at commit. Record (truthful declaration, lying payload): record
+  absent or a `0xFF` hole at the fixed address; bad magic; bad encoding
+  version; literal
   `origin` below/above `APP_ORIGIN`, including the measured old origin
   `0xFF1000`; the offset `0x1000` written where the absolute address belongs;
   wrong image ABI; failed record check; read error at the record; and a valid
   record at exactly the minimum image length. A manifest whose `image_length`
   is below the floor is also refused at commit, because the commit path
-  re-checks it. In every one of these the app is already erased but the commit
-  is refused, the manifest stays pending or absent and the loader remains in
-  loader mode for a retry. Commit: a failed commit write and a failed commit
-  readback each leave no committed record. The stale-`LJMP`
-  image from §1.2 (target in range, old record origin) must be rejected at
+  re-checks it. In every one of these the commit is refused **before the commit
+  field is programmed**, so the app is already erased, the marker is still
+  `0xFFFF`, the manifest decodes as pending and the loader remains in loader
+  mode for a retry. **Manifest format:** a record in the new length/layout
+  carrying the legacy `ESCUPDATE_MANIFEST_ABI == 1`, a legacy 16-byte record
+  offered to the new decoder, and an unknown version each decode as a manifest
+  error rather than being accepted or reinterpreted; encode/decode and the
+  commit field use the one offset the header and host model share, so a record
+  whose marker sits at a different offset is refused. Commit: a failed commit
+  write and a failed commit readback are two different cases and the tests must
+  say so — the first leaves a marker the module could not write, the second
+  leaves a marker it could not confirm, and neither may be asserted to leave
+  "no committed record". For both, the test asserts the reported failure, no
+  success ACK, no live `RUN` and no automatic replay, and — separately — that a
+  later independent boot either starts the image (only when every check
+  passes) or stays in loader mode. The stale-`LJMP` image from §1.2 (target in
+  range, old record origin) must be rejected at
   commit even when the wire/manifest declaration claims the new origin. A
   record byte altered after the CRC is computed must fail the full-image CRC.
   Boot: recorded target origin/image ABI mismatch, record origin/image-ABI
@@ -1104,8 +1258,12 @@ it can fail.
   `APP_ORIGIN + IDENTITY_OFFSET`; a record length different from
   `record_size`; a map row without `BYTE AT..` or in the wrong memory class;
   the section overlapping the reset pair; the section inside the vector
-  window; the section ending at or above `0xFFF600`; the section dropped
-  (`REMOVEUNUSED`); a missing explicit HEX record for a marker byte; and
+  window; the section ending at or above `0xFFF600`; the section absent from
+  the map and HEX for any cause (the fixture may omit it directly — no drop
+  mechanism is assumed, since the scratch link kept an unreferenced absolute
+  segment and `REMOVEUNUSED` was not measured to remove it); a missing explicit
+  HEX record for a marker byte; a map or link output that only carries
+  `WARNING L30` / `*** OVERLAP ***` instead of failing; and
   `APP_ORIGIN` changed with the segment left where it was — the stale-constant
   shape this gate exists for. The same cases cover `BH-03`/`BH-05`/`BH-06`
   against the new origin, because a map that still proves the old reset or
@@ -1135,12 +1293,19 @@ it can fail.
   map shows all of: `?PR?BOOTAPPID` starting at exactly
   `APP_ORIGIN + IDENTITY_OFFSET`; length exactly `record_size`; the map row
   carrying `BYTE AT..` in memory class `CODE`; `?CO?START251?4` still at
-  `APP_ORIGIN`–`APP_ORIGIN + 2` with `OFFS..`; no `L30` segment and no
-  overlap; the marker wholly outside the vector window (G5) and ending below
-  `0xFFF600`; and the HEX carrying an explicit record for every marker byte.
-  An unreferenced marker segment is exposed to L251 `REMOVEUNUSED`, which
-  would drop it while the image still links; `BH-09` must FAIL on the absent
-  section rather than treat a shorter map as a pass. `BH-09` joins the same
+  `APP_ORIGIN`–`APP_ORIGIN + 2` with `OFFS..`; no `WARNING L30` in the link
+  output and no `*** OVERLAP ***` row in the map; the marker wholly outside the
+  vector window (G5) and ending below `0xFFF600`; and the HEX carrying an
+  explicit record for every marker byte.
+  `RESERVE` only warns: L251 completes a link that overlaps a reserved range
+  with `*** WARNING L30: MEMORY SPACE OVERLAP`, so the gate must read the map
+  and the warning output and may not treat a zero exit status as "no overlap".
+  A missing marker section is the failure to detect, not the proof: an
+  unreferenced absolute segment **may** be dropped, but the scratch link kept
+  `?PR?BOOTAPPID`, so no drop mechanism is assumed. `BH-09` must FAIL whenever
+  the section is absent for any cause — removal, rename, and the map/HEX
+  fixture's own synthetic omission alike — instead of treating a shorter map as
+  a pass. `BH-09` joins the same
   negative-verification practice as G3, with the cases listed under G8, and
   the map assertion must read the real `?PR?BOOTAPPID` row rather than infer
   placement from the reset or vector rows.
@@ -1191,9 +1356,26 @@ deliberately leaves open: it cannot be completed, only reviewed.
   links.
 - No exact `IDENTITY_OFFSET`, record size, magic, encoding,
   `ESCUPDATE_IMAGE_ABI` name/value, manifest origin/image-ABI encoding,
-  pre-erase wire encoding or final `ESCUPDATE_APP_ORIGIN` is approved.
-  `ESCUPDATE_MANIFEST_ABI` keeps its manifest-format meaning. No BootApp image
+  pre-erase wire encoding, new manifest-format version, widened commit offset
+  or final `ESCUPDATE_APP_ORIGIN` is approved.
+  `ESCUPDATE_MANIFEST_ABI` stays a manifest-format version — it is the thing
+  that must change with the record length/layout, not a number this proposal
+  picks. No BootApp image
   contains a record and no loader code reads one.
+- No claim that a reserved range prevents a bad link. L251 `RESERVE` only warns
+  (`*** WARNING L30: MEMORY SPACE OVERLAP`, `*** OVERLAP ***` in the map) and
+  links anyway, so a BootApp below its own origin is producible; G9's clean
+  map/HEX is the guard (§2.2). No claim either that `REMOVEUNUSED` necessarily
+  drops an absolute `AT` segment — the scratch link kept it, so `BH-09` treats
+  an absent section as a failure instead of relying on a removal mechanism.
+- No claim about the durable state after a commit-field program attempt fails.
+  The marker may be written even when the module reports a readback failure, so
+  the proposal claims only no success ACK, no live `RUN` in that power cycle and
+  no automatic replay — not a pending/absent manifest, not a persistent lock,
+  and not that an erase follows (§2.4, §3.3, G6, G8).
+- No claim that the trampoline table covers the part's whole interrupt set.
+  It covers the 32 C251 `INTERRUPT(n)` indices `0..31`; the AI8051U vectors
+  above 31 cannot be encoded by C251 and are not served (G5).
 - No relocated BootApp image has been measured. The archived DirectApp sizes
   are full-chip sizes and are not a measurement of a relocated BootApp.
 - No claim that the ISP erase physically reaches the settings page. The NO-GO
