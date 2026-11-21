@@ -77,6 +77,7 @@ static void bootloader_iap_c251_set_address(uint32_t address)
 
 static uint8_t bootloader_iap_c251_erase_page(void *context,
                                              uint32_t page_address)
+    ESCUPDATE_C251_REENTRANT
 {
     uint8_t failed;
 
@@ -108,6 +109,7 @@ static uint8_t bootloader_iap_c251_erase_page(void *context,
 static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
                                            const uint8_t *bytes,
                                            uint16_t length)
+    ESCUPDATE_C251_REENTRANT
 {
     uint16_t index;
     uint8_t failed;
@@ -146,6 +148,7 @@ static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
 
 static uint8_t bootloader_iap_c251_read(void *context, uint32_t address,
                                         uint8_t *bytes, uint16_t length)
+    ESCUPDATE_C251_REENTRANT
 {
     const uint8_t volatile far *source;
     uint16_t index;

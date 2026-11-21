@@ -94,6 +94,7 @@ static void bootloader_runtime_build_frame(escbus_frame_t *frame, uint8_t type,
  * read bound in the tree. */
 static boot_window_read_result_t bootloader_runtime_window_read(
     void *context, uint32_t address, uint8_t *destination, uint16_t length)
+    ESCUPDATE_C251_REENTRANT
 {
     bootloader_runtime_t *runtime;
     const bootloader_iap_flash_t *flash;
@@ -118,7 +119,7 @@ static boot_window_read_result_t bootloader_runtime_window_read(
 /* ---- Durable callbacks injected into the typed gate ---- */
 
 static escupdate_maint_io_result_t bootloader_runtime_safe_outputs(
-    void *context)
+    void *context) ESCUPDATE_C251_REENTRANT
 {
     bootloader_runtime_t *runtime;
 
@@ -137,7 +138,7 @@ static escupdate_maint_io_result_t bootloader_runtime_safe_outputs(
 
 static escupdate_maint_io_result_t bootloader_runtime_erase_app(
     void *context, uint16_t image_length, uint32_t image_crc32,
-    uint32_t target_origin, uint16_t image_abi)
+    uint32_t target_origin, uint16_t image_abi) ESCUPDATE_C251_REENTRANT
 {
     bootloader_runtime_t *runtime;
     escupdate_manifest_t current;
@@ -183,6 +184,7 @@ static escupdate_maint_io_result_t bootloader_runtime_erase_app(
 
 static escupdate_maint_io_result_t bootloader_runtime_write_chunk(
     void *context, uint32_t address, const uint8_t *bytes, uint16_t length)
+    ESCUPDATE_C251_REENTRANT
 {
     bootloader_runtime_t *runtime;
 
@@ -199,6 +201,7 @@ static escupdate_maint_io_result_t bootloader_runtime_write_chunk(
 
 static escupdate_maint_io_result_t bootloader_runtime_verify_app(
     void *context, uint16_t image_length, uint32_t *actual_crc32)
+    ESCUPDATE_C251_REENTRANT
 {
     bootloader_runtime_t *runtime;
 
@@ -216,7 +219,7 @@ static escupdate_maint_io_result_t bootloader_runtime_verify_app(
 
 static escupdate_maint_io_result_t bootloader_runtime_commit_manifest(
     void *context, uint16_t image_length, uint32_t image_crc32,
-    uint32_t target_origin, uint16_t image_abi)
+    uint32_t target_origin, uint16_t image_abi) ESCUPDATE_C251_REENTRANT
 {
     bootloader_runtime_t *runtime;
     escupdate_manifest_t manifest;
@@ -241,7 +244,7 @@ static escupdate_maint_io_result_t bootloader_runtime_commit_manifest(
 }
 
 static escupdate_maint_io_result_t bootloader_runtime_confirm_run(
-    void *context)
+    void *context) ESCUPDATE_C251_REENTRANT
 {
     bootloader_runtime_t *runtime;
 

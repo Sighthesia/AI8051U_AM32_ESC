@@ -183,7 +183,8 @@ uint8_t bootloader_timer_read_raw(uint16_t *raw);
 boot_window_read_result_t bootloader_flash_read(void *context,
                                                 uint32_t address,
                                                 uint8_t *destination,
-                                                uint16_t length);
+                                                uint16_t length)
+    ESCUPDATE_C251_REENTRANT;
 #endif
 
 #endif /* BOOTLOADER_VALIDATION_H */

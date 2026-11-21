@@ -115,14 +115,21 @@ typedef enum bootloader_iap_result {
  * complete write.  The callbacks perform no address policy of their own: the
  * sequencing module checks every request first, and the backend is expected to
  * refuse anything outside the flash.
+ *
+ * Every member is declared with ESCUPDATE_C251_REENTRANT because this module
+ * calls it indirectly with arguments that do not fit in the C251 argument
+ * registers.  Any implementation assigned here must spell the same macro.
  */
 typedef struct bootloader_iap_flash {
     void *context;
-    uint8_t (*erase_page)(void *context, uint32_t page_address);
+    uint8_t (*erase_page)(void *context, uint32_t page_address)
+        ESCUPDATE_C251_REENTRANT;
     uint8_t (*program)(void *context, uint32_t address,
-                       const uint8_t *bytes, uint16_t length);
+                       const uint8_t *bytes, uint16_t length)
+        ESCUPDATE_C251_REENTRANT;
     uint8_t (*read)(void *context, uint32_t address,
-                    uint8_t *bytes, uint16_t length);
+                    uint8_t *bytes, uint16_t length)
+        ESCUPDATE_C251_REENTRANT;
 } bootloader_iap_flash_t;
 
 typedef struct bootloader_iap {

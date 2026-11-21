@@ -199,6 +199,7 @@ boot_window_read_result_t bootloader_flash_read(void *context,
                                                 uint32_t address,
                                                 uint8_t *destination,
                                                 uint16_t length)
+    ESCUPDATE_C251_REENTRANT
 {
     uint8_t volatile far *source;
     uint16_t index;

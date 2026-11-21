@@ -80,7 +80,8 @@ typedef enum escupdate_maint_io_result {
  * DURABLE only when every output is zero, the motor is disarmed and
  * commutation is stopped.
  */
-typedef escupdate_maint_io_result_t (*escupdate_maint_safe_fn)(void *context);
+typedef escupdate_maint_io_result_t (*escupdate_maint_safe_fn)(void *context)
+    ESCUPDATE_C251_REENTRANT;
 
 /*
  * Invalidate the manifest, erase the application window and confirm the
@@ -91,14 +92,15 @@ typedef escupdate_maint_io_result_t (*escupdate_maint_safe_fn)(void *context);
  */
 typedef escupdate_maint_io_result_t (*escupdate_maint_erase_fn)(
     void *context, uint16_t image_length, uint32_t image_crc32,
-    uint32_t target_origin, uint16_t image_abi);
+    uint32_t target_origin, uint16_t image_abi) ESCUPDATE_C251_REENTRANT;
 
 /*
  * Program exactly `length` bytes at the absolute application address and read
  * them back.  Return DURABLE only after the write and its readback succeeded.
  */
 typedef escupdate_maint_io_result_t (*escupdate_maint_write_fn)(
-    void *context, uint32_t address, const uint8_t *bytes, uint16_t length);
+    void *context, uint32_t address, const uint8_t *bytes, uint16_t length)
+    ESCUPDATE_C251_REENTRANT;
 
 /*
  * Read the complete declared application image and compute its CRC32.  Return
@@ -107,7 +109,8 @@ typedef escupdate_maint_io_result_t (*escupdate_maint_write_fn)(
  * from the value.
  */
 typedef escupdate_maint_io_result_t (*escupdate_maint_verify_fn)(
-    void *context, uint16_t image_length, uint32_t *actual_crc32);
+    void *context, uint16_t image_length, uint32_t *actual_crc32)
+    ESCUPDATE_C251_REENTRANT;
 
 /*
  * Write the committed 24-byte manifest last and decode its full readback.
@@ -116,15 +119,23 @@ typedef escupdate_maint_io_result_t (*escupdate_maint_verify_fn)(
  */
 typedef escupdate_maint_io_result_t (*escupdate_maint_commit_fn)(
     void *context, uint16_t image_length, uint32_t image_crc32,
-    uint32_t target_origin, uint16_t image_abi);
+    uint32_t target_origin, uint16_t image_abi) ESCUPDATE_C251_REENTRANT;
 
 /*
  * Re-confirm that the committed manifest is readable and valid before RUN is
  * acknowledged.  This is the pre-jump boundary; the caller performs the jump
  * only after the ACK has been sent.
  */
-typedef escupdate_maint_io_result_t (*escupdate_maint_run_fn)(void *context);
+typedef escupdate_maint_io_result_t (*escupdate_maint_run_fn)(void *context)
+    ESCUPDATE_C251_REENTRANT;
 
+/*
+ * Durable-operation callbacks.  Every member is declared with
+ * ESCUPDATE_C251_REENTRANT because escupdate_maint.c calls it indirectly with
+ * arguments that do not fit in the C251 argument registers; an implementation
+ * assigned here must spell the same macro.  With no ops, or with a null
+ * callback, the affected operation fails closed.
+ */
 typedef struct escupdate_maint_ops {
     void *context;
     escupdate_maint_safe_fn safe_outputs;

@@ -93,6 +93,7 @@ static void bootloader_target_park(void)
 /* ---- Injected hardware callbacks ---- */
 
 static uint8_t bootloader_target_confirm_outputs_safe(void *context)
+    ESCUPDATE_C251_REENTRANT
 {
     (void)context;
     bootloader_hw_safe_outputs();
@@ -101,6 +102,7 @@ static uint8_t bootloader_target_confirm_outputs_safe(void *context)
 
 static uint8_t bootloader_target_tx_frame(void *context, const uint8_t *bytes,
                                           uint8_t length)
+    ESCUPDATE_C251_REENTRANT
 {
     (void)context;
     return bootloader_hw_uart_send_frame(bytes, length,
@@ -108,6 +110,7 @@ static uint8_t bootloader_target_tx_frame(void *context, const uint8_t *bytes,
 }
 
 static void bootloader_target_handoff_app(void *context)
+    ESCUPDATE_C251_REENTRANT
 {
     (void)context;
     bootloader_hw_quiesce_for_handoff();

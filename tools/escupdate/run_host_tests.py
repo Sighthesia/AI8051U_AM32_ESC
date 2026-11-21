@@ -81,6 +81,8 @@ TEST_BOOTLOADER_C = os.path.join(HERE, "test_bootloader_validation.c")
 TEST_MAINT_ADAPTER_C = os.path.join(HERE, "test_escupdate_maint_adapter.c")
 TEST_LOADER_TRANSACTION_C = os.path.join(HERE, "test_loader_transaction.c")
 TEST_BOOTAPP_MAINT_C = os.path.join(HERE, "test_bootapp_maintenance.c")
+TEST_BOOTAPP_RUNTIME_MAINT_C = os.path.join(HERE,
+                                            "test_bootapp_runtime_maint.c")
 TEST_BOOTLOADER_IAP_C = os.path.join(HERE, "test_bootloader_iap.c")
 TEST_BOOTLOADER_RUNTIME_C = os.path.join(HERE,
                                         "test_bootloader_runtime.c")
@@ -95,6 +97,8 @@ BOOT_WINDOW_C = os.path.join(REPO, "firmware", "Bootloader", "Src",
                              "boot_window.c")
 BOOTAPP_MAINT_C = os.path.join(REPO, "firmware", "BootApp", "Src",
                                "bootapp_maintenance.c")
+BOOTAPP_RUNTIME_MAINT_C = os.path.join(REPO, "firmware", "BootApp", "Src",
+                                       "bootapp_runtime_maint.c")
 BOOTAPP_INC = os.path.join(REPO, "firmware", "BootApp", "Inc")
 BOOTLOADER_VALIDATION_C = os.path.join(
     REPO, "firmware", "Bootloader", "Src", "bootloader_validation.c"
@@ -227,9 +231,11 @@ def main() -> int:
     for path in (TEST_C, TEST_IAP_C, TEST_MAINT_C, TEST_WINDOW_C,
                  TEST_BOOTLOADER_C, TEST_MAINT_ADAPTER_C,
                  TEST_LOADER_TRANSACTION_C, TEST_BOOTAPP_MAINT_C,
+                 TEST_BOOTAPP_RUNTIME_MAINT_C,
                  TEST_BOOTLOADER_IAP_C, TEST_BOOTLOADER_RUNTIME_C, SRC_C,
                  MAINT_C, MAINT_ADAPTER_C, ESCBUS_C, IAP_MODEL_C,
                  LOADER_TRANSACTION_C, BOOT_WINDOW_C, BOOTAPP_MAINT_C,
+                 BOOTAPP_RUNTIME_MAINT_C,
                  BOOTLOADER_VALIDATION_C, BOOTLOADER_IAP_C,
                  BOOTLOADER_IAP_C251_C, BOOTLOADER_HANDOFF_MAILBOX_C,
                  BOOTLOADER_RUNTIME_C, IMAGE_MANIFEST):
@@ -292,6 +298,13 @@ def main() -> int:
                                SRC_C, ESCBUS_C],
                               args.keep,
                               extra_includes=[BOOTAPP_INC]):
+            return 1
+        if not _build_and_run(args.cc, flags, workdir,
+                              "test_bootapp_runtime_maint",
+                              TEST_BOOTAPP_RUNTIME_MAINT_C,
+                              [BOOTAPP_RUNTIME_MAINT_C, ESCBUS_C],
+                              args.keep,
+                              extra_includes=[BOOTAPP_INC, BOOTLOADER_INC]):
             return 1
         if not _build_and_run(args.cc, flags, workdir,
                               "test_bootloader_iap", TEST_BOOTLOADER_IAP_C,

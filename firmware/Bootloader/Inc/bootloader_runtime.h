@@ -91,13 +91,18 @@
  * zero/disarmed output state.  tx_frame must return 1 only when the whole frame
  * left the device.  handoff_app must not return; if it does, the runtime treats
  * the hand-off as spent and never calls it again.
+ *
+ * All three are indirect calls with arguments that do not fit in the C251
+ * argument registers, so each member and its implementation must spell
+ * ESCUPDATE_C251_REENTRANT.
  */
 typedef struct bootloader_runtime_io {
     void *context;
     const bootloader_iap_flash_t *flash;
-    uint8_t (*confirm_outputs_safe)(void *context);
-    uint8_t (*tx_frame)(void *context, const uint8_t *bytes, uint8_t length);
-    void (*handoff_app)(void *context);
+    uint8_t (*confirm_outputs_safe)(void *context) ESCUPDATE_C251_REENTRANT;
+    uint8_t (*tx_frame)(void *context, const uint8_t *bytes, uint8_t length)
+        ESCUPDATE_C251_REENTRANT;
+    void (*handoff_app)(void *context) ESCUPDATE_C251_REENTRANT;
 } bootloader_runtime_io_t;
 
 typedef struct bootloader_runtime {

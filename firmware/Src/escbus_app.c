@@ -41,6 +41,10 @@
 #include "sounds.h"
 #include "peripherals.h"
 #endif
+#if ESC_BUS_BOOTAPP_MAINT
+#include "bootapp_runtime_maint.h"
+#include "bootloader_handoff.h"
+#endif
 
 #if ESC_BUS_ENABLED
 
@@ -74,6 +78,190 @@ static uint16_t escbusAppBadCrc(void)
 static uint8_t      escbusCrcErrRecent;  /* 最近 1 s 内出现过 CRC 错 */
 static uint16_t     escbusCrcErrWindow;  /* 1 s = 20000 tick 的计时 */
 static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc */
+#if ESC_BUS_BOOTAPP_MAINT
+/*
+ * 维护入口（ESC_BUS_BOOTAPP_MAINT）。判定规则全在
+ * firmware/BootApp/Src/bootapp_runtime_maint.c，这里只提供三个硬件动作与
+ * CHIPID 读取。
+ *
+ * 三个动作对应界面的三个注入回调：确认输出安全 / 发送一帧 / 写 mailbox 并复位。
+ */
+
+/* P1.7 = CN3.1，经 BAT54 二极管与飞控共用。只能开漏拉低，不能推挽驱动。 */
+#define ESCBUS_MAINT_TX_PIN_MASK      0x80u
+#define ESCBUS_MAINT_FRAME_BYTES      ((uint8_t)BOOTAPP_RUNTIME_MAINT_FRAME_LEN)
+#define ESCBUS_MAINT_TI_POLL_LIMIT    0xFFFFu
+/* 停止位之后的释放等待：按 40 MHz 下循环计数估的 ~30 us，只是软件上界，
+ * 不是标定过的延时（本镜像没有 bootloader 的 1 us TMR0 时基）。 */
+#define ESCBUS_MAINT_STOP_WAIT_POLLS  128u
+
+static bootapp_runtime_maint_t escbusMaint;
+static uint8_t escbusMaintUid[7];
+
+/* 读 CHIPID0..6：在 0x7EFDxx 扩展区，必须先置 EAXFR。读前保存、读后恢复
+ * P_SW2，避免给别处的寄存器访问留下副作用。 */
+static void escbusMaintReadUid(void)
+{
+    uint8_t saved;
+
+    saved = P_SW2;
+    P_SW2 = (uint8_t)(saved | 0x80u);
+    escbusMaintUid[0] = CHIPID0;
+    escbusMaintUid[1] = CHIPID1;
+    escbusMaintUid[2] = CHIPID2;
+    escbusMaintUid[3] = CHIPID3;
+    escbusMaintUid[4] = CHIPID4;
+    escbusMaintUid[5] = CHIPID5;
+    escbusMaintUid[6] = CHIPID6;
+    P_SW2 = saved;
+}
+
+/*
+ * 把输出强制到安全态并回读确认。与 escbusAppEnterTimeout() 做同样的动作，
+ * 但不计超时次数：维护锁定不是链路故障，诊断里的 timeouts 不该被它污染。
+ * 回读而不是假设：写进去的值没有读回来就不算确认。
+ */
+static uint8_t escbusMaintConfirmSafe(void *context)
+{
+    uint8_t safe;
+
+    (void)context;
+
+    /* 先屏蔽可能重新启动换相定时器的中断，与失联路径同一个顺序。 */
+    maskPhaseInterrupts();
+    DISABLE_COM_TIMER_INT();
+
+    newinput = 0;
+    adjusted_input = 0;
+    armed = 0;
+    inputSet = 0;
+#if ESC_BUS_EXTERNAL_RX
+    escbusAppArmingToneCancel();
+    input = 0;
+    duty_cycle = duty_cycle_setpoint = 0;
+    zero_input_count = armed_timeout_count = 0;
+#endif
+    allOff();
+    running = 0;
+    DRV_ENABLE_PIN = 0;
+
+    safe = 1u;
+    if (newinput != 0 || adjusted_input != 0 || armed != 0 || running != 0) {
+        safe = 0u;
+    }
+    if (DRV_ENABLE_PIN != 0) {
+        safe = 0u;
+    }
+    return safe;
+}
+
+/* 释放 P1.7：高阻输入、锁存为高，线上只剩外部上拉。 */
+static void escbusMaintReleaseTx(void)
+{
+    P1M1 |= ESCBUS_MAINT_TX_PIN_MASK;
+    P1M0 &= (uint8_t)~ESCBUS_MAINT_TX_PIN_MASK;
+    P1 |= ESCBUS_MAINT_TX_PIN_MASK;
+}
+
+/*
+ * 发一帧 MAINT_ACK。电气规则与 bootloader 相同：整帧期间 P1.7 开漏
+ * （M1=1、M0=1），锁存保持高电平，所以这条线只会被拉低、不会与飞控对推；
+ * 最后一字节的停止位走过去之后再放回高阻。
+ *
+ * 接收 ISR 会清 TI，所以发送期间必须关掉 ES；每条退出路径都恢复原值。
+ */
+static uint8_t escbusMaintTxFrame(void *context, const uint8_t *bytes,
+                                  uint8_t length)
+{
+    uint8_t index;
+    uint8_t es_enabled;
+    uint16_t polls;
+
+    (void)context;
+    if (bytes == 0 || length == 0u) {
+        return 0u;
+    }
+    if (length > ESCBUS_MAINT_FRAME_BYTES) {
+        return 0u;
+    }
+
+    es_enabled = ES;
+    ES = 0;
+
+    P1 |= ESCBUS_MAINT_TX_PIN_MASK;
+    P1M1 |= ESCBUS_MAINT_TX_PIN_MASK;
+    P1M0 |= ESCBUS_MAINT_TX_PIN_MASK;
+
+    for (index = 0u; index < length; index++) {
+        SBUF = bytes[index];
+        polls = 0u;
+        while (TI == 0) {
+            polls++;
+            if (polls >= ESCBUS_MAINT_TI_POLL_LIMIT) {
+                TI = 0;
+                escbusMaintReleaseTx();
+                ES = es_enabled;
+                return 0u;
+            }
+        }
+        TI = 0;
+    }
+
+    /* TI 在停止位开始时置位：最后一字节还在线上。先等出去再撤掉开漏驱动。 */
+    for (polls = 0u; polls < (uint16_t)ESCBUS_MAINT_STOP_WAIT_POLLS; polls++) {
+        _nop_();
+    }
+    escbusMaintReleaseTx();
+    ES = es_enabled;
+    return 1u;
+}
+
+/*
+ * ENTER 被接受之后：关中断、再确认一次输出安全、把本次握手写进复位后仍
+ * 保留的 XDATA mailbox（0x7FE0），然后软复位进 bootloader。
+ *
+ * 复位由 bootloader_soft_reset() 执行，它不返回。mailbox 写失败就不复位：
+ * 节点留在锁定、输出关闭的状态，而不是回到正常控制。
+ */
+static void escbusMaintWriteMailboxAndReset(void *context, uint8_t node,
+                                            const uint8_t uid[7],
+                                            uint16_t nonce, uint8_t frame_seq)
+{
+    bootloader_handoff_mailbox_t mailbox;
+    uint8_t index;
+
+    (void)context;
+
+    EA = 0;
+    (void)escbusMaintConfirmSafe(0);
+
+    mailbox.node = node;
+    for (index = 0u; index < BOOTLOADER_HANDOFF_UID_LEN; index++) {
+        mailbox.uid[index] = uid[index];
+    }
+    mailbox.nonce = nonce;
+    mailbox.frame_seq = frame_seq;
+
+    if (bootloader_handoff_mailbox_write(&mailbox) != 0u) {
+        bootloader_soft_reset();
+    }
+}
+
+#if !ESC_BUS_EXTERNAL_RX
+/* 把一帧已经解析好的数据交给维护入口（轮询接收路径的回调用）。返回 1 = 这帧
+ * 是发给本机的维护请求，已处理（无论结果是否成功）；返回 0 = 与维护无关，
+ * 调用方按原逻辑处理。前台解析路径不用它，因为那里要在回调前后单独关 ET4。 */
+static uint8_t escbusMaintDispatch(const escbus_frame_t *frame)
+{
+    if (escbus_maint_request_for_me(frame->type, frame->src, frame->dst,
+                                    escbusAppAddress()) == 0u) {
+        return 0u;
+    }
+    (void)bootapp_runtime_maint_handle(&escbusMaint, frame);
+    return 1u;
+}
+#endif
+#endif /* ESC_BUS_BOOTAPP_MAINT */
 #if ESC_BUS_EXTERNAL_RX
 static uint8_t escbusAppReady;
 static escbus_tone_t escbusTone;
@@ -152,6 +340,20 @@ void escbusAppInit(void)
 #if ESC_BUS_EXTERNAL_RX
     escbusAppReady = 1u;
     escbusUartRxStart();
+#endif
+#if ESC_BUS_BOOTAPP_MAINT
+    {
+        bootapp_runtime_maint_ops_t maintOps;
+
+        /* 身份先于传输：没有 UID 就不该应答任何握手。 */
+        escbusMaintReadUid();
+        maintOps.context = 0;
+        maintOps.confirm_safe_outputs = escbusMaintConfirmSafe;
+        maintOps.tx_frame = escbusMaintTxFrame;
+        maintOps.write_mailbox_and_reset = escbusMaintWriteMailboxAndReset;
+        bootapp_runtime_maint_init(&escbusMaint, escbusAppAddress(),
+                                   escbusMaintUid, &maintOps);
+    }
 #endif
 }
 
@@ -411,6 +613,16 @@ void escbusAppTick(void)
     escbus_frame_t frame;
     escbus_tel_t tel;
     uint8_t avail;
+#if ESC_BUS_BOOTAPP_MAINT
+    uint8_t maint_locked;
+
+    /* 锁定期间每 tick 把输出拉回安全态：别的路径（例如既有的解锁逻辑）再
+     * 改一次这些全局量，也不会让电机重新上电。 */
+    maint_locked = bootapp_runtime_maint_is_locked(&escbusMaint);
+    if (maint_locked != 0u) {
+        (void)escbusMaintConfirmSafe(0);
+    }
+#endif
 
     /*
      * 发送与接收的先后顺序：先推进发送，再收。
@@ -428,6 +640,19 @@ void escbusAppTick(void)
         }
         RI = 0;
         if (escbus_feed(&escbusRx, SBUF, &frame, escbusAppAddress()) == ESCBUS_OK) {
+#if ESC_BUS_BOOTAPP_MAINT
+            if (escbusMaintDispatch(&frame) != 0u) {
+                maint_locked = bootapp_runtime_maint_is_locked(&escbusMaint);
+                if (maint_locked != 0u) {
+                    (void)escbusMaintConfirmSafe(0);
+                }
+                continue;
+            }
+            if (maint_locked != 0u) {
+                /* 锁定期间 CTRL 不处理，也就没有 TEL 回传。 */
+                continue;
+            }
+#endif
             if (frame.type == ESCBUS_TYPE_CTRL) {
                 escbusAppHandleCtrl(&frame);
 
@@ -494,6 +719,9 @@ void escbusAppProcess(void)
 #if !ESC_BUS_COMPACT_CTRL
     escbus_frame_t frame;
 #endif
+#if !ESC_BUS_COMPACT_CTRL && ESC_BUS_BOOTAPP_MAINT
+    escbus_status_t status;
+#endif
 #if ESC_BUS_COMPACT_CTRL
     escbus_compact_ctrl_t ctrl;
 #endif
@@ -527,8 +755,19 @@ void escbusAppProcess(void)
             ET4 = timer_enabled;
         }
 #else
+#if ESC_BUS_BOOTAPP_MAINT
+        status = escbus_feed(&escbusRx, byte, &frame, escbusAppAddress());
+        if (status == ESCBUS_OK && frame.type == ESCBUS_TYPE_CTRL) {
+#else
         if (escbus_feed(&escbusRx, byte, &frame, escbusAppAddress()) == ESCBUS_OK &&
             frame.type == ESCBUS_TYPE_CTRL) {
+#endif
+#if ESC_BUS_BOOTAPP_MAINT
+            /* 维护锁定期间不处理 CTRL；维护帧走下面的分支单独分发。 */
+            if (bootapp_runtime_maint_is_locked(&escbusMaint) != 0u) {
+                return;
+            }
+#endif
             /* Exclude the 20 kHz arming/timeout task while changing its
              * shared values. UART RX interrupts remain enabled. */
             timer_enabled = ET4;
@@ -536,6 +775,24 @@ void escbusAppProcess(void)
             escbusAppHandleCtrl(&frame);
             ET4 = timer_enabled;
         }
+#if ESC_BUS_BOOTAPP_MAINT
+        /*
+         * 维护帧单独分发：解析器已经做过 CRC / 地址过滤，本分支只负责把
+         * 属于本机的 MAINT 请求交给维护入口，并在需要时把输出拉回安全态。
+         * ET4 在回调期间关闭，因为确认安全态会改 20 kHz 任务也在用的量。
+         */
+        if (status == ESCBUS_OK &&
+            escbus_maint_request_for_me(frame.type, frame.src, frame.dst,
+                                        escbusAppAddress()) != 0u) {
+            timer_enabled = ET4;
+            ET4 = 0;
+            (void)bootapp_runtime_maint_handle(&escbusMaint, &frame);
+            if (bootapp_runtime_maint_is_locked(&escbusMaint) != 0u) {
+                (void)escbusMaintConfirmSafe(0);
+            }
+            ET4 = timer_enabled;
+        }
+#endif /* ESC_BUS_BOOTAPP_MAINT */
 #endif /* ESC_BUS_COMPACT_CTRL */
     }
 }

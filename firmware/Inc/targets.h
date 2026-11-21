@@ -323,6 +323,31 @@
 #error "ESC_BUS_COMPACT_CTRL requires ESC_BUS_P16_RX (receive-only route)"
 #endif
 
+/*
+ * ESC_BUS_BOOTAPP_MAINT: answer MAINT_LOCK/HELLO/ENTER/ABORT from the running
+ * application so a flight controller can lock the node and hand it to the
+ * bootloader (firmware/BootApp/Src/bootapp_runtime_maint.c).
+ *
+ * Off by default.  Without it the application has no maintenance entry at all
+ * and this macro contributes no code and no state.
+ *
+ * Why it cannot be combined with the other two options:
+ *   - a compact CTRL frame has no TYPE/node/LEN field, so the legacy parser
+ *     that dispatches MAINT requests never produces a frame from it;
+ *   - with ESC_BUS_ENABLED off there is no parser, no ACK transport and no
+ *     node address, so the entry would have nothing to answer on.
+ *
+ * The ACK goes out over P1.7 (CN3.1) as open-drain only, exactly like the
+ * bootloader's rule: the netlist ties that pin to the flight controller
+ * through a BAT54 diode, so driving it high would fight the other MCU.
+ */
+#ifndef ESC_BUS_BOOTAPP_MAINT
+#define ESC_BUS_BOOTAPP_MAINT 0
+#endif
+#if ESC_BUS_BOOTAPP_MAINT && (!ESC_BUS_ENABLED || ESC_BUS_COMPACT_CTRL)
+#error "ESC_BUS_BOOTAPP_MAINT requires the legacy parser (ESC_BUS_ENABLED=1, ESC_BUS_COMPACT_CTRL=0)"
+#endif
+
 /* 本节点地址，1..6。与飞控 CTRL.poll / thr[] 的索引一一对应。 */
 #ifndef ESC_BUS_NODE_ADDRESS
 #define ESC_BUS_NODE_ADDRESS		1

@@ -117,7 +117,8 @@ typedef enum boot_window_read_result {
 } boot_window_read_result_t;
 
 typedef boot_window_read_result_t (*boot_window_read_fn)(
-    void *context, uint32_t address, uint8_t *destination, uint16_t length);
+    void *context, uint32_t address, uint8_t *destination, uint16_t length)
+    ESCUPDATE_C251_REENTRANT;
 
 typedef enum boot_window_state {
     BOOT_WINDOW_WAITING = 0,   /* window open, no accepted ENTER yet */

@@ -63,6 +63,30 @@
 #include "mcu.h"
 #endif
 
+/*
+ * Callback calling convention, and why this macro exists.
+ *
+ * C251 V5.60 passes the arguments of a non-reentrant function in registers.
+ * An indirect call through a function pointer whose arguments do not fit in
+ * registers is then refused at compile time:
+ *
+ *   ERROR C62: actual parameters must fit into registers
+ *
+ * Declaring both the function-pointer type and the function it may point at
+ * `reentrant` moves those arguments onto the hardware stack and the indirect
+ * call becomes legal.  The keyword is C251-only, so every callback typedef and
+ * its implementations spell the convention through this one macro; on the host
+ * (gcc -std=c90) it expands to nothing and the signatures are unchanged.
+ *
+ * A plain function may not be assigned to a reentrant pointer, so the two
+ * halves must always be edited together.
+ */
+#ifdef __C251__
+#define ESCUPDATE_C251_REENTRANT    reentrant
+#else
+#define ESCUPDATE_C251_REENTRANT
+#endif
+
 /* ---- BootApp window (must equal image_manifest.py APP_ORIGIN/APP_LIMIT) ---- */
 #define ESCUPDATE_APP_ORIGIN        0x00FF1000ul
 #define ESCUPDATE_APP_LIMIT         0x00FFF600ul

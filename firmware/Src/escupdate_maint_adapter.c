@@ -17,6 +17,7 @@ static uint8_t escupdateMaintAdapterReady;
 /* ---- Default callback boundary: every durable operation fails ---- */
 
 static escupdate_maint_io_result_t escupdateMaintAdapterStubSafe(void *context)
+    ESCUPDATE_C251_REENTRANT
 {
     (void)context;
     return ESCUPDATE_MAINT_IO_FAILED;
@@ -24,7 +25,7 @@ static escupdate_maint_io_result_t escupdateMaintAdapterStubSafe(void *context)
 
 static escupdate_maint_io_result_t escupdateMaintAdapterStubErase(
     void *context, uint16_t image_length, uint32_t image_crc32,
-    uint32_t target_origin, uint16_t image_abi)
+    uint32_t target_origin, uint16_t image_abi) ESCUPDATE_C251_REENTRANT
 {
     (void)context;
     (void)image_length;
@@ -36,6 +37,7 @@ static escupdate_maint_io_result_t escupdateMaintAdapterStubErase(
 
 static escupdate_maint_io_result_t escupdateMaintAdapterStubWrite(
     void *context, uint32_t address, const uint8_t *bytes, uint16_t length)
+    ESCUPDATE_C251_REENTRANT
 {
     (void)context;
     (void)address;
@@ -46,6 +48,7 @@ static escupdate_maint_io_result_t escupdateMaintAdapterStubWrite(
 
 static escupdate_maint_io_result_t escupdateMaintAdapterStubVerify(
     void *context, uint16_t image_length, uint32_t *actual_crc32)
+    ESCUPDATE_C251_REENTRANT
 {
     (void)context;
     (void)image_length;
@@ -55,7 +58,7 @@ static escupdate_maint_io_result_t escupdateMaintAdapterStubVerify(
 
 static escupdate_maint_io_result_t escupdateMaintAdapterStubCommit(
     void *context, uint16_t image_length, uint32_t image_crc32,
-    uint32_t target_origin, uint16_t image_abi)
+    uint32_t target_origin, uint16_t image_abi) ESCUPDATE_C251_REENTRANT
 {
     (void)context;
     (void)image_length;
@@ -66,6 +69,7 @@ static escupdate_maint_io_result_t escupdateMaintAdapterStubCommit(
 }
 
 static escupdate_maint_io_result_t escupdateMaintAdapterStubRun(void *context)
+    ESCUPDATE_C251_REENTRANT
 {
     (void)context;
     return ESCUPDATE_MAINT_IO_FAILED;
