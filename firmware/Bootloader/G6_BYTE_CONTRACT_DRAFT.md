@@ -13,7 +13,8 @@ record, ERASE declaration) plus the GCS typed envelope that carries the
 declaration. Gate order and vectors only; the layout decision itself lives in
 `LOADER_LAYOUT_PROPOSAL.md` §2.4 / §6 G6.
 
-All multi-byte integers are **little endian**. All `*_LEN` values are exact
+All multi-byte protocol and record fields are **little endian**. The reset
+instruction retains the C251 instruction encoding. All `*_LEN` values are exact
 equalities on both sides: an unknown length is a refusal, never a relaxed parse.
 
 ## 1. Facts this draft builds on (read from source, not assumed)
@@ -53,8 +54,9 @@ end at `+0xFE`. The record therefore never collides with a vector entry, and at
 `+0x200` it starts on a 512-byte page boundary for any page-aligned origin.
 
 Rules: the record is emitted by the **BootApp link** as ordinary image bytes
-(a named absolute segment, `LOADER_LAYOUT_PROPOSAL.md` §2.4); the loader only
-**reads** it, before commit and at every boot; the uploader reads `origin` and
+(a named absolute segment, `LOADER_LAYOUT_PROPOSAL.md` §2.4). The loader
+programs it as part of ordinary image DATA and validates it from flash before
+commit and at every boot. The uploader reads `origin` and
 `image ABI` from it after validation and never from a CLI flag, a host constant
 or the reset target. `16 B` at `+0x200` ends at `+0x20F`, inside the image and
 inside the CRC range.
@@ -113,45 +115,48 @@ change, calls no durable callback and is not replayed by the ESC.
 
 Refusal status (open choice, see §5): candidate `ESCBUS_MAINT_ERR_DECLARATION
 = 0x1C` for origin/ABI mismatch, and the existing `ERR_LENGTH (0x18)` for the
-length floor/ceiling. Both are failures, so an unmodified FC reports FAILED and
-aborts rather than retrying; an FC that does not know `0x1C` rejects the ACK
-frame outright, which is also a failure, not a false accept.
+length floor/ceiling. A peer that recognizes the status reports a failure. An older FC rejects
+an ACK containing `0x1C` as unknown and reaches its bounded timeout. A known
+`ERR_LENGTH` in a matching ACK is handled as a transfer failure.
 
-### 2.4 GCS typed envelope version 2, word `0x02E1`
+### 2.4 GCS typed envelope version 2
 
-| Part | v1 (today) | v2 (candidate) |
-|---|---|---|
-| word | `0x01E1` (bytes `E1 01`) | `0x02E1` (bytes `E1 02`) |
-| ERASE length | 17 | 23 = 11 header + len(2) + crc32(4) + origin(4) + abi(2) |
-| DATA / VERIFY / RUN | 17+n / 11 / 11 | unchanged |
+The request starts with `E1 02`, followed by the existing command number, Node
+and seven-byte UID. GCS results keep the existing 20-byte layout and use
+`E2 02` as the result prefix. BEGIN results carry command 1 and the requested
+Node/UID. Data sequence, offset and length are zero for BEGIN.
 
-23 B is inside the existing transport gate (`9` or `11..39`) and inside the
-70-byte `SERIAL_CONTROL.data`, so the FC's transport admission needs no change;
-only the version word and the ERASE body do. 47 bytes of MAVLink slack remain.
+| Request | Exact v2 length (B) |
+|---|---|
+| BEGIN (1), ABORT (2) | 11 |
+| ERASE (4) | 23 (11 header + len(2) + crc32(4) + origin(4) + abi(2)) |
+| DATA (5) | 17 + chunk length, 1 to 22 B per chunk |
+| VERIFY (6), RUN (7) | 11 |
 
-Session rule (the minimum that keeps one session from being described by two
-different contracts):
+The v2 path refuses EXIT (3) pending proven all-node recovery. The existing
+`SERIAL_CONTROL` transport bounds cover every length above. Payload parsing
+and session admission enforce the following rules.
 
-- The FC records a **generation** with the first accepted typed transfer
-  request of an admitted session. v2 ERASE ⇒ generation 2; a v1 ERASE is
-  refused **locally** (`REJECTED`, no ESC traffic, session still in
-  `MAINTENANCE`) and does not establish a generation.
-- Once generation 2 exists, every DATA/VERIFY/RUN for that session must carry
-  `0x02E1`; a `0x01E1` request in a generation-2 session is refused locally.
-  No downgrade, no silent retry, no automatic replay in either direction.
-- No new BEGIN envelope and no new ACK field are required. BEGIN/LOCK/HELLO/
-  ENTER keep their frames, and the ERASE ACK stays the existing 14-byte ACK
-  correlated by `request`/`node`/`request_seq`/`token`/`series`/`uid`
-  (`ESCBase_Protocol.h:518-575`). The ACK never echoes the declaration; it
-  cannot be misread as another declaration because one request is outstanding
-  and the token plus SEQ bind it.
-- The FC validates the received origin/ABI against its own approved constants
-  (`UPDATE_APP_ORIGIN`, `UPDATE_IMAGE_ABI`, added by G7) and forwards the
-  **received bytes verbatim** — never its local expectations, never values
-  derived from the image.
-- An FC without v2 drops the request at the parse gate with no `UPDATE_RESULT`
-  at all (`GCS_serial_control.cpp:77-80`); the uploader must treat silence as
-  failure and must not retry with v1.
+- GCS BEGIN selects version 2 before the FC sends any LOCK. The FC binds the
+  requesting link, owner and exact Node/UID to the session. It retains the
+  existing safety admission checks and six-node lock barrier. The uploader
+  requires matching v2 `QUEUED` and `COMPLETED` BEGIN results, in order,
+  before issuing ERASE. A v2 ABORT must match the admitted link, owner,
+  Node and UID.
+- An older FC ignores the 11-byte BEGIN. Its legacy BEGIN parser requires nine
+  bytes and its transfer parser requires `E1 01` and accepts only commands 4
+  through 7. The v2 admission path refuses legacy BEGIN and later v1 requests
+  locally without sending an ESC frame for them. Silence stops the uploader.
+  There is no downgrade or automatic replay.
+- The ESC LOCK/HELLO/ENTER frames and ERASE ACK keep their existing formats.
+  A matching 14-byte ACK is correlated with the outstanding request type,
+  Node, sequence and token. It does not echo the ERASE declaration. An older
+  ESC can still participate in admission and then ignore a 14-byte ERASE, so
+  versioned GCS BEGIN establishes FC compatibility only.
+- The FC checks image length, declared origin and image ABI against its
+  approved contract. It preserves the declaration from the validated image
+  when encoding the ESC ERASE frame. It can refuse an incompatible request
+  locally and must not substitute its own values for the declaration.
 
 ### 2.5 Capacity and width arithmetic
 
@@ -174,46 +179,50 @@ different contracts):
    the floor; read the 16-byte record from flash at `origin + 0x200` (never from
    the sender's buffer); require magic/format/reserved/image ABI/origin/record
    CRC; require the manifest's origin and image ABI to equal the record's; then
-   the whole-image CRC, then program only `[22,24)` and read the record back.
-   - failure before the commit field is programmed → marker still `FFFF` →
-     pending manifest, loader mode, retry from ERASE;
+   verify the reset `LJMP` and the whole-image CRC, then program only
+   `[22,24)` and read the manifest back.
+   - failure before the commit field is programmed leaves the confirmed
+     pending manifest pending. Resuming transfer requires a supported
+     recovery and a fresh admitted session;
    - failure of the program attempt or its readback → **durable state unknown**:
      no success ACK (`VERIFIED` withheld), no live `RUN`, no replay, no repair
      erase; a later independent boot decides by full verification.
 3. **Every boot** — manifest version/origin/image ABI/length, record
    magic/format/ABI/origin/CRC at the fixed address, whole-image CRC. Plus one
-   auxiliary container check: the word at `origin` is opcode `02` and its
-   big-endian 16-bit operand (measured `02 34 9C` → `0xFF349C`) lands inside
-   `[origin, origin + image_length)`. That check is a control-transfer sanity
+   auxiliary container check: the first byte at `origin` is opcode `02`, and
+   its big-endian 16-bit operand (measured `02 34 9C` → `0xFF349C`) targets an
+   address inside `[origin, origin + image_length)`. That check is a control-transfer sanity
    check, **not** the identity check; a stale relocated operand passes it.
-4. **Never** does the loader write, patch or relabel the record. The record
-   reaches flash only as part of the image bytes under `image_length`, so the
-   CRC covers it.
+4. The loader writes the record only as part of ordinary image DATA. The
+   image CRC covers those bytes. The loader never synthesizes, patches or
+   relabels the record through a separate operation.
 
 Both CRCs are integrity checks only: they detect a torn or substituted image,
 not a forged one.
 
 ## 4. Vectors (computed and checked offline)
 
-Inputs: origin `0xFF3800`, image ABI `1`, manifest generation `7`, image =
-17,110 bytes of `0xFF` filler → `CRC32 = 0x1B8EAE2D` (filler, not a real image;
-only byte order and widths are meant to be read from these numbers).
+The synthetic buffer has origin `0xFF3800`, image ABI `1`, manifest generation
+`7` and length `17,110`. It contains the sample record at offset `0x200`
+with `0xFF` padding elsewhere except for the four-byte test prefix
+`02 38 03 00`. Its CRC32 is `0xB41F7461`. This fixture tests encoding and
+validation in memory.
 
 ```text
 record @ origin+0x200 (16 B)
 41 42 49 52 01 00 01 00 00 38 FF 00 25 42 96 DE
 
 manifest v2 pending (24 B, commit FF FF at 22)
-41 42 4D 31 02 00 D6 42 2D AE 8E 1B 07 00 00 38 FF 00 01 00 00 00 FF FF
+41 42 4D 31 02 00 D6 42 61 74 1F B4 07 00 00 38 FF 00 01 00 00 00 FF FF
 
 manifest v2 committed (24 B, 5A A5 at 22)
-41 42 4D 31 02 00 D6 42 2D AE 8E 1B 07 00 00 38 FF 00 01 00 00 00 5A A5
+41 42 4D 31 02 00 D6 42 61 74 1F B4 07 00 00 38 FF 00 01 00 00 00 5A A5
 
 ESC MAINT_ERASE v2 payload (14 B; frame = 22 B)
-34 12 D6 42 2D AE 8E 1B 00 38 FF 00 01 00
+34 12 D6 42 61 74 1F B4 00 38 FF 00 01 00
 
 GCS typed v2 ERASE, node 3, uid 11..77 (23 B)
-E1 02 04 03 11 22 33 44 55 66 77 D6 42 2D AE 8E 1B 00 38 FF 00 01 00
+E1 02 04 03 11 22 33 44 55 66 77 D6 42 61 74 1F B4 00 38 FF 00 01 00
 ```
 
 Negative cases, with the decision each must produce:
@@ -221,6 +230,9 @@ Negative cases, with the decision each must produce:
 | Case | Bytes / condition | Result |
 |---|---|---|
 | legacy ERASE payload | first 8 bytes above | length ≠ 14 → ignored, no ACK |
+| v2 BEGIN on v1 FC | `E1 02 01 03 11 22 33 44 55 66 77` | no session admitted, zero LOCK frames |
+| v1 BEGIN on v2 endpoint | `01 03 11 22 33 44 55 66 77` | refused before LOCK |
+| unexpected GCS result version | response starts `E2 01` | uploader stops before ERASE |
 | short image | `image_length = 0x20F` | length floor → refused before state change |
 | floor boundary | `image_length = 0x210` | accepted |
 | length over ceiling | `0xBE01` | length ceiling → refused |
@@ -249,12 +261,18 @@ assert len(rec(ORIGIN) + b"\0" * 4) == 16
 print("record:", (rec(ORIGIN) + struct.pack("<I", crc(rec(ORIGIN)))).hex(" "))
 man = lambda o, a, n, c, g, k: (struct.pack("<IHHIHIHH", 0x314D4241, 2, n, c, g,
                                o, a, 0) + struct.pack("<H", k))
-img_crc = crc(b"\xff" * 17110)
-print("pending :", man(ORIGIN, ABI, 17110, img_crc, 7, 0xFFFF).hex(" "))
-print("committed:", man(ORIGIN, ABI, 17110, img_crc, 7, 0xA55A).hex(" "))
-print("erase   :", struct.pack("<HHIIH", 0x1234, 17110, img_crc,
-                               ORIGIN, ABI).hex(" "))
-assert len(struct.pack("<HHIIH", 0, 0, 0, ORIGIN, ABI)) == 14
+image = bytearray(b"\xff" * 17110)
+image[:4] = bytes.fromhex("02 38 03 00")
+image[OFF:OFF + 16] = rec(ORIGIN) + struct.pack("<I", crc(rec(ORIGIN)))
+img_crc = crc(image)
+print("pending :", man(ORIGIN, ABI, len(image), img_crc, 7, 0xFFFF).hex(" "))
+print("committed:", man(ORIGIN, ABI, len(image), img_crc, 7, 0xA55A).hex(" "))
+body = struct.pack("<HIIH", len(image), img_crc, ORIGIN, ABI)
+esc = struct.pack("<H", 0x1234) + body
+gcs = bytes.fromhex("E1 02 04 03 11 22 33 44 55 66 77") + body
+print("erase   :", esc.hex(" "))
+print("gcs     :", gcs.hex(" "))
+assert len(esc) == 14 and len(gcs) == 23
 assert LIMIT - ORIGIN == 0xBE00 and OFF + 16 == 0x210
 ```
 
@@ -271,12 +289,13 @@ The assertions are the width checks: `struct` raises on an overflowing field, so
 4. Refusal status for an origin/ABI mismatch: new `0x1C` (recommended, adds one
    code to both protocol copies and the vector generator) versus reusing
    `ERR_LENGTH`/`ERR_RANGE` (no protocol addition, muddled diagnostics).
-5. GCS envelope version word `0x02E1` plus the session-generation rule, versus a
-   separate v2 BEGIN envelope (not recommended: wider change, no added
-   protection, BEGIN/ENTER correlation is unaffected).
-6. Whether the uploader must also require `record.origin` to equal the absolute
-   base of the HEX records it validated (recommended), rather than any origin
-   inside `[hex_base, APP_LIMIT)`.
+5. Versioned GCS admission as specified in §2.4. The alternative uses the
+   shared legacy BEGIN after a separate read-only capability check. The
+   versioned BEGIN is recommended because the existing parser behavior
+   provides a clear refusal before LOCK on a v1 FC.
+6. Require `record.origin` to equal the approved application origin and the
+   absolute start of the validated application span. The Intel HEX type-04
+   segment base `0xFF0000` is a separate value.
 
 Not approved by this draft: the final `APP_ORIGIN` (the formal value stays
 `0xFF1000`; `0xFF3800` is a vector), the encoder/decoder implementations, the
@@ -285,14 +304,13 @@ build.
 
 ## 6. Findings from the read-only cross-check
 
-- **No blocking conflict.** The three-field ERASE fits the existing frame,
-  payload and MAVLink budgets without touching the FC transport gate, and the
-  ACK format is unchanged.
-- **Recovery is not "resend ERASE".** The current FC turns any failure ACK for
-  a transfer into `start_abort()` + ABORT, so the practical recovery after a
-  refused declaration is ABORT then a fresh BEGIN/ENTER, not a second ERASE
-  into the same session. The ESC-side property (no state change, no durable
-  callback) is what makes either path safe.
+- **Frame budgets.** The extended ERASE fits the existing ESC and MAVLink
+  bounds. The ESC ACK format stays unchanged.
+- **Recovery.** The current FC starts ABORT on a matching transfer failure
+  ACK. It accepts BEGIN only in `IDLE`, and ABORT leaves it in `ABORTED` with
+  outputs locked. EXIT after ABORT enters `FAULT`. A fresh session therefore
+  requires a separate, verified all-node recovery design. The ESC-side
+  pre-erase refusal itself leaves the session and flash intact.
 - **Silence is a failure, not a permission.** A version or length the FC does
   not implement produces no `UPDATE_RESULT`; a length the ESC does not
   implement produces no ACK. Neither may become an automatic retry or a
