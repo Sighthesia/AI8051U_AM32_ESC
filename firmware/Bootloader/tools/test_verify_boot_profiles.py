@@ -555,7 +555,20 @@ class CapacityTests(TempFileMixin):
         )
         results = self.capacity(loader_proj=path)
         self.assertTrue(result_failed(results, "BC-01"))
-        self.assertIn("reserve_covers_app=no", result("BC-01", results).detail)
+        self.assertIn("reserve_exact_app_tail=no",
+                      result("BC-01", results).detail)
+
+    def test_loader_reserve_swallowing_the_window_is_rejected(self):
+        """A reserve that also covers the loader window leaves no window."""
+        path = self.mutate_project(
+            LOADER_TEXT,
+            "<ReserveString>0xFF1000-0xFFFFFF</ReserveString>",
+            "<ReserveString>0xFF0000-0xFFFFFF</ReserveString>",
+        )
+        results = self.capacity(loader_proj=path)
+        self.assertTrue(result_failed(results, "BC-01"))
+        self.assertIn("reserve_exact_app_tail=no",
+                      result("BC-01", results).detail)
 
     def test_loader_intvector_relocation_is_rejected(self):
         path = self.mutate_project(
@@ -585,6 +598,20 @@ class CapacityTests(TempFileMixin):
             "<FilePath>..\\Bootloader\\Src\\bootloader_iap.c</FilePath>",
         )
         results = self.capacity(bootapp_proj=path)
+        self.assertTrue(result_failed(results, "BC-06"))
+        self.assertIn("bootloader_iap.c", result("BC-06", results).detail)
+
+    def test_loader_only_object_in_the_boundary_map_is_rejected(self):
+        """BC-06 must read the linked object names, not a sliced suffix."""
+        clean = result("BC-06", self.capacity())
+        self.assertTrue(clean.ok, clean.detail)
+        text = BOOTAPP_MAP_TEXT.replace(
+            "  .\\Objects\\BootApp\\escbus.obj (escbus)\n",
+            "  .\\Objects\\BootApp\\escbus.obj (escbus)\n"
+            "  .\\Objects\\BootApp\\bootloader_iap.obj (bootloader_iap)\n",
+        )
+        self.assertNotEqual(text, BOOTAPP_MAP_TEXT)
+        results = self.capacity(bootapp_map=self.write_text("leak.map", text))
         self.assertTrue(result_failed(results, "BC-06"))
         self.assertIn("bootloader_iap.c", result("BC-06", results).detail)
 
@@ -621,7 +648,8 @@ class CapacityTests(TempFileMixin):
         self.assertGreater(required, window)
         self.assertIn("REFUSED", verdict)
         self.assertIn("shortfall %d B" % (required - window), verdict)
-        self.assertIn("minimum page-aligned APP_ORIGIN would be 0x", verdict)
+        self.assertIn("minimum page-aligned APP_ORIGIN for this maintenance "
+                      "boundary alone would be 0x", verdict)
         self.assertIn("against the unchanged 0x%06X" % vp.APP_ORIGIN, verdict)
 
 

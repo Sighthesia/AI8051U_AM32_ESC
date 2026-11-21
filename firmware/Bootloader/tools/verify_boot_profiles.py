@@ -219,6 +219,23 @@ def _covers(ranges: list[tuple[int, int]], start: int, end: int) -> bool:
     return cursor >= end
 
 
+def _covers_exactly(ranges: list[tuple[int, int]], start: int,
+                    end: int) -> bool:
+    """Return True when the ranges cover [start, end) and no byte outside it.
+
+    ``_covers`` answers "is the tail protected?", which also accepts a reserve
+    that starts below ``start`` and therefore swallows the window it is meant
+    to leave free.  The loader reserve must be exactly the application tail.
+    """
+    merged: list[tuple[int, int]] = []
+    for range_start, range_end in sorted(ranges):
+        if merged and range_start <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], range_end))
+        else:
+            merged.append((range_start, range_end))
+    return merged == [(start, end - 1)]
+
+
 def _c251_controls(target: ET.Element) -> list[str]:
     return [node.text or "" for node in target.iter("MiscControls")]
 
@@ -872,9 +889,12 @@ def _loader_window_layout(project_path: str,
         notes.append("reserve %r: %s" % (reserve_text or "missing", error))
     else:
         if app_origin is not None:
-            reserve_ok = _covers(ranges, app_origin, PROTECTED_LIMIT)
+            # The loader may use everything below the application origin, so
+            # reserving any of that window (for example 0xFF0000-0xFFFFFF)
+            # breaks the layout even though it still covers the app tail.
+            reserve_ok = _covers_exactly(ranges, app_origin, PROTECTED_LIMIT)
         notes.append("reserve=%r" % reserve_text)
-    notes.append("IROM_origin_ok=%s no_relocation=%s reserve_covers_app=%s"
+    notes.append("IROM_origin_ok=%s no_relocation=%s reserve_exact_app_tail=%s"
                  % (_yes(origin_ok), _yes(no_relocation), _yes(reserve_ok)))
 
     if not (origin_ok and no_relocation and reserve_ok):
@@ -972,10 +992,11 @@ def check_loader_capacity(loader_proj: str = LOADER_PROJ,
     bootapp_objects = (_map_object_modules(_read(bootapp_map))
                        if os.path.isfile(bootapp_map) else None)
     in_project = sorted(set(bootapp_sources) & set(LOADER_ONLY_SOURCES))
+    # ``_map_object_modules`` strips the ``.obj`` suffix, so a module name is
+    # the source basename without its extension.
     in_map = sorted(
-        name[:-len(".obj")]
-        for name in (bootapp_objects or set())
-        if name[:-len(".obj")] + ".c" in LOADER_ONLY_SOURCES
+        name + ".c" for name in (bootapp_objects or set())
+        if name + ".c" in LOADER_ONLY_SOURCES
     ) if bootapp_objects is not None else ["no INPUT MODULES section"]
     results.append(Check(
         "BC-06",
@@ -1007,8 +1028,9 @@ def check_loader_capacity(loader_proj: str = LOADER_PROJ,
         verdict = (
             "REFUSED: measured maintenance boundary %d B > loader window %d B; "
             "shortfall %d B before any loader-only glue, %d B beyond the "
-            "current image's %d B free; minimum page-aligned APP_ORIGIN would "
-            "be 0x%06X against the unchanged 0x%06X"
+            "current image's %d B free; minimum page-aligned APP_ORIGIN for "
+            "this maintenance boundary alone would be 0x%06X against the "
+            "unchanged 0x%06X"
             % (required, window, required - window, required - loader_free,
                loader_free, minimum_origin, APP_ORIGIN)
         )

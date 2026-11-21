@@ -16,9 +16,16 @@ check's detail output for the artifacts in this worktree.
 ```text
 REFUSED: measured maintenance boundary 9944 B > loader window 4096 B;
 shortfall 5848 B before any loader-only glue, 9224 B beyond the current
-image's 720 B free; minimum page-aligned APP_ORIGIN would be 0xFF2800
-against the unchanged 0xFF1000
+image's 720 B free; minimum page-aligned APP_ORIGIN for this maintenance
+boundary alone would be 0xFF2800 against the unchanged 0xFF1000
 ```
+
+`0xFF2800` is only the **maintenance-boundary-alone floor** (the page-aligned
+ceiling of 9,944 B). It is not a candidate origin: the measured loader-only
+787 B already raises the floor to `0xFF2A00` (section 3), and the UART driver,
+the IAP backend, any interrupt vector and the app hand-off are not counted at
+all. The verdict's number is a lower bound on the growth, not an address the
+layout should adopt.
 
 The measured maintenance stack alone — the code the loader must run to accept
 and apply an update — is **9,944 bytes** of code plus constants. The whole
@@ -51,19 +58,22 @@ silently.
 Loader window, checked as a fixed contract (`BC-01`):
 `ESCUPDATE_APP_ORIGIN=0xFF1000` from `firmware/Inc/escupdate_protocol.h`,
 `IROM(0xFF0000-0xFFFFFF)`, no `CodeBaseAddress`, no `INTVECTOR`, and an L251
-reserve that covers `[0xFF1000, 0x1000000)`. Window = `0xFF1000 - 0xFF0000` =
-**4,096 bytes**.
+reserve that is exactly `[0xFF1000, 0x1000000)` (currently
+`0xFF1000-0xFFFFFF`). Window = `0xFF1000 - 0xFF0000` = **4,096 bytes**.
 
 Entry points, both inside their own window: the loader HEX starts `02 0C AB` at
 `0xFF0000`, an `LJMP` inside the `0xFF0000` bank to `0xFF0CAB` (`?C_C51STARTUP`,
 `0xFF0CAB..0xFF0CBD`, followed by `?C_C51STARTUP?3` at `0xFF0CBE..0xFF0CC0`). The
 BootApp HEX starts `02 34 9C` at `0xFF1000`, an `LJMP` to `0xFF349C` (`main`),
 emitted from its local `START251.A51`. The fixed hardware slots at
-`0xFF0003 + 8n` are empty: no map contains a `?PR?IV?` section and no C251 source
-in this tree declares an `interrupt` function, so no vector bytes can be
-reclaimed to buy room. Any future ISR slot would be counted automatically,
-because the measurement sums every `CODE`/`HCONST` section, not just named
-functions.
+`0xFF0003 + 8n` are empty in **both current profile maps**: neither map contains
+a `?PR?IV?` section, which is why the `Interrupt vectors` row above reports 0
+for both profiles. That is a property of these two profiles, not of the tree:
+`firmware/Mcu/8051u/Src/uart.c`
+does declare `escbusUartISR` with `INTERRUPT(UART1_VECTOR)`, but neither loader
+profile links that driver (`BC-07`). No vector bytes can be reclaimed from the
+current maps. Any future ISR slot would be counted automatically, because the
+measurement sums every `CODE`/`HCONST` section, not just named functions.
 
 Where the 9,944 bytes go (same map, sections grouped by name; the remainder is
 the C251 runtime and the MDU32/TFPU helpers, 185 B):
@@ -99,11 +109,13 @@ measurement deliberately omits, and the validator proves it omits (`BC-06`,
    `eeprom.c` are linked only by DirectApp. The transport send path, the
    maintenance receive plumbing and the app hand-off/trampoline are not written.
 
-Adding only item 1 (`9944 + 787 = 10,731` bytes) already needs a page-aligned
-origin of `0xFF2A00`. Items 2 and 3 are unmeasured, so no merged size and no
-merged map is claimed here; a merged build is refused rather than attempted,
-because the union cannot fit `[0xFF0000, 0xFF1000)` under any assignment of the
-remaining 720 bytes.
+Adding only item 1 (`9944 + 787 = 10,731` bytes) raises the floor to `0xFF2A00`.
+That is still only a floor for the measured pieces: the UART driver, the IAP
+backend, any future interrupt vector and the app hand-off/trampoline are
+uncounted. Items 2 and 3 are unmeasured, so no merged size and no merged map is
+claimed here; a merged build is refused rather than attempted, because the
+union cannot fit `[0xFF0000, 0xFF1000)` under any assignment of the remaining
+720 bytes.
 
 ## 4. Arithmetic of the layout, kept unchanged
 
@@ -114,11 +126,14 @@ remaining 720 bytes.
 | Measured boundary | 9,944 B |
 | Shortfall vs the whole window | **5,848 B** |
 | Shortfall vs the current free space | **9,224 B** |
-| Minimum page-aligned `APP_ORIGIN` for the boundary alone | `0xFF2800` (+6,144 B of loader window) |
-| Minimum page-aligned `APP_ORIGIN` with item 1 above | `0xFF2A00` (+6,656 B) |
+| Minimum page-aligned `APP_ORIGIN` floor, maintenance boundary alone | `0xFF2800` (+6,144 B of loader window) |
+| Minimum page-aligned `APP_ORIGIN` floor, with the measured loader-only 787 B | `0xFF2A00` (+6,656 B) |
 | Application window now (`0xFF1000..0xFFF5FF`) | 58,880 B |
 | Application window at `0xFF2800` | 52,736 B (−6,144 B) |
 | Application window at `0xFF2A00` | 52,224 B (−6,656 B) |
+
+Both `APP_ORIGIN` rows are floors, not candidate addresses: they do not include
+the UART driver, the IAP backend, any interrupt vector or the app hand-off.
 
 ## 5. Decision this record asks for (not implemented)
 
@@ -163,10 +178,12 @@ would now fit yields `CAPACITY AVAILABLE` (a stale refusal), both FAIL.
 Negative verification (temporary copies only, in the unit tests): a section
 placed above `0xFF1000`, a `Program Size` that disagrees with the sections, a
 loader map whose reset moved off `0xFF0000`, a boundary section outside
-`[0xFF1000, 0xFFF600)`, a reserve without the loader window, an `INTVECTOR`
-relocation in the loader target, a moved `ESCUPDATE_APP_ORIGIN`, a
-loader-only source inside the boundary project, and a flash/UART driver inside
-the loader profile each make the corresponding check FAIL.
+`[0xFF1000, 0xFFF600)`, a reserve without the loader window, a reserve that
+starts at `0xFF0000` and swallows the window, an `INTVECTOR` relocation in the
+loader target, a moved `ESCUPDATE_APP_ORIGIN`, a loader-only source inside the
+boundary project, a loader-only object injected into the boundary map, and a
+flash/UART driver inside the loader profile each make the corresponding check
+FAIL.
 
 Reproduce the two maps with the documented no-flash builds (no ISP, no hardware):
 
