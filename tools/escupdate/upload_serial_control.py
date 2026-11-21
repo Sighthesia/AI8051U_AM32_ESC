@@ -10,12 +10,17 @@ MAVLink SERIAL_CONTROL update contract.  It accepts only the product
 SERIAL3 device (103), and before the first request it requires numeric
 SERIAL3_PROTOCOL=52 (SerialProtocol_ESCBase) from the target FC on the same
 link; any missing or mismatched reply closes the link without sending a
-SERIAL_CONTROL packet.  It can never act as a raw serial tunnel:
-session BEGIN/ABORT/EXIT are 9-byte typed requests and ERASE/DATA/
-VERIFY/RUN use the versioned 0x01E1 envelope with a fixed body per command.
-Every destructive request is sent at most once; an uncertain result fails
-closed and stops.  Replies are correlated by exact command, node, UID,
-sequence, offset and length, and QUEUED is never treated as completion.
+SERIAL_CONTROL packet.  It can never act as a raw serial tunnel: every
+request uses the versioned 0x02E1 envelope, BEGIN/ABORT are 11 bytes,
+ERASE carries the image length, CRC32, origin and image ABI, and DATA/
+VERIFY/RUN follow the same header.  EXIT is refused.  Every destructive request
+is sent at most once; an uncertain result fails closed and stops.  Replies are
+correlated by exact command, node, UID, sequence, offset and length, and QUEUED
+is never treated as completion.
+
+Before planning, the shared BootApp HEX validator must accept the image and its
+explicit 16-byte ABIR identity record.  The application origin and image ABI
+sent in ERASE come from that validated record, never from a CLI flag.
 
 This is software only.  No physical ESC Bus, flight-controller SERIAL_CONTROL
 transfer, reset, or ESC-side update path has been validated here.
@@ -35,7 +40,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-BOOT_ABI = 1
+IMAGE_ORIGIN = 0xFF1000
+IMAGE_ABI = 1
+IMAGE_LENGTH_FLOOR = 0x210
+IDENTITY_OFFSET = 0x200
+IDENTITY_RECORD_LEN = 16
+IDENTITY_MAGIC = 0x52494241
+IDENTITY_FORMAT = 1
+IDENTITY_CRC_END = 12
+UPDATE_MAX_IMAGE_LENGTH = 0xE600
 MAX_ATTEMPTS = 3
 REPLY_TIMEOUT_MS = 250
 NODE_COUNT = 6
@@ -57,40 +70,41 @@ SERIAL_CONTROL_MAX_DATA = 70
 
 SESSION_BEGIN = 1
 SESSION_ABORT = 2
-SESSION_EXIT = 3
 TRANSFER_ERASE = 4
 TRANSFER_DATA = 5
 TRANSFER_VERIFY = 6
 TRANSFER_RUN = 7
-SESSION_COMMANDS = frozenset((SESSION_BEGIN, SESSION_ABORT, SESSION_EXIT))
+SESSION_COMMANDS = frozenset((SESSION_BEGIN, SESSION_ABORT))
 TRANSFER_COMMANDS = frozenset((TRANSFER_ERASE, TRANSFER_DATA,
                                TRANSFER_VERIFY, TRANSFER_RUN))
 COMMAND_NAMES = {
     SESSION_BEGIN: "BEGIN",
     SESSION_ABORT: "ABORT",
-    SESSION_EXIT: "EXIT",
     TRANSFER_ERASE: "ERASE",
     TRANSFER_DATA: "DATA",
     TRANSFER_VERIFY: "VERIFY",
     TRANSFER_RUN: "RUN",
 }
 
-UPDATE_REQUEST_LEN = 9
-UPDATE_TRANSFER_WORD = 0x01E1
-UPDATE_TRANSFER_MAGIC = 0xE1
-UPDATE_TRANSFER_VERSION = 0x01
-UPDATE_TRANSFER_HEADER_LEN = 11
-UPDATE_TRANSFER_ERASE_LEN = 17
+# Every v2 typed request starts with the little-endian word 0x02E1 (wire
+# bytes 0xE1 0x02), then command, node and UID.  BEGIN/ABORT, VERIFY and RUN
+# end there (11 bytes); ERASE appends length, CRC32, origin and image ABI;
+# DATA appends sequence, offset, chunk length and chunk.
+UPDATE_ENVELOPE_MAGIC = 0xE1
+UPDATE_ENVELOPE_VERSION = 0x02
+UPDATE_REQUEST_WORD = UPDATE_ENVELOPE_MAGIC | (UPDATE_ENVELOPE_VERSION << 8)
+UPDATE_REQUEST_HEADER_LEN = 11
+UPDATE_TRANSFER_ERASE_LEN = 23
 UPDATE_TRANSFER_DATA_FIXED_LEN = 17
 UPDATE_TRANSFER_MAX_LEN = 39
-UPDATE_MAX_IMAGE_LENGTH = 0xE600
 UPDATE_MAX_CHUNK = 22
 
-# EXIT is part of the typed wire contract, but the current FC refuses it after
-# ABORT (request_exit() currently ends in FAULT).  This client never uses EXIT
-# as a recovery claim; ABORT is the only cleanup it sends.
+# EXIT is not part of the v2 wire contract: the current FC refuses it after
+# ABORT (request_exit() currently ends in FAULT), so this client never sends
+# it and never claims a recovery path.  ABORT is the only cleanup it sends.
 
-UPDATE_RESULT_WORD = 0x01E2
+UPDATE_RESULT_WORD = 0x02E2
+UPDATE_RESULT_MAGIC = 0xE2
 UPDATE_RESULT_LEN = 20
 RESULT_QUEUED = 0
 RESULT_COMPLETED = 1
@@ -228,7 +242,7 @@ def validate_fc_device(device: int) -> int:
 
 @dataclass(frozen=True)
 class SessionRequest:
-    """A 9-byte typed BEGIN/ABORT/EXIT session request."""
+    """An 11-byte v2 BEGIN/ABORT session request."""
 
     command: int
     node: int
@@ -237,23 +251,29 @@ class SessionRequest:
     def __post_init__(self) -> None:
         _require_int("command", self.command, 1, 7)
         if self.command not in SESSION_COMMANDS:
-            raise RequestError("session command must be BEGIN, ABORT or EXIT")
+            raise RequestError(
+                "session command must be BEGIN or ABORT; EXIT is refused by "
+                "the v2 contract"
+            )
         _require_int("node", self.node, 1, NODE_COUNT)
         object.__setattr__(self, "uid", uid_to_bytes(self.uid))
 
     def encode(self) -> bytes:
-        return bytes((self.command, self.node)) + self.uid
+        return bytes((UPDATE_ENVELOPE_MAGIC, UPDATE_ENVELOPE_VERSION,
+                      self.command, self.node)) + self.uid
 
 
 @dataclass(frozen=True)
 class TransferRequest:
-    """A versioned 0x01E1 ERASE/DATA/VERIFY/RUN typed request."""
+    """A v2 ERASE/DATA/VERIFY/RUN typed request."""
 
     command: int
     node: int
     uid: bytes
     image_length: int = 0
     image_crc32: int = 0
+    image_origin: int = 0
+    image_abi: int = 0
     sequence: int = 0
     offset: int = 0
     chunk: bytes = b""
@@ -270,12 +290,25 @@ class TransferRequest:
 
         if self.command == TRANSFER_ERASE:
             if self.sequence != 0 or self.offset != 0 or self.chunk:
-                raise RequestError("ERASE carries only image_length and image_crc32")
-            _require_int("image_length", self.image_length, 1, UPDATE_MAX_IMAGE_LENGTH)
+                raise RequestError("ERASE carries only the image declaration")
+            _require_int("image_length", self.image_length,
+                         IMAGE_LENGTH_FLOOR, UPDATE_MAX_IMAGE_LENGTH)
             _require_int("image_crc32", self.image_crc32, 0, 0xFFFFFFFF)
+            _require_int("image_origin", self.image_origin, 0, 0xFFFFFFFF)
+            _require_int("image_abi", self.image_abi, 0, 0xFFFF)
+            if self.image_origin != IMAGE_ORIGIN:
+                raise RequestError(
+                    "ERASE image origin must be the approved application "
+                    "origin 0x%06X" % IMAGE_ORIGIN
+                )
+            if self.image_abi != IMAGE_ABI:
+                raise RequestError(
+                    "ERASE image ABI must be %d" % IMAGE_ABI
+                )
         elif self.command == TRANSFER_DATA:
-            if self.image_length != 0 or self.image_crc32 != 0:
-                raise RequestError("DATA carries no ERASE fields")
+            if (self.image_length != 0 or self.image_crc32 != 0 or
+                    self.image_origin != 0 or self.image_abi != 0):
+                raise RequestError("DATA carries no image declaration")
             _require_int("sequence", self.sequence, 1, 0xFFFF)
             _require_int("offset", self.offset, 0, UPDATE_MAX_IMAGE_LENGTH - 1)
             _require_int("chunk_length", len(self.chunk), 1, UPDATE_MAX_CHUNK)
@@ -283,14 +316,17 @@ class TransferRequest:
                 raise RequestError("DATA range exceeds the app image window")
         else:
             if (self.image_length != 0 or self.image_crc32 != 0 or
+                    self.image_origin != 0 or self.image_abi != 0 or
                     self.sequence != 0 or self.offset != 0 or self.chunk):
                 raise RequestError("%s carries no body" % command_name(self.command))
 
     def encode(self) -> bytes:
-        payload = (bytes((UPDATE_TRANSFER_MAGIC, UPDATE_TRANSFER_VERSION,
+        payload = (bytes((UPDATE_ENVELOPE_MAGIC, UPDATE_ENVELOPE_VERSION,
                           self.command, self.node)) + self.uid)
         if self.command == TRANSFER_ERASE:
-            return payload + struct.pack("<HI", self.image_length, self.image_crc32)
+            return payload + struct.pack("<HIIH", self.image_length,
+                                          self.image_crc32, self.image_origin,
+                                          self.image_abi)
         if self.command == TRANSFER_DATA:
             return (payload + struct.pack("<H", self.sequence) +
                     self.offset.to_bytes(3, "little") +
@@ -299,29 +335,32 @@ class TransferRequest:
 
 
 def parse_typed_request(payload: bytes) -> SessionRequest | TransferRequest | None:
-    """Decode only the two bounded FC request layouts, or return None."""
+    """Decode only the v2 request layouts, or return None."""
     data = bytes(payload)
-    if len(data) == UPDATE_REQUEST_LEN:
-        try:
-            return SessionRequest(data[0], data[1], data[2:9])
-        except RequestError:
-            return None
-    if (not UPDATE_TRANSFER_HEADER_LEN <= len(data) <= UPDATE_TRANSFER_MAX_LEN or
-            (data[0] | (data[1] << 8)) != UPDATE_TRANSFER_WORD):
+    if (not UPDATE_REQUEST_HEADER_LEN <= len(data) <= UPDATE_TRANSFER_MAX_LEN or
+            (data[0] | (data[1] << 8)) != UPDATE_REQUEST_WORD):
         return None
     command = data[2]
-    if command not in TRANSFER_COMMANDS:
-        return None
     node = data[3]
-    uid = data[4:11]
-    body = data[UPDATE_TRANSFER_HEADER_LEN:]
+    uid = data[4:UPDATE_REQUEST_HEADER_LEN]
+    body = data[UPDATE_REQUEST_HEADER_LEN:]
     try:
-        if command == TRANSFER_ERASE:
-            if len(body) != UPDATE_TRANSFER_ERASE_LEN - UPDATE_TRANSFER_HEADER_LEN:
+        if command in SESSION_COMMANDS:
+            if body:
                 return None
-            image_length, image_crc32 = struct.unpack("<HI", body)
-            return TransferRequest(command, node, uid, image_length=image_length,
-                                   image_crc32=image_crc32)
+            return SessionRequest(command, node, uid)
+        if command not in TRANSFER_COMMANDS:
+            return None
+        if command == TRANSFER_ERASE:
+            if len(body) != UPDATE_TRANSFER_ERASE_LEN - UPDATE_REQUEST_HEADER_LEN:
+                return None
+            image_length, image_crc32, image_origin, image_abi = struct.unpack(
+                "<HIIH", body)
+            return TransferRequest(command, node, uid,
+                                   image_length=image_length,
+                                   image_crc32=image_crc32,
+                                   image_origin=image_origin,
+                                   image_abi=image_abi)
         if command == TRANSFER_DATA:
             if len(data) < UPDATE_TRANSFER_DATA_FIXED_LEN + 1:
                 return None
@@ -333,7 +372,7 @@ def parse_typed_request(payload: bytes) -> SessionRequest | TransferRequest | No
                 return None
             return TransferRequest(command, node, uid, sequence=sequence,
                                    offset=offset, chunk=chunk)
-        if len(body) != 0:
+        if body:
             return None
         return TransferRequest(command, node, uid)
     except (RequestError, struct.error):
@@ -423,24 +462,9 @@ class SerialControlTransport(Protocol):
 
 def parse_result_reply(message: SerialControlMessage, device: int,
                        expected_source: tuple[int, int] | None = None) -> UpdateResult | None:
-    """Accept only a reply-flagged, echoed-device, exact 20-byte FC result."""
-    if not isinstance(message, SerialControlMessage):
-        return None
-    if message.device != device or message.flags != SERIAL_CONTROL_FLAG_REPLY:
-        return None
-    if message.baudrate != 0 or message.timeout != 0:
-        return None
-    if message.count != UPDATE_RESULT_LEN:
-        return None
-    if expected_source is not None:
-        if message.source_system is None or message.source_component is None:
-            return None
-        if (message.source_system, message.source_component) != expected_source:
-            return None
-    data = bytes(message.data)
-    if len(data) != UPDATE_RESULT_LEN:
-        return None
-    if (data[0] | (data[1] << 8)) != UPDATE_RESULT_WORD:
+    """Accept only a v2 reply-flagged, echoed-device, exact 20-byte result."""
+    data = _result_envelope_data(message, device, expected_source)
+    if data is None or (data[0] | (data[1] << 8)) != UPDATE_RESULT_WORD:
         return None
     command = data[2]
     node = data[3]
@@ -460,6 +484,35 @@ def parse_result_reply(message: SerialControlMessage, device: int,
         length=int.from_bytes(data[17:19], "little"),
         esc_status=data[19],
     )
+
+
+def _result_envelope_data(message: SerialControlMessage, device: int,
+                          expected_source: tuple[int, int] | None = None) -> bytes | None:
+    """Return the 20-byte result body for a matching reply envelope."""
+    if not isinstance(message, SerialControlMessage):
+        return None
+    if message.device != device or message.flags != SERIAL_CONTROL_FLAG_REPLY:
+        return None
+    if message.baudrate != 0 or message.timeout != 0:
+        return None
+    if message.count != UPDATE_RESULT_LEN:
+        return None
+    if expected_source is not None:
+        if message.source_system is None or message.source_component is None:
+            return None
+        if (message.source_system, message.source_component) != expected_source:
+            return None
+    data = bytes(message.data)
+    if len(data) != UPDATE_RESULT_LEN or data[0] != UPDATE_RESULT_MAGIC:
+        return None
+    return data
+
+
+def result_envelope_version(message: SerialControlMessage, device: int,
+                            expected_source: tuple[int, int] | None = None) -> int | None:
+    """Return a matching reply's protocol version, or None if the envelope is foreign."""
+    data = _result_envelope_data(message, device, expected_source)
+    return None if data is None else data[1]
 
 
 @dataclass(frozen=True)
@@ -504,18 +557,83 @@ def validate_target_entry(target: dict[str, Any]) -> tuple[int, bytes]:
     return node, uid_to_bytes(uid)
 
 
-def build_typed_request_plan(image_bytes: bytes, node: int, uid: str | bytes) -> tuple[SessionRequest | TransferRequest, ...]:
-    """The complete typed request order; no LOCK/HELLO/ENTER is sent by the host."""
+@dataclass(frozen=True)
+class ImageDeclaration:
+    """The origin and image ABI read from a validated ABIR identity record."""
+
+    origin: int
+    image_abi: int
+
+
+def image_declaration(image_bytes: bytes) -> ImageDeclaration:
+    """Read the 16-byte ABIR format-1 record at image offset 0x200.
+
+    The record is part of the validated image bytes, never a CLI value or a
+    host constant: ``origin`` and ``image_abi`` are returned from it and are
+    then passed to ERASE unchanged.  The record magic, format, reserved byte,
+    origin, image ABI and CRC32 are all exact; any mismatch is refused rather
+    than reinterpreted.
+    """
     data = bytes(image_bytes)
-    if not data or len(data) > UPDATE_MAX_IMAGE_LENGTH:
-        raise RequestError("image length must be 1..0x%X" % UPDATE_MAX_IMAGE_LENGTH)
+    if len(data) < IMAGE_LENGTH_FLOOR:
+        raise UpdatePlanError(
+            "image length %d is below the 0x%X identity floor"
+            % (len(data), IMAGE_LENGTH_FLOOR)
+        )
+    if len(data) > UPDATE_MAX_IMAGE_LENGTH:
+        raise UpdatePlanError(
+            "image length %d exceeds 0x%X" % (len(data), UPDATE_MAX_IMAGE_LENGTH)
+        )
+    record = data[IDENTITY_OFFSET:IDENTITY_OFFSET + IDENTITY_RECORD_LEN]
+    magic, record_format, reserved, image_abi, origin = struct.unpack(
+        "<IBBHI", record[:IDENTITY_CRC_END])
+    record_crc = int.from_bytes(record[IDENTITY_CRC_END:IDENTITY_RECORD_LEN],
+                                "little")
+    if magic != IDENTITY_MAGIC:
+        raise UpdatePlanError(
+            "identity record magic is 0x%08X, expected 0x%08X (ABIR)"
+            % (magic, IDENTITY_MAGIC)
+        )
+    if record_format != IDENTITY_FORMAT:
+        raise UpdatePlanError(
+            "identity record format is %d, expected %d"
+            % (record_format, IDENTITY_FORMAT)
+        )
+    if reserved != 0:
+        raise UpdatePlanError(
+            "identity record reserved byte is 0x%02X, expected zero" % reserved
+        )
+    if image_abi != IMAGE_ABI:
+        raise UpdatePlanError(
+            "identity record image ABI is %d, expected %d" % (image_abi, IMAGE_ABI)
+        )
+    if origin != IMAGE_ORIGIN:
+        raise UpdatePlanError(
+            "identity record origin is 0x%06X, expected 0x%06X"
+            % (origin, IMAGE_ORIGIN)
+        )
+    expected_crc = binascii.crc32(record[:IDENTITY_CRC_END]) & 0xFFFFFFFF
+    if record_crc != expected_crc:
+        raise UpdatePlanError(
+            "identity record CRC32 is 0x%08X, expected 0x%08X"
+            % (record_crc, expected_crc)
+        )
+    return ImageDeclaration(origin=origin, image_abi=image_abi)
+
+
+def build_typed_request_plan(image_bytes: bytes, node: int, uid: str | bytes) -> tuple[SessionRequest | TransferRequest, ...]:
+    """The complete v2 typed request order; no LOCK/HELLO/ENTER is sent by the host."""
+    data = bytes(image_bytes)
+    declaration = image_declaration(data)
     node = _require_int("node", node, 1, NODE_COUNT)
     uid_bytes = uid_to_bytes(uid)
     crc32 = binascii.crc32(data) & 0xFFFFFFFF
     requests: list[SessionRequest | TransferRequest] = [
         SessionRequest(SESSION_BEGIN, node, uid_bytes),
         TransferRequest(TRANSFER_ERASE, node, uid_bytes,
-                        image_length=len(data), image_crc32=crc32),
+                        image_length=len(data), image_crc32=crc32,
+                        image_origin=declaration.origin,
+                        image_abi=declaration.image_abi),
     ]
     for sequence, offset in enumerate(range(0, len(data), UPDATE_MAX_CHUNK), start=1):
         requests.append(TransferRequest(
@@ -532,7 +650,7 @@ def build_typed_request_plan(image_bytes: bytes, node: int, uid: str | bytes) ->
 def _request_report_row(request: SessionRequest | TransferRequest) -> dict[str, Any]:
     if isinstance(request, SessionRequest):
         return {"command": command_name(request.command),
-                "wire_length": UPDATE_REQUEST_LEN}
+                "wire_length": len(request.encode())}
     if request.command == TRANSFER_ERASE:
         length = request.image_length
     elif request.command == TRANSFER_DATA:
@@ -558,6 +676,8 @@ class UploadReport:
     image_sha256: str
     image_length: int
     image_crc32: int
+    image_origin: int
+    image_abi: int
     entry_address: int
     sent_requests: tuple[dict[str, Any], ...]
     completed_commands: tuple[str, ...]
@@ -579,7 +699,10 @@ class UploadReport:
             "image_sha256": self.image_sha256,
             "image_length": self.image_length,
             "image_crc32": "%08X" % self.image_crc32,
-            "boot_abi": BOOT_ABI,
+            "image_origin": self.image_origin,
+            "image_abi": self.image_abi,
+            # Kept for existing dry-run/report consumers; same validated value.
+            "boot_abi": self.image_abi,
             "reset_entry": self.entry_address,
             "sent_requests": list(self.sent_requests),
             "completed_commands": list(self.completed_commands),
@@ -596,7 +719,7 @@ class UploadReport:
                 "and ENTER for the target node internally after BEGIN is admitted; "
                 "this client only observes the bounded BEGIN result and cannot "
                 "verify those individual acknowledgements.",
-                "The current FC update session has no accepted EXIT/recovery path; "
+                "The v2 update path refuses EXIT pending proven all-node recovery; "
                 "after RUN COMPLETED, output remains blocked until an external "
                 "restart/recovery.",
                 "The result contract carries no host request nonce; matching uses exact "
@@ -644,6 +767,7 @@ class UpdateUploader:
             raise RequestError("validated image must carry an entry_address")
 
         plan = build_typed_request_plan(data, node, uid)
+        erase = plan[1]
         self._node = node
         self._uid = uid
         self._attempted = False
@@ -670,6 +794,8 @@ class UpdateUploader:
             image_sha256=raw_sha256,
             image_length=len(data),
             image_crc32=binascii.crc32(data) & 0xFFFFFFFF,
+            image_origin=erase.image_origin,
+            image_abi=erase.image_abi,
             entry_address=entry_address,
             sent_requests=tuple(_request_report_row(request) for request in self._sent),
             completed_commands=tuple(self._completed),
@@ -738,6 +864,16 @@ class UpdateUploader:
                 continue
             result = parse_result_reply(message, self._device, self._expected_source)
             if result is None or not result.matches(request):
+                version = result_envelope_version(
+                    message, self._device, self._expected_source)
+                if version is not None and version != UPDATE_ENVELOPE_VERSION:
+                    # A v1 result is not an answer to any v2 request.  Stop
+                    # before ERASE; never downgrade, ignore, or replay.
+                    raise UploadError(
+                        "%s result uses protocol version 0x%02X, expected 0x%02X"
+                        % (label, version, UPDATE_ENVELOPE_VERSION),
+                        stage=label, request=request, uncertain=True,
+                    )
                 # Foreign, malformed, stale or mismatched: never an answer to
                 # this request.  It is ignored, not converted into success.
                 self._ignored_replies += 1
@@ -1109,11 +1245,25 @@ def select_target(registry: dict[str, Any], uid: str) -> dict[str, Any]:
 def validate_image(path: str | Path, expected_sha256: str | None = None):
     manifest = _load_image_manifest()
     try:
-        image = manifest.validate_bootapp_hex(path, expected_sha256=expected_sha256)
+        image = manifest.validate_bootapp_hex(
+            path,
+            expected_sha256=expected_sha256,
+            required_explicit=(manifest.APP_ORIGIN + IDENTITY_OFFSET,
+                               IDENTITY_RECORD_LEN),
+        )
     except (OSError, ValueError) as exc:
         raise UpdatePlanError("BootApp HEX rejected: %s" % exc) from exc
-    if not image.image_bytes or len(image.image_bytes) > UPDATE_MAX_IMAGE_LENGTH:
-        raise UpdatePlanError("BootApp image length is outside 1..0x%X" % UPDATE_MAX_IMAGE_LENGTH)
+    if not IMAGE_LENGTH_FLOOR <= len(image.image_bytes) <= UPDATE_MAX_IMAGE_LENGTH:
+        raise UpdatePlanError(
+            "BootApp image length %d is outside 0x%X..0x%X"
+            % (len(image.image_bytes), IMAGE_LENGTH_FLOOR, UPDATE_MAX_IMAGE_LENGTH)
+        )
+    declaration = image_declaration(image.image_bytes)
+    if declaration.origin != manifest.APP_ORIGIN:
+        raise UpdatePlanError(
+            "identity record origin 0x%06X does not match the BootApp window "
+            "origin 0x%06X" % (declaration.origin, manifest.APP_ORIGIN)
+        )
     return image
 
 
@@ -1122,6 +1272,7 @@ def make_dry_run(image_path: str | Path, registry_path: str | Path, uid: str,
     registry = load_registry(registry_path)
     target = select_target(registry, uid)
     image = validate_image(image_path, expected_sha256)
+    declaration = image_declaration(image.image_bytes)
     image_hash = hashlib.sha256(Path(image_path).read_bytes()).hexdigest()
     actions = []
     for node in range(1, NODE_COUNT + 1):
@@ -1136,6 +1287,8 @@ def make_dry_run(image_path: str | Path, registry_path: str | Path, uid: str,
         {"command": "MAINT_ERASE", "node": target["node"],
          "image_length": len(image.image_bytes),
          "image_crc32": "%08X" % (binascii.crc32(image.image_bytes) & 0xFFFFFFFF),
+         "image_origin": declaration.origin,
+         "image_abi": declaration.image_abi,
          "attempts": MAX_ATTEMPTS, "timeout_ms": REPLY_TIMEOUT_MS},
     ])
     for sequence, offset in enumerate(range(0, len(image.image_bytes), UPDATE_MAX_CHUNK), start=1):
@@ -1166,7 +1319,10 @@ def make_dry_run(image_path: str | Path, registry_path: str | Path, uid: str,
         "firmware_track": target["firmware_track"],
         "image_sha256": image_hash,
         "image_length": len(image.image_bytes),
-        "boot_abi": BOOT_ABI,
+        "image_origin": declaration.origin,
+        "image_abi": declaration.image_abi,
+        # Kept for existing dry-run consumers; same validated value.
+        "boot_abi": declaration.image_abi,
         "reset_entry": image.entry_address,
         "max_attempts": MAX_ATTEMPTS,
         "reply_timeout_ms": REPLY_TIMEOUT_MS,

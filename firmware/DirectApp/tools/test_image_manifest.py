@@ -445,5 +445,37 @@ class ResetVectorTests(ValidatorTestCase):
         )
 
 
+class RequiredExplicitTests(ValidatorTestCase):
+    def populated_image(self):
+        return self.write_hex(
+            make_hex(
+                entry_record(APP_ORIGIN),
+                hex_record(0x00, 0x1010, b"\x22"),
+            )
+        )
+
+    def test_required_range_may_be_explicitly_populated(self):
+        result = validate_bootapp_hex(
+            self.populated_image(),
+            required_explicit=(APP_ORIGIN, 3),
+        )
+        self.assertEqual(result.image_bytes[0:3], b"\x02\x10\x00")
+
+    def test_required_range_must_not_be_hole_filled(self):
+        path = self.populated_image()
+        validate_bootapp_hex(path)
+        with self.assertRaisesRegex(ImageValidationError, "not explicitly present"):
+            validate_bootapp_hex(path, required_explicit=(APP_ORIGIN + 3, 1))
+
+    def test_malformed_required_ranges_are_rejected_before_file_read(self):
+        missing = Path(self._directory.name) / "does-not-exist.hex"
+        for value in ((), (APP_ORIGIN,), (APP_ORIGIN, -1),
+                      (APP_ORIGIN - 1, 1), (APP_LIMIT, 1), ("x", 1),
+                      (APP_ORIGIN, True)):
+            with self.subTest(value=value):
+                with self.assertRaises(ImageValidationError):
+                    validate_bootapp_hex(missing, required_explicit=value)
+
+
 if __name__ == "__main__":
     unittest.main()

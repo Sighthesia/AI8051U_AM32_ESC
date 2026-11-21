@@ -27,6 +27,11 @@ fixed as `1,4,6,2,3,5` for pictured motors. Node IDs remain the pictured motor
 numbers. The output plan is review evidence only and is not a flash
 authorization or a hardware compatibility result.
 
+The dry run still never opens a transport.  Its `MAINT_ERASE` action and the
+top-level plan carry the `origin` and `image_abi` read from the validated image
+identity record, so an incompatible image is rejected in planning just as it is
+before a live request.
+
 The `attempts` and `timeout_ms` fields in the dry-run actions are planning
 annotations for the expected ESC-side sequence. They are not the live retry
 policy: the live client sends every ERASE/DATA/VERIFY/RUN request at most once.
@@ -85,28 +90,61 @@ The client targets the first FC heartbeat from component 1 (or the explicit
 `--target-system`/`--target-component`). Its own source system/component become
 the FC session owner, so changing them changes the owner identity.
 
+### Image declaration
+
+The uploader never takes the application origin or image ABI from a CLI flag or
+a host constant.  The shared BootApp HEX validator must accept the file, and
+the uploader requires a 16-byte image identity record at `origin + 0x200`:
+
+| Offset | Size | Field | Required value |
+|---:|---:|---|---|
+| 0 | 4 | magic | `0x52494241` (flash bytes `41 42 49 52`, "ABIR") |
+| 4 | 1 | record format | `1` |
+| 5 | 1 | reserved | `0` |
+| 6 | 2 | image ABI | `1` |
+| 8 | 4 | link origin | `0xFF1000` |
+| 12 | 4 | record CRC32/ISO-HDLC over bytes `0..11` | computed from the record |
+
+The bytes must be explicit Intel HEX data records.  A record supplied only by
+the validator's hole filling is rejected, and so is a file without it.  The
+image span must be at least `0x210` bytes (the record ends there) and at most
+`0xE600`.  The uploader reads `origin` and `image_abi` back from that validated
+record and passes those exact values in ERASE; a wrong magic, format, reserved
+byte, origin, image ABI or record CRC stops planning and live upload before any
+request is sent.
+
 ### Wire contract used
 
+Every request starts with the little-endian v2 word `0x02E1` (wire bytes
+`E1 02`), followed by the command, the exact Node and the seven-byte UID.
 Every request is sent with `flags=0`, `baudrate=0` and `timeout=0`; the FC
 rejects any other value.
 
 | Request | Payload length | Body |
 |---|---:|---|
-| Session BEGIN / ABORT / EXIT | 9 | command, node, UID[7] |
-| ERASE | 17 | versioned `0x01E1` envelope, image length, image CRC32 |
-| DATA | 18..39 | versioned `0x01E1` envelope, sequence, offset, chunk length, chunk (max 22) |
-| VERIFY / RUN | 11 | versioned `0x01E1` envelope, no body |
+| BEGIN / ABORT | 11 | v2 prefix, command, Node, UID[7] |
+| ERASE | 23 | v2 prefix, image length (2), image CRC32 (4), origin (4), image ABI (2) |
+| DATA | 18..39 | v2 prefix, sequence (2), offset (3), chunk length (1), chunk (max 22) |
+| VERIFY / RUN | 11 | v2 prefix, no body |
 
-DATA wire sequence starts at 1 and advances once per 22-byte chunk. Offsets are
-app-relative and start at 0. The client checks the image with the shared BootApp
-HEX validator, derives the CRC32 from the validated image bytes, and validates
-the registry's label/motor/node mapping before sending anything.
+`EXIT` (command 3) is not part of the v2 path and is rejected; the client never
+sends it and does not claim it restores normal output.  A legacy 9-byte
+BEGIN/ABORT or a `0x01E1`-version request is also rejected, not reinterpreted.
+
+DATA wire sequence starts at 1 and advances once per 22-byte chunk.  Offsets are
+app-relative and start at 0.  The client checks the image with the shared
+BootApp HEX validator and the identity record above, derives the CRC32 from the
+validated image bytes, and validates the registry's label/motor/node mapping
+before sending anything.  BEGIN must produce a correlated v2 `QUEUED` and then
+`COMPLETED` result before ERASE is sent.
 
 Every accepted request produces a reply-flagged `SERIAL_CONTROL` message with
 the echoed device and a fixed 20-byte result payload beginning with the
-little-endian word `0x01E2`. The client accepts a result only when the device,
-reply flag, source system/component, magic, command, node, UID, sequence,
-offset and length all match the request. Status values are:
+little-endian word `0x02E2` (wire bytes `E2 02`).  The client accepts a result
+only when the device, reply flag, source system/component, magic, command,
+node, UID, sequence, offset and length all match the request.  A result with any
+other version prefix stops the upload before ERASE instead of being accepted as
+a v2 answer.  Status values are:
 
 | Value | Status | Meaning |
 |---:|---|---|
@@ -141,7 +179,13 @@ transfer windows, so a reachable FC reports its own terminal result first.
   ERASE/DATA/BEGIN, `VERIFIED` for VERIFY, `COMMITTED` for RUN); a contradictory
   status fails closed.
 - There is no `--raw`/raw-byte mode. The live adapter refuses any payload that
-  does not parse as the bounded typed contract.
+  does not parse as the bounded v2 typed contract.
+- A BEGIN result with a version other than `0x02E2`, or a BEGIN reply that is
+  not a correlated `QUEUED` then `COMPLETED` pair, stops the upload before
+  ERASE. It is never downgraded, ignored as success, or replayed.
+- An image whose identity record is missing, hole-filled, has the wrong magic,
+  format, reserved byte, origin, image ABI or record CRC is rejected before any
+  request is sent.
 
 ### What the client does not claim
 
@@ -169,9 +213,12 @@ python3 -B -m unittest discover -s tools/escupdate -p 'test_*.py'
 ```
 
 The tests use injected fake links only. They prove the default/dry-run path
-never calls the MAVLink entry point, the wire shapes and status semantics,
+never calls the MAVLink entry point, the v2 wire shapes and status semantics,
 exact reply correlation, queue interleaving, bounded deadlines, and that
 ERASE/DATA/VERIFY/RUN are never replayed after a sent or uncertain result.
+Image tests cover the explicit `ABIR` record, a hole-filled record, wrong
+magic/format/reserved/origin/ABI/CRC and the `0x210` length floor.  A BEGIN
+reply with the v1 `E2 01` prefix must fail before ERASE.
 They also model the live preflight with fake
 `mavfile.mav.param_request_read_send`/`recv_match` calls: non-SERIAL3 devices,
 non-52 values, foreign source IDs, missing parameters and timeouts all leave

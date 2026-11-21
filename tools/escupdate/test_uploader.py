@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import io
 import json
+import struct
 import sys
 import tempfile
 import types
@@ -31,17 +32,63 @@ FC_DEVICE = uploader.SERIAL_CONTROL_SERIAL3
 FC_SOURCE = (1, 1)
 GCS_SOURCE = (255, 190)
 
+IMAGE_ORIGIN = uploader.IMAGE_ORIGIN
+IMAGE_ABI = uploader.IMAGE_ABI
+IMAGE_LENGTH = uploader.IMAGE_LENGTH_FLOOR
+IDENTITY_OFFSET = uploader.IDENTITY_OFFSET
 
-class Image:
-    image_bytes = b"image"
-    entry_address = 0xFF100E
-    raw_sha256 = hashlib.sha256(b"image-hex").hexdigest()
+
+def identity_record(origin=IMAGE_ORIGIN, image_abi=IMAGE_ABI, record_format=1,
+                    reserved=0, magic=uploader.IDENTITY_MAGIC, crc=None):
+    body = struct.pack("<IBBHI", magic, record_format, reserved, image_abi, origin)
+    if crc is None:
+        crc = binascii.crc32(body) & 0xFFFFFFFF
+    return body + struct.pack("<I", crc)
 
 
-class LiveImage:
-    image_bytes = b"123456789"
-    entry_address = 0xFF100E
-    raw_sha256 = hashlib.sha256(b"live-image-hex").hexdigest()
+def image_bytes(length=IMAGE_LENGTH, record=None):
+    data = bytearray(b"\xFF" * length)
+    data[0:3] = b"\x02\x10\x00"  # LJMP APP_ORIGIN
+    if length >= IDENTITY_OFFSET + uploader.IDENTITY_RECORD_LEN:
+        data[IDENTITY_OFFSET:IDENTITY_OFFSET + uploader.IDENTITY_RECORD_LEN] = (
+            identity_record() if record is None else record
+        )
+    return bytes(data)
+
+
+def image_class(name, data=None, entry_address=IMAGE_ORIGIN):
+    payload = image_bytes() if data is None else data
+    return type(name, (), {
+        "image_bytes": payload,
+        "entry_address": entry_address,
+        "raw_sha256": hashlib.sha256(payload).hexdigest(),
+    })
+
+
+Image = image_class("Image")
+LiveImage = image_class("LiveImage")
+
+
+def hex_record(record_type, offset, data=b""):
+    payload = bytes([len(data), (offset >> 8) & 0xFF, offset & 0xFF,
+                     record_type]) + bytes(data)
+    checksum = (-sum(payload)) & 0xFF
+    return ":" + (payload + bytes([checksum])).hex().upper()
+
+
+def hex_image_text(record=None, extra=None):
+    """A sparse BootApp HEX with an explicit reset LJMP and identity record."""
+    lines = [
+        hex_record(0x04, 0, b"\x00\xFF"),
+        hex_record(0x00, IMAGE_ORIGIN & 0xFFFF, b"\x02\x10\x00"),
+    ]
+    if record is not False:
+        lines.append(hex_record(0x00, 0x1200,
+                                identity_record() if record is None else record))
+    if extra is not None:
+        lines.append(hex_record(0x00, extra[0], extra[1]))
+    lines.append(hex_record(0x01, 0))
+    return "\n".join(lines) + "\n"
 
 
 def registry_entry(uid=UID, label=1, motor=1, node=1):
@@ -227,7 +274,7 @@ def make_result(request, status, *, esc_status=None, device=FC_DEVICE,
             esc_status = 0xFF
     data = bytearray(20)
     data[0] = 0xE2
-    data[1] = 0x01
+    data[1] = uploader.UPDATE_ENVELOPE_VERSION
     data[2] = command
     data[3] = node
     data[4:11] = uid
@@ -352,6 +399,19 @@ class UploaderTests(unittest.TestCase):
         self.assertEqual(result["actions"][-1]["command"], "MAINT_ABORT_ON_ANY_ERROR")
         self.assertEqual(result["actions"][-1]["output_policy"], "remain-zero-and-locked")
 
+    def test_dry_run_reports_the_validated_declaration(self):
+        self.image.write_text(hex_image_text(), encoding="ascii")
+        result = uploader.make_dry_run(self.image, self.registry, UID)
+        self.assertFalse(result["transport_opened"])
+        self.assertEqual(result["image_origin"], 0xFF1000)
+        self.assertEqual(result["image_abi"], 1)
+        self.assertEqual(result["boot_abi"], 1)
+        erase = next(action for action in result["actions"]
+                     if action["command"] == "MAINT_ERASE")
+        self.assertEqual(erase["image_origin"], 0xFF1000)
+        self.assertEqual(erase["image_abi"], 1)
+        self.assertEqual(erase["image_length"], IMAGE_LENGTH)
+
     def test_transport_fails_closed(self):
         with self.assertRaises(RuntimeError):
             uploader.run_transport("never-opened")
@@ -365,27 +425,41 @@ class UploaderTests(unittest.TestCase):
 
 
 class WireContractTests(unittest.TestCase):
-    def test_session_request_is_nine_typed_bytes(self):
+    def test_session_request_is_v2_eleven_bytes(self):
         begin = uploader.SessionRequest(uploader.SESSION_BEGIN, 3, UID_BYTES)
         abort = uploader.SessionRequest(uploader.SESSION_ABORT, 3, UID_BYTES)
-        exit_request = uploader.SessionRequest(uploader.SESSION_EXIT, 3, UID_BYTES)
-        self.assertEqual(begin.encode(), bytes.fromhex("01 03 11 22 33 44 55 66 77"))
-        self.assertEqual(abort.encode(), bytes.fromhex("02 03 11 22 33 44 55 66 77"))
-        self.assertEqual(exit_request.encode(), bytes.fromhex("03 03 11 22 33 44 55 66 77"))
-        for request in (begin, abort, exit_request):
-            self.assertEqual(len(request.encode()), 9)
+        self.assertEqual(
+            begin.encode(),
+            bytes.fromhex("E1 02 01 03 11 22 33 44 55 66 77"),
+        )
+        self.assertEqual(
+            abort.encode(),
+            bytes.fromhex("E1 02 02 03 11 22 33 44 55 66 77"),
+        )
+        for request in (begin, abort):
+            self.assertEqual(len(request.encode()), 11)
             self.assertEqual(uploader.parse_typed_request(request.encode()), request)
+
+    def test_exit_is_not_part_of_the_v2_contract(self):
+        with self.assertRaises(uploader.RequestError):
+            uploader.SessionRequest(3, 3, UID_BYTES)
+        exit_payload = bytes.fromhex("E1 02 03 03 11 22 33 44 55 66 77")
+        self.assertIsNone(uploader.parse_typed_request(exit_payload))
 
     def test_transfer_request_wire_lengths_and_fields(self):
         erase = uploader.TransferRequest(
             uploader.TRANSFER_ERASE, 3, UID_BYTES,
             image_length=0xE600, image_crc32=0xCBF43926,
+            image_origin=IMAGE_ORIGIN, image_abi=IMAGE_ABI,
         )
         self.assertEqual(
             erase.encode(),
-            bytes.fromhex("E1 01 04 03 11 22 33 44 55 66 77 00 E6 26 39 F4 CB"),
+            bytes.fromhex(
+                "E1 02 04 03 11 22 33 44 55 66 77 00 E6 26 39 F4 CB "
+                "00 10 FF 00 01 00"
+            ),
         )
-        self.assertEqual(len(erase.encode()), 17)
+        self.assertEqual(len(erase.encode()), 23)
 
         data = uploader.TransferRequest(
             uploader.TRANSFER_DATA, 3, UID_BYTES,
@@ -393,14 +467,14 @@ class WireContractTests(unittest.TestCase):
         )
         self.assertEqual(
             data.encode(),
-            bytes.fromhex("E1 01 05 03 11 22 33 44 55 66 77 01 00 00 00 00 04 DE AD BE EF"),
+            bytes.fromhex("E1 02 05 03 11 22 33 44 55 66 77 01 00 00 00 00 04 DE AD BE EF"),
         )
         self.assertEqual(len(data.encode()), 21)
 
         verify = uploader.TransferRequest(uploader.TRANSFER_VERIFY, 3, UID_BYTES)
         run = uploader.TransferRequest(uploader.TRANSFER_RUN, 3, UID_BYTES)
-        self.assertEqual(verify.encode(), bytes.fromhex("E1 01 06 03 11 22 33 44 55 66 77"))
-        self.assertEqual(run.encode(), bytes.fromhex("E1 01 07 03 11 22 33 44 55 66 77"))
+        self.assertEqual(verify.encode(), bytes.fromhex("E1 02 06 03 11 22 33 44 55 66 77"))
+        self.assertEqual(run.encode(), bytes.fromhex("E1 02 07 03 11 22 33 44 55 66 77"))
         self.assertEqual(len(verify.encode()), 11)
         self.assertEqual(len(run.encode()), 11)
 
@@ -419,10 +493,26 @@ class WireContractTests(unittest.TestCase):
         ).encode()), 39)
 
     def test_transfer_request_rejects_out_of_contract_fields(self):
+        declaration = {"image_origin": IMAGE_ORIGIN, "image_abi": IMAGE_ABI}
         bad_requests = [
-            lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES, image_length=0),
             lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES,
-                                             image_length=0xE601),
+                                             image_length=0, **declaration),
+            lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES,
+                                             image_length=0x20F, **declaration),
+            lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES,
+                                             image_length=0xE601, **declaration),
+            lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES,
+                                             image_length=0x210, image_origin=0xFF1001,
+                                             image_abi=IMAGE_ABI),
+            lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES,
+                                             image_length=0x210, image_origin=0xFF3800,
+                                             image_abi=IMAGE_ABI),
+            lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES,
+                                             image_length=0x210, image_origin=IMAGE_ORIGIN,
+                                             image_abi=2),
+            lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES,
+                                             image_length=0x210, image_origin=IMAGE_ORIGIN,
+                                             image_abi=0),
             lambda: uploader.TransferRequest(uploader.TRANSFER_DATA, 1, UID_BYTES,
                                              sequence=0, offset=0, chunk=b"x"),
             lambda: uploader.TransferRequest(uploader.TRANSFER_DATA, 1, UID_BYTES,
@@ -431,14 +521,19 @@ class WireContractTests(unittest.TestCase):
                                              sequence=1, offset=0, chunk=b"x" * 23),
             lambda: uploader.TransferRequest(uploader.TRANSFER_DATA, 1, UID_BYTES,
                                              sequence=1, offset=0xE5FF, chunk=b"xx"),
+            lambda: uploader.TransferRequest(uploader.TRANSFER_DATA, 1, UID_BYTES,
+                                             sequence=1, offset=0, chunk=b"x",
+                                             **declaration),
             lambda: uploader.TransferRequest(uploader.TRANSFER_VERIFY, 1, UID_BYTES,
                                              sequence=1),
+            lambda: uploader.TransferRequest(uploader.TRANSFER_VERIFY, 1, UID_BYTES,
+                                             **declaration),
             lambda: uploader.TransferRequest(uploader.TRANSFER_RUN, 1, UID_BYTES,
                                              chunk=b"x"),
             lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 0, UID_BYTES,
-                                             image_length=1),
+                                             image_length=0x210, **declaration),
             lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 7, UID_BYTES,
-                                             image_length=1),
+                                             image_length=0x210, **declaration),
             lambda: uploader.SessionRequest(uploader.SESSION_BEGIN, 1, b"\x00" * 7),
             lambda: uploader.SessionRequest(0x55, 1, UID_BYTES),
         ]
@@ -451,24 +546,34 @@ class WireContractTests(unittest.TestCase):
         self.assertIsNone(uploader.parse_typed_request(b"\x01" + b"\x00" * 8))
         self.assertIsNone(uploader.parse_typed_request(b"\x04" + b"\x00" * 8))
         self.assertIsNone(uploader.parse_typed_request(b"\xE1\x01"))
-        self.assertIsNone(uploader.parse_typed_request(b"\xE1\x02" + b"\x04\x01" + UID_BYTES))
-        self.assertIsNone(uploader.parse_typed_request(b"\xE1\x01\x04\x01" + UID_BYTES))
-        self.assertIsNone(uploader.parse_typed_request(b"\xE1\x01\x05\x01" + UID_BYTES))
-        self.assertIsNone(uploader.parse_typed_request(b"\xE1\x01\x06\x01" + UID_BYTES + b"x"))
-        self.assertIsNone(uploader.parse_typed_request(b"\xE1\x01\x04\x01" + UID_BYTES +
-                                                       b"\x01\x00\x00\x00\x00\x00\x00"))
+        self.assertIsNone(uploader.parse_typed_request(b"\xE1\x01" + b"\x01\x03" + UID_BYTES))
+        self.assertIsNone(uploader.parse_typed_request(b"\xE1\x02" + b"\x01\x03" + UID_BYTES[:6]))
         self.assertIsNone(uploader.parse_typed_request(
-            b"\xE1\x01\x05\x01" + UID_BYTES + b"\x01\x00\x00\x00\x00\x02x"
-        ))
-        self.assertIsNone(uploader.parse_typed_request(b"\xE1\x01\x04\x01" + UID_BYTES +
-                                                       b"\x01\x00\x00\x00\x00\x00" + b"x" * 23))
+            b"\xE1\x02" + b"\x01\x03" + UID_BYTES + b"x"))
+        self.assertIsNone(uploader.parse_typed_request(
+            b"\xE1\x02" + b"\x03\x03" + UID_BYTES))
+        self.assertIsNone(uploader.parse_typed_request(
+            b"\xE1\x02" + b"\x04\x01" + UID_BYTES + b"\x01\x00\x00\x00\x00\x00\x00"))
+        self.assertIsNone(uploader.parse_typed_request(
+            b"\xE1\x02" + b"\x04\x01" + UID_BYTES +
+            b"\x00\x02\x00\x00\x00\x00\x00\x10\xFF\x00\x01\x00"))
+        self.assertIsNone(uploader.parse_typed_request(
+            b"\xE1\x02" + b"\x04\x01" + UID_BYTES +
+            b"\x00\x02\x00\x00\x00\x00\x00\x10\xFF\x00\x02\x00"))
+        self.assertIsNone(uploader.parse_typed_request(
+            b"\xE1\x02" + b"\x05\x01" + UID_BYTES + b"\x01\x00\x00\x00\x00\x02x"))
+        self.assertIsNone(uploader.parse_typed_request(
+            b"\xE1\x02" + b"\x06\x01" + UID_BYTES + b"x"))
+        self.assertIsNone(uploader.parse_typed_request(
+            b"\xE1\x02" + b"\x04\x01" + UID_BYTES +
+            b"\x00\x02\x00\x00\x00\x00\x00\x10\xFF\x00\x01\x00" + b"x" * 23))
         # A valid 39-byte DATA request is the largest accepted payload.
         largest = uploader.TransferRequest(
             uploader.TRANSFER_DATA, 1, UID_BYTES, sequence=1, offset=0,
             chunk=b"\x5A" * 22,
-        ).encode()
-        self.assertEqual(len(largest), 39)
-        self.assertEqual(uploader.parse_typed_request(largest).encode(), largest)
+        )
+        self.assertEqual(len(largest.encode()), 39)
+        self.assertEqual(uploader.parse_typed_request(largest.encode()), largest)
 
     def test_result_payload_shape_and_status_semantics(self):
         request = uploader.TransferRequest(
@@ -477,7 +582,7 @@ class WireContractTests(unittest.TestCase):
         )
         message = make_result(request, uploader.RESULT_COMPLETED)
         self.assertEqual(len(message.data), 20)
-        self.assertEqual(message.data[0:2], b"\xE2\x01")
+        self.assertEqual(message.data[0:2], b"\xE2\x02")
         self.assertEqual(message.data[11], uploader.RESULT_COMPLETED)
         self.assertEqual(message.data[19], uploader.ESC_STATUS_ACCEPTED)
         result = uploader.parse_result_reply(message, FC_DEVICE, FC_SOURCE)
@@ -544,7 +649,8 @@ class WireContractTests(unittest.TestCase):
             replace(good, data=good.data[:19]),
             replace(good, source_system=2, source_component=2),
             replace(good, source_system=None, source_component=None),
-            replace(good, data=b"\xE3\x01" + good.data[2:]),
+            replace(good, data=b"\xE3\x02" + good.data[2:]),
+            replace(good, data=b"\xE2\x01" + good.data[2:]),
             replace(good, data=good.data[:2] + b"\x08" + good.data[3:]),
             replace(good, data=good.data[:3] + b"\x00" + good.data[4:]),
             replace(good, data=good.data[:4] + b"\x00" * 7 + good.data[11:]),
@@ -553,33 +659,53 @@ class WireContractTests(unittest.TestCase):
         for message in bad:
             with self.subTest(message=message):
                 self.assertIsNone(uploader.parse_result_reply(message, FC_DEVICE, FC_SOURCE))
+        self.assertEqual(uploader.result_envelope_version(good, FC_DEVICE, FC_SOURCE), 2)
+        self.assertEqual(
+            uploader.result_envelope_version(
+                replace(good, data=b"\xE2\x01" + good.data[2:]), FC_DEVICE, FC_SOURCE),
+            1,
+        )
+        self.assertIsNone(uploader.result_envelope_version(
+            replace(good, device=101), FC_DEVICE, FC_SOURCE))
 
     def test_build_typed_plan_uses_wire_sequence_one_and_22_byte_chunks(self):
-        data = bytes(range(50))
+        data = image_bytes(IMAGE_LENGTH + 50)
         plan = uploader.build_typed_request_plan(data, 1, UID)
+        expected_data_commands = ["DATA:%d" % sequence
+                                  for sequence in range(1, 28)]
         self.assertEqual(command_names(plan),
-                         ["BEGIN", "ERASE", "DATA:1", "DATA:2", "DATA:3", "VERIFY", "RUN"])
+                         ["BEGIN", "ERASE"] + expected_data_commands +
+                         ["VERIFY", "RUN"])
         data_requests = [request for request in plan
                          if isinstance(request, uploader.TransferRequest) and
                          request.command == uploader.TRANSFER_DATA]
-        self.assertEqual([request.sequence for request in data_requests], [1, 2, 3])
-        self.assertEqual([request.offset for request in data_requests], [0, 22, 44])
-        self.assertEqual([len(request.chunk) for request in data_requests], [22, 22, 6])
+        self.assertEqual(data_requests[0].sequence, 1)
+        self.assertEqual(data_requests[0].offset, 0)
+        self.assertEqual(data_requests[1].offset, 22)
+        self.assertEqual(data_requests[-1].offset, 26 * 22)
+        self.assertEqual([len(request.chunk) for request in data_requests[:2]], [22, 22])
+        self.assertEqual(len(data_requests[-1].chunk), 6)
+        self.assertEqual(sum(len(request.chunk) for request in data_requests), len(data))
         erase = plan[1]
-        self.assertEqual(erase.image_length, 50)
+        self.assertEqual(erase.image_length, len(data))
         self.assertEqual(erase.image_crc32, binascii.crc32(data) & 0xFFFFFFFF)
-        self.assertEqual(len(plan[0].encode()), 9)
+        self.assertEqual(erase.image_origin, IMAGE_ORIGIN)
+        self.assertEqual(erase.image_abi, IMAGE_ABI)
+        self.assertEqual(len(plan[0].encode()), 11)
         for request in plan[1:]:
             self.assertIn(len(request.encode()), range(11, 40))
 
     def test_image_crc32_is_little_endian_in_erase(self):
         request = uploader.TransferRequest(
             uploader.TRANSFER_ERASE, 1, UID_BYTES,
-            image_length=9, image_crc32=0xCBF43926,
+            image_length=0x210, image_crc32=0xCBF43926,
+            image_origin=IMAGE_ORIGIN, image_abi=IMAGE_ABI,
         )
         payload = request.encode()
-        self.assertEqual(payload[11:13], b"\x09\x00")
+        self.assertEqual(payload[11:13], b"\x10\x02")
         self.assertEqual(payload[13:17], b"\x26\x39\xF4\xCB")
+        self.assertEqual(payload[17:21], b"\x00\x10\xFF\x00")
+        self.assertEqual(payload[21:23], b"\x01\x00")
 
     def test_target_mapping_reused(self):
         with self.assertRaises(uploader.RequestError):
@@ -589,7 +715,98 @@ class WireContractTests(unittest.TestCase):
         self.assertEqual(uid, UID_BYTES)
 
 
+class ImageDeclarationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write_hex(self, text):
+        path = self.root / "image.hex"
+        path.write_text(text, encoding="ascii")
+        return path
+
+    def test_declaration_comes_from_the_validated_bytes(self):
+        declaration = uploader.image_declaration(image_bytes())
+        self.assertEqual(declaration.origin, IMAGE_ORIGIN)
+        self.assertEqual(declaration.image_abi, IMAGE_ABI)
+        self.assertIsInstance(declaration, uploader.ImageDeclaration)
+
+    def test_record_layout_matches_the_approved_vector(self):
+        # G6_BYTE_CONTRACT_DRAFT.md §4 uses the 0xFF3800 synthetic origin.
+        self.assertEqual(
+            identity_record(origin=0xFF3800).hex(" "),
+            "41 42 49 52 01 00 01 00 00 38 ff 00 25 42 96 de",
+        )
+
+    def test_short_and_oversize_images_are_rejected(self):
+        with self.assertRaises(uploader.UpdatePlanError):
+            uploader.image_declaration(b"\xFF" * (IMAGE_LENGTH - 1))
+        with self.assertRaises(uploader.UpdatePlanError):
+            uploader.image_declaration(image_bytes(uploader.UPDATE_MAX_IMAGE_LENGTH + 1))
+
+    def test_record_fields_are_exact(self):
+        cases = {
+            "magic": (identity_record(magic=0x00000000), "magic"),
+            "format": (identity_record(record_format=2), "format"),
+            "reserved": (identity_record(reserved=1), "reserved"),
+            "abi": (identity_record(image_abi=2), "image ABI"),
+            "origin": (identity_record(origin=0xFF3800), "origin"),
+            "crc": (identity_record(crc=0), "CRC32"),
+        }
+        for name, (record, message) in cases.items():
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(uploader.UpdatePlanError, message):
+                    uploader.image_declaration(image_bytes(record=record))
+
+    def test_validate_image_accepts_an_explicit_record(self):
+        image = uploader.validate_image(self.write_hex(hex_image_text()))
+        self.assertEqual(len(image.image_bytes), IMAGE_LENGTH)
+        declaration = uploader.image_declaration(image.image_bytes)
+        self.assertEqual((declaration.origin, declaration.image_abi),
+                         (IMAGE_ORIGIN, IMAGE_ABI))
+
+    def test_validate_image_rejects_a_gap_filled_record(self):
+        # The record bytes are holes while a later explicit byte keeps the
+        # normalized image at 0x211, so only the explicit-presence check can
+        # reject this fixture.
+        path = self.write_hex(hex_image_text(record=False,
+                                             extra=(0x1210, b"\x00")))
+        with self.assertRaisesRegex(uploader.UpdatePlanError, "explicitly present"):
+            uploader.validate_image(path)
+
+    def test_validate_image_rejects_a_record_outside_the_declaration(self):
+        cases = {
+            "format": identity_record(record_format=2),
+            "reserved": identity_record(reserved=1),
+            "origin": identity_record(origin=0xFF1001),
+            "abi": identity_record(image_abi=2),
+            "crc": identity_record(crc=0),
+        }
+        for name, record in cases.items():
+            with self.subTest(name=name):
+                with self.assertRaises(uploader.UpdatePlanError):
+                    uploader.validate_image(self.write_hex(hex_image_text(record=record)))
+
+    def test_build_plan_rejects_incompatible_images(self):
+        for record in (identity_record(origin=0xFF3800),
+                       identity_record(image_abi=2),
+                       identity_record(record_format=2),
+                       identity_record(reserved=1),
+                       identity_record(crc=0)):
+            with self.subTest(record=record.hex()):
+                with self.assertRaises(uploader.UpdatePlanError):
+                    uploader.build_typed_request_plan(image_bytes(record=record), 1, UID)
+        with self.assertRaises(uploader.UpdatePlanError):
+            uploader.build_typed_request_plan(b"\xFF" * (IMAGE_LENGTH - 1), 1, UID)
+
+
 class UploaderFlowTests(unittest.TestCase):
+    DATA_COMMANDS = ["DATA:%d" % sequence for sequence in range(1, 25)]
+    COMMANDS = ["BEGIN", "ERASE"] + DATA_COMMANDS + ["VERIFY", "RUN"]
+
     def make_uploader(self, link, clock, **kwargs):
         return uploader.UpdateUploader(
             link, FC_DEVICE, clock=clock, expected_source=FC_SOURCE,
@@ -601,17 +818,23 @@ class UploaderFlowTests(unittest.TestCase):
         link = FakeLink(clock, complete_all)
         client = self.make_uploader(link, clock)
         report = client.upload(LiveImage(), registry_entry())
-        self.assertEqual(command_names(link.attempts),
-                         ["BEGIN", "ERASE", "DATA:1", "VERIFY", "RUN"])
-        self.assertEqual([len(payload) for _, payload in link.sent], [9, 17, 26, 11, 11])
-        self.assertEqual([device for device, _ in link.sent], [FC_DEVICE] * 5)
-        self.assertEqual(report.completed_commands,
-                         ("BEGIN", "ERASE", "DATA:1", "VERIFY", "RUN"))
-        self.assertEqual(report.image_length, 9)
-        self.assertEqual(report.image_crc32, 0xCBF43926)
+        self.assertEqual(command_names(link.attempts), self.COMMANDS)
+        self.assertEqual([len(payload) for _, payload in link.sent],
+                         [11, 23] + [39] * 24 + [11, 11])
+        self.assertEqual([device for device, _ in link.sent],
+                         [FC_DEVICE] * len(self.COMMANDS))
+        self.assertEqual(report.completed_commands, tuple(self.COMMANDS))
+        self.assertEqual(report.image_length, len(LiveImage.image_bytes))
+        self.assertEqual(report.image_crc32,
+                         binascii.crc32(LiveImage.image_bytes) & 0xFFFFFFFF)
+        self.assertEqual(report.image_origin, IMAGE_ORIGIN)
+        self.assertEqual(report.image_abi, IMAGE_ABI)
         result = report.to_dict()
         self.assertEqual(result["result"],
                          "FC_REPORTED_RUN_COMPLETED_NOT_HARDWARE_VALIDATED")
+        self.assertEqual(result["image_origin"], 0xFF1000)
+        self.assertEqual(result["image_abi"], 1)
+        self.assertEqual(result["boot_abi"], 1)
         self.assertFalse(result["hardware_validated"])
         self.assertFalse(result["esc_bus_validated"])
         self.assertFalse(result["fc_transfer_validated"])
@@ -620,6 +843,72 @@ class UploaderFlowTests(unittest.TestCase):
         self.assertFalse(result["six_lock_acknowledgements_observed"])
         self.assertFalse(result["hello_enter_observed"])
         self.assertTrue(any("Software-only" in note for note in result["limitations"]))
+        self.assertTrue(any("refuses EXIT" in note for note in result["limitations"]))
+
+    def test_erase_carries_the_declaration_from_the_image_bytes(self):
+        clock = FakeClock()
+        link = FakeLink(clock, complete_all)
+        client = self.make_uploader(link, clock)
+        client.upload(LiveImage(), registry_entry())
+        erase = link.attempts[1]
+        self.assertIsInstance(erase, uploader.TransferRequest)
+        self.assertEqual(erase.image_origin, IMAGE_ORIGIN)
+        self.assertEqual(erase.image_abi, IMAGE_ABI)
+        self.assertEqual(
+            link.sent[1][1][-12:],
+            struct.pack("<HIIH", len(LiveImage.image_bytes),
+                        binascii.crc32(LiveImage.image_bytes) & 0xFFFFFFFF,
+                        IMAGE_ORIGIN, IMAGE_ABI),
+        )
+
+    def test_mismatched_begin_reply_sends_no_erase(self):
+        clock = FakeClock()
+
+        def responder(request):
+            if request.command == uploader.SESSION_BEGIN:
+                return [queued(request, node=2), completed(request, node=2)]
+            return complete_all(request)
+
+        link = FakeLink(clock, responder)
+        client = self.make_uploader(link, clock)
+        with self.assertRaises(uploader.UploadError) as caught:
+            client.upload(LiveImage(), registry_entry())
+        self.assertEqual(caught.exception.stage, "BEGIN")
+        self.assertTrue(caught.exception.uncertain)
+        self.assertEqual(command_names(link.attempts), ["BEGIN", "ABORT"])
+        self.assertFalse(any(request.command == uploader.TRANSFER_ERASE
+                             for request in link.attempts))
+
+    def test_queued_begin_is_not_completion_and_sends_no_erase(self):
+        clock = FakeClock()
+        link = FakeLink(clock, fail_at("BEGIN"))
+        client = self.make_uploader(link, clock)
+        with self.assertRaises(uploader.UploadError) as caught:
+            client.upload(LiveImage(), registry_entry())
+        self.assertEqual(caught.exception.stage, "BEGIN")
+        self.assertTrue(caught.exception.uncertain)
+        self.assertEqual(command_names(link.attempts), ["BEGIN", "ABORT"])
+        self.assertFalse(any(request.command == uploader.TRANSFER_ERASE
+                             for request in link.attempts))
+
+    def test_v1_result_version_stops_before_erase(self):
+        clock = FakeClock()
+
+        def responder(request):
+            if request.command == uploader.SESSION_BEGIN:
+                message = queued(request)
+                return [replace(message, data=b"\xE2\x01" + message.data[2:])]
+            return complete_all(request)
+
+        link = FakeLink(clock, responder)
+        client = self.make_uploader(link, clock)
+        with self.assertRaises(uploader.UploadError) as caught:
+            client.upload(LiveImage(), registry_entry())
+        self.assertEqual(caught.exception.stage, "BEGIN")
+        self.assertIn("protocol version 0x01", str(caught.exception))
+        self.assertEqual(command_names(link.attempts), ["BEGIN", "ABORT"])
+        self.assertFalse(any(request.command == uploader.TRANSFER_ERASE
+                             for request in link.attempts))
 
     def test_queued_only_is_not_completion_and_never_replays(self):
         clock = FakeClock()
@@ -639,28 +928,14 @@ class UploaderFlowTests(unittest.TestCase):
                              uploader.DEFAULT_ABORT_TIMEOUT_S + 0.001)
 
     def test_destructive_timeout_never_replays(self):
-        for label, expected in (
-            ("ERASE", ["BEGIN", "ERASE", "ABORT"]),
-            ("DATA:1", ["BEGIN", "ERASE", "DATA:1", "ABORT"]),
-            ("DATA:2", ["BEGIN", "ERASE", "DATA:1", "DATA:2", "ABORT"]),
-            ("VERIFY", ["BEGIN", "ERASE", "DATA:1", "DATA:2", "DATA:3",
-                        "VERIFY", "ABORT"]),
-            ("RUN", ["BEGIN", "ERASE", "DATA:1", "DATA:2", "DATA:3",
-                     "VERIFY", "RUN", "ABORT"]),
-        ):
+        for label in ("ERASE", "DATA:1", "DATA:2", "VERIFY", "RUN"):
+            expected = self.COMMANDS[:self.COMMANDS.index(label) + 1] + ["ABORT"]
             with self.subTest(label=label):
                 clock = FakeClock()
                 link = FakeLink(clock, fail_at(label))
                 client = self.make_uploader(link, clock)
                 with self.assertRaises(uploader.UploadError) as caught:
-                    client.upload(
-                        type("Image", (), {
-                            "image_bytes": bytes(range(50)),
-                            "raw_sha256": hashlib.sha256(b"fifty").hexdigest(),
-                            "entry_address": 0xFF100E,
-                        })(),
-                        registry_entry(),
-                    )
+                    client.upload(LiveImage(), registry_entry())
                 self.assertEqual(caught.exception.stage, label)
                 self.assertEqual(command_names(link.attempts), expected)
                 self.assertEqual(sum(1 for request in link.attempts
@@ -696,7 +971,7 @@ class UploaderFlowTests(unittest.TestCase):
             make_result(begin_probe, uploader.RESULT_COMPLETED, offset=1),
             make_result(begin_probe, uploader.RESULT_COMPLETED, length=1),
             replace(make_result(begin_probe, uploader.RESULT_COMPLETED),
-                    data=b"\xE3\x01" + make_result(begin_probe, uploader.RESULT_COMPLETED).data[2:]),
+                    data=b"\xE3\x02" + make_result(begin_probe, uploader.RESULT_COMPLETED).data[2:]),
         ]
 
         def responder(request):
@@ -707,11 +982,9 @@ class UploaderFlowTests(unittest.TestCase):
         link = FakeLink(clock, responder)
         client = self.make_uploader(link, clock)
         report = client.upload(LiveImage(), registry_entry())
-        self.assertEqual(report.completed_commands,
-                         ("BEGIN", "ERASE", "DATA:1", "VERIFY", "RUN"))
+        self.assertEqual(report.completed_commands, tuple(self.COMMANDS))
         self.assertEqual(report.ignored_replies, len(foreign))
-        self.assertEqual(command_names(link.attempts),
-                         ["BEGIN", "ERASE", "DATA:1", "VERIFY", "RUN"])
+        self.assertEqual(command_names(link.attempts), self.COMMANDS)
 
     def test_stale_queue_is_drained_before_begin(self):
         clock = FakeClock()
@@ -721,8 +994,7 @@ class UploaderFlowTests(unittest.TestCase):
         client = self.make_uploader(link, clock)
         report = client.upload(LiveImage(), registry_entry())
         self.assertEqual(report.ignored_replies, 2)
-        self.assertEqual(command_names(link.attempts),
-                         ["BEGIN", "ERASE", "DATA:1", "VERIFY", "RUN"])
+        self.assertEqual(command_names(link.attempts), self.COMMANDS)
 
     def test_terminal_without_queued_is_not_trusted(self):
         clock = FakeClock()
@@ -737,6 +1009,27 @@ class UploaderFlowTests(unittest.TestCase):
         report = client.upload(LiveImage(), registry_entry())
         self.assertEqual(report.ignored_replies, 1)
         self.assertEqual(report.completed_commands[0], "BEGIN")
+
+    def test_completed_without_queued_is_not_trusted_for_each_step(self):
+        for label in ("ERASE", "DATA:1", "VERIFY", "RUN"):
+            expected = self.COMMANDS[:self.COMMANDS.index(label) + 1] + ["ABORT"]
+            with self.subTest(label=label):
+                clock = FakeClock()
+
+                def responder(request, label=label):
+                    if uploader.request_label(request) == label:
+                        return [completed(request)]
+                    return complete_all(request)
+
+                link = FakeLink(clock, responder)
+                client = self.make_uploader(link, clock)
+                with self.assertRaises(uploader.UploadError) as caught:
+                    client.upload(LiveImage(), registry_entry())
+                self.assertEqual(caught.exception.stage, label)
+                self.assertTrue(caught.exception.uncertain)
+                self.assertEqual(command_names(link.attempts), expected)
+                self.assertEqual(sum(1 for request in link.attempts
+                                     if uploader.request_label(request) == label), 1)
 
     def test_rejected_begin_is_terminal_and_attempts_one_abort(self):
         clock = FakeClock()
@@ -822,6 +1115,7 @@ class UploaderFlowTests(unittest.TestCase):
                     uploader.TRANSFER_ERASE, 1, UID_BYTES,
                     image_length=len(LiveImage.image_bytes),
                     image_crc32=binascii.crc32(LiveImage.image_bytes) & 0xFFFFFFFF,
+                    image_origin=IMAGE_ORIGIN, image_abi=IMAGE_ABI,
                 )
                 return [completed(erase_probe), queued(request), completed(request)]
             return complete_all(request)
@@ -865,8 +1159,8 @@ class UploaderFlowTests(unittest.TestCase):
             client.upload(LiveImage(), registry_entry())
         self.assertEqual(caught.exception.stage, "VERIFY")
         self.assertTrue(caught.exception.uncertain)
-        self.assertEqual(command_names(link.attempts),
-                         ["BEGIN", "ERASE", "DATA:1", "VERIFY", "ABORT"])
+        expected = ["BEGIN", "ERASE"] + self.DATA_COMMANDS + ["VERIFY", "ABORT"]
+        self.assertEqual(command_names(link.attempts), expected)
 
     def test_progress_callback_reports_each_completed_command(self):
         clock = FakeClock()
@@ -874,9 +1168,7 @@ class UploaderFlowTests(unittest.TestCase):
         client = self.make_uploader(FakeLink(clock, complete_all), clock,
                                     progress=lines.append)
         client.upload(LiveImage(), registry_entry())
-        self.assertEqual(lines, ["completed BEGIN", "completed ERASE",
-                                "completed DATA:1", "completed VERIFY",
-                                "completed RUN"])
+        self.assertEqual(lines, ["completed %s" % label for label in self.COMMANDS])
 
     def test_upload_validates_target_before_any_send(self):
         clock = FakeClock()
@@ -885,6 +1177,24 @@ class UploaderFlowTests(unittest.TestCase):
         with self.assertRaises(uploader.RequestError):
             client.upload(LiveImage(), registry_entry(label=2, motor=4, node=1))
         self.assertEqual(link.attempts, [])
+
+    def test_upload_rejects_a_bad_declaration_before_any_send(self):
+        clock = FakeClock()
+        bad_images = [
+            image_class("Short", b"\xFF" * (IMAGE_LENGTH - 1)),
+            image_class("BadOrigin", image_bytes(record=identity_record(origin=0xFF3800))),
+            image_class("BadAbi", image_bytes(record=identity_record(image_abi=2))),
+            image_class("BadFormat", image_bytes(record=identity_record(record_format=2))),
+            image_class("BadReserved", image_bytes(record=identity_record(reserved=1))),
+            image_class("BadCrc", image_bytes(record=identity_record(crc=0))),
+        ]
+        for image in bad_images:
+            with self.subTest(image=image.__name__):
+                link = FakeLink(clock, complete_all)
+                client = self.make_uploader(link, clock)
+                with self.assertRaises(uploader.UpdatePlanError):
+                    client.upload(image(), registry_entry())
+                self.assertEqual(link.attempts, [])
 
     def test_receive_that_never_advances_time_is_bounded(self):
         class StalledLink(FakeLink):
@@ -998,14 +1308,18 @@ class LiveEntryPointTests(unittest.TestCase):
         self.assertEqual(report["mode"], "live-typed-serial-control")
         self.assertEqual(report["transport_mode"], "mavlink-live")
         self.assertEqual(report["completed_commands"],
-                         ["BEGIN", "ERASE", "DATA:1", "VERIFY", "RUN"])
+                         ["BEGIN", "ERASE"] +
+                         ["DATA:%d" % sequence for sequence in range(1, 25)] +
+                         ["VERIFY", "RUN"])
         self.assertFalse(report["hardware_validated"])
         self.assertFalse(report["esc_bus_validated"])
         self.assertFalse(report["fc_transfer_validated"])
         self.assertFalse(report["six_lock_acknowledgements_observed"])
         self.assertFalse(report["hello_enter_observed"])
         self.assertEqual(command_names(fake_link.attempts),
-                         ["BEGIN", "ERASE", "DATA:1", "VERIFY", "RUN"])
+                         ["BEGIN", "ERASE"] +
+                         ["DATA:%d" % sequence for sequence in range(1, 25)] +
+                         ["VERIFY", "RUN"])
 
     def run_live_upload_with_link(self, link):
         opener = mock.Mock(return_value=link)
@@ -1033,7 +1347,9 @@ class LiveEntryPointTests(unittest.TestCase):
         report = self.run_live_upload_with_link(link)
         self.assertEqual(report.transport_mode, "mavlink-live")
         self.assertEqual(report.completed_commands,
-                         ("BEGIN", "ERASE", "DATA:1", "VERIFY", "RUN"))
+                         ("BEGIN", "ERASE") +
+                         tuple("DATA:%d" % sequence for sequence in range(1, 25)) +
+                         ("VERIFY", "RUN"))
         self.assertEqual(report.ignored_replies, len(link.attempts))
         self.assertTrue(link.closed)
 
@@ -1090,7 +1406,7 @@ class LiveEntryPointTests(unittest.TestCase):
         link.send(FC_DEVICE, payload)
         self.assertEqual(
             mavfile.mav.sent,
-            [(FC_DEVICE, 0, 0, 0, 9,
+            [(FC_DEVICE, 0, 0, 0, len(payload),
               payload + bytes(uploader.SERIAL_CONTROL_MAX_DATA - len(payload)))],
         )
         with self.assertRaises(ValueError):
@@ -1169,7 +1485,8 @@ class LiveEntryPointTests(unittest.TestCase):
 
         erase = uploader.TransferRequest(
             uploader.TRANSFER_ERASE, 3, UID_BYTES,
-            image_length=9, image_crc32=0xCBF43926,
+            image_length=IMAGE_LENGTH, image_crc32=0xCBF43926,
+            image_origin=IMAGE_ORIGIN, image_abi=IMAGE_ABI,
         )
         link.send(FC_DEVICE, erase.encode())
 

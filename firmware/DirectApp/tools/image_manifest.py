@@ -94,6 +94,29 @@ def _checked_expected_digest(expected_sha256):
     return digest
 
 
+def _checked_required_explicit(required_explicit):
+    """Return an absolute half-open range that must be explicitly populated."""
+    if required_explicit is None:
+        return None
+    if not isinstance(required_explicit, (tuple, list)) or len(required_explicit) != 2:
+        raise ImageValidationError(
+            "required_explicit must be a (start_address, length) pair"
+        )
+    start, length = required_explicit
+    if (not isinstance(start, int) or isinstance(start, bool) or
+            not isinstance(length, int) or isinstance(length, bool)):
+        raise ImageValidationError(
+            "required_explicit start and length must be integers"
+        )
+    if length < 1 or start < APP_ORIGIN or start + length > APP_LIMIT:
+        raise ImageValidationError(
+            "required_explicit range [0x%06X, 0x%06X) is outside the BootApp "
+            "window [0x%06X, 0x%06X)"
+            % (start, start + length, APP_ORIGIN, APP_LIMIT)
+        )
+    return start, start + length
+
+
 def _parse_record(line, line_number):
     """Return ``(offset, record_type, data)`` for one checked Intel HEX line."""
     if not line:
@@ -137,7 +160,7 @@ def _parse_record(line, line_number):
     return offset, record_type, encoded[4:-1]
 
 
-def validate_bootapp_hex(path, *, expected_sha256=None):
+def validate_bootapp_hex(path, *, expected_sha256=None, required_explicit=None):
     """Validate a BootApp Intel HEX file and return an immutable image record.
 
     Structural checks are strict: every record length and checksum must be
@@ -148,8 +171,11 @@ def validate_bootapp_hex(path, *, expected_sha256=None):
 
     The reset vector must be an explicit three-byte LJMP at ``APP_ORIGIN`` whose
     same-bank target is inside the BootApp window and is itself an explicitly
-    populated byte.  This does not validate the rest of the C251 vector table,
-    the ABI, or whether the image should be installed.
+    populated byte.  ``required_explicit`` optionally names one absolute
+    ``(start_address, length)`` range that must also be explicitly populated;
+    a byte supplied only by hole filling does not satisfy it.  This does not
+    validate the rest of the C251 vector table, the ABI, or whether the image
+    should be installed.
 
     The raw file is read with a hard ``MAX_HEX_FILE_BYTES`` limit; oversized
     input is rejected before decoding or line splitting.  ``expected_sha256``
@@ -158,6 +184,7 @@ def validate_bootapp_hex(path, *, expected_sha256=None):
     only, not an authorization or signature.
     """
     expected = _checked_expected_digest(expected_sha256)
+    required = _checked_required_explicit(required_explicit)
     with Path(path).open("rb") as handle:
         raw = handle.read(MAX_HEX_FILE_BYTES + 1)
     if len(raw) > MAX_HEX_FILE_BYTES:
@@ -266,6 +293,15 @@ def validate_bootapp_hex(path, *, expected_sha256=None):
         )
     if not saw_data:
         raise ImageValidationError("Intel HEX file has no BootApp data records")
+
+    if required is not None:
+        start, end = required
+        for address in range(start, end):
+            if address not in explicit:
+                raise ImageValidationError(
+                    "required byte at 0x%06X is not explicitly present in the "
+                    "HEX file" % address
+                )
 
     reset_bytes = []
     for delta in range(3):
