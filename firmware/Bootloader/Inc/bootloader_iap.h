@@ -54,8 +54,9 @@
  *   - It does not touch an IAP register, set IAP_TPS, disable interrupts or
  *     stall the CPU.  The C251 backend is a later slice and is not linked into
  *     any target yet: the fixed 4 KiB loader window cannot hold the existing
- *     maintenance stack, so wiring it is blocked on the shared APP_ORIGIN
- *     contract (see firmware/Bootloader/README.md).
+ *     maintenance stack (9,944 measured bytes against a 4,096-byte window), so
+ *     wiring it is blocked on the shared APP_ORIGIN contract.  The measurement
+ *     and the refusal are recorded in firmware/Bootloader/LOADER_WINDOW_CAPACITY.md.
  *   - It does not decide when an update may run, does not generate a token,
  *     does not encode a wire frame and does not hand off to the application.
  *   - It does not prove physical flash behaviour: page-erase atomicity, torn

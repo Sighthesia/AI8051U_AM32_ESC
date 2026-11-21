@@ -8,6 +8,7 @@ artifact checks; no Keil build or hardware access happens here.
 
 import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 
@@ -16,6 +17,32 @@ import verify_boot_profiles as vp
 
 BOOTAPP_TEXT = vp._read(vp.BOOTAPP_PROJ)
 DIRECTAPP_TEXT = vp._read(vp.DIRECTAPP_PROJ)
+LOADER_TEXT = vp._read(vp.LOADER_PROJ)
+
+# Synthetic capacity evidence.  The loader image uses 274 bytes of its 4096-byte
+# window; the maintenance boundary uses 5011 bytes, so the measured boundary
+# alone is larger than the whole window and the refusal must hold.
+LOADER_MAP_TEXT = """\
+INPUT MODULES INCLUDED:
+  .\\Objects\\Bootloader\\START251.obj (?C_START)
+  .\\Objects\\Bootloader\\bootloader_main.obj (bootloader_main)
+ACTIVE MEMORY CLASSES OF MODULE:  .\\Objects\\Bootloader\\AI8051U_Bootloader (bootloader_main)
+FF0000H   FF0002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
+FF0003H   FF0102H   000100H   BYTE   INSEG    CODE           ?PR?MAIN?BOOTLOADER_MAIN
+FF0103H   FF0109H   000007H   BYTE   UNIT     HCONST         ?HC?BOOTLOADER_MAIN
+FF010AH   FF0111H   000008H   BYTE   UNIT     CODE           ?C_C51STARTUP
+Program Size: data=8.0 edata+hdata=268 xdata=0 const=7 code=267
+"""
+
+BOOTAPP_MAP_TEXT = """\
+INPUT MODULES INCLUDED:
+  .\\Objects\\BootApp\\START251.obj (?C_START)
+  .\\Objects\\BootApp\\escbus.obj (escbus)
+FF1000H   FF1002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
+FF1003H   FF238AH   001388H   BYTE   INSEG    CODE           ?PR?ESCBUS_FEED?_?ESCBUS
+FF238BH   FF2392H   000008H   BYTE   UNIT     CODE           ?C_C51STARTUP
+Program Size: data=8.0 edata+hdata=382 xdata=0 const=0 code=5011
+"""
 
 
 def hex_record(record_type, offset, data=b""):
@@ -433,6 +460,169 @@ class ArtifactTests(TempFileMixin):
         results = vp.check_bootapp_artifacts(missing, missing_map)
         self.assertTrue(result_failed(results, "BH-01"))
         self.assertTrue(result_failed(results, "BH-02"))
+
+
+class CapacityTests(TempFileMixin):
+    """The fixed 4 KiB loader window must stay refused, with measured evidence."""
+
+    def setUp(self):
+        super().setUp()
+        self.loader_map = self.write_text("loader.map", LOADER_MAP_TEXT)
+        self.bootapp_map = self.write_text("bootapp.map", BOOTAPP_MAP_TEXT)
+
+    def capacity(self, loader_map="", bootapp_map="", loader_proj="",
+                 bootapp_proj="", header=""):
+        return vp.check_loader_capacity(
+            loader_proj=loader_proj or vp.LOADER_PROJ,
+            loader_map=loader_map or self.loader_map,
+            bootapp_proj=bootapp_proj or vp.BOOTAPP_PROJ,
+            bootapp_map=bootapp_map or self.bootapp_map,
+            header=header or vp.PROTOCOL_HEADER,
+        )
+
+    def test_capacity_check_ids_are_stable(self):
+        self.assertEqual(
+            [item.check_id for item in self.capacity()],
+            ["BC-%02d" % number for number in range(1, 9)],
+        )
+
+    def test_synthetic_boundary_larger_than_the_window_is_refused(self):
+        results = self.capacity()
+        self.assertEqual([item.check_id for item in results if not item.ok], [])
+        verdict = result("BC-08", results).detail
+        self.assertTrue(verdict.startswith("REFUSED:"), verdict)
+        self.assertIn("5011 B", verdict)
+        self.assertIn("4096 B", verdict)
+        self.assertIn("shortfall 915 B", verdict)
+        self.assertIn("0xFF1400", verdict)
+        self.assertIn("used=274 free=3822", result("BC-03", results).detail)
+
+    def test_boundary_that_now_fits_fails_the_verdict(self):
+        small = (BOOTAPP_MAP_TEXT
+                 .replace("FF1003H   FF238AH   001388H",
+                          "FF1003H   FF1102H   000100H")
+                 .replace("const=0 code=5011", "const=0 code=267"))
+        results = self.capacity(bootapp_map=self.write_text("small.map", small))
+        verdict = result("BC-08", results)
+        self.assertFalse(verdict.ok)
+        self.assertTrue(verdict.detail.startswith("CAPACITY AVAILABLE:"),
+                        verdict.detail)
+
+    def test_unproven_verdict_when_evidence_is_missing(self):
+        missing = str(self.directory / "absent.map")
+        results = self.capacity(loader_map=missing, bootapp_map=missing)
+        self.assertTrue(result_failed(results, "BC-02"))
+        self.assertTrue(result_failed(results, "BC-04"))
+        self.assertTrue(result_failed(results, "BC-08"))
+        self.assertIn("UNPROVEN", result("BC-08", results).detail)
+
+    def test_loader_section_above_the_window_is_rejected(self):
+        text = LOADER_MAP_TEXT.replace(
+            "FF010AH   FF0111H   000008H",
+            "FF1010H   FF1017H   000008H",
+        )
+        results = self.capacity(loader_map=self.write_text("high.map", text))
+        self.assertTrue(result_failed(results, "BC-03"))
+        self.assertIn("inside_window=no", result("BC-03", results).detail)
+
+    def test_loader_program_size_mismatch_is_rejected(self):
+        text = LOADER_MAP_TEXT.replace("code=267", "code=999")
+        results = self.capacity(loader_map=self.write_text("size.map", text))
+        self.assertTrue(result_failed(results, "BC-03"))
+        self.assertIn("sections_match_program_size=no",
+                      result("BC-03", results).detail)
+
+    def test_loader_map_without_reset_at_origin_is_rejected(self):
+        text = LOADER_MAP_TEXT.replace("FF0000H   FF0002H", "FF0004H   FF0006H")
+        results = self.capacity(loader_map=self.write_text("reset.map", text))
+        self.assertTrue(result_failed(results, "BC-03"))
+
+    def test_boundary_section_outside_the_app_window_is_rejected(self):
+        text = BOOTAPP_MAP_TEXT.replace(
+            "FF1003H   FF238AH   001388H",
+            "FFF5F0H   FFF7D7H   001388H",
+        )
+        results = self.capacity(
+            bootapp_map=self.write_text("outside.map", text))
+        self.assertTrue(result_failed(results, "BC-05"))
+        self.assertIn("inside_app_window=no", result("BC-05", results).detail)
+
+    def test_loader_reserve_without_the_window_is_rejected(self):
+        path = self.mutate_project(
+            LOADER_TEXT,
+            "<ReserveString>0xFF1000-0xFFFFFF</ReserveString>",
+            "<ReserveString>0xFFF600-0xFFFFFF</ReserveString>",
+        )
+        results = self.capacity(loader_proj=path)
+        self.assertTrue(result_failed(results, "BC-01"))
+        self.assertIn("reserve_covers_app=no", result("BC-01", results).detail)
+
+    def test_loader_intvector_relocation_is_rejected(self):
+        path = self.mutate_project(
+            LOADER_TEXT,
+            "<MiscControls>CODE</MiscControls>",
+            "<MiscControls>CODE INTVECTOR(0x1000)</MiscControls>",
+        )
+        results = self.capacity(loader_proj=path)
+        self.assertTrue(result_failed(results, "BC-01"))
+        self.assertIn("no_relocation=no", result("BC-01", results).detail)
+
+    def test_moved_protocol_app_origin_is_rejected(self):
+        header = self.write_text(
+            "escupdate_protocol.h",
+            vp._read(vp.PROTOCOL_HEADER).replace(
+                "0x00FF1000ul", "0x00FF2000ul", 1),
+        )
+        results = self.capacity(header=header)
+        self.assertTrue(result_failed(results, "BC-01"))
+        self.assertIn("ESCUPDATE_APP_ORIGIN=0xFF2000",
+                      result("BC-01", results).detail)
+
+    def test_loader_source_in_the_boundary_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<FilePath>..\\Bootloader\\Src\\boot_window.c</FilePath>",
+            "<FilePath>..\\Bootloader\\Src\\bootloader_iap.c</FilePath>",
+        )
+        results = self.capacity(bootapp_proj=path)
+        self.assertTrue(result_failed(results, "BC-06"))
+        self.assertIn("bootloader_iap.c", result("BC-06", results).detail)
+
+    def test_flash_driver_in_the_loader_profile_is_rejected(self):
+        path = self.mutate_project(
+            LOADER_TEXT,
+            "<FilePath>Src\\boot_window.c</FilePath>",
+            "<FilePath>..\\Mcu\\8051u\\Src\\uart.c</FilePath>",
+        )
+        results = self.capacity(loader_proj=path)
+        self.assertTrue(result_failed(results, "BC-07"))
+        self.assertIn("uart.c", result("BC-07", results).detail)
+
+    @unittest.skipUnless(
+        os.path.isfile(vp.LOADER_MAP) and os.path.isfile(vp.BOOTAPP_MAP),
+        "no local no-flash build artifacts",
+    )
+    def test_repository_artifacts_still_refuse_the_window(self):
+        """The real maps keep the refusal arithmetic consistent."""
+        results = vp.check_loader_capacity()
+        self.assertEqual([item.check_id for item in results if not item.ok], [])
+
+        window = int(re.search(r"bytes=(\d+)", result("BC-01", results).detail)
+                     .group(1))
+        loader_detail = result("BC-03", results).detail
+        used = int(re.search(r"used=(\d+)", loader_detail).group(1))
+        free = int(re.search(r"free=(-?\d+)", loader_detail).group(1))
+        required = int(re.search(r"required=(\d+)",
+                                 result("BC-05", results).detail).group(1))
+        verdict = result("BC-08", results).detail
+
+        self.assertEqual(window, 4096)
+        self.assertEqual(free, window - used)
+        self.assertGreater(required, window)
+        self.assertIn("REFUSED", verdict)
+        self.assertIn("shortfall %d B" % (required - window), verdict)
+        self.assertIn("minimum page-aligned APP_ORIGIN would be 0x", verdict)
+        self.assertIn("against the unchanged 0x%06X" % vp.APP_ORIGIN, verdict)
 
 
 def result(check_id, results):

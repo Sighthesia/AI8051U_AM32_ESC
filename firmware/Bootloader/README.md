@@ -211,6 +211,15 @@ compile the Task 2 code at all.
 
 ## Open gates
 
+- **Capacity — measured, refused**: the fixed `[0xFF0000, 0xFF1000)` window
+  cannot hold the update stack. The loader image of this profile occupies 3,376
+  of the 4,096 bytes (720 free), while the BootApp maintenance boundary alone
+  measures 9,944 bytes — 5,848 bytes more than the whole window, before any
+  loader-only glue, UART driver or C251 IAP backend exists. The refusal, the
+  arithmetic and the layout decision it needs are recorded in
+  `LOADER_WINDOW_CAPACITY.md` and checked by `BC-01`..`BC-08` in
+  `tools/verify_boot_profiles.py`. No layout constant was changed and no
+  functional loader was linked.
 - **Runtime**: no hardware run, no measured wall-clock, no measured CRC time,
   no measured interrupt latency, no boot handoff and **no physical clock
   measurement**. The trim sequence is the product's verified sequence, but a

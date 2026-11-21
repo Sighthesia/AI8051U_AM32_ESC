@@ -31,6 +31,18 @@ and gate, the protocol layer and the boot window.  They reject the DirectApp
 motor sources, the host RAM IAP model and the host-only loader transaction,
 and they reject any bench/motor define.  ``BH-08`` repeats the same set check
 against the linked map when a build exists.
+
+The capacity checks (``BC-01`` .. ``BC-08``) answer one further question: can
+the fixed loader window ``[0xFF0000, 0xFF1000)`` hold that boundary?  They
+measure the loader's own no-flash image and the BootApp maintenance image from
+their maps, prove the BootApp measurement excludes the loader-only sources and
+both hardware drivers, and then refuse the layout when the measured boundary is
+larger than the whole window.  The refusal is fail-closed in both directions:
+missing or inconsistent evidence fails, and so does a boundary that would now
+fit, because that would mean the refusal is stale.  The measurement and the
+implemented verdict are recorded in ``firmware/Bootloader/LOADER_WINDOW_CAPACITY.md``;
+these checks never change ``ESCUPDATE_APP_ORIGIN``, the manifest page, the
+settings page or any project file.
 """
 
 from __future__ import annotations
@@ -51,6 +63,26 @@ BOOTAPP_STARTUP = os.path.join(BOOTAPP_DIR, "START251.A51")
 BOOTAPP_HEX = os.path.join(BOOTAPP_DIR, "Objects", "BootApp", "AI8051U_BootApp.hex")
 BOOTAPP_MAP = os.path.join(BOOTAPP_DIR, "Listings", "BootApp", "AI8051U_BootApp.map")
 DIRECTAPP_PROJ = os.path.join(FW, "DirectApp", "AI8051U_DirectApp.uvproj")
+LOADER_PROJ = os.path.join(FW, "Bootloader", "AI8051U_Bootloader.uvproj")
+LOADER_MAP = os.path.join(FW, "Bootloader", "Listings", "Bootloader",
+                          "AI8051U_Bootloader.map")
+PROTOCOL_HEADER = os.path.join(FW, "Inc", "escupdate_protocol.h")
+BOOTLOADER_IAP_SOURCE = os.path.join(FW, "Bootloader", "Src", "bootloader_iap.c")
+
+# The fixed layout the capacity verdict is about.  ``LOADER_ORIGIN`` is the
+# 24-bit code-flash base, so the loader window is everything below the
+# application origin.  Neither value is a knob: BC-01 proves the projects and
+# the shared protocol header still say exactly this.
+LOADER_ORIGIN = 0x00FF0000
+IAP_PAGE_BYTES = 512
+
+# Sources the loader needs that the BootApp measurement deliberately lacks, so
+# the measured boundary is a lower bound rather than the merged loader size.
+LOADER_ONLY_SOURCES = ("bootloader_main.c", "bootloader_validation.c",
+                       "bootloader_iap.c")
+# Flash and UART drivers of the product.  Neither loader profile links them, so
+# their cost is outside every measurement below.
+UNLINKED_DRIVER_SOURCES = ("bootloader_iap.c", "uart.c", "eeprom.c")
 
 # The BootApp profile is a maintenance compile boundary, not a product image.
 # These are the non-host sources the host-tested loader transaction composes:
@@ -114,12 +146,18 @@ from image_manifest import ImageValidationError, validate_bootapp_hex  # noqa: E
 
 @dataclass(frozen=True)
 class Check:
-    """One named result.  ``ok`` is False only for a real contract failure."""
+    """One named result.  ``ok`` is False only for a real contract failure.
+
+    ``always_detail`` keeps the measured numbers on screen when the check
+    passes; the capacity checks use it because their detail is the evidence
+    record, not only a failure explanation.
+    """
 
     check_id: str
     description: str
     ok: bool
     detail: str = ""
+    always_detail: bool = False
 
     @property
     def status(self) -> str:
@@ -699,6 +737,301 @@ def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
     return results
 
 
+@dataclass(frozen=True)
+class ImageMeasure:
+    """Measured code/constant extent of one linked C251 image."""
+
+    path: str
+    sections: int
+    bytes_used: int
+    program_code: int
+    program_const: int
+    lowest: int
+    highest: int
+    reset_start: int | None
+    has_startup: bool
+    vectors: int
+
+    @property
+    def program_bytes(self) -> int:
+        return self.program_code + self.program_const
+
+    def describe(self) -> str:
+        return (
+            "%s range=0x%06X..0x%06X sections=%d bytes=%d "
+            "(program code=%d const=%d) reset=%s startup=%s vectors=%d"
+            % (os.path.relpath(self.path, REPO), self.lowest, self.highest,
+               self.sections, self.bytes_used, self.program_code,
+               self.program_const,
+               "0x%06X" % self.reset_start if self.reset_start is not None
+               else "missing",
+               "yes" if self.has_startup else "no", self.vectors)
+        )
+
+
+_PROGRAM_SIZE_RE = re.compile(r"Program Size:.*?const=(\d+)\s+code=(\d+)")
+_APP_ORIGIN_RE = re.compile(
+    r"#define\s+ESCUPDATE_APP_ORIGIN\s+0x([0-9A-Fa-f]+)[uUlL]*")
+
+
+def _program_size(text: str) -> tuple[int, int] | None:
+    """Return ``(code, const)`` from an L251 ``Program Size`` line."""
+    match = _PROGRAM_SIZE_RE.search(text)
+    if match is None:
+        return None
+    return int(match.group(2)), int(match.group(1))
+
+
+def _measure_image(map_path: str) -> ImageMeasure | None:
+    """Measure one map, or None when it is absent or unparsable."""
+    if not os.path.isfile(map_path):
+        return None
+    text = _read(map_path)
+    segments = _parse_map_segments(text)
+    program = _program_size(text)
+    if not segments or program is None:
+        return None
+    symbols = [item[2].upper() for item in segments]
+    reset_start = next(
+        (item[0] for item in segments if "?CO?START251" in item[2].upper()),
+        None,
+    )
+    return ImageMeasure(
+        path=map_path,
+        sections=len(segments),
+        bytes_used=sum(end - start + 1 for start, end, _symbol in segments),
+        program_code=program[0],
+        program_const=program[1],
+        lowest=min(item[0] for item in segments),
+        highest=max(item[1] for item in segments),
+        reset_start=reset_start,
+        has_startup=any(symbol.startswith("?C_C51STARTUP") for symbol in symbols),
+        vectors=len([symbol for symbol in symbols
+                     if re.search(r"\?PR\?IV\?\d+", symbol)]),
+    )
+
+
+def _project_source_basenames(path: str) -> set[str]:
+    """Return the lower-case source file names a project links."""
+    if not os.path.isfile(path):
+        return set()
+    return {
+        os.path.basename(value.replace("\\", "/")).lower()
+        for value in (node.text or "" for node in _parse(path).iter("FilePath"))
+        if value.strip()
+    }
+
+
+def _page_aligned(value: int, page: int = IAP_PAGE_BYTES) -> int:
+    return (value + page - 1) // page * page
+
+
+def _loader_window_layout(project_path: str,
+                          header_path: str) -> tuple[int | None, str]:
+    """Derive the loader window from the shared header and the loader target.
+
+    Returns ``(app_origin, detail)``.  ``app_origin`` is None unless the header
+    parses and the loader target keeps the untouched origin, reserve and
+    no-relocation controls, so a caller can never compute a window from a
+    layout that already moved.
+    """
+    notes: list[str] = []
+    app_origin: int | None = None
+
+    if os.path.isfile(header_path):
+        match = _APP_ORIGIN_RE.search(_read(header_path))
+        if match is None:
+            notes.append("no ESCUPDATE_APP_ORIGIN define in %s"
+                         % os.path.relpath(header_path, REPO))
+        else:
+            app_origin = int(match.group(1), 16)
+            notes.append("ESCUPDATE_APP_ORIGIN=0x%06X" % app_origin)
+    else:
+        notes.append("missing %s" % os.path.relpath(header_path, REPO))
+
+    if not os.path.isfile(project_path):
+        return None, "; ".join(notes + ["missing %s"
+                                        % os.path.relpath(project_path, REPO)])
+    try:
+        target = _single_target(_parse(project_path))
+    except ET.ParseError as error:
+        return None, "; ".join(notes + ["unparsable project: %s" % error])
+    if target is None:
+        return None, "; ".join(notes + ["expected exactly one loader target"])
+
+    cpu = _text(target, "Cpu")
+    origin_ok = "IROM(0xFF0000-0xFFFFFF)" in cpu
+    controls = " ".join(_c251_controls(target)).upper()
+    code_base = _normalise_hex(_text(target, "CodeBaseAddress"))
+    no_relocation = "INTVECTOR" not in controls and not code_base
+    reserve_text = _text(target, "ReserveString")
+    reserve_ok = False
+    try:
+        ranges = _parse_ranges(reserve_text)
+    except ValueError as error:
+        notes.append("reserve %r: %s" % (reserve_text or "missing", error))
+    else:
+        if app_origin is not None:
+            reserve_ok = _covers(ranges, app_origin, PROTECTED_LIMIT)
+        notes.append("reserve=%r" % reserve_text)
+    notes.append("IROM_origin_ok=%s no_relocation=%s reserve_covers_app=%s"
+                 % (_yes(origin_ok), _yes(no_relocation), _yes(reserve_ok)))
+
+    if not (origin_ok and no_relocation and reserve_ok):
+        app_origin = None
+    return app_origin, "; ".join(notes)
+
+
+def _yes(value: bool) -> str:
+    return "yes" if value else "no"
+
+
+def check_loader_capacity(loader_proj: str = LOADER_PROJ,
+                          loader_map: str = LOADER_MAP,
+                          bootapp_proj: str = BOOTAPP_PROJ,
+                          bootapp_map: str = BOOTAPP_MAP,
+                          header: str = PROTOCOL_HEADER) -> list[Check]:
+    """Prove the fixed loader window still cannot hold the update stack."""
+    results: list[Check] = []
+
+    app_origin, layout_detail = _loader_window_layout(loader_proj, header)
+    window = app_origin - LOADER_ORIGIN if app_origin is not None else 0
+    results.append(Check(
+        "BC-01",
+        "loader window is still [0xFF0000, ESCUPDATE_APP_ORIGIN) below 0xFF1000",
+        app_origin == APP_ORIGIN and window > 0,
+        "%s; window=0x%X bytes=%d; expected app origin=0x%06X"
+        % (layout_detail, window, window, APP_ORIGIN),
+        always_detail=True,
+    ))
+
+    loader = _measure_image(loader_map)
+    results.append(Check(
+        "BC-02",
+        "loader map artifact is present and reports a Program Size",
+        loader is not None,
+        loader.describe() if loader is not None else
+        "no %s; run the documented no-flash UV4 build"
+        % os.path.relpath(loader_map, REPO),
+        always_detail=True,
+    ))
+
+    loader_used = loader.bytes_used if loader is not None else 0
+    loader_free = window - loader_used if window > 0 else 0
+    loader_inside = (
+        loader is not None and loader.lowest >= LOADER_ORIGIN
+        and loader.highest < LOADER_ORIGIN + window
+    )
+    results.append(Check(
+        "BC-03",
+        "loader image is measured inside its window and matches its own sections",
+        loader is not None and loader_inside
+        and loader.bytes_used == loader.program_bytes
+        and loader.reset_start == LOADER_ORIGIN and loader.has_startup
+        and window > 0,
+        "%s; inside_window=%s sections_match_program_size=%s used=%d free=%d"
+        % (loader.describe() if loader is not None else "no map",
+           _yes(loader_inside),
+           _yes(loader is not None and loader.bytes_used == loader.program_bytes),
+           loader_used, loader_free),
+        always_detail=True,
+    ))
+
+    bootapp = _measure_image(bootapp_map)
+    results.append(Check(
+        "BC-04",
+        "maintenance-boundary map artifact is present and reports a Program Size",
+        bootapp is not None,
+        bootapp.describe() if bootapp is not None else
+        "no %s; run the documented no-flash UV4 build"
+        % os.path.relpath(bootapp_map, REPO),
+        always_detail=True,
+    ))
+
+    bootapp_inside = (
+        bootapp is not None and bootapp.lowest >= APP_ORIGIN
+        and bootapp.highest < APP_LIMIT
+    )
+    required = bootapp.bytes_used if bootapp is not None else 0
+    results.append(Check(
+        "BC-05",
+        "maintenance boundary is measured inside [0xFF1000, 0xFFF600)",
+        bootapp is not None and bootapp_inside
+        and bootapp.bytes_used == bootapp.program_bytes
+        and bootapp.reset_start == APP_ORIGIN and bootapp.has_startup,
+        "%s; inside_app_window=%s sections_match_program_size=%s required=%d"
+        % (bootapp.describe() if bootapp is not None else "no map",
+           _yes(bootapp_inside),
+           _yes(bootapp is not None
+                and bootapp.bytes_used == bootapp.program_bytes),
+           required),
+        always_detail=True,
+    ))
+
+    bootapp_sources = _project_source_basenames(bootapp_proj)
+    bootapp_objects = (_map_object_modules(_read(bootapp_map))
+                       if os.path.isfile(bootapp_map) else None)
+    in_project = sorted(set(bootapp_sources) & set(LOADER_ONLY_SOURCES))
+    in_map = sorted(
+        name[:-len(".obj")]
+        for name in (bootapp_objects or set())
+        if name[:-len(".obj")] + ".c" in LOADER_ONLY_SOURCES
+    ) if bootapp_objects is not None else ["no INPUT MODULES section"]
+    results.append(Check(
+        "BC-06",
+        "the measured boundary excludes the loader-only sources",
+        not in_project and not in_map,
+        "project=%s map=%s" % (in_project or "no loader-only source",
+                               in_map or "no loader-only object"),
+        always_detail=True,
+    ))
+
+    loader_sources = _project_source_basenames(loader_proj)
+    linked_drivers = sorted(
+        name for name in UNLINKED_DRIVER_SOURCES
+        if name in loader_sources or name in bootapp_sources
+    )
+    results.append(Check(
+        "BC-07",
+        "neither loader profile links the flash or UART driver",
+        os.path.isfile(BOOTLOADER_IAP_SOURCE) and not linked_drivers,
+        "linked=%s; bootloader_iap.c present=%s"
+        % (linked_drivers or "none", _yes(os.path.isfile(BOOTLOADER_IAP_SOURCE))),
+        always_detail=True,
+    ))
+
+    proven = app_origin == APP_ORIGIN and loader is not None and bootapp is not None
+    refused = proven and required > window > 0
+    minimum_origin = _page_aligned(LOADER_ORIGIN + required) if required else 0
+    if refused:
+        verdict = (
+            "REFUSED: measured maintenance boundary %d B > loader window %d B; "
+            "shortfall %d B before any loader-only glue, %d B beyond the "
+            "current image's %d B free; minimum page-aligned APP_ORIGIN would "
+            "be 0x%06X against the unchanged 0x%06X"
+            % (required, window, required - window, required - loader_free,
+               loader_free, minimum_origin, APP_ORIGIN)
+        )
+    elif proven:
+        verdict = (
+            "CAPACITY AVAILABLE: measured boundary %d B fits the %d B window "
+            "with %d B to spare; the refusal is stale, so re-measure and "
+            "revisit the implementation instead of keeping it"
+            % (required, window, window - required)
+        )
+    else:
+        verdict = ("UNPROVEN: layout or map evidence is missing, so no capacity "
+                   "claim is made")
+    results.append(Check(
+        "BC-08",
+        "capacity verdict refuses the fixed loader window",
+        refused,
+        verdict,
+        always_detail=True,
+    ))
+    return results
+
+
 def validate_projects(bootapp_path: str = BOOTAPP_PROJ,
                       directapp_path: str = DIRECTAPP_PROJ) -> list[Check]:
     return check_bootapp_project(bootapp_path) + check_directapp_project(directapp_path)
@@ -709,17 +1042,19 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--static-only", action="store_true",
-                        help="skip the optional BootApp HEX/map artifact checks")
+                        help="skip the optional HEX/map artifact and capacity "
+                             "checks")
     args = parser.parse_args(argv)
 
     results = validate_projects()
     if not args.static_only:
         results += check_bootapp_artifacts()
+        results += check_loader_capacity()
 
     width = max(len(item.check_id) for item in results)
     for item in results:
         line = "%-*s  %-4s  %s" % (width, item.check_id, item.status, item.description)
-        if item.detail and not item.ok:
+        if item.detail and (item.always_detail or not item.ok):
             line += "\n%s  %s" % (" " * width, item.detail)
         print(line)
 
