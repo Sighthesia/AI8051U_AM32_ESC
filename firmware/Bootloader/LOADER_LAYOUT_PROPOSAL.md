@@ -36,9 +36,10 @@ Two facts from §3 of that record decide this proposal's shape:
    `bootloader_iap.c`, 787 B measured), the C251 IAP backend that does not
    exist yet, and the product UART/eeprom driver, transport, vector trampoline
    and app hand-off, which none of the current loader profiles link.
-2. `0xFF2800` and `0xFF2A00` are **arithmetic on that lower bound**, not
-   candidate addresses. `0xFF2800` = page-aligned ceil of 9,944 B;
-   `0xFF2A00` = page-aligned ceil of 9,944 + 787 B. Neither includes the IAP
+2. `0xFF2800` and `0xFF2A00` are **floors, not candidate addresses**.
+   `0xFF2800` is the maintenance-boundary-alone floor: the page-aligned ceil
+   of 9,944 B. `0xFF2A00` is that floor plus the measured 787-byte loader-only
+   code: the page-aligned ceil of 9,944 + 787 B. Neither includes the IAP
    backend, the UART driver, the trampoline or the hand-off, all of which are
    unmeasured.
 
@@ -314,7 +315,7 @@ without the maintenance state; that is a separate decision).
   `APP_ORIGIN = page_align_512(loader_end)`. The merged loader's own map is the
   only admissible source for the number.
 - **Cost:** app window shrinks by the loader's growth. From the lower-bound
-  arithmetic in the capacity record, growth is **at least 6,144 B** (`0xFF2800`)
+  measured floors in the capacity record, growth is **at least 6,144 B** (`0xFF2800`)
   and realistically more once the IAP backend and UART driver are in; the
   minimum app capacity falls from 58,880 B accordingly and must be re-checked
   against the actual AM32 image size, which is the binding constraint nobody has
@@ -365,8 +366,8 @@ merged loader is expected to fit without a second contract change.
 **Option A**, executed in the strict order of §1.1, with two conditions that are
 part of the recommendation rather than of Option A generally:
 
-1. the origin is chosen from a **merged loader map**, never from the lower-bound
-   arithmetic (`0xFF2800`, `0xFF2A00` are thereby excluded as final values);
+1. the origin is chosen from a **merged loader map**, never from the measured
+   floors (`0xFF2800`, `0xFF2A00` are thereby excluded as final values);
 2. before that origin is committed to the shared headers, the **actual app image
    size** is measured and checked against the reduced app window — otherwise
    Option A can be "approved" into a layout that cannot hold the only image it
@@ -447,7 +448,8 @@ deliberately leaves open: it cannot be completed, only reviewed.
   protocol header or source file was changed for it.
 - No merged loader exists; no functional loader map exists; no deployable or
   installable image exists; nothing here may be flashed.
-- `0xFF2800` and `0xFF2A00` are arithmetic on a lower bound, not addresses.
+- `0xFF2800` and `0xFF2A00` are measured floors — maintenance boundary alone,
+  and boundary plus the 787-byte loader-only code — not addresses.
 - No hardware behaviour: no IAP command executed, no page erased or programmed,
   no UART byte sent, no clock measured. The 1 µs tick, the 2 s boot window and
   the CRC duration remain static assumptions.
