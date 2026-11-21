@@ -17,6 +17,13 @@ one. G6's fail-closed form also requires a protocol-breaking pre-erase
 origin/image-ABI field on ERASE and in the manifest; no such wire or manifest
 change is approved or implemented. No implementation or image for G6 exists.
 
+The C251 placement mechanism in §2.4 and G9 is supported by **read-only,
+no-flash scratch builds** made outside this tree with the same C251 V5.60
+toolchain: no scratch source, map or image is committed here, no product
+project source implements it, and no marker build or image exists. Those
+scratch builds also measured the µVision `CodeBaseAddress` field as inert, so
+§2.2 no longer treats it as an absolute origin control.
+
 The **exact** `ESCUPDATE_APP_ORIGIN` and the **exact** identity-record encoding
 remain unapproved. This document fixes the shape of the check and its evidence
 chain, not a number or a byte layout. Two ABI names are used at proposal level
@@ -30,8 +37,10 @@ exists in either repository today.
 Baseline: `eab8682` (`docs(bootloader): correct the layout proposal against
 loader evidence`), on top of `2879390`, `43219d8`, `2aadcb3`, `870a844` and
 the capacity refusal `a96e497` (`feat(bootloader): refuse the 4 KiB loader
-window with measured capacity checks`). The measured refusal this proposal
-starts from is `LOADER_WINDOW_CAPACITY.md` and the `BC-01`..`BC-08` checks in
+window with measured capacity checks`). This revision is written against
+`d7e7813` plus `0178eaf` (`docs(bootloader): fix the G6 data path and pre-erase
+length floor`). The measured refusal this proposal starts from is
+`LOADER_WINDOW_CAPACITY.md` and the `BC-01`..`BC-08` checks in
 `verify_boot_profiles.py`.
 
 Audience: whoever owns `ESCUPDATE_APP_ORIGIN` in both repositories, because the
@@ -204,9 +213,9 @@ Derived consequences, all of which must be updated in one commit (§5):
 |---|---|---|
 | `firmware/Inc/escupdate_protocol.h` | `ESCUPDATE_APP_ORIGIN` | `MAX_IMAGE_BYTES` and every range check derive from it |
 | `firmware/DirectApp/tools/image_manifest.py` | `APP_ORIGIN = APP_BANK + 0x1000` → new offset; `APP_LIMIT` unchanged | the HEX validator accepts only `[APP_ORIGIN, APP_LIMIT)` |
-| `firmware/BootApp/AI8051U_BootApp.uvproj` | `CodeBaseAddress`, `INTVECTOR(APP_ORIGIN - 0xFF0000)` (today `0x1000`), `ReserveString = 0xFF0000-<origin-1>,0xFFF600-0xFFFFFF` | it must be *impossible* to link a BootApp below its own origin |
-| `firmware/BootApp/START251.A51` | `CSEG AT 1000H` → `CSEG AT <origin offset>H` | this segment emits the reset `LJMP`; `CodeBaseAddress` and `INTVECTOR` do not move it, so changing only those two leaves the reset entry at `0xFF1000` |
-| `firmware/Bootloader/tools/verify_boot_profiles.py`, `test_verify_boot_profiles.py`, `verify_bootloader_validation.py` | the hardcoded `APP_ORIGIN`/`VECTOR_OFFSET`/reset-section values and the docstrings that quote `0xFF1000`/`1000H` | they assert the *old* origin; left alone they either fail loudly or keep passing against a stale constant |
+| `firmware/BootApp/AI8051U_BootApp.uvproj` | `INTVECTOR(APP_ORIGIN - 0xFF0000)` (today `0x1000`), `ReserveString = 0xFF0000-<origin-1>,0xFFF600-0xFFFFFF`; **not** `CodeBaseAddress` | `ReserveString` is what makes it *impossible* to link a BootApp below its own origin; the placement itself must come from the segment offsets and be read back from the map (§2.4, G9) |
+| `firmware/BootApp/START251.A51` | `CSEG AT 1000H` → `CSEG AT <origin offset>H`, plus a second named absolute segment after the reset pair, `?PR?BOOTAPPID SEGMENT CODE AT (APP_ORIGIN_REC + IDENTITY_OFFSET)` (§2.4, G9) | this file carries the measured placement controls: `CSEG AT` moves the reset `LJMP`, `SEGMENT CODE AT` places the identity record at a full 24-bit address, and neither `INTVECTOR` nor `CodeBaseAddress` moves the reset |
+| `firmware/Bootloader/tools/verify_boot_profiles.py`, `test_verify_boot_profiles.py`, `verify_bootloader_validation.py` | the hardcoded `APP_ORIGIN`/`VECTOR_OFFSET`/reset-section values and the docstrings that quote `0xFF1000`/`1000H`, plus the new `BH-09` marker map/HEX gate | they assert the *old* origin; left alone they either fail loudly or keep passing against a stale constant |
 | `firmware/Bootloader/Src/bootloader_iap.c`, `firmware/Bootloader/Src/boot_window.c` | manifest target origin/image-ABI comparison and image origin-identity record validation at commit and at every boot; `image_length` floor before the record read (§2.4, §6 G6) | the CRC range is derived from the origin but nothing today rejects an old-origin image; this layer owns the **durable** checks, not the declaration check |
 | `firmware/Inc/escupdate_maint.h`, `firmware/Src/escupdate_maint.c`, `firmware/Src/escupdate_maint_adapter.c` | the pre-erase declared origin/image-ABI comparison and the identity length floor, before any durable callback, plus carrying both fields in the semantic message and the `erase_app` callback (§2.4) | this is where ERASE is admitted and where `erase_app` is invoked, so a check that lives only in the Bootloader files runs **after** the app window is already erased. `bootloader_iap` never sees the declaration |
 | `firmware/Inc/escupdate_protocol.h`, `firmware/Src/escupdate_protocol.c` | `ESCUPDATE_APP_ORIGIN`; `ESCUPDATE_IMAGE_ABI` (proposal name); `escupdate_message_t` ERASE target-origin/image-ABI fields; `escupdate_session_t` retention; `escupdate_manifest_t` origin/image-ABI fields and `ESCUPDATE_MANIFEST_LEN`/encode/decode (§2.4) | the manifest format and the semantic message are the two carriers between the wire and the commit; a field missing here cannot reach the Bootloader check |
@@ -215,6 +224,27 @@ Derived consequences, all of which must be updated in one commit (§5):
 | `tools/escupdate/run_host_tests.py` | layout assertion reads the macros and Python constants and compares | existing guard, must keep comparing the real pair; it is ESC-local, so it cannot see the flight-controller copy (§3.5) |
 | `tools/escupdate/check_layout_constants.py` (new) | paired check across ESC header, Python constants, both projects, `START251.A51`, `ESCUPDATE_IMAGE_ABI`, the identity-record offset/size and the flight-controller origin/image ABI/maximum | `check_sync.py` does not read any of these constants (§3.5) |
 | flight-controller repo | `libraries/AP_ESCBase/ESCBase_UpdateSession.h` `UPDATE_MAX_IMAGE_LENGTH`, plus the origin and image-ABI constants the proposal adds, mirrored doc if it carries one | the maximum length is hardcoded there, not derived, and not compared by any current check; a maximum alone cannot identify a target origin or image ABI (§3.5) |
+
+**Origin control in the C251 build — `CodeBaseAddress` is not one.**
+
+| Spelling | Operand it takes | For `APP_ORIGIN = 0xFF2A00` |
+|---|---|---|
+| `START251.A51` `CSEG AT` | 16-bit offset from the actual CODE class base | `2A00H` |
+| C251 `INTVECTOR(...)` | 16-bit offset from the actual CODE class base | `0x2A00` |
+| `START251.A51` `?PR?BOOTAPPID SEGMENT CODE AT (...)` | full 24-bit absolute address | `0xFF2A00` |
+| explicit `Lx51 MiscControls` `CLASSES (CODE (...))` | absolute CODE class base, a documented L251 control | the base the `CSEG AT` offset is then relative to |
+
+The first two are **offsets from the CODE class base**, which is `FF0000H` in
+every linked map in this tree (including the BootApp's, whose project still
+says `CodeBaseAddress = 0xFF1000`). The µVision field `CodeBaseAddress` is
+**not** evidence of a relocated base: it has no local documentation, three
+read-only scratch builds measured it as inert (the generated L251 `.lnp` gained
+no `CLASSES(CODE(...))` entry from it), and the archived build agrees — the
+BootApp `.lnp` lists only `EDATA`/`HDATA` classes while the linked CODE base is
+`FF0000H`. The origin must therefore be driven by the `CSEG AT`/`INTVECTOR`
+offsets, or by an explicitly documented `CLASSES(CODE(...))` control whose
+base those offsets are relative to, and the result must always be asserted
+from the map (G9); a change that touches only `CodeBaseAddress` moves nothing.
 
 Note the asymmetry: the loader's reserve is `[origin, 0x1000000)` — it must not
 link into the app window *or* the manifest/tail. The BootApp's reserve is
@@ -365,31 +395,66 @@ every boot is a read, not a second write.
 The record's `origin` field is the **absolute** build-time address — at the
 current layout `0xFF1000`, at the §1 floor example `0xFF2A00` — and must equal
 the shared `ESCUPDATE_APP_ORIGIN` literally. It comes from the same *source*
-constant as the rest of the BootApp link, but it is not the same numeric
-operand everywhere: `CodeBaseAddress` is absolute (`0xFF1000` today), while
-both the C251 `INTVECTOR(...)` argument and `START251.A51`'s `CSEG AT 1000H`
-are **offsets from `0xFF0000`** (`0x1000` today). The record stores the
-absolute value, and its field width must be wide enough for it; writing the
-offset into the record, or comparing the record against the offset instead of
-against `ESCUPDATE_APP_ORIGIN`, is a silent defect that the host validator and
-G7's paired check must reject. The value is not computed at run time, not taken
-from the current link address, and not patched by the loader or the host after
-linking. The host validator reads the literal bytes at the fixed absolute
-address and requires them to equal its own `APP_ORIGIN`; the loader reads the
-same literal from flash and requires it to equal its compiled
+constant as the rest of the BootApp link, but that constant reaches the tools
+in three placement spellings, only one of which is absolute, plus the record
+bytes emitted from it (§2.2):
+
+| Spelling | Operand | For `APP_ORIGIN = 0xFF2A00` |
+|---|---|---|
+| `START251.A51` `CSEG AT` | 16-bit offset from the CODE class base | `2A00H` |
+| `INTVECTOR(...)` | 16-bit offset from the CODE class base | `0x2A00` |
+| `?PR?BOOTAPPID SEGMENT CODE AT (...)` | full 24-bit absolute address | `0xFF2A00` |
+| record `DB` bytes | absolute value, emitted with the A251 `BYTE0`/`BYTE1`/`BYTE2` operators | `0xFF2A00` (byte order unapproved) |
+
+`CodeBaseAddress` is not a fourth spelling: it was measured inert (three
+read-only scratch builds, no `CLASSES` entry in the generated `.lnp`; the
+archived BootApp `.lnp` likewise has no `CODE` class entry and the map base is
+`FF0000H`, not the project's `0xFF1000`), so it must not be used to place the
+origin and a build that changes only that field moves nothing.
+
+The record stores the absolute value, and its field width must be wide enough
+for it; writing the offset into the record, or comparing the record against the
+offset instead of against `ESCUPDATE_APP_ORIGIN`, is a silent defect that the
+host validator and G7's paired check must reject. The value is not computed at
+run time, not taken from the current link address, and not patched by the
+loader or the host after linking. The host validator reads the literal bytes at
+the fixed absolute address and requires them to equal its own `APP_ORIGIN`; the
+loader reads the same literal from flash and requires it to equal its compiled
 `ESCUPDATE_APP_ORIGIN`. A build where the record is not at the map-proven
 address, or whose literal differs from `APP_ORIGIN`, fails the map placement
 check or the host validator rather than producing an installable image.
 
 **Linker/validator enforcement.** The record's address is proved by the C251
 map, not assumed from a directive. `START251.A51`'s existing `CSEG AT 1000H`
-is measured to place `?CO?START251?4` at `FF1000H`–`FF1002H`; that is evidence
-about that one segment, not a licence to assume an undocumented
-absolute-segment syntax for a new one. The BootApp must reserve the record at
-`APP_ORIGIN + IDENTITY_OFFSET` by a mechanism whose linked output the map shows
-at exactly that address and size. `verify_boot_profiles.py` must assert the
-map segment address and size, and the negative test must move the segment (or
-change `APP_ORIGIN` without moving it) and observe FAIL before restoring PASS.
+is measured to place `?CO?START251?4` at `FF1000H`–`FF1002H` with `OFFS..`
+relocation against the `FF0000H` CODE base. The supported placement form for
+the record — measured in read-only, no-flash scratch builds with the same
+C251 V5.60 toolchain, not implemented in any project source in this tree —
+is a **second named absolute segment** in `START251.A51`, declared **after**
+the `CSEG AT 1000H` + `LJMP STARTUP1` reset pair so that the reset section
+keeps its measured `?CO?START251?4` symbol:
+
+```text
+?PR?BOOTAPPID   SEGMENT   CODE  AT (APP_ORIGIN_REC + IDENTITY_OFFSET)
+                RSEG      ?PR?BOOTAPPID
+                DB        ...   ; record bytes; origin via BYTE0/BYTE1/BYTE2
+```
+
+`SEGMENT CODE AT` takes the full 24-bit absolute address, so the record does
+not need the `APP_ORIGIN - 0xFF0000` arithmetic that `CSEG AT` and `INTVECTOR`
+need; `APP_ORIGIN_REC` is the assembler-side symbol for the same shared origin
+(name provisional, value unapproved). `verify_boot_profiles.py` must gain the
+`BH-09` gate (G9), which asserts from the linked map and HEX that: the section
+name is exactly `?PR?BOOTAPPID`; it starts at exactly
+`APP_ORIGIN + IDENTITY_OFFSET`; its length is exactly `record_size`; its map
+row carries `BYTE AT..` in memory class `CODE` (byte-aligned, absolute
+placement); the reset section is
+still `APP_ORIGIN`–`APP_ORIGIN + 2` with `OFFS..`; no `L30` segment and no
+overlap appears; the marker lies wholly outside the reserved vector window
+(G5) and ends below `0xFFF600`; and every record byte is an explicit HEX
+record, not a hole. The negative test must move the segment, change its length,
+drop it, move `APP_ORIGIN` without moving it, and overlap it with the reset
+pair or the vector window, observing FAIL before restoring PASS.
 On the host, `validate_bootapp_hex()` must require every record byte to be
 explicitly present at `APP_ORIGIN + IDENTITY_OFFSET`, decode it, and require
 `origin == APP_ORIGIN`, a supported encoding version, the expected image ABI
@@ -663,8 +728,9 @@ existing guarantee:
 tools/escupdate/check_layout_constants.py   (to be written)
   firmware/Inc/escupdate_protocol.h                   APP_ORIGIN / LIMIT / MAX / IMAGE_ABI
   firmware/DirectApp/tools/image_manifest.py          APP_ORIGIN / APP_LIMIT
-  firmware/BootApp/AI8051U_BootApp.uvproj             CodeBaseAddress / INTVECTOR / ReserveString
-  firmware/BootApp/START251.A51                       CSEG AT
+  firmware/BootApp/AI8051U_BootApp.uvproj             INTVECTOR / ReserveString
+  firmware/BootApp/START251.A51                       CSEG AT /
+                                                      ?PR?BOOTAPPID SEGMENT CODE AT
   firmware/Bootloader/AI8051U_Bootloader.uvproj       ReserveString
   <fc>/libraries/AP_ESCBase/ESCBase_UpdateSession.h   UPDATE_MAX_IMAGE_LENGTH /
                                                       UPDATE_APP_ORIGIN /
@@ -677,7 +743,11 @@ It must fail closed on a missing file, a missing constant and any disagreement
 negative verification as every other gate (inject a wrong value → FAIL →
 restore → PASS). The paired comparison must be against the **absolute**
 origin; the `INTVECTOR` and `CSEG AT` operands are offsets and are checked
-separately against `APP_ORIGIN - 0xFF0000`, not against `APP_ORIGIN`.
+separately against `APP_ORIGIN - 0xFF0000`, not against `APP_ORIGIN`, and the
+`?PR?BOOTAPPID SEGMENT CODE AT` operand is checked against the absolute
+`APP_ORIGIN + IDENTITY_OFFSET`. `CodeBaseAddress` is not compared as an origin
+control: it was measured inert (§2.2), so a check that passes because the
+project field happens to agree proves nothing about the link.
 
 The FC side must not learn the new origin by guessing: it either receives it in
 the ESC HELLO/INFO reply or reads it from the mirrored constant, and the ESC's
@@ -814,15 +884,14 @@ none of them is approved by this document.
 | `firmware/Inc/escupdate_maint.h` **(protocol)** | `escupdate_maint_erase_fn` gains the declared target origin and image ABI, so the durable callback carries what the pre-erase check admitted; exact parameter order/types unapproved |
 | `firmware/Src/escupdate_maint.c`, `firmware/Src/escupdate_maint_adapter.c` **(protocol)** | `escupdate_maint_accept_erase()` compares the declared origin and image ABI and the `IDENTITY_OFFSET + record_size` length floor **before** invoking `erase_app`, and refuses without calling any durable callback; the adapter decodes and forwards the two new ERASE payload fields into `escupdate_message_t` |
 | `firmware/Bootloader/AI8051U_Bootloader.uvproj` | `ReserveString` start |
-| `firmware/BootApp/AI8051U_BootApp.uvproj` | `CodeBaseAddress`, `INTVECTOR(APP_ORIGIN - 0xFF0000)`, `ReserveString`, and the source/section that reserves the identity record |
-| `firmware/BootApp/START251.A51` | `CSEG AT 1000H` → `CSEG AT <origin offset>H`; the reset `LJMP` comes from this segment, not from `CodeBaseAddress`/`INTVECTOR` |
-| `firmware/BootApp/` identity-record source (new or existing; file not chosen) | a fixed-size record at `APP_ORIGIN + IDENTITY_OFFSET`; the C251 map must show the named section at exactly that address and size, and its encoding is separately tested. No undocumented absolute-segment syntax is assumed here |
+| `firmware/BootApp/AI8051U_BootApp.uvproj` | `INTVECTOR(APP_ORIGIN - 0xFF0000)` and `ReserveString`. `CodeBaseAddress` is not a relocation control (§2.2); if the field is retained it must agree with the map-proved CODE base and must never be the only place the origin appears |
+| `firmware/BootApp/START251.A51` | `CSEG AT 1000H` → `CSEG AT <origin offset>H` (the reset `LJMP` comes from this segment, not from `INTVECTOR`), plus the `?PR?BOOTAPPID SEGMENT CODE AT (APP_ORIGIN_REC + IDENTITY_OFFSET)` / `RSEG` / `DB` record segment declared **after** the reset pair (§2.4, G9) |
 | `firmware/Bootloader/Src/` new trampoline source | fixed-slot `LJMP` table at `0xFF0003+8n` targeting `APP_ORIGIN+3+8n`; counted in the merged map, including the repacking of the code now linked at the window base |
 | `firmware/Bootloader/Src/bootloader_iap.c` | manifest target origin/image-ABI comparison and the identity record read back from flash before the commit marker is programmed: require the length floor, validate magic/version/origin/image ABI/check and match the manifest's recorded target origin/image ABI (§2.4, §6 G6) — new code, not a constant. The pre-erase declaration check itself is in the ESC path above, not here |
 | `firmware/Bootloader/Src/boot_window.c` | recorded target origin/image-ABI check plus the same record validation in `boot_window_decide()` on every boot, in addition to the manifest CRC (§2.4, §6 G6) — new code |
 | `tools/escupdate/loader_transaction.h`, `tools/escupdate/loader_transaction.c` | the host transaction's pending and committed manifest builders and its `erase_app` callback must carry the declared target origin and image ABI (§2.4); the callback returns FAILED without touching the model when the declaration does not match |
 | `firmware/DirectApp/tools/image_manifest.py` | `APP_ORIGIN` derivation, the region table in the docstring, and validation of the literal identity record at the fixed address; its reset-vector rule stays a host-only container check |
-| `firmware/Bootloader/tools/verify_boot_profiles.py`, `test_verify_boot_profiles.py` | the hardcoded origin/vector-base/reset-section values behind `BC-01`, `BH-05`, `BP-*`; a new map assertion for the record section at `APP_ORIGIN + IDENTITY_OFFSET` with a negative test; the capacity verdict flips from REFUSED to a measured fit only under G1 |
+| `firmware/Bootloader/tools/verify_boot_profiles.py`, `test_verify_boot_profiles.py` | the hardcoded origin/vector-base/reset-section values behind `BC-01`, `BH-05`, `BP-*`; the new `BH-09` gate for the `?PR?BOOTAPPID` section at `APP_ORIGIN + IDENTITY_OFFSET` with the negative map/HEX tests of G8/G9; the capacity verdict flips from REFUSED to a measured fit only under G1 |
 | `firmware/Bootloader/tools/verify_bootloader_validation.py` | the asserted reset section (`0x1000`) and the quoted images it checks |
 | `firmware/Bootloader/LOADER_WINDOW_CAPACITY.md` | superseded by a merged measurement, not deleted |
 | `tools/escupdate/run_host_tests.py` | the macro/Python layout pair and the identity-record constants; pre-erase refusal, record, commit and boot cases; only its expected values, if the assertion shape already reads the constants |
@@ -832,6 +901,12 @@ none of them is approved by this document.
 | `<fc>/tools/escbus/test_fc.py` | FC serial-tool build check: assert the mirrored origin/image ABI the FC sends, beyond compiling the codec and the typed transfer session |
 | `docs/ESC_BUS_PROTOCOL.md` + FC copy **(protocol)** | both copies change together and stay byte-identical; `check_sync.py --other <fc>` must PASS against the new ERASE/vector set. This is the protocol-breaking part of §2.4/G6 |
 | `firmware/DirectApp/**` (except `tools/image_manifest.py`), `bench-variants/**`, `manifest.json`, `ref/` | **no change** |
+
+The identity record needs no separate C source: it is emitted by
+`START251.A51`'s `?PR?BOOTAPPID` absolute segment (§2.4, G9), proved by `BH-09`
+and separately tested for its encoding. The mechanism is scratch-proven, but no
+project source in this tree implements it yet, so this row is still a change
+set item and not a description of the current build.
 
 ## 6. Non-negotiable acceptance gates
 
@@ -853,6 +928,11 @@ it can fail.
   window, a reset section off its origin, or a stale refusal all FAIL. Negative
   verification (inject a wrong origin → FAIL → restore → PASS) is mandatory
   before the flip is committed, following the repository's existing practice.
+  The same validator carries the placement checks — the existing `BH-03`/
+  `BH-05`/`BH-06` reset and vector assertions and the new `BH-09` record-section
+  assertion (G9) — and the flip may not land while any of them is missing: a
+  measured fit whose reset, vector and marker placement is unproved is not the
+  layout G1 measured. Those checks move to the new origin in the same commit.
 - **G4 — protected regions provably untouched.** Static proof that no loader,
   BootApp or manifest path can erase or program `[0xFFF800, 0x1000000)`, that no
   linked image reaches `0xFFF800`, and that `stcgal_flash.py`'s image bound and
@@ -874,6 +954,18 @@ it can fail.
   begins there; the merged map must show the trampoline segments and the
   repacked code, and the growth must include that displacement, not only
   `3 x implemented slots`. A missing repack (overlap) fails the gate.
+
+  The vector window is fixed by the `INTVECTOR` offset, not by the handlers a
+  profile happens to link: the reserved slots are
+  `0xFF0000 + offset + 3 + 8n`. A profile that links no `?PR?IV?` section cannot
+  be relied on to report a collision with a later absolute segment, so the
+  placement rule must be **static**: the identity record at
+  `APP_ORIGIN + IDENTITY_OFFSET` must lie entirely outside
+  `[APP_ORIGIN + 3, APP_ORIGIN + 3 + 8 * (VECTOR_MAX + 1))`, where
+  `VECTOR_MAX` is the largest vector number the C251 `INTVECTOR` table can
+  place for this part — fixed from the toolchain/part definition, not from the
+  currently linked handlers, and unapproved here. `BH-09` fails closed if that
+  range cannot be established (G9).
 
   The loader must run with `EA = 0` from reset through the hand-off `LJMP` and
   enable no interrupt. The current validation image's `EA`-clear property is a
@@ -910,18 +1002,22 @@ it can fail.
      manifest and the Bootloader); without it no update path may be enabled.
   2. **Build/link and host validation.** Every BootApp carries the record at
      `APP_ORIGIN + IDENTITY_OFFSET`, with `origin` written as the **absolute**
-     value from the same `APP_ORIGIN` definition that feeds
-     `CodeBaseAddress`; the `INTVECTOR(...)` and `CSEG AT` operands are offsets
-     (`APP_ORIGIN - 0xFF0000`), not what the record stores. The C251 map must
-     show the named record section at exactly that address and size, and
-     `verify_boot_profiles.py` must assert it with the same negative
-     verification as G3. The host validator must require every record byte
-     explicitly present at that absolute address, decode it, and require
-     `origin == APP_ORIGIN`, the supported encoding version, the expected image
-     ABI and a valid record check. An image too short to contain the record, a
-     hole at the record address, or a mismatching field is rejected.
-     `IDENTITY_OFFSET`, record size, encoding, image ABI and the final origin
-     are fixed in the same change; none of them is approved here.
+     value from the same `APP_ORIGIN` definition that feeds the reset and
+     vector operands; those operands (`CSEG AT` and `INTVECTOR(...)`) are
+     **offsets** (`APP_ORIGIN - 0xFF0000`) and are not what the record stores,
+     and `CodeBaseAddress` is not a placement control (§2.2). The C251 map must
+     show the named record section at exactly that address and size, as
+     `?PR?BOOTAPPID` with `BYTE AT..`, and `verify_boot_profiles.py` must
+     assert it in `BH-09` with the same negative verification as G3 (§2.4, G9).
+     The record section is declared after the reset pair so the reset symbol
+     stays `?CO?START251?4`, and it must stay outside the vector window (G5).
+     The host validator must require every record byte explicitly present at
+     that absolute address, decode it, and require `origin == APP_ORIGIN`, the
+     supported encoding version, the expected image ABI and a valid record
+     check. An image too short to contain the record, a hole at the record
+     address, or a mismatching field is rejected. `IDENTITY_OFFSET`, record
+     size, encoding, image ABI and the final origin are fixed in the same
+     change; none of them is approved here.
   3. **Durable commit.** The length floor was already enforced before the
      erase, and the commit path re-checks it. Before the commit marker is
      programmed, `bootloader_iap_manifest_commit()` reads the record back from
@@ -961,7 +1057,9 @@ it can fail.
   FC's maximum length alone is not enough: it identifies neither the origin nor
   the image ABI, so both are compared explicitly, against the **absolute**
   origin (the `INTVECTOR`/`CSEG AT` offsets are checked separately against
-  `APP_ORIGIN - 0xFF0000`). The FC fields do not exist on the expected branch
+  `APP_ORIGIN - 0xFF0000`, and the `?PR?BOOTAPPID SEGMENT CODE AT` operand
+  against the absolute `APP_ORIGIN + IDENTITY_OFFSET`). The FC fields do not
+  exist on the expected branch
   yet; the check must fail closed until they do, not skip them. Because G6
   requires the ERASE origin/image-ABI field, the two copies of
   `docs/ESC_BUS_PROTOCOL.md` and `tools/escbus/gen_vectors.py` change together
@@ -1000,6 +1098,60 @@ it can fail.
   tests; they are not G6 identity tests. No ISP, no port, no motor; `--run` is
   never passed.
 
+  **Marker link proof (G9/`BH-09`), map and HEX fixtures, no build.** A correct
+  fixture passes; each of the following fails and restoring the fixture returns
+  PASS: the `?PR?BOOTAPPID` section moved off
+  `APP_ORIGIN + IDENTITY_OFFSET`; a record length different from
+  `record_size`; a map row without `BYTE AT..` or in the wrong memory class;
+  the section overlapping the reset pair; the section inside the vector
+  window; the section ending at or above `0xFFF600`; the section dropped
+  (`REMOVEUNUSED`); a missing explicit HEX record for a marker byte; and
+  `APP_ORIGIN` changed with the segment left where it was — the stale-constant
+  shape this gate exists for. The same cases cover `BH-03`/`BH-05`/`BH-06`
+  against the new origin, because a map that still proves the old reset or
+  vector address must not pass next to a moved marker.
+- **G9 — identity-record link proof (`BH-09`).** The record's placement is
+  proved from a real linked map and HEX, never assumed from directive syntax.
+  The supported form — measured in read-only, no-flash scratch builds with
+  the same C251 V5.60 toolchain, not implemented in any project source in
+  this tree — is a second named absolute segment in `START251.A51`, declared
+  after the `CSEG AT 1000H` + `LJMP STARTUP1` reset pair so the reset section
+  keeps its `?CO?START251?4` symbol:
+
+  ```text
+  ?PR?BOOTAPPID   SEGMENT   CODE  AT (APP_ORIGIN_REC + IDENTITY_OFFSET)
+                  RSEG      ?PR?BOOTAPPID
+                  DB        ...   ; record bytes; origin via BYTE0/BYTE1/BYTE2
+  ```
+
+  `SEGMENT CODE AT` takes the full 24-bit absolute address, while `CSEG AT`
+  and `INTVECTOR` take 16-bit offsets from the actual CODE class base
+  (`0xFF0000` in both linked maps here): the same `APP_ORIGIN = 0xFF2A00` is
+  `2A00H`/`0x2A00` for the reset and vector operands but `0xFF2A00` here.
+  `CodeBaseAddress` was measured inert (§2.2) and is not evidence for any
+  of it.
+
+  `verify_boot_profiles.py` must gain `BH-09`, which fails closed unless the
+  map shows all of: `?PR?BOOTAPPID` starting at exactly
+  `APP_ORIGIN + IDENTITY_OFFSET`; length exactly `record_size`; the map row
+  carrying `BYTE AT..` in memory class `CODE`; `?CO?START251?4` still at
+  `APP_ORIGIN`–`APP_ORIGIN + 2` with `OFFS..`; no `L30` segment and no
+  overlap; the marker wholly outside the vector window (G5) and ending below
+  `0xFFF600`; and the HEX carrying an explicit record for every marker byte.
+  An unreferenced marker segment is exposed to L251 `REMOVEUNUSED`, which
+  would drop it while the image still links; `BH-09` must FAIL on the absent
+  section rather than treat a shorter map as a pass. `BH-09` joins the same
+  negative-verification practice as G3, with the cases listed under G8, and
+  the map assertion must read the real `?PR?BOOTAPPID` row rather than infer
+  placement from the reset or vector rows.
+
+  The scratch evidence is a local no-flash measurement of the toolchain, not a
+  product build: no marker build, map, HEX or image exists in this tree, and
+  the record encoding, offset, size, image ABI and final origin stay
+  unapproved. A passing `BH-09` will prove placement only — that the section
+  named in the map is at the computed address with the right length — not the
+  record's content, which the host validator and G8 cover.
+
 G5's bench item and the Task 1 settings gate are the two things this proposal
 deliberately leaves open: it cannot be completed, only reviewed.
 
@@ -1027,6 +1179,16 @@ deliberately leaves open: it cannot be completed, only reviewed.
 - No claim that the record proves every absolute operand was relinked. It
   proves a build-time declaration covered by CRC, not a signature. It closes
   the accidental or silently moved old-origin image only (§2.4).
+- No claim that the identity record can be placed by project settings.
+  `CodeBaseAddress` was measured inert (three read-only scratch builds; the
+  archived `.lnp` carries no `CODE` class entry), the absolute placement comes
+  from a named `SEGMENT CODE AT` in `START251.A51`, and no project source in
+  this tree implements it. The scratch evidence is a local toolchain
+  measurement, not a product build (§2.2, §2.4, G9).
+- No marker build, map, HEX or image exists in this tree, and neither `BH-09`
+  nor `tools/escupdate/check_layout_constants.py` exists yet. A scratch build
+  proves what the toolchain did in a scratch copy, not what this project
+  links.
 - No exact `IDENTITY_OFFSET`, record size, magic, encoding,
   `ESCUPDATE_IMAGE_ABI` name/value, manifest origin/image-ABI encoding,
   pre-erase wire encoding or final `ESCUPDATE_APP_ORIGIN` is approved.
@@ -1065,14 +1227,15 @@ python3 -B firmware/Bootloader/tools/verify_bootloader_validation.py
 
 On the unmodified layout the expected results are `39 checks, 0 failure(s)`,
 `Ran 58 tests ... OK` and `27 checks, 0 failure(s)`. A different verdict
-without gates G1–G8 being satisfied is the failure this document is meant to
-make visible. `tools/escupdate/check_layout_constants.py` (G7) does not exist
-yet; until it does, nothing checks the flight-controller constant. The G6
-protocol change, when implemented, must additionally keep `check_sync.py
---other <fc>` PASS after both protocol copies and the vector generator are
-updated; this increment changes none of those files.
+without gates G1–G9 being satisfied is the failure this document is meant to
+make visible. `BH-09` (G9) and `tools/escupdate/check_layout_constants.py` (G7)
+do not exist yet; until they do, `verify_boot_profiles.py` still reports 39
+checks and nothing checks the marker placement or the flight-controller
+constant. The G6 protocol change, when implemented, must additionally keep
+`check_sync.py --other <fc>` PASS after both protocol copies and the vector
+generator are updated; this increment changes none of those files.
 
 `BC-01`..`BC-08` must still report the 4 KiB REFUSED verdict with the same
 numbers, because nothing in this proposal moved a constant. If a future
-increment makes them report anything else without gates G1–G8 being satisfied,
+increment makes them report anything else without gates G1–G9 being satisfied,
 that is the failure this document is meant to make visible.
