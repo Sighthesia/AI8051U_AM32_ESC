@@ -63,7 +63,7 @@ The components that must be in that merged link before any origin is chosen:
 |---|---|---|
 | C251 IAP backend driving `IAP_CONTR`/`IAP_CMD`/`IAP_TPS` | does not exist; `bootloader_iap.c` implements sequencing against injected `bootloader_iap_flash_t` callbacks only | page program/erase/readback loops, retry and status decoding are new code |
 | UART driver and transport | product `firmware/Mcu/8051u/Src/uart.c` + `eeprom.c` are linked only by DirectApp | ring buffer, ISR or polled byte path, per-byte timing |
-| Vector trampoline or relocated vector table | not written; BootApp currently relocates via `INTVECTOR(0x1000)` | a trampoline block is 3 + 8n bytes per live slot *inside the loader window* |
+| Hardware-vector trampoline table | not written; the BootApp uses `INTVECTOR(0x1000)` only for its own relocated `?PR?IV?` table, and no loader slot table exists | the loader must place a 3-byte `LJMP` at every live `0xFF0003+8n` slot; that block is inside the loader window and is not in the 787-byte measurement |
 | Loader→app hand-off | not written | SP reload, `EA` state, manifest decode, jump; also the ABI constant the BootApp must agree on |
 | Boot-window policy call site with transport | `boot_window_poll()` exists, called with no RX path | unchanged size, but it is what the transport feeds |
 
@@ -80,7 +80,7 @@ them, and the acceptance gates in §6 fail closed if any of them changes:
 | Region | Range | Owner | Rule |
 |---|---|---|---|
 | Hardware reset entry | `0xFF0000..0xFF0002` | silicon / loader | `LJMP` to loader startup, measured `02 0C AB` today |
-| Hardware interrupt slots | `0xFF0003 + 8n` | see §2.3 | never assigned to the app in this proposal |
+| Hardware interrupt slots | `0xFF0003 + 8n` | loader (R2); see §2.3 | never assigned to the app in this proposal |
 | Bootloader | `[0xFF0000, APP_ORIGIN)` | loader | never erased or programmed by anything but full-chip ISP |
 | Application / BootApp | `[APP_ORIGIN, 0xFFF600)` | app image named by the manifest | the only region the loader may erase/program |
 | Manifest page | `[0xFFF600, 0xFFF800)` | loader | one 512 B page; 16-byte record at `0xFFF600`, committed last |
@@ -116,7 +116,7 @@ Derived consequences, all of which must be updated in one commit (§5):
 |---|---|---|
 | `firmware/Inc/escupdate_protocol.h` | `ESCUPDATE_APP_ORIGIN` | `MAX_IMAGE_BYTES` and every range check derive from it |
 | `firmware/DirectApp/tools/image_manifest.py` | `APP_ORIGIN = APP_BANK + 0x1000` → new offset; `APP_LIMIT` unchanged | the HEX validator accepts only `[APP_ORIGIN, APP_LIMIT)` |
-| `firmware/BootApp/AI8051U_BootApp.uvproj` | `CodeBaseAddress`, `INTVECTOR`, `ReserveString = 0xFF0000-<origin-1>,0xFFF600-0xFFFFFF` | it must be *impossible* to link a BootApp below its own origin |
+| `firmware/BootApp/AI8051U_BootApp.uvproj` | `CodeBaseAddress`, `INTVECTOR(APP_ORIGIN - 0xFF0000)` (today `0x1000`), `ReserveString = 0xFF0000-<origin-1>,0xFFF600-0xFFFFFF` | it must be *impossible* to link a BootApp below its own origin |
 | `firmware/Bootloader/AI8051U_Bootloader.uvproj` | `ReserveString = <origin>-0xFFFFFF` | the loader must be *prevented* from linking into the app window |
 | `tools/escupdate/run_host_tests.py` | layout assertion reads the macros and Python constants and compares | existing guard, must keep comparing the real pair |
 | flight-controller repo | mirrored constants/doc if it carries them | `python3 tools/escbus/check_sync.py --other <fc>` must stay PASS |
@@ -131,28 +131,40 @@ BootApp side is expressed that way.
 
 An 8051-family reset is an `LJMP` at `0xFF0000`; the interrupt entry slots are
 the fixed hardware addresses `0xFF0003 + 8n`, and they are **inside the loader
-window** for every origin this proposal can choose. Two mechanisms exist, and
-the proposal must name one before the merged link:
+window** for every origin this proposal can choose. The AI8051U vectors are
+fixed in code space: `INTVECTOR(offset)` is a C251 *linker offset*, not an
+absolute address, and it places the compiler's `?PR?IV?` table at
+`0xFF0000 + offset + 3 + 8n`. Today the BootApp uses `INTVECTOR(0x1000)`
+(offset `APP_ORIGIN - 0xFF0000`) with a local startup that puts the reset
+`LJMP` at `APP_ORIGIN`; a new origin changes the operand to
+`APP_ORIGIN - 0xFF0000`, not to `APP_ORIGIN` itself.
 
-| Mechanism | How it works | Cost | Risk |
+Because the hardware still fetches `0xFF0003 + 8n`, a relocated app table is
+unreachable unless something at the fixed slots transfers control to it. The
+two mechanisms are therefore not interchangeable:
+
+| Mechanism | How it works | Cost | Consequence |
 |---|---|---|---|
-| **R1 — relocated vectors (current BootApp profile)** | app compiles with `INTVECTOR(APP_ORIGIN)`; its `?PR?IV?` table lives at the app origin, no app bytes at `0xFF0003+8n` | the 8n-slot table moves into the app window (already the case today) | the loader must never enable an interrupt, because the hardware slots would then enter whatever the *loader* linked there, and the app's table is inert until the app installs it |
-| **R2 — loader-owned trampolines** | loader permanently owns `0xFF0003+8n`, each slot an `LJMP` into a fixed app-side vector base | 3 + 8n bytes of the loader window per live slot, permanently | a second shared constant (app vector base) and a hand-off step that must install/validate it |
+| **R1 — relocated app table only** | the app links its `?PR?IV?` table at `APP_ORIGIN + 3 + 8n`; no loader-owned slot code | no loader-window bytes for vectors | only safe for an app that never enables an interrupt; hardware would otherwise enter whatever the loader linked at `0xFF0003+8n` |
+| **R2 — loader-owned trampolines (required for the product app)** | the loader places an `LJMP` at every implemented hardware slot `0xFF0003+8n`; the target is the app's relocated entry `APP_ORIGIN + 3 + 8n` | 3 bytes per implemented slot at 8-byte spacing, permanently inside the loader window; the block spans up to the highest implemented vector | requires `APP_ORIGIN` (or the derived slot base) as a shared constant and must be counted in the merged measurement |
 
-Today both maps show **zero** `?PR?IV?` sections and no C251 source in this tree
-declares an `interrupt` function, so option R1 costs nothing extra and is what
-the BootApp profile already does. R2 only becomes necessary if the app must keep
-interrupts live across a loader-to-app transition without re-installing its
-vector table — a requirement nobody has stated. **Proposal default: R1**,
-recorded as a decision the merged measurement is allowed to overturn only with
-a stated reason.
+Both current maps show **zero** `?PR?IV?` sections because the BootApp profile is
+the maintenance boundary only and links no interrupt handler. That is not
+evidence that the product app can run without interrupts: the AM32 core enables
+TMR0, TMR4, comparator and UART interrupts, so **R1 is not viable for the app
+this loader exists to boot**. The reference bootloader implements exactly R2:
+its `isr.asm` emits a 3-byte `LJMP` at each `0003H + 8n` slot to `1000H +` the
+same offset. **Proposal default: R2**, with the trampoline table included in the
+merged loader measurement; R1 remains recorded only as the degenerate
+no-interrupt case.
 
 The consequence for the loader is a hard invariant, not a preference: **the
 loader image never enables an interrupt** (`EA` stays clear from reset through
 hand-off, which the current validation image already proves statically in
 `verify_bootloader_validation.py`). Under R1 the hardware slots are dead bytes
-inside the loader window and cannot be reclaimed; the capacity record already
-notes that this is why no vector bytes are available to buy room.
+inside the loader window; under R2 they are live trampolines. Either way they
+cannot be reclaimed for general code, and the capacity record's 9,944-byte
+lower bound does not include the R2 block.
 
 The hand-off itself is part of the proposal's minimum loader contract:
 
@@ -242,9 +254,9 @@ them:
   byte-identical under this proposal. `verify_direct_app.py` must continue to
   report `0 failure(s)`.
 
-A future DirectApp-variant "app image" (relocated, `INTVECTOR`) would be a new
-build product, not an edit of the archived ones, and is explicitly out of scope
-here.
+A future DirectApp-variant "app image" (relocated,
+`INTVECTOR(APP_ORIGIN - 0xFF0000)`) would be a new build product, not an edit
+of the archived ones, and is explicitly out of scope here.
 
 ### 3.5 Flight-controller shared constants
 
@@ -285,7 +297,9 @@ origin.
 
 All three options keep the manifest page `[0xFFF600, 0xFFF800)` and the
 protected tail `[0xFFF800, 0x1000000)` fixed, and none of them changes a constant
-today.
+today. Every option that keeps the product app must also include the R2
+hardware-slot trampoline block described in §2.3; the product app uses
+interrupts, so that block is part of every option's measured loader size.
 
 ### Option A — measured-origin split, independent loader (recommended)
 
@@ -296,7 +310,7 @@ The app window `[APP_ORIGIN, 0xFFF600)` holds the application (AM32 app with or
 without the maintenance state; that is a separate decision).
 
 - **Requires first:** the merged link from §1.1 (C251 IAP backend + UART driver
-  + vector policy + hand-off), a real map, and only then
+  + R2 hardware-slot trampolines + hand-off), a real map, and only then
   `APP_ORIGIN = page_align_512(loader_end)`. The merged loader's own map is the
   only admissible source for the number.
 - **Cost:** app window shrinks by the loader's growth. From the lower-bound
@@ -369,9 +383,10 @@ Listed so the scope is reviewable, not as an implementation plan:
 |---|---|
 | `firmware/Inc/escupdate_protocol.h` | `ESCUPDATE_APP_ORIGIN` (and the derived `ESCUPDATE_MAX_IMAGE_BYTES`) |
 | `firmware/Bootloader/AI8051U_Bootloader.uvproj` | `ReserveString` start |
-| `firmware/BootApp/AI8051U_BootApp.uvproj` | `CodeBaseAddress`, `INTVECTOR`, `ReserveString` |
+| `firmware/BootApp/AI8051U_BootApp.uvproj` | `CodeBaseAddress`, `INTVECTOR(APP_ORIGIN - 0xFF0000)`, `ReserveString` |
+| `firmware/Bootloader/Src/` new trampoline source | fixed-slot `LJMP` table at `0xFF0003+8n` targeting `APP_ORIGIN+3+8n`; counted in the merged map |
 | `firmware/DirectApp/tools/image_manifest.py` | `APP_ORIGIN` derivation and the region table in the docstring |
-| `firmware/Bootloader/tools/verify_boot_profiles.py` | the meaning of `BC-01`'s window derivation; the capacity verdict flips from REFUSED to a measured fit |
+| `firmware/Bootloader/tools/verify_boot_profiles.py` | the meaning of `BC-01`'s window derivation and `BH-05`'s vector-base formula; the capacity verdict flips from REFUSED to a measured fit |
 | `firmware/Bootloader/LOADER_WINDOW_CAPACITY.md` | superseded by a merged measurement, not deleted |
 | `tools/escupdate/run_host_tests.py` | only if the assertion shape changes; it already compares macros to Python |
 | `docs/ESC_BUS_PROTOCOL.md` + FC copy, FC driver constants | kept byte-identical, `check_sync.py --other` PASS |
@@ -383,8 +398,8 @@ A proposal becomes a layout only when all of these hold. Each gate is written so
 it can fail.
 
 - **G1 — merged measurement exists.** One real C251 link containing the loader,
-  the C251 IAP backend, the product UART driver/transport, the chosen vector
-  mechanism and the hand-off. `APP_ORIGIN = page_align_512(highest loader byte +
+  the C251 IAP backend, the product UART driver/transport, the R2 trampoline
+  table and the hand-off. `APP_ORIGIN = page_align_512(highest loader byte +
   1)`. No origin may be adopted from partial sums; `0xFF2800`/`0xFF2A00` are
   explicitly rejected as final values.
 - **G2 — app image fits the reduced window.** The real application image size
@@ -403,11 +418,13 @@ it can fail.
   `SETTINGS_BASE` are unchanged. The loader window's own protection (no path
   programs `[0xFF0000, APP_ORIGIN)`) is the same gate.
 - **G5 — vector/hand-off evidence.** The map shows the reset `LJMP` at
-  `0xFF0000` and, for the app, at `APP_ORIGIN`; the app's vector table base
-  equals the documented constant (R1) or the loader's trampolines match
-  `0xFF0003 + 8n` exactly and the app vector base is a shared constant (R2); the
-  loader enables no interrupt; the hand-off sequence is traceable in the
-  listing. A bench hand-off measurement is a separate, later gate.
+  `0xFF0000` and, for the app, at `APP_ORIGIN`; the loader contains a 3-byte
+  `LJMP` at every implemented hardware slot `0xFF0003 + 8n`, targeting the
+  app's relocated entry `APP_ORIGIN + 3 + 8n` (the C251 operand is
+  `APP_ORIGIN - 0xFF0000`, not `APP_ORIGIN`); the trampoline block is counted
+  in the merged loader map and lies entirely below `APP_ORIGIN`; the loader
+  enables no interrupt; the hand-off sequence is traceable in the listing. A
+  bench hand-off measurement is a separate, later gate.
 - **G6 — ABI and compatibility.** `ESCUPDATE_MANIFEST_ABI` / boot ABI reflects
   the new origin, and an image built for the old origin is refused by the
   manifest/CRC path rather than mis-run. Archived images and DirectApp stay
@@ -448,8 +465,14 @@ and headers, not this file) and that the diff is whitespace-clean:
 ```bash
 git diff --check
 python3 -B firmware/Bootloader/tools/verify_boot_profiles.py
+python3 -B -m unittest discover -s firmware/Bootloader/tools -p 'test_verify_boot_profiles.py'
 python3 -B firmware/Bootloader/tools/verify_bootloader_validation.py
 ```
+
+On the unmodified layout the expected results are `39 checks, 0 failure(s)`,
+`Ran 58 tests ... OK`, and `27 checks, 0 failure(s)`. A different verdict
+without gates G1–G8 being satisfied is the failure this document is meant to
+make visible.
 
 `BC-01`..`BC-08` must still report the 4 KiB REFUSED verdict with the same
 numbers, because nothing in this proposal moved a constant. If a future
