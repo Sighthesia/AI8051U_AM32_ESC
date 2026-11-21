@@ -6,8 +6,12 @@ an operator-maintained UID registry and prints a deterministic plan; it never
 opens a port, calls ISP, resets a device, or writes Flash.
 
 The optional ``--live`` entry point speaks only the flight controller's typed
-MAVLink SERIAL_CONTROL update contract.  It can never act as a raw serial
-tunnel: session BEGIN/ABORT/EXIT are 9-byte typed requests and ERASE/DATA/
+MAVLink SERIAL_CONTROL update contract.  It accepts only the product
+SERIAL3 device (103), and before the first request it requires numeric
+SERIAL3_PROTOCOL=52 (SerialProtocol_ESCBase) from the target FC on the same
+link; any missing or mismatched reply closes the link without sending a
+SERIAL_CONTROL packet.  It can never act as a raw serial tunnel:
+session BEGIN/ABORT/EXIT are 9-byte typed requests and ERASE/DATA/
 VERIFY/RUN use the versioned 0x01E1 envelope with a fixed body per command.
 Every destructive request is sent at most once; an uncertain result fails
 closed and stops.  Replies are correlated by exact command, node, UID,
@@ -37,22 +41,19 @@ REPLY_TIMEOUT_MS = 250
 NODE_COUNT = 6
 LABEL_TO_MOTOR = {1: 1, 2: 4, 3: 6, 4: 2, 5: 3, 6: 5}
 
-# MAVLink SERIAL_CONTROL device values accepted by the FC update dispatcher:
-# TELEM1/TELEM2/GPS1/GPS2 or SERIAL0..SERIAL9.  The selected device must be the
-# FC serial port configured with SerialProtocol_ESCBase.
-SERIAL_CONTROL_DEV_TELEM1 = 0
-SERIAL_CONTROL_DEV_TELEM2 = 1
-SERIAL_CONTROL_DEV_GPS1 = 2
-SERIAL_CONTROL_DEV_GPS2 = 3
-SERIAL_CONTROL_SERIAL0 = 100
-SERIAL_CONTROL_SERIAL9 = 109
+# The product wires ESCBus to SERIAL3 and sets SERIAL3_PROTOCOL=52.  Any
+# other SERIAL_CONTROL device would bypass the FC's typed AP_ESCBase handler
+# and fall through to the generic raw-write path, so the live client accepts
+# only this device and verifies the port protocol before sending anything.
+SERIAL_CONTROL_SERIAL3 = 103
+LIVE_CONTROL_DEVICE = SERIAL_CONTROL_SERIAL3
+# MAVLink parameter ids are char[16].  SERIAL3_PROTOCOL is exactly 16 bytes,
+# so the request carries no NUL terminator; pymavlink must receive bytes.
+SERIAL3_PROTOCOL_PARAM_ID = b"SERIAL3_PROTOCOL"
+SERIAL_PROTOCOL_ESCBASE = 52
+DEFAULT_PARAM_TIMEOUT_S = 5.0
 SERIAL_CONTROL_FLAG_REPLY = 1
 SERIAL_CONTROL_MAX_DATA = 70
-FC_CONTROL_DEVICES = frozenset(
-    (SERIAL_CONTROL_DEV_TELEM1, SERIAL_CONTROL_DEV_TELEM2,
-     SERIAL_CONTROL_DEV_GPS1, SERIAL_CONTROL_DEV_GPS2)
-    + tuple(range(SERIAL_CONTROL_SERIAL0, SERIAL_CONTROL_SERIAL9 + 1))
-)
 
 SESSION_BEGIN = 1
 SESSION_ABORT = 2
@@ -215,10 +216,12 @@ def _require_int(name: str, value: Any, low: int, high: int) -> int:
 
 
 def validate_fc_device(device: int) -> int:
-    if not isinstance(device, int) or isinstance(device, bool) or device not in FC_CONTROL_DEVICES:
+    if (not isinstance(device, int) or isinstance(device, bool) or
+            device != LIVE_CONTROL_DEVICE):
         raise RequestError(
-            "device must be a SERIAL_CONTROL FC port: TELEM1(0), TELEM2(1), "
-            "GPS1(2), GPS2(3) or SERIAL0..SERIAL9(100..109)"
+            "device must be SERIAL_CONTROL_SERIAL3 (%d), the product port "
+            "configured with SerialProtocol_ESCBase; no other device enters "
+            "the typed update path" % LIVE_CONTROL_DEVICE
         )
     return device
 
@@ -852,6 +855,89 @@ class MavlinkSerialControlLink:
             pass
 
 
+def param_id_text(value: Any) -> str:
+    """Decode a MAVLink char[16] parameter id, trimming at the first NUL.
+
+    pymavlink normally exposes ``PARAM_VALUE.param_id`` as ``str``; injected
+    transports and older decoders may hand back the raw bytes or a byte list.
+    A non-ASCII id cannot name an ArduPilot parameter, so it decodes to ``""``.
+    """
+    if isinstance(value, str):
+        text = value
+    elif isinstance(value, (bytes, bytearray, list, tuple)):
+        try:
+            text = bytes(value).split(b"\x00", 1)[0].decode("ascii")
+        except (TypeError, ValueError, UnicodeDecodeError):
+            return ""
+    else:
+        return ""
+    return text.split("\x00", 1)[0]
+
+
+def param_value_is_escbase_protocol(value: Any) -> bool:
+    """True only for the numeric value 52 (SerialProtocol_ESCBase)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return value == SERIAL_PROTOCOL_ESCBASE
+
+
+def _require_serial3_protocol(connection: Any, target_system: int,
+                              target_component: int,
+                              timeout_s: float = DEFAULT_PARAM_TIMEOUT_S) -> None:
+    """Read SERIAL3_PROTOCOL on the live link and require value 52.
+
+    This runs after the FC heartbeat resolves the target and before the first
+    SERIAL_CONTROL request.  A missing, foreign, non-numeric or non-52
+    PARAM_VALUE fails closed; the caller closes the link and sends nothing.
+    """
+    if timeout_s <= 0:
+        raise UploadTransportError("parameter preflight timeout must be positive")
+    try:
+        connection.mav.param_request_read_send(
+            target_system, target_component, SERIAL3_PROTOCOL_PARAM_ID, -1)
+    except Exception as exc:
+        raise UploadTransportError(
+            "cannot request SERIAL3_PROTOCOL: %s" % exc,
+            stage="PARAM_PREFLIGHT") from exc
+
+    param_name = SERIAL3_PROTOCOL_PARAM_ID.decode("ascii")
+    deadline = time.monotonic() + timeout_s
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise UploadTransportError(
+                "%s was not confirmed as %d (%s) within %.1fs"
+                % (param_name, SERIAL_PROTOCOL_ESCBASE, "SerialProtocol_ESCBase",
+                   timeout_s),
+                stage="PARAM_PREFLIGHT")
+        message = connection.recv_match(
+            type="PARAM_VALUE", blocking=True, timeout=remaining)
+        if message is None:
+            raise UploadTransportError(
+                "no %s PARAM_VALUE from the target FC within %.1fs"
+                % (param_name, timeout_s),
+                stage="PARAM_PREFLIGHT")
+        source_system = (message.get_srcSystem()
+                         if hasattr(message, "get_srcSystem") else None)
+        source_component = (message.get_srcComponent()
+                            if hasattr(message, "get_srcComponent") else None)
+        if (source_system, source_component) != (target_system, target_component):
+            raise UploadTransportError(
+                "%s PARAM_VALUE came from %s/%s, expected target FC %d/%d"
+                % (param_name, source_system, source_component,
+                   target_system, target_component),
+                stage="PARAM_PREFLIGHT")
+        if param_id_text(getattr(message, "param_id", None)) != param_name:
+            continue
+        value = getattr(message, "param_value", None)
+        if not param_value_is_escbase_protocol(value):
+            raise UploadTransportError(
+                "%s is %r, expected the numeric value %d (SerialProtocol_ESCBase)"
+                % (param_name, value, SERIAL_PROTOCOL_ESCBASE),
+                stage="PARAM_PREFLIGHT")
+        return
+
+
 def open_mavlink_link(connect: str, *, source_system: int = 255,
                       source_component: int = 190,
                       target_system: int | None = None,
@@ -903,6 +989,7 @@ def open_mavlink_link(connect: str, *, source_system: int = 255,
             raise UploadTransportError("FC target system/component must be nonzero")
         connection.target_system = target_system
         connection.target_component = target_component
+        _require_serial3_protocol(connection, target_system, target_component)
         return MavlinkSerialControlLink(
             connection, source_system, source_component,
             int(target_system), int(target_component),
@@ -1114,7 +1201,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="explicitly open MAVLink and send typed SERIAL_CONTROL requests")
     parser.add_argument("--connect", help="pymavlink connection string, for --live only")
     parser.add_argument("--device", type=int,
-                        help="configured FC SERIAL_CONTROL port, for --live only")
+                        help="must be SERIAL_CONTROL_SERIAL3 (103), for --live only")
     parser.add_argument("--source-system", type=int, default=255)
     parser.add_argument("--source-component", type=int, default=190)
     parser.add_argument("--target-system", type=int)

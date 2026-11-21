@@ -10,6 +10,7 @@ import io
 import json
 import sys
 import tempfile
+import types
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -26,7 +27,7 @@ except ImportError:
 UID = "11223344556677"
 UID_BYTES = bytes.fromhex(UID)
 OTHER_UID_BYTES = bytes.fromhex("AABBCCDDEEFF00")
-FC_DEVICE = 100
+FC_DEVICE = uploader.SERIAL_CONTROL_SERIAL3
 FC_SOURCE = (1, 1)
 GCS_SOURCE = (255, 190)
 
@@ -110,13 +111,83 @@ class FakeLink:
 
 
 class FakeMavlink:
-    """The ``mavfile.mav`` MAVLink object: only ``serial_control_send``."""
+    """The ``mavfile.mav`` MAVLink object used by the adapter and preflight."""
 
     def __init__(self):
         self.sent = []
+        self.param_calls = []
+        self.events = []
+        self.on_serial_control = None
+
+    def param_request_read_send(self, target_system, target_component, param_id, param_index):
+        self.param_calls.append((target_system, target_component, param_id, param_index))
+        self.events.append(("param_request", target_system, target_component, param_id))
 
     def serial_control_send(self, device, flags, timeout, baudrate, count, data):
-        self.sent.append((device, flags, timeout, baudrate, count, bytes(data)))
+        payload = bytes(data)
+        self.sent.append((device, flags, timeout, baudrate, count, payload))
+        self.events.append(("serial_control", device, payload[:count]))
+        if self.on_serial_control is not None:
+            self.on_serial_control(device, count, payload[:count])
+
+
+class FakeHeartbeat:
+    def __init__(self, source=FC_SOURCE):
+        self._source = source
+
+    def get_type(self):
+        return "HEARTBEAT"
+
+    def get_srcSystem(self):
+        return self._source[0]
+
+    def get_srcComponent(self):
+        return self._source[1]
+
+
+class FakeParamValue:
+    def __init__(self, param_id, param_value, source=FC_SOURCE):
+        self.param_id = param_id
+        self.param_value = param_value
+        self._source = source
+
+    def get_type(self):
+        return "PARAM_VALUE"
+
+    def get_srcSystem(self):
+        return self._source[0]
+
+    def get_srcComponent(self):
+        return self._source[1]
+
+
+class PreflightMavfile:
+    """Outer mavfile used by ``open_mavlink_link`` without a real socket."""
+
+    def __init__(self, clock, heartbeat=None, param_reply=None):
+        self.mav = FakeMavlink()
+        self.clock = clock
+        self.target_system = 0
+        self.target_component = 0
+        self.inbox = []
+        self.closed = False
+        if heartbeat is not None:
+            self.inbox.append(heartbeat)
+        if param_reply is not None:
+            self.inbox.append(param_reply)
+
+    def recv_match(self, **kwargs):
+        wanted = kwargs.get("type")
+        for index, message in enumerate(self.inbox):
+            if wanted is None or message.get_type() == wanted:
+                del self.inbox[index]
+                return message
+        if kwargs.get("blocking"):
+            self.clock.advance(kwargs.get("timeout") or 0.0)
+        return None
+
+    def close(self):
+        self.closed = True
 
 
 class FakeMavfile:
@@ -187,6 +258,35 @@ def completed(request, **kwargs):
 
 def complete_all(request):
     return [queued(request), completed(request)]
+
+
+class FakeSerialControlReply:
+    def __init__(self, message):
+        self.device = message.device
+        self.flags = message.flags
+        self.baudrate = message.baudrate
+        self.timeout = message.timeout
+        self.count = message.count
+        self.data = bytes(message.data)
+        self._source = (message.source_system, message.source_component)
+
+    def get_type(self):
+        return "SERIAL_CONTROL"
+
+    def get_srcSystem(self):
+        return self._source[0]
+
+    def get_srcComponent(self):
+        return self._source[1]
+
+
+def fake_mavutil(connection):
+    """A ``pymavlink.mavutil`` module whose connection factory never opens a port."""
+    module = types.ModuleType("pymavlink.mavutil")
+    module.mavlink_connection = mock.Mock(return_value=connection)
+    package = types.ModuleType("pymavlink")
+    package.mavutil = module
+    return package, module
 
 
 def fail_at(label):
@@ -861,16 +961,18 @@ class LiveEntryPointTests(unittest.TestCase):
                 ])
         opener.assert_not_called()
 
-    def test_live_cli_rejects_non_fc_device(self):
+    def test_live_cli_rejects_non_serial3_device_before_open(self):
         opener = mock.Mock(side_effect=AssertionError("must not open a transport"))
         with mock.patch.object(uploader, "open_mavlink_link", opener), \
                 contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit):
-                uploader.main([
-                    "--live", "--connect", "udp:127.0.0.1:14550",
-                    "--device", "10", "--image", str(self.image),
-                    "--registry", str(self.registry), "--uid", UID,
-                ])
+            for device in (0, 1, 2, 3, 100, 102, 104, 109):
+                with self.subTest(device=device):
+                    with self.assertRaises(SystemExit):
+                        uploader.main([
+                            "--live", "--connect", "udp:127.0.0.1:14550",
+                            "--device", str(device), "--image", str(self.image),
+                            "--registry", str(self.registry), "--uid", UID,
+                        ])
         opener.assert_not_called()
 
     def test_live_cli_uses_injected_link_and_reports_software_only(self):
@@ -885,7 +987,7 @@ class LiveEntryPointTests(unittest.TestCase):
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
                 status = uploader.main([
                     "--live", "--connect", "udp:127.0.0.1:14550",
-                    "--device", "100", "--image", str(self.image),
+                    "--device", "103", "--image", str(self.image),
                     "--registry", str(self.registry), "--uid", UID,
                 ])
         self.assertEqual(status, 0)
@@ -962,7 +1064,7 @@ class LiveEntryPointTests(unittest.TestCase):
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
                 status = uploader.main([
                     "--live", "--connect", "udp:127.0.0.1:14550",
-                    "--device", "100", "--image", str(self.image),
+                    "--device", "103", "--image", str(self.image),
                     "--registry", str(self.registry), "--uid", UID,
                 ])
         self.assertEqual(status, 1)
@@ -1126,6 +1228,205 @@ class LiveEntryPointTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"pymavlink": None}):
             with self.assertRaises(uploader.UploadTransportError):
                 uploader.open_mavlink_link("udp:127.0.0.1:14550")
+
+
+class ParameterPreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.image = self.root / "image.hex"
+        self.image.write_text(":00000001FF\n", encoding="ascii")
+        self.registry = self.root / "registry.json"
+        self.registry.write_text(json.dumps({"version": 1, "entries": [registry_entry()]}), encoding="utf-8")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def run_live(self, mavfile, device=FC_DEVICE):
+        package, mavutil = fake_mavutil(mavfile)
+        with mock.patch.dict(sys.modules, {"pymavlink": package,
+                                           "pymavlink.mavutil": mavutil}), \
+                mock.patch.object(uploader, "validate_image", return_value=LiveImage()), \
+                mock.patch.object(uploader.time, "monotonic", mavfile.clock):
+            return uploader.run_live_upload(
+                image_path=self.image,
+                registry_path=self.registry,
+                uid=UID,
+                connect="udp:127.0.0.1:14550",
+                device=device,
+            )
+
+    @staticmethod
+    def respond_with_results(mavfile):
+        def respond(device, count, payload):
+            request = uploader.parse_typed_request(payload)
+            if request is None:
+                return
+            for message in complete_all(request):
+                mavfile.inbox.append(FakeSerialControlReply(message))
+        mavfile.mav.on_serial_control = respond
+
+    def assert_preflight_fails(self, param_reply):
+        clock = FakeClock()
+        mavfile = PreflightMavfile(clock, FakeHeartbeat(), param_reply)
+        with self.assertRaises(uploader.UploadTransportError) as caught:
+            self.run_live(mavfile)
+        self.assertEqual(caught.exception.stage, "PARAM_PREFLIGHT")
+        self.assertEqual(mavfile.mav.param_calls,
+                         [(1, 1, b"SERIAL3_PROTOCOL", -1)])
+        self.assertEqual(mavfile.mav.sent, [])
+        self.assertTrue(mavfile.closed)
+        return caught.exception
+
+    def test_non_serial3_device_is_rejected_before_open(self):
+        opener = mock.Mock(side_effect=AssertionError("must not open a transport"))
+        with mock.patch.object(uploader, "open_mavlink_link", opener):
+            for device in (0, 1, 2, 3, 100, 102, 104, 109):
+                with self.subTest(device=device):
+                    with self.assertRaises(uploader.RequestError):
+                        uploader.run_live_upload(
+                            image_path=self.image,
+                            registry_path=self.registry,
+                            uid=UID,
+                            connect="udp:127.0.0.1:14550",
+                            device=device,
+                        )
+        opener.assert_not_called()
+
+    def test_live_device_and_parameter_constants_are_pinned(self):
+        self.assertEqual(uploader.SERIAL_CONTROL_SERIAL3, 103)
+        self.assertEqual(uploader.LIVE_CONTROL_DEVICE, 103)
+        self.assertEqual(uploader.validate_fc_device(103), 103)
+        self.assertEqual(uploader.SERIAL3_PROTOCOL_PARAM_ID,
+                         b"SERIAL3_PROTOCOL")
+        self.assertEqual(len(uploader.SERIAL3_PROTOCOL_PARAM_ID), 16)
+        self.assertEqual(uploader.SERIAL_PROTOCOL_ESCBASE, 52)
+
+    def test_serial3_protocol_52_is_requested_as_bytes_before_typed_begin(self):
+        clock = FakeClock()
+        mavfile = PreflightMavfile(
+            clock, FakeHeartbeat(), FakeParamValue(b"SERIAL3_PROTOCOL", 52.0))
+        self.respond_with_results(mavfile)
+
+        report = self.run_live(mavfile)
+
+        self.assertEqual(mavfile.mav.param_calls,
+                         [(1, 1, b"SERIAL3_PROTOCOL", -1)])
+        param_id = mavfile.mav.param_calls[0][2]
+        self.assertIsInstance(param_id, bytes)
+        self.assertEqual(len(param_id), 16)
+        self.assertEqual([event[0] for event in mavfile.mav.events[:2]],
+                         ["param_request", "serial_control"])
+        first_request = uploader.parse_typed_request(mavfile.mav.events[1][2])
+        self.assertIsInstance(first_request, uploader.SessionRequest)
+        self.assertEqual(first_request.command, uploader.SESSION_BEGIN)
+        self.assertEqual(mavfile.mav.events[1][1], FC_DEVICE)
+        self.assertEqual(report.completed_commands[0], "BEGIN")
+        self.assertTrue(mavfile.closed)
+
+    def test_non_52_protocol_fails_closed_without_serial_control(self):
+        for value in (51, 53, 52.0001, "52", None, True):
+            with self.subTest(value=value):
+                self.assert_preflight_fails(
+                    FakeParamValue(b"SERIAL3_PROTOCOL", value))
+
+    def test_parameter_from_non_target_fc_fails_closed(self):
+        for source in ((2, 1), (1, 2), (2, 2)):
+            with self.subTest(source=source):
+                self.assert_preflight_fails(
+                    FakeParamValue(b"SERIAL3_PROTOCOL", 52.0, source=source))
+
+    def test_parameter_timeout_fails_closed_without_serial_control(self):
+        self.assert_preflight_fails(None)
+
+    def test_other_parameter_then_timeout_fails_closed(self):
+        self.assert_preflight_fails(FakeParamValue(b"OTHER_PARAM", 52.0))
+
+    def test_param_id_text_trims_nul_and_decodes_ascii(self):
+        self.assertEqual(uploader.param_id_text(b"SERIAL3_PROTOCOL"),
+                         "SERIAL3_PROTOCOL")
+        self.assertEqual(uploader.param_id_text(b"SERIAL3_PROTOCOL\x00\x00"),
+                         "SERIAL3_PROTOCOL")
+        self.assertEqual(uploader.param_id_text(list(b"SERIAL3_PROTOCOL\x00")),
+                         "SERIAL3_PROTOCOL")
+        self.assertEqual(uploader.param_id_text("SERIAL3_PROTOCOL\x00"),
+                         "SERIAL3_PROTOCOL")
+        self.assertEqual(uploader.param_id_text(b"\xffSERIAL3_PROTOCOL"), "")
+        self.assertEqual(uploader.param_id_text(None), "")
+
+    @unittest.skipIf(pymavlink_mavutil is None, "pymavlink is not installed")
+    def test_real_pymavlink_param_request_and_value_preflight_without_a_port(self):
+        mavutil = pymavlink_mavutil
+
+        class MemoryMavfile(mavutil.mavfile):
+            def __init__(self, source_system, source_component):
+                self.written = bytearray()
+                self.incoming = bytearray()
+                self.was_closed = False
+                super().__init__(None, "memory:",
+                                 source_system=source_system,
+                                 source_component=source_component)
+
+            def write(self, buf):
+                self.written.extend(buf)
+
+            def recv(self, n=None):
+                if not self.incoming:
+                    return b""
+                if n is None or n > len(self.incoming):
+                    n = len(self.incoming)
+                chunk = bytes(self.incoming[:n])
+                del self.incoming[:n]
+                return chunk
+
+            def close(self):
+                self.was_closed = True
+
+        class Sink:
+            def __init__(self):
+                self.buf = bytearray()
+
+            def write(self, buf):
+                self.buf.extend(buf)
+
+            def flush(self):
+                pass
+
+        mavfile = MemoryMavfile(*GCS_SOURCE)
+        sink = Sink()
+        fc_mav = mavutil.mavlink.MAVLink(sink, srcSystem=FC_SOURCE[0],
+                                        srcComponent=FC_SOURCE[1])
+        fc_mav.heartbeat_send(
+            mavutil.mavlink.MAV_TYPE_QUADROTOR,
+            mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA,
+            0, 0, mavutil.mavlink.MAV_STATE_STANDBY)
+        fc_mav.param_value_send(
+            b"SERIAL3_PROTOCOL", 52.0,
+            mavutil.mavlink.MAV_PARAM_TYPE_REAL32, 1, 0)
+        mavfile.incoming.extend(sink.buf)
+
+        with mock.patch.object(mavutil, "mavlink_connection",
+                               return_value=mavfile) as opener, \
+                mock.patch.object(uploader.time, "monotonic", FakeClock()):
+            link = uploader.open_mavlink_link("memory:",
+                                              heartbeat_timeout_s=1.0)
+        opener.assert_called_once()
+        self.assertEqual((link.target_system, link.target_component), FC_SOURCE)
+
+        parser = mavutil.mavlink.MAVLink(None)
+        parser.robust_parsing = True
+        sent = parser.parse_buffer(bytes(mavfile.written))
+        self.assertEqual(len(sent), 1)
+        request = sent[0]
+        self.assertEqual(request.get_type(), "PARAM_REQUEST_READ")
+        self.assertEqual((request.target_system, request.target_component),
+                         FC_SOURCE)
+        self.assertEqual(request.param_id, "SERIAL3_PROTOCOL")
+        self.assertEqual(request._param_id_raw, b"SERIAL3_PROTOCOL")
+        self.assertEqual(request.param_index, -1)
+
+        link.close()
+        self.assertTrue(mavfile.was_closed)
 
 
 if __name__ == "__main__":
