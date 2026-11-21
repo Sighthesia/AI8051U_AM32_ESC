@@ -444,6 +444,14 @@ static uint32_t escbus_maint_le24(const uint8_t *p)
                       | ((uint32_t)p[2] << 16));
 }
 
+static uint32_t escbus_maint_le32(const uint8_t *p)
+{
+    return (uint32_t)((uint32_t)p[0]
+                      | ((uint32_t)p[1] << 8)
+                      | ((uint32_t)p[2] << 16)
+                      | ((uint32_t)p[3] << 24));
+}
+
 static uint8_t escbus_maint_node_valid(uint8_t node)
 {
     return (uint8_t)(node >= ESCBUS_ADDR_FIRST_NODE &&
@@ -493,7 +501,7 @@ uint8_t escbus_maint_status_known(uint8_t status)
         return 1u;
     }
     return (uint8_t)(status >= ESCBUS_MAINT_ERR_KIND &&
-                     status <= ESCBUS_MAINT_ERR_MANIFEST);
+                     status <= ESCBUS_MAINT_ERR_DECLARATION);
 }
 
 uint8_t escbus_maint_request_for_me(uint8_t type, uint8_t src, uint8_t dst,
@@ -584,8 +592,9 @@ uint8_t escbus_maint_decode_erase(const uint8_t *payload, uint8_t len,
     }
     out->token = escbus_maint_le16(&payload[0]);
     out->image_length = escbus_maint_le16(&payload[2]);
-    out->image_crc32 = (uint32_t)((uint32_t)escbus_maint_le16(&payload[4])
-                                  | ((uint32_t)escbus_maint_le16(&payload[6]) << 16));
+    out->image_crc32 = escbus_maint_le32(&payload[4]);
+    out->target_origin = escbus_maint_le32(&payload[8]);
+    out->image_abi = escbus_maint_le16(&payload[12]);
     return 1u;
 }
 

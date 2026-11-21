@@ -274,7 +274,7 @@ uint8_t escbus_compact_for_node(escbus_compact_ctrl_t *ctrl, uint8_t addr);
 #define ESCBUS_MAINT_LOCK_LEN       1u
 #define ESCBUS_MAINT_HELLO_LEN      8u   /* node(1) uid(7) */
 #define ESCBUS_MAINT_ENTER_LEN      10u  /* node(1) uid(7) nonce(2) */
-#define ESCBUS_MAINT_ERASE_LEN      8u   /* token(2) image_length(2) image_crc32(4) */
+#define ESCBUS_MAINT_ERASE_LEN      14u  /* token(2) len(2) crc32(4) origin(4) abi(2) */
 #define ESCBUS_MAINT_DATA_HEADER_LEN 8u  /* token(2) sequence(2) offset(3) chunk_len(1) */
 #define ESCBUS_MAINT_DATA_MAX_CHUNK 22u  /* 与 ESCUPDATE_MAX_CHUNK_BYTES 相同 */
 #define ESCBUS_MAINT_DATA_MAX_LEN   (ESCBUS_MAINT_DATA_HEADER_LEN + ESCBUS_MAINT_DATA_MAX_CHUNK)
@@ -308,6 +308,7 @@ uint8_t escbus_compact_for_node(escbus_compact_ctrl_t *ctrl, uint8_t addr);
 #define ESCBUS_MAINT_ERR_RANGE     0x19u  /* offset/chunk 超出应用区 */
 #define ESCBUS_MAINT_ERR_CRC       0x1Au  /* VERIFY 时镜像 CRC 不符 */
 #define ESCBUS_MAINT_ERR_MANIFEST  0x1Bu  /* manifest 非法或回读不符 */
+#define ESCBUS_MAINT_ERR_DECLARATION 0x1Cu /* ERASE 的 origin/image ABI 与本地不符 */
 
 #define ESCBUS_MAINT_STATUS_FAILURE_FLAG 0x10u
 
@@ -367,14 +368,16 @@ uint8_t escbus_maint_decode_enter(const uint8_t *payload, uint8_t len,
                                   escbus_maint_enter_t *out);
 
 /*
- * ERASE：期望镜像长度与期望镜像 CRC32 是两个独立字段。
- * 语义层把 CRC 放在 32 位 offset 字段里传递（Task 2），线格式上它就叫
- * image_crc32，绝不写成地址。
+ * ERASE：期望镜像长度、期望镜像 CRC32、目标 origin 与 image ABI 是四个
+ * 独立字段；载荷长度必须正好 14。语义层把 CRC 放在 32 位 offset 字段里
+ * 传递（Task 2），线格式上它就叫 image_crc32，绝不写成地址。
  */
 typedef struct escbus_maint_erase {
     uint16_t token;
     uint16_t image_length;
     uint32_t image_crc32;
+    uint32_t target_origin;
+    uint16_t image_abi;
 } escbus_maint_erase_t;
 uint8_t escbus_maint_decode_erase(const uint8_t *payload, uint8_t len,
                                   escbus_maint_erase_t *out);

@@ -15,12 +15,14 @@
 #define LOCAL_NODE      ((uint8_t)3u)
 #define SESSION_NONCE   ((uint16_t)0x2468u)
 #define SESSION_TOKEN   ((uint16_t)0x1357u)
-#define TEST_IMAGE_LEN  100u
+#define TEST_IMAGE_LEN  0x220u
 #define TEST_TIMEOUT_US ((uint32_t)BOOT_WINDOW_TIMEOUT_US)
 
 typedef struct fixture_reads {
     uint32_t calls;
     uint32_t manifest_reads;
+    uint32_t identity_reads;
+    uint32_t reset_reads;
     uint32_t image_reads;
     uint32_t image_bytes;
     uint32_t first_image_address;
@@ -35,10 +37,7 @@ static const uint8_t local_uid[7] = {
 };
 
 /* 16 bytes whose CRC32/ISO-HDLC is exactly zero. */
-static const uint8_t zero_crc_image[16] = {
-    0x03u, 0x0Au, 0x11u, 0x18u, 0x1Fu, 0x26u, 0x2Du, 0x34u,
-    0x3Bu, 0x42u, 0x49u, 0x50u, 0x00u, 0xE8u, 0xC8u, 0xA4u
-};
+static uint8_t zero_crc_image[TEST_IMAGE_LEN];
 
 static iap_model_t model;
 static fixture_reads_t reads;
@@ -113,6 +112,8 @@ static void fixture_reset(void)
     iap_model_init(&model);
     reads.calls = 0ul;
     reads.manifest_reads = 0ul;
+    reads.identity_reads = 0ul;
+    reads.reset_reads = 0ul;
     reads.image_reads = 0ul;
     reads.image_bytes = 0ul;
     reads.first_image_address = 0ul;
@@ -145,6 +146,16 @@ static boot_window_read_result_t fixture_read(void *context,
     if (address == BOOT_WINDOW_MANIFEST_ADDRESS
         && length == ESCUPDATE_MANIFEST_LEN) {
         stats->manifest_reads++;
+    } else if (stats->image_reads == 0ul
+               && stats->first_image_address == 0ul
+               && address
+                   == ESCUPDATE_APP_ORIGIN + ESCUPDATE_IDENTITY_OFFSET
+               && length == ESCUPDATE_IDENTITY_LEN) {
+        stats->identity_reads++;
+    } else if (stats->image_reads == 0ul
+               && stats->first_image_address == 0ul
+               && address == ESCUPDATE_APP_ORIGIN && length == 3u) {
+        stats->reset_reads++;
     } else {
         stats->image_reads++;
         stats->image_bytes += (uint32_t)length;
@@ -191,6 +202,24 @@ static void fill_manifest(escupdate_manifest_t *manifest,
     manifest->image_length = image_length;
     manifest->crc32 = crc32;
     manifest->generation = (uint16_t)9u;
+    manifest->target_origin = ESCUPDATE_APP_ORIGIN;
+    manifest->image_abi = ESCUPDATE_IMAGE_ABI;
+}
+
+static void build_image(uint8_t *data, uint16_t length)
+{
+    uint16_t index;
+
+    for (index = 0u; index < length; index++) {
+        data[index] = (uint8_t)(((uint32_t)index * 7ul + 3ul) & 0xFFul);
+    }
+    data[0] = ESCUPDATE_RESET_OPCODE;
+    data[1] = 0x10u;
+    data[2] = 0x03u;
+    CHECK(escupdate_identity_encode(ESCUPDATE_APP_ORIGIN,
+                                    ESCUPDATE_IMAGE_ABI,
+                                    &data[ESCUPDATE_IDENTITY_OFFSET],
+                                    ESCUPDATE_IDENTITY_LEN) == ESCUPDATE_OK);
 }
 
 static void store_manifest_bytes(const uint8_t *raw)
@@ -272,14 +301,14 @@ static void test_idle_deadline_boundaries(void)
     CHECK_STATE(boot_window_poll(&window, at_time(1000ul, TEST_TIMEOUT_US)),
                 BOOT_WINDOW_BOOT_APP);
     CHECK_U32(reads.manifest_reads, 1ul);
-    CHECK_U32(reads.image_reads, 4ul);
+    CHECK_U32(reads.image_reads, 17ul);
     CHECK_U32(reads.image_bytes, (uint32_t)TEST_IMAGE_LEN);
 
     /* Latched: later polls do not read or change the decision. */
     CHECK_STATE(boot_window_poll(&window,
                                  at_time(1000ul, TEST_TIMEOUT_US + 5000ul)),
                 BOOT_WINDOW_BOOT_APP);
-    CHECK_U32(reads.calls, 5ul);
+    CHECK_U32(reads.calls, 20ul);
 }
 
 static void test_loader_boundary_without_manifest(void)
@@ -433,7 +462,7 @@ static void test_hello_lock_alone_and_junk_do_not_extend_deadline(void)
 
     CHECK_STATE(boot_window_poll(&window, at_time(1000ul, TEST_TIMEOUT_US)),
                 BOOT_WINDOW_BOOT_APP);
-    CHECK_U32(reads.calls, 5ul);
+    CHECK_U32(reads.calls, 20ul);
 }
 
 static void test_exact_deadline_beats_valid_enter(void)
@@ -448,7 +477,7 @@ static void test_exact_deadline_beats_valid_enter(void)
                           at_time(1000ul, TEST_TIMEOUT_US)),
                 BOOT_WINDOW_BOOT_APP);
     CHECK(window.session.state == ESCUPDATE_STATE_LOCKED);
-    CHECK_U32(reads.calls, 5ul);
+    CHECK_U32(reads.calls, 20ul);
 }
 
 static void test_late_enter_cannot_reverse_latched_loader(void)
@@ -494,7 +523,7 @@ static void test_manifest_rejections_latch_loader(void)
     CHECK(escupdate_manifest_encode_committed(&manifest, raw,
                                               ESCUPDATE_MANIFEST_LEN)
           == ESCUPDATE_OK);
-    raw[15] = 0x00u;
+    raw[ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u] = 0x00u;
     store_manifest_bytes(raw);
     CHECK_STATE(expire_now(), BOOT_WINDOW_BOOT_LOADER);
 
@@ -540,15 +569,15 @@ static void test_read_failures_latch_loader(void)
     /* Image read fails after two successful blocks. */
     fixture_reset();
     make_valid_app(image, (uint16_t)TEST_IMAGE_LEN);
-    reads.fail_at_call = 3ul;
+    reads.fail_at_call = 6ul;
     CHECK_STATE(expire_now(), BOOT_WINDOW_BOOT_LOADER);
-    CHECK_U32(reads.calls, 3ul);
-    CHECK_U32(reads.image_reads, 2ul);
+    CHECK_U32(reads.calls, 6ul);
+    CHECK_U32(reads.image_reads, 3ul);
 
     /* Partial image read is a failed read, not a shorter valid image. */
     fixture_reset();
     make_valid_app(image, (uint16_t)TEST_IMAGE_LEN);
-    reads.fail_at_call = 2ul;
+    reads.fail_at_call = 4ul;
     reads.partial_on_failure = 1u;
     CHECK_STATE(expire_now(), BOOT_WINDOW_BOOT_LOADER);
 }
@@ -557,12 +586,12 @@ static void test_crc_mismatch_latches_loader(void)
 {
     fixture_reset();
     make_valid_app(image, (uint16_t)TEST_IMAGE_LEN);
-    flash_pointer(ESCUPDATE_APP_ORIGIN)[0] =
-        (uint8_t)(flash_pointer(ESCUPDATE_APP_ORIGIN)[0] ^ 0xFFu);
+    flash_pointer(ESCUPDATE_APP_ORIGIN)[4] =
+        (uint8_t)(flash_pointer(ESCUPDATE_APP_ORIGIN)[4] ^ 0xFFu);
 
     CHECK_STATE(expire_now(), BOOT_WINDOW_BOOT_LOADER);
     CHECK_U32(reads.manifest_reads, 1ul);
-    CHECK_U32(reads.image_reads, 4ul);
+    CHECK_U32(reads.image_reads, 17ul);
     CHECK_U32(reads.image_bytes, (uint32_t)TEST_IMAGE_LEN);
 }
 
@@ -573,23 +602,24 @@ static void test_valid_commit_and_zero_crc_boot_app(void)
     CHECK_STATE(expire_now(), BOOT_WINDOW_BOOT_APP);
 
     fixture_reset();
-    CHECK(escupdate_crc32(zero_crc_image, (uint16_t)16u) == 0ul);
-    make_valid_app(zero_crc_image, (uint16_t)16u);
+    CHECK(escupdate_crc32(zero_crc_image, (uint16_t)TEST_IMAGE_LEN) == 0ul);
+    make_valid_app(zero_crc_image, (uint16_t)TEST_IMAGE_LEN);
     CHECK_STATE(expire_now(), BOOT_WINDOW_BOOT_APP);
 }
 
 static void test_declared_length_and_bounded_reads(void)
 {
     fixture_reset();
-    make_app(image, (uint16_t)TEST_IMAGE_LEN, (uint16_t)64u);
+    make_app(image, (uint16_t)TEST_IMAGE_LEN,
+             (uint16_t)ESCUPDATE_IMAGE_MIN_BYTES);
 
     CHECK_STATE(expire_now(), BOOT_WINDOW_BOOT_APP);
     CHECK_U32(reads.manifest_reads, 1ul);
-    CHECK_U32(reads.image_reads, 2ul);
-    CHECK_U32(reads.image_bytes, 64ul);
+    CHECK_U32(reads.image_reads, 17ul);
+    CHECK_U32(reads.image_bytes, (uint32_t)ESCUPDATE_IMAGE_MIN_BYTES);
     CHECK_U32(reads.first_image_address, ESCUPDATE_APP_ORIGIN);
     CHECK_U32(reads.last_image_address,
-              (uint32_t)(ESCUPDATE_APP_ORIGIN + 32ul));
+              (uint32_t)(ESCUPDATE_APP_ORIGIN + 512ul));
     CHECK(reads.largest_request <= (uint16_t)BOOT_WINDOW_MAX_READ_BYTES);
 }
 
@@ -601,7 +631,7 @@ static void test_decision_is_one_shot(void)
     fixture_reset();
     make_valid_app(image, (uint16_t)TEST_IMAGE_LEN);
     CHECK_STATE(expire_now(), BOOT_WINDOW_BOOT_APP);
-    CHECK_U32(reads.calls, 5ul);
+    CHECK_U32(reads.calls, 20ul);
 
     for (index = 0u; index < ESCUPDATE_MANIFEST_LEN; index++) {
         blank[index] = 0xFFu;
@@ -616,7 +646,7 @@ static void test_decision_is_one_shot(void)
     CHECK_STATE(send_kind(ESCUPDATE_KIND_ENTER, SESSION_TOKEN,
                           at_time(1000ul, TEST_TIMEOUT_US + 300ul)),
                 BOOT_WINDOW_BOOT_APP);
-    CHECK_U32(reads.calls, 5ul);
+    CHECK_U32(reads.calls, 20ul);
 
     fixture_reset();
     CHECK_STATE(expire_now(), BOOT_WINDOW_BOOT_LOADER);
@@ -638,10 +668,13 @@ static void test_missing_reader_latches_loader(void)
 
 int main(void)
 {
+    static const uint8_t zero_tail[4] = { 0xBBu, 0xCEu, 0x2Cu, 0xA1u };
     uint16_t index;
 
-    for (index = 0u; index < (uint16_t)TEST_IMAGE_LEN; index++) {
-        image[index] = (uint8_t)(((uint32_t)index * 7ul + 3ul) & 0xFFul);
+    build_image(image, (uint16_t)TEST_IMAGE_LEN);
+    build_image(zero_crc_image, (uint16_t)TEST_IMAGE_LEN);
+    for (index = 0u; index < 4u; index++) {
+        zero_crc_image[TEST_IMAGE_LEN - 4u + index] = zero_tail[index];
     }
 
     test_idle_deadline_boundaries();

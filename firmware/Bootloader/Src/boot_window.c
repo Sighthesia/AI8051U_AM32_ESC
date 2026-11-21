@@ -17,6 +17,8 @@
 static boot_window_state_t boot_window_decide(boot_window_t *window)
 {
     uint8_t raw[ESCUPDATE_MANIFEST_LEN];
+    uint8_t record[ESCUPDATE_IDENTITY_LEN];
+    uint8_t reset[3];
     escupdate_manifest_t manifest;
     uint8_t block[BOOT_WINDOW_MAX_READ_BYTES];
     uint32_t crc;
@@ -34,6 +36,22 @@ static boot_window_state_t boot_window_decide(boot_window_t *window)
     }
     if (escupdate_manifest_decode(raw, ESCUPDATE_MANIFEST_LEN, &manifest)
         != ESCUPDATE_OK) {
+        return BOOT_WINDOW_BOOT_LOADER;
+    }
+
+    /* Identity record and reset target are image bytes, read fresh from
+     * flash.  They are not inferred from the manifest or the sender. */
+    if (window->read(window->read_context,
+                     manifest.target_origin + ESCUPDATE_IDENTITY_OFFSET,
+                     record, ESCUPDATE_IDENTITY_LEN)
+        != BOOT_WINDOW_READ_OK) {
+        return BOOT_WINDOW_BOOT_LOADER;
+    }
+    if (window->read(window->read_context, manifest.target_origin,
+                     reset, 3u) != BOOT_WINDOW_READ_OK) {
+        return BOOT_WINDOW_BOOT_LOADER;
+    }
+    if (escupdate_image_check(&manifest, record, reset) != ESCUPDATE_OK) {
         return BOOT_WINDOW_BOOT_LOADER;
     }
 

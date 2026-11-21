@@ -8,17 +8,41 @@
  * Task 4 will map to and from the shared 32-byte ESC Bus contract; the byte
  * state machine below is what both the host tests and the loader can run.
  *
- * The manifest is the fixed 16-byte record that the loader commits last:
+ * The manifest is the fixed 24-byte record that the loader commits last:
  *
  *   offset  size  field
  *   0       4     magic 0x314D4241 ("ABM1" on the wire, little-endian)
- *   4       2     boot ABI version, currently 1
- *   6       2     image length in bytes, 1..ESCUPDATE_MAX_IMAGE_BYTES
- *   8       4     CRC32/ISO-HDLC of the image
+ *   4       2     manifest format version, currently 2
+ *   6       2     image length in bytes, ESCUPDATE_IMAGE_MIN_BYTES..
+ *                 ESCUPDATE_MAX_IMAGE_BYTES
+ *   8       4     CRC32/ISO-HDLC over the declared image
  *   12      2     generation
- *   14      2     commit 0xA55A when committed (wire bytes 5A A5).  Pending
- *               records carry 0xFFFF (wire bytes FF FF) and are never
- *               accepted by the decoder.
+ *   14      4     target origin (absolute)
+ *   18      2     image ABI, currently ESCUPDATE_IMAGE_ABI
+ *   20      2     reserved, must be zero
+ *   22      2     commit 0xA55A when committed (wire bytes 5A A5).  Pending
+ *                 records carry 0xFFFF (wire bytes FF FF) and are never
+ *                 accepted by the decoder.
+ *
+ * The manifest-format version (`abi`, value 2) and the image ABI
+ * (`image_abi`, value 1) are different contracts.  A 16-byte version-1 record
+ * and a 24-byte record carrying version 1 are both refused rather than
+ * reinterpreted.
+ *
+ * The BootApp also carries a 16-byte identity record at
+ * APP_ORIGIN + ESCUPDATE_IDENTITY_OFFSET:
+ *
+ *   offset  size  field
+ *   0       4     magic 0x52494241 (wire bytes 41 42 49 52, "ABIR")
+ *   4       1     record format, currently 1
+ *   5       1     reserved, must be zero
+ *   6       2     image ABI, currently ESCUPDATE_IMAGE_ABI
+ *   8       4     link origin (absolute)
+ *   12      4     CRC32/ISO-HDLC over bytes 0..11
+ *
+ * The loader reads that record from flash before commit and at every boot.  It
+ * never synthesizes or patches the record; the record reaches flash only as
+ * ordinary image DATA and is covered by the whole-image CRC.
  *
  * Pending and committed encodings are two APIs on purpose.  The caller writes
  * the pending record before the first app erase and can only produce the
@@ -51,11 +75,23 @@
 #define ESCUPDATE_MAX_CHUNK_BYTES   22u
 
 /* ---- Manifest constants ---- */
-#define ESCUPDATE_MANIFEST_LEN      16u
-#define ESCUPDATE_MANIFEST_MAGIC    0x314D4241ul
-#define ESCUPDATE_MANIFEST_ABI      1u
-#define ESCUPDATE_MANIFEST_COMMIT   0xA55Au
-#define ESCUPDATE_MANIFEST_PENDING  0xFFFFu
+#define ESCUPDATE_MANIFEST_LEN              24u
+#define ESCUPDATE_MANIFEST_MAGIC            0x314D4241ul
+#define ESCUPDATE_MANIFEST_ABI              2u
+#define ESCUPDATE_MANIFEST_COMMIT           0xA55Au
+#define ESCUPDATE_MANIFEST_PENDING          0xFFFFu
+#define ESCUPDATE_MANIFEST_COMMIT_OFFSET    22u
+#define ESCUPDATE_MANIFEST_COMMIT_BYTES     2u
+
+/* ---- Image identity record and declaration constants ---- */
+#define ESCUPDATE_IDENTITY_OFFSET           0x200ul
+#define ESCUPDATE_IDENTITY_LEN              16u
+#define ESCUPDATE_IDENTITY_MAGIC            0x52494241ul
+#define ESCUPDATE_IDENTITY_FORMAT           1u
+#define ESCUPDATE_IMAGE_MIN_BYTES           (ESCUPDATE_IDENTITY_OFFSET \
+                                             + ESCUPDATE_IDENTITY_LEN)
+#define ESCUPDATE_IMAGE_ABI                 1u
+#define ESCUPDATE_RESET_OPCODE              0x02u
 
 /* ---- CRC32/ISO-HDLC parameters ---- */
 #define ESCUPDATE_CRC32_INIT        0xFFFFFFFFul
@@ -69,7 +105,9 @@
  *   LOCK       node
  *   ENTER      node, uid[7], nonce
  *   ERASE_APP  node, token, length = expected image bytes, offset = expected
- *              image CRC32 (the caller writes it into the pending manifest).
+ *              image CRC32, target_origin and image_abi = the declaration from
+ *              the wire ERASE.  The declaration and the image-length floor and
+ *              ceiling are checked before the ACTIVE -> ERASING transition.
  *              The offset field is a CRC carrier for this kind, not a flash
  *              address: Task 4 must encode it as a distinct wire CRC field so
  *              an address is never used as a CRC.
@@ -100,6 +138,8 @@ typedef struct escupdate_message {
     uint16_t sequence;
     uint32_t offset;
     uint16_t length;
+    uint32_t target_origin;  /* ERASE_APP declaration, absolute */
+    uint16_t image_abi;      /* ERASE_APP declaration */
 } escupdate_message_t;
 
 typedef enum escupdate_result {
@@ -116,6 +156,7 @@ typedef enum escupdate_result {
     ESCUPDATE_ERR_RANGE,      /* chunk outside the app window or image */
     ESCUPDATE_ERR_CRC,        /* verified CRC does not match the manifest */
     ESCUPDATE_ERR_MANIFEST,   /* manifest magic/ABI/length/commit invalid */
+    ESCUPDATE_ERR_DECLARATION,/* origin or image ABI does not match */
     ESCUPDATE_ERR_CAPACITY    /* output buffer smaller than manifest */
 } escupdate_result_t;
 
@@ -159,17 +200,26 @@ typedef struct escupdate_session {
     uint16_t received;
     uint32_t next_offset;
     uint32_t image_crc32;
+    uint32_t target_origin;
+    uint16_t image_abi;
     uint8_t  write_pending;
     uint16_t pending_length;
 } escupdate_session_t;
 
 typedef struct escupdate_manifest {
     uint32_t magic;
-    uint16_t abi;
+    uint16_t abi;           /* manifest format version, ESCUPDATE_MANIFEST_ABI */
     uint16_t image_length;
     uint32_t crc32;
     uint16_t generation;
+    uint32_t target_origin; /* absolute application origin */
+    uint16_t image_abi;     /* image/layout ABI, ESCUPDATE_IMAGE_ABI */
 } escupdate_manifest_t;
+
+typedef struct escupdate_identity {
+    uint32_t target_origin;
+    uint16_t image_abi;
+} escupdate_identity_t;
 
 /* Copy the local identity.  The session starts UNLOCKED. */
 void escupdate_session_init(escupdate_session_t *state,
@@ -233,7 +283,74 @@ escupdate_result_t escupdate_session_mark_committed(escupdate_session_t *state);
  */
 void escupdate_session_abort(escupdate_session_t *state);
 
-/* Decode a committed 16-byte record.  Pending or torn bytes are rejected. */
+/*
+ * Check one ERASE declaration before any session transition: the length must
+ * be inside [ESCUPDATE_IMAGE_MIN_BYTES, ESCUPDATE_MAX_IMAGE_BYTES], the target
+ * origin must equal ESCUPDATE_APP_ORIGIN and the image ABI must equal
+ * ESCUPDATE_IMAGE_ABI.  A mismatch returns ERR_LENGTH or ERR_DECLARATION and
+ * changes nothing.
+ */
+escupdate_result_t escupdate_declaration_check(uint16_t image_length,
+                                               uint32_t target_origin,
+                                               uint16_t image_abi);
+
+/*
+ * Encode the 16-byte identity record.  target_origin must be an absolute
+ * address in the upper code bank and image_abi must be supported.  The record
+ * CRC covers bytes 0..11.
+ */
+escupdate_result_t escupdate_identity_encode(uint32_t target_origin,
+                                             uint16_t image_abi,
+                                             uint8_t *raw,
+                                             uint16_t capacity);
+
+/*
+ * Decode and check a 16-byte identity record.  Format, magic, reserved byte
+ * and record CRC are checked first; a record whose literal origin or image
+ * ABI differs from the expected values returns ERR_DECLARATION.  `identity`
+ * may be null.
+ */
+escupdate_result_t escupdate_identity_decode(const uint8_t *raw,
+                                             uint16_t len,
+                                             uint32_t expected_origin,
+                                             uint16_t expected_image_abi,
+                                             escupdate_identity_t *identity);
+
+/*
+ * 1 only when `reset` starts with the C251 LJMP opcode 02 and its same-bank
+ * 16-bit target is inside [origin, origin + image_length).  The operand is a
+ * 16-bit offset inside the current 64 KiB code bank, not an absolute address.
+ */
+uint8_t escupdate_reset_target_ok(const uint8_t *reset,
+                                  uint32_t origin,
+                                  uint16_t image_length);
+
+/*
+ * Check the identity record, the reset target and the manifest declaration of
+ * one image.  `identity_record` is the 16 bytes at
+ * origin + ESCUPDATE_IDENTITY_OFFSET and `reset` is the first three bytes at
+ * origin.  Returns ERR_LENGTH, ERR_DECLARATION, ERR_MANIFEST or ERR_RANGE; OK
+ * means the image metadata is consistent.  The whole-image CRC is checked
+ * separately by the caller.
+ */
+escupdate_result_t escupdate_image_check(const escupdate_manifest_t *manifest,
+                                         const uint8_t *identity_record,
+                                         const uint8_t *reset);
+
+/*
+ * Decode a committed record using an explicit expected origin/image ABI.
+ * Product callers use escupdate_manifest_decode(), which passes the compiled
+ * constants; the explicit form exists for synthetic byte-contract fixtures.
+ */
+escupdate_result_t escupdate_manifest_decode_expected(
+    const uint8_t *raw,
+    uint16_t len,
+    uint32_t expected_origin,
+    uint16_t expected_image_abi,
+    escupdate_manifest_t *manifest);
+
+/* Decode a committed 24-byte record.  Pending, torn or wrong-origin bytes are
+ * rejected. */
 escupdate_result_t escupdate_manifest_decode(const uint8_t *raw,
                                              uint16_t len,
                                              escupdate_manifest_t *manifest);

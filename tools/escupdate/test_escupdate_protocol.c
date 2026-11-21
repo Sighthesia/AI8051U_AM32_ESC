@@ -12,10 +12,14 @@
 #define LOCAL_NODE      3u
 #define SESSION_NONCE   0x1234u
 #define SESSION_TOKEN   0x5A5Au
+#define IMAGE_LENGTH    ((uint16_t)ESCUPDATE_IMAGE_MIN_BYTES)
 
 static const uint8_t local_uid[7] = {
     0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u, 0x77u
 };
+
+static uint8_t test_image[ESCUPDATE_IMAGE_MIN_BYTES];
+static uint32_t test_image_crc;
 
 static int checks;
 static int failures;
@@ -129,6 +133,8 @@ static void message_init(escupdate_message_t *msg,
     msg->sequence = 0u;
     msg->offset = 0ul;
     msg->length = 0u;
+    msg->target_origin = ESCUPDATE_APP_ORIGIN;
+    msg->image_abi = ESCUPDATE_IMAGE_ABI;
 }
 
 static void message_set_uid(escupdate_message_t *msg, const uint8_t *uid)
@@ -183,6 +189,8 @@ static void start_erasing(escupdate_session_t *session,
     msg.token = SESSION_TOKEN;
     msg.length = image_length;
     msg.offset = image_crc32;
+    msg.target_origin = ESCUPDATE_APP_ORIGIN;
+    msg.image_abi = ESCUPDATE_IMAGE_ABI;
     CHECK_RESULT(escupdate_session_accept(session, &msg, 0u, &action),
                  ESCUPDATE_OK);
     CHECK_ACTION(action, ESCUPDATE_ACTION_ERASE_APP);
@@ -214,17 +222,57 @@ static escupdate_result_t send_data(escupdate_session_t *session,
     return escupdate_session_accept(session, &msg, 0u, action);
 }
 
-static void send_and_ack_data(escupdate_session_t *session,
-                              uint32_t offset,
-                              uint16_t length)
+static escupdate_result_t send_remaining_image(escupdate_session_t *session)
 {
     escupdate_action_t action;
+    escupdate_result_t result;
+    uint16_t chunk;
+    uint32_t remaining;
+    uint32_t attempts;
 
-    CHECK_RESULT(send_data(session, session->next_sequence, offset, length,
-                           &action),
-                 ESCUPDATE_OK);
+    attempts = 0ul;
+    while (session->received < session->image_length && attempts < 4096ul) {
+        remaining = (uint32_t)session->image_length
+                    - (uint32_t)session->received;
+        if (remaining > (uint32_t)ESCUPDATE_MAX_CHUNK_BYTES) {
+            chunk = (uint16_t)ESCUPDATE_MAX_CHUNK_BYTES;
+        } else {
+            chunk = (uint16_t)remaining;
+        }
+        result = send_data(session, session->next_sequence,
+                           session->next_offset, chunk, &action);
+        CHECK_RESULT(result, ESCUPDATE_OK);
+        if (result != ESCUPDATE_OK) {
+            return result;
+        }
+        CHECK_ACTION(action, ESCUPDATE_ACTION_WRITE_CHUNK);
+        result = escupdate_session_mark_written(session);
+        CHECK_RESULT(result, ESCUPDATE_OK);
+        if (result != ESCUPDATE_OK) {
+            return result;
+        }
+        attempts++;
+    }
+    return ESCUPDATE_OK;
+}
+
+static escupdate_result_t send_and_ack_data(escupdate_session_t *session,
+                                            uint32_t offset,
+                                            uint16_t length)
+{
+    escupdate_action_t action;
+    escupdate_result_t result;
+
+    result = send_data(session, session->next_sequence, offset, length,
+                       &action);
+    CHECK_RESULT(result, ESCUPDATE_OK);
+    if (result != ESCUPDATE_OK) {
+        return result;
+    }
     CHECK_ACTION(action, ESCUPDATE_ACTION_WRITE_CHUNK);
-    CHECK_RESULT(escupdate_session_mark_written(session), ESCUPDATE_OK);
+    result = escupdate_session_mark_written(session);
+    CHECK_RESULT(result, ESCUPDATE_OK);
+    return result;
 }
 
 static void set_le16(uint8_t *raw, uint16_t value)
@@ -241,6 +289,14 @@ static void set_le32(uint8_t *raw, uint32_t value)
     raw[3] = (uint8_t)((value >> 24) & 0xFFul);
 }
 
+static uint32_t get_le32(const uint8_t *raw)
+{
+    return (uint32_t)raw[0]
+         | ((uint32_t)raw[1] << 8)
+         | ((uint32_t)raw[2] << 16)
+         | ((uint32_t)raw[3] << 24);
+}
+
 static void make_committed_record(uint8_t *raw,
                                   uint16_t abi,
                                   uint16_t image_length,
@@ -251,7 +307,10 @@ static void make_committed_record(uint8_t *raw,
     set_le16(&raw[6], image_length);
     set_le32(&raw[8], 0x89ABCDEFul);
     set_le16(&raw[12], 0xBEEFu);
-    set_le16(&raw[14], commit);
+    set_le32(&raw[14], ESCUPDATE_APP_ORIGIN);
+    set_le16(&raw[18], ESCUPDATE_IMAGE_ABI);
+    set_le16(&raw[20], 0u);
+    set_le16(&raw[22], commit);
 }
 
 static void test_crc32_vector(void)
@@ -271,17 +330,20 @@ static void test_crc32_vector(void)
 
 static void test_manifest_layout_pending(void)
 {
-    const uint8_t expected[16] = {
+    const uint8_t expected[24] = {
         0x41u, 0x42u, 0x4Du, 0x31u,
-        0x01u, 0x00u,
+        0x02u, 0x00u,
         0x34u, 0x12u,
         0xEFu, 0xCDu, 0xABu, 0x89u,
         0xEFu, 0xBEu,
+        0x00u, 0x10u, 0xFFu, 0x00u,
+        0x01u, 0x00u,
+        0x00u, 0x00u,
         0xFFu, 0xFFu
     };
     escupdate_manifest_t manifest;
     escupdate_manifest_t decoded;
-    uint8_t raw[20];
+    uint8_t raw[28];
     uint16_t index;
 
     manifest.magic = ESCUPDATE_MANIFEST_MAGIC;
@@ -289,141 +351,287 @@ static void test_manifest_layout_pending(void)
     manifest.image_length = 0x1234u;
     manifest.crc32 = 0x89ABCDEFul;
     manifest.generation = 0xBEEFu;
-    for (index = 0u; index < 20u; index++) {
+    manifest.target_origin = ESCUPDATE_APP_ORIGIN;
+    manifest.image_abi = ESCUPDATE_IMAGE_ABI;
+    for (index = 0u; index < 28u; index++) {
         raw[index] = 0xCCu;
     }
 
-    CHECK_RESULT(escupdate_manifest_encode_pending(&manifest, raw, 20u),
+    CHECK_RESULT(escupdate_manifest_encode_pending(&manifest, raw, 28u),
                  ESCUPDATE_OK);
-    CHECK_BYTES(raw, expected, 16u);
-    CHECK(raw[16] == 0xCCu && raw[17] == 0xCCu
-          && raw[18] == 0xCCu && raw[19] == 0xCCu);
-    CHECK_RESULT(escupdate_manifest_decode(raw, 16u, &decoded),
+    CHECK_BYTES(raw, expected, 24u);
+    CHECK(raw[24] == 0xCCu && raw[25] == 0xCCu
+          && raw[26] == 0xCCu && raw[27] == 0xCCu);
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
+                 ESCUPDATE_ERR_MANIFEST);
+
+    CHECK_RESULT(escupdate_manifest_decode_expected(raw, 24u,
+                                                    ESCUPDATE_APP_ORIGIN,
+                                                    ESCUPDATE_IMAGE_ABI,
+                                                    &decoded),
                  ESCUPDATE_ERR_MANIFEST);
 }
 
 static void test_manifest_layout_committed(void)
 {
-    const uint8_t expected[16] = {
+    const uint8_t expected[24] = {
         0x41u, 0x42u, 0x4Du, 0x31u,
-        0x01u, 0x00u,
+        0x02u, 0x00u,
         0x34u, 0x12u,
         0xEFu, 0xCDu, 0xABu, 0x89u,
         0xEFu, 0xBEu,
+        0x00u, 0x10u, 0xFFu, 0x00u,
+        0x01u, 0x00u,
+        0x00u, 0x00u,
         0x5Au, 0xA5u
     };
     escupdate_manifest_t manifest;
     escupdate_manifest_t decoded;
-    uint8_t raw[16];
+    uint8_t raw[24];
 
     manifest.magic = ESCUPDATE_MANIFEST_MAGIC;
     manifest.abi = ESCUPDATE_MANIFEST_ABI;
     manifest.image_length = 0x1234u;
     manifest.crc32 = 0x89ABCDEFul;
     manifest.generation = 0xBEEFu;
+    manifest.target_origin = ESCUPDATE_APP_ORIGIN;
+    manifest.image_abi = ESCUPDATE_IMAGE_ABI;
 
-    CHECK_RESULT(escupdate_manifest_encode_committed(&manifest, raw, 16u),
+    CHECK_RESULT(escupdate_manifest_encode_committed(&manifest, raw, 24u),
                  ESCUPDATE_OK);
-    CHECK_BYTES(raw, expected, 16u);
+    CHECK_BYTES(raw, expected, 24u);
 
     decoded.magic = 0ul;
     decoded.abi = 0u;
     decoded.image_length = 0u;
     decoded.crc32 = 0ul;
     decoded.generation = 0u;
-    CHECK_RESULT(escupdate_manifest_decode(raw, 16u, &decoded), ESCUPDATE_OK);
+    decoded.target_origin = 0ul;
+    decoded.image_abi = 0u;
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded), ESCUPDATE_OK);
     CHECK_U32(decoded.magic, ESCUPDATE_MANIFEST_MAGIC);
     CHECK_U16(decoded.abi, ESCUPDATE_MANIFEST_ABI);
     CHECK_U16(decoded.image_length, 0x1234u);
     CHECK_U32(decoded.crc32, 0x89ABCDEFul);
     CHECK_U16(decoded.generation, 0xBEEFu);
+    CHECK_U32(decoded.target_origin, ESCUPDATE_APP_ORIGIN);
+    CHECK_U16(decoded.image_abi, ESCUPDATE_IMAGE_ABI);
 
-    CHECK_RESULT(escupdate_manifest_encode_pending(&manifest, raw, 16u),
+    CHECK_RESULT(escupdate_manifest_encode_pending(&manifest, raw, 24u),
                  ESCUPDATE_OK);
-    CHECK(raw[14] == 0xFFu && raw[15] == 0xFFu);
-    CHECK_RESULT(escupdate_manifest_decode(raw, 16u, &decoded),
+    CHECK(raw[22] == 0xFFu && raw[23] == 0xFFu);
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
                  ESCUPDATE_ERR_MANIFEST);
 }
 
 static void test_manifest_decode_rejects(void)
 {
     escupdate_manifest_t decoded;
-    uint8_t raw[16];
+    uint8_t raw[24];
 
     make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0x1234u,
                           ESCUPDATE_MANIFEST_COMMIT);
     CHECK_RESULT(escupdate_manifest_decode(raw, 0u, &decoded),
                  ESCUPDATE_ERR_MANIFEST);
-    CHECK_RESULT(escupdate_manifest_decode(raw, 15u, &decoded),
+    CHECK_RESULT(escupdate_manifest_decode(raw, 23u, &decoded),
                  ESCUPDATE_ERR_MANIFEST);
-    CHECK_RESULT(escupdate_manifest_decode(raw, 17u, &decoded),
+    CHECK_RESULT(escupdate_manifest_decode(raw, 25u, &decoded),
                  ESCUPDATE_ERR_MANIFEST);
 
     make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0x1234u,
                           ESCUPDATE_MANIFEST_COMMIT);
     raw[0] = 0x42u;
-    CHECK_RESULT(escupdate_manifest_decode(raw, 16u, &decoded),
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
                  ESCUPDATE_ERR_MANIFEST);
 
-    make_committed_record(raw, 2u, 0x1234u, ESCUPDATE_MANIFEST_COMMIT);
-    CHECK_RESULT(escupdate_manifest_decode(raw, 16u, &decoded),
+    make_committed_record(raw, 1u, 0x1234u, ESCUPDATE_MANIFEST_COMMIT);
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
                  ESCUPDATE_ERR_MANIFEST);
 
-    make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0u,
+    make_committed_record(raw, ESCUPDATE_MANIFEST_ABI,
+                          (uint16_t)(ESCUPDATE_IMAGE_MIN_BYTES - 1u),
                           ESCUPDATE_MANIFEST_COMMIT);
-    CHECK_RESULT(escupdate_manifest_decode(raw, 16u, &decoded),
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
                  ESCUPDATE_ERR_MANIFEST);
 
     make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0xE601u,
                           ESCUPDATE_MANIFEST_COMMIT);
-    CHECK_RESULT(escupdate_manifest_decode(raw, 16u, &decoded),
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
                  ESCUPDATE_ERR_MANIFEST);
 
     make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0x1234u, 0x0000u);
-    CHECK_RESULT(escupdate_manifest_decode(raw, 16u, &decoded),
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
                  ESCUPDATE_ERR_MANIFEST);
 
     make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0x1234u,
                           ESCUPDATE_MANIFEST_PENDING);
-    CHECK_RESULT(escupdate_manifest_decode(raw, 16u, &decoded),
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
                  ESCUPDATE_ERR_MANIFEST);
+
+    make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0x1234u,
+                          ESCUPDATE_MANIFEST_COMMIT);
+    set_le16(&raw[20], 1u);
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
+                 ESCUPDATE_ERR_MANIFEST);
+
+    make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0x1234u,
+                          ESCUPDATE_MANIFEST_COMMIT);
+    set_le32(&raw[14], ESCUPDATE_APP_ORIGIN - 1ul);
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
+                 ESCUPDATE_ERR_DECLARATION);
+
+    make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0x1234u,
+                          ESCUPDATE_MANIFEST_COMMIT);
+    set_le16(&raw[18], 2u);
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
+                 ESCUPDATE_ERR_DECLARATION);
 
     make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0xE600u,
                           ESCUPDATE_MANIFEST_COMMIT);
-    CHECK_RESULT(escupdate_manifest_decode(raw, 16u, &decoded), ESCUPDATE_OK);
+    CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded), ESCUPDATE_OK);
     CHECK_U16(decoded.image_length, ESCUPDATE_MAX_IMAGE_BYTES);
 }
 
 static void test_manifest_encode_validation(void)
 {
     escupdate_manifest_t manifest;
-    uint8_t raw[16];
+    uint8_t raw[24];
 
     manifest.magic = ESCUPDATE_MANIFEST_MAGIC;
     manifest.abi = ESCUPDATE_MANIFEST_ABI;
-    manifest.image_length = 1u;
+    manifest.image_length = ESCUPDATE_IMAGE_MIN_BYTES;
     manifest.crc32 = 0ul;
     manifest.generation = 0u;
+    manifest.target_origin = ESCUPDATE_APP_ORIGIN;
+    manifest.image_abi = ESCUPDATE_IMAGE_ABI;
 
-    CHECK_RESULT(escupdate_manifest_encode_committed(&manifest, raw, 15u),
+    CHECK_RESULT(escupdate_manifest_encode_committed(&manifest, raw, 23u),
                  ESCUPDATE_ERR_CAPACITY);
     CHECK_RESULT(escupdate_manifest_encode_pending(&manifest, raw, 0u),
                  ESCUPDATE_ERR_CAPACITY);
 
     manifest.magic = 0ul;
-    CHECK_RESULT(escupdate_manifest_encode_committed(&manifest, raw, 16u),
+    CHECK_RESULT(escupdate_manifest_encode_committed(&manifest, raw, 24u),
                  ESCUPDATE_ERR_MANIFEST);
     manifest.magic = ESCUPDATE_MANIFEST_MAGIC;
-    manifest.abi = 2u;
-    CHECK_RESULT(escupdate_manifest_encode_pending(&manifest, raw, 16u),
+    manifest.abi = 1u;
+    CHECK_RESULT(escupdate_manifest_encode_pending(&manifest, raw, 24u),
                  ESCUPDATE_ERR_MANIFEST);
     manifest.abi = ESCUPDATE_MANIFEST_ABI;
     manifest.image_length = 0u;
-    CHECK_RESULT(escupdate_manifest_encode_committed(&manifest, raw, 16u),
-                 ESCUPDATE_ERR_MANIFEST);
+    CHECK_RESULT(escupdate_manifest_encode_committed(&manifest, raw, 24u),
+                 ESCUPDATE_ERR_LENGTH);
     manifest.image_length = 0xE601u;
-    CHECK_RESULT(escupdate_manifest_encode_pending(&manifest, raw, 16u),
+    CHECK_RESULT(escupdate_manifest_encode_pending(&manifest, raw, 24u),
+                 ESCUPDATE_ERR_LENGTH);
+    manifest.image_length = ESCUPDATE_IMAGE_MIN_BYTES;
+    manifest.target_origin = ESCUPDATE_APP_ORIGIN + 1ul;
+    CHECK_RESULT(escupdate_manifest_encode_pending(&manifest, raw, 24u),
+                 ESCUPDATE_ERR_DECLARATION);
+    manifest.target_origin = ESCUPDATE_APP_ORIGIN;
+    manifest.image_abi = 2u;
+    CHECK_RESULT(escupdate_manifest_encode_pending(&manifest, raw, 24u),
+                 ESCUPDATE_ERR_DECLARATION);
+}
+
+static void test_identity_record(void)
+{
+    uint8_t record[ESCUPDATE_IDENTITY_LEN];
+    escupdate_identity_t decoded;
+
+    CHECK_RESULT(escupdate_identity_encode(ESCUPDATE_APP_ORIGIN,
+                                           ESCUPDATE_IMAGE_ABI,
+                                           record, ESCUPDATE_IDENTITY_LEN),
+                 ESCUPDATE_OK);
+    CHECK_U32(record[0], 0x41u);
+    CHECK_U32(record[1], 0x42u);
+    CHECK_U32(record[2], 0x49u);
+    CHECK_U32(record[3], 0x52u);
+    CHECK_U16(record[4], ESCUPDATE_IDENTITY_FORMAT);
+    CHECK_U16(record[5], 0u);
+    CHECK_U16(record[6], ESCUPDATE_IMAGE_ABI);
+    CHECK_U32(escupdate_crc32(record, 12u),
+              get_le32(&record[12]));
+    CHECK_RESULT(escupdate_identity_decode(record, ESCUPDATE_IDENTITY_LEN,
+                                           ESCUPDATE_APP_ORIGIN,
+                                           ESCUPDATE_IMAGE_ABI, &decoded),
+                 ESCUPDATE_OK);
+    CHECK_U32(decoded.target_origin, ESCUPDATE_APP_ORIGIN);
+    CHECK_U16(decoded.image_abi, ESCUPDATE_IMAGE_ABI);
+
+    record[12] ^= 0x01u;
+    CHECK_RESULT(escupdate_identity_decode(record, ESCUPDATE_IDENTITY_LEN,
+                                           ESCUPDATE_APP_ORIGIN,
+                                           ESCUPDATE_IMAGE_ABI, &decoded),
                  ESCUPDATE_ERR_MANIFEST);
+    record[12] ^= 0x01u;
+
+    CHECK_RESULT(escupdate_identity_decode(record,
+                                           (uint16_t)(ESCUPDATE_IDENTITY_LEN - 1u),
+                                           ESCUPDATE_APP_ORIGIN,
+                                           ESCUPDATE_IMAGE_ABI, &decoded),
+                 ESCUPDATE_ERR_MANIFEST);
+    CHECK_RESULT(escupdate_identity_decode(record, ESCUPDATE_IDENTITY_LEN,
+                                           ESCUPDATE_APP_ORIGIN + 1ul,
+                                           ESCUPDATE_IMAGE_ABI, &decoded),
+                 ESCUPDATE_ERR_DECLARATION);
+    CHECK_RESULT(escupdate_identity_decode(record, ESCUPDATE_IDENTITY_LEN,
+                                           ESCUPDATE_APP_ORIGIN,
+                                           ESCUPDATE_IMAGE_ABI + 1u, &decoded),
+                 ESCUPDATE_ERR_DECLARATION);
+}
+
+static void test_reset_target_and_image_check(void)
+{
+    uint8_t record[ESCUPDATE_IDENTITY_LEN];
+    uint8_t reset[3];
+    escupdate_manifest_t manifest;
+
+    manifest.magic = ESCUPDATE_MANIFEST_MAGIC;
+    manifest.abi = ESCUPDATE_MANIFEST_ABI;
+    manifest.image_length = ESCUPDATE_IMAGE_MIN_BYTES;
+    manifest.crc32 = 0ul;
+    manifest.generation = 1u;
+    manifest.target_origin = ESCUPDATE_APP_ORIGIN;
+    manifest.image_abi = ESCUPDATE_IMAGE_ABI;
+
+    CHECK_RESULT(escupdate_identity_encode(manifest.target_origin,
+                                           manifest.image_abi,
+                                           record, ESCUPDATE_IDENTITY_LEN),
+                 ESCUPDATE_OK);
+    reset[0] = ESCUPDATE_RESET_OPCODE;
+    reset[1] = 0x10u;
+    reset[2] = 0x03u;
+    CHECK(escupdate_reset_target_ok(reset, manifest.target_origin,
+                                    manifest.image_length) == 1u);
+    CHECK(escupdate_reset_target_ok(reset, manifest.target_origin,
+                                    (uint16_t)(ESCUPDATE_IMAGE_MIN_BYTES - 1u))
+          == 1u);
+    reset[1] = 0x0Fu;
+    reset[2] = 0xFFu;
+    CHECK(escupdate_reset_target_ok(reset, manifest.target_origin,
+                                    manifest.image_length) == 0u);
+    reset[1] = 0x10u;
+    reset[2] = 0x00u;
+    CHECK(escupdate_reset_target_ok(reset, manifest.target_origin,
+                                    manifest.image_length) == 1u);
+    CHECK(escupdate_reset_target_ok(reset, manifest.target_origin, 0u) == 0u);
+    reset[0] = 0x03u;
+    CHECK(escupdate_reset_target_ok(reset, manifest.target_origin,
+                                    manifest.image_length) == 0u);
+
+    reset[0] = ESCUPDATE_RESET_OPCODE;
+    reset[1] = 0x10u;
+    reset[2] = 0x03u;
+    CHECK_RESULT(escupdate_image_check(&manifest, record, reset),
+                 ESCUPDATE_OK);
+    manifest.image_length = (uint16_t)(ESCUPDATE_IMAGE_MIN_BYTES - 1u);
+    CHECK_RESULT(escupdate_image_check(&manifest, record, reset),
+                 ESCUPDATE_ERR_LENGTH);
+    manifest.image_length = ESCUPDATE_IMAGE_MIN_BYTES;
+    manifest.target_origin = ESCUPDATE_APP_ORIGIN + 1ul;
+    CHECK_RESULT(escupdate_image_check(&manifest, record, reset),
+                 ESCUPDATE_ERR_DECLARATION);
 }
 
 static void test_lock_only_local_node(void)
@@ -554,25 +762,23 @@ static void test_erase_authorization(void)
     escupdate_session_t session;
     escupdate_message_t msg;
     escupdate_action_t action;
-    uint16_t bad_sequence;
     uint32_t bad_offset;
+    escupdate_result_t result;
 
     start_active(&session, SESSION_NONCE, SESSION_TOKEN);
 
-    bad_sequence = 0u;
-    CHECK_RESULT(send_data(&session, bad_sequence, ESCUPDATE_APP_ORIGIN, 1u,
-                           &action),
-                 ESCUPDATE_ERR_STATE);
+    result = send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 1u, &action);
+    CHECK_RESULT(result, ESCUPDATE_ERR_STATE);
 
     message_init(&msg, ESCUPDATE_KIND_ERASE_APP, LOCAL_NODE + 1u);
     msg.token = SESSION_TOKEN;
-    msg.length = 22u;
+    msg.length = IMAGE_LENGTH;
     CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
                  ESCUPDATE_ERR_NODE);
 
     message_init(&msg, ESCUPDATE_KIND_ERASE_APP, LOCAL_NODE);
     msg.token = (uint16_t)(SESSION_TOKEN ^ 0x01u);
-    msg.length = 22u;
+    msg.length = IMAGE_LENGTH;
     CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
                  ESCUPDATE_ERR_TOKEN);
 
@@ -583,22 +789,33 @@ static void test_erase_authorization(void)
     msg.length = 0xE601u;
     CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
                  ESCUPDATE_ERR_LENGTH);
+    msg.length = (uint16_t)(ESCUPDATE_IMAGE_MIN_BYTES - 1u);
+    CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
+                 ESCUPDATE_ERR_LENGTH);
+    msg.length = IMAGE_LENGTH;
+    msg.target_origin = ESCUPDATE_APP_ORIGIN + 1ul;
+    CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
+                 ESCUPDATE_ERR_DECLARATION);
+    msg.target_origin = ESCUPDATE_APP_ORIGIN;
+    msg.image_abi = (uint16_t)(ESCUPDATE_IMAGE_ABI + 1u);
+    CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
+                 ESCUPDATE_ERR_DECLARATION);
     CHECK_STATE(&session, ESCUPDATE_STATE_ACTIVE);
 
     bad_offset = 0x11223344ul;
-    msg.length = 22u;
+    msg.image_abi = ESCUPDATE_IMAGE_ABI;
     msg.offset = bad_offset;
     CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
                  ESCUPDATE_OK);
     CHECK_ACTION(action, ESCUPDATE_ACTION_ERASE_APP);
     CHECK_STATE(&session, ESCUPDATE_STATE_ERASING);
-    CHECK_U16(session.image_length, 22u);
+    CHECK_U16(session.image_length, IMAGE_LENGTH);
     CHECK_U32(session.image_crc32, bad_offset);
+    CHECK_U32(session.target_origin, ESCUPDATE_APP_ORIGIN);
+    CHECK_U16(session.image_abi, ESCUPDATE_IMAGE_ABI);
 
-    bad_sequence = 0u;
-    CHECK_RESULT(send_data(&session, bad_sequence, ESCUPDATE_APP_ORIGIN, 22u,
-                           &action),
-                 ESCUPDATE_ERR_STATE);
+    result = send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 22u, &action);
+    CHECK_RESULT(result, ESCUPDATE_ERR_STATE);
     CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
                  ESCUPDATE_ERR_STATE);
     CHECK_RESULT(escupdate_session_mark_erased(&session), ESCUPDATE_OK);
@@ -613,7 +830,7 @@ static void test_data_sequence_and_offset(void)
     escupdate_message_t msg;
     escupdate_action_t action;
 
-    start_receiving(&session, 66u, 0x01020304ul);
+    start_receiving(&session, IMAGE_LENGTH, 0x01020304ul);
 
     message_init(&msg, ESCUPDATE_KIND_DATA, LOCAL_NODE);
     msg.token = (uint16_t)(SESSION_TOKEN ^ 0x01u);
@@ -683,7 +900,7 @@ static void test_pending_write_requires_ack(void)
     escupdate_message_t msg;
     escupdate_action_t action;
 
-    start_receiving(&session, 44u, 0ul);
+    start_receiving(&session, IMAGE_LENGTH, 0ul);
     CHECK_RESULT(escupdate_session_mark_written(&session),
                  ESCUPDATE_ERR_STATE);
 
@@ -720,8 +937,10 @@ static void test_data_length_and_range(void)
 {
     escupdate_session_t session;
     escupdate_action_t action;
+    escupdate_result_t result;
+    uint16_t attempts;
 
-    start_receiving(&session, 22u, 0ul);
+    start_receiving(&session, IMAGE_LENGTH, 0ul);
     CHECK_RESULT(send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 0u, &action),
                  ESCUPDATE_ERR_LENGTH);
     CHECK_RESULT(send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 23u, &action),
@@ -733,13 +952,25 @@ static void test_data_length_and_range(void)
     CHECK_U16(session.received, 0u);
     CHECK_RESULT(escupdate_session_mark_written(&session), ESCUPDATE_OK);
     CHECK_U16(session.received, 22u);
-    CHECK_RESULT(send_data(&session, 1u, ESCUPDATE_APP_ORIGIN + 22ul, 1u,
-                           &action),
+
+    /* Fill exactly to the declared image length, then one byte past it is
+     * outside the declared image even though it is inside the app window. */
+    result = send_remaining_image(&session);
+    CHECK_RESULT(result, ESCUPDATE_OK);
+    CHECK_U16(session.received, IMAGE_LENGTH);
+    CHECK_RESULT(send_data(&session, session.next_sequence,
+                           session.next_offset, 1u, &action),
                  ESCUPDATE_ERR_RANGE);
 
     start_receiving(&session, (uint16_t)ESCUPDATE_MAX_IMAGE_BYTES, 0ul);
-    while (session.next_offset < ESCUPDATE_APP_LIMIT - 22ul) {
-        send_and_ack_data(&session, session.next_offset, 22u);
+    attempts = 0u;
+    while (session.next_offset < ESCUPDATE_APP_LIMIT - 22ul
+           && attempts < 4096u) {
+        result = send_and_ack_data(&session, session.next_offset, 22u);
+        if (result != ESCUPDATE_OK) {
+            break;
+        }
+        attempts++;
     }
     CHECK_U32(session.next_offset, ESCUPDATE_APP_LIMIT - 8ul);
     CHECK_RESULT(send_data(&session, session.next_sequence, session.next_offset,
@@ -764,8 +995,9 @@ static void test_verify_before_receive(void)
     escupdate_session_t session;
     escupdate_message_t msg;
     escupdate_action_t action;
+    escupdate_result_t result;
 
-    start_receiving(&session, 44u, 0ul);
+    start_receiving(&session, IMAGE_LENGTH, 0ul);
     CHECK_RESULT(send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 22u, &action),
                  ESCUPDATE_OK);
 
@@ -782,12 +1014,9 @@ static void test_verify_before_receive(void)
     CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
                  ESCUPDATE_ERR_STATE);
 
-    CHECK_RESULT(send_data(&session, 1u, ESCUPDATE_APP_ORIGIN + 22ul, 22u,
-                           &action),
-                 ESCUPDATE_OK);
-    CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
-                 ESCUPDATE_ERR_STATE);
-    CHECK_RESULT(escupdate_session_mark_written(&session), ESCUPDATE_OK);
+    result = send_remaining_image(&session);
+    CHECK_RESULT(result, ESCUPDATE_OK);
+    CHECK_U16(session.received, IMAGE_LENGTH);
     CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
                  ESCUPDATE_OK);
     CHECK_ACTION(action, ESCUPDATE_ACTION_VERIFY);
@@ -801,27 +1030,18 @@ static void test_run_requires_verified_manifest(void)
     escupdate_session_t session;
     escupdate_message_t msg;
     escupdate_action_t action;
-    const uint8_t image[22] = {
-        0x02u, 0x10u, 0x20u, 0x30u, 0x40u, 0x50u, 0x60u, 0x70u,
-        0x80u, 0x90u, 0xA0u, 0xB0u, 0xC0u, 0xD0u, 0xE0u, 0xF0u,
-        0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u
-    };
-    uint32_t image_crc;
+    escupdate_result_t result;
 
-    image_crc = escupdate_crc32(image, 22u);
     CHECK_U32(ESCUPDATE_MAX_CHUNK_BYTES, 22u);
 
-    start_receiving(&session, 22u, image_crc);
+    start_receiving(&session, IMAGE_LENGTH, test_image_crc);
     message_init(&msg, ESCUPDATE_KIND_RUN, LOCAL_NODE);
     msg.token = SESSION_TOKEN;
     CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
                  ESCUPDATE_ERR_STATE);
 
-    CHECK_RESULT(send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 22u, &action),
-                 ESCUPDATE_OK);
-    CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
-                 ESCUPDATE_ERR_STATE);
-    CHECK_RESULT(escupdate_session_mark_written(&session), ESCUPDATE_OK);
+    result = send_remaining_image(&session);
+    CHECK_RESULT(result, ESCUPDATE_OK);
 
     message_init(&msg, ESCUPDATE_KIND_VERIFY, LOCAL_NODE);
     msg.token = SESSION_TOKEN;
@@ -834,7 +1054,7 @@ static void test_run_requires_verified_manifest(void)
     CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
                  ESCUPDATE_ERR_STATE);
     CHECK_RESULT(escupdate_session_mark_verified(&session,
-                                                 image_crc ^ 0x01ul),
+                                                 test_image_crc ^ 0x01ul),
                  ESCUPDATE_ERR_CRC);
     CHECK_STATE(&session, ESCUPDATE_STATE_LOCKED);
     CHECK_RESULT(escupdate_session_mark_committed(&session),
@@ -846,20 +1066,17 @@ static void test_verified_run_and_run_token(void)
     escupdate_session_t session;
     escupdate_message_t msg;
     escupdate_action_t action;
-    const uint8_t image[4] = {0x02u, 0x10u, 0x20u, 0x30u};
-    uint32_t image_crc;
+    escupdate_result_t result;
 
-    image_crc = escupdate_crc32(image, 4u);
-    start_receiving(&session, 4u, image_crc);
-    CHECK_RESULT(send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 4u, &action),
-                 ESCUPDATE_OK);
-    CHECK_RESULT(escupdate_session_mark_written(&session), ESCUPDATE_OK);
+    start_receiving(&session, IMAGE_LENGTH, test_image_crc);
+    result = send_remaining_image(&session);
+    CHECK_RESULT(result, ESCUPDATE_OK);
 
     message_init(&msg, ESCUPDATE_KIND_VERIFY, LOCAL_NODE);
     msg.token = SESSION_TOKEN;
     CHECK_RESULT(escupdate_session_accept(&session, &msg, 0u, &action),
                  ESCUPDATE_OK);
-    CHECK_RESULT(escupdate_session_mark_verified(&session, image_crc),
+    CHECK_RESULT(escupdate_session_mark_verified(&session, test_image_crc),
                  ESCUPDATE_OK);
     CHECK_STATE(&session, ESCUPDATE_STATE_VERIFIED);
 
@@ -887,7 +1104,7 @@ static void test_verified_run_and_run_token(void)
     CHECK_ACTION(action, ESCUPDATE_ACTION_RUN);
     CHECK_STATE(&session, ESCUPDATE_STATE_COMMITTED);
 
-    CHECK_RESULT(escupdate_session_mark_verified(&session, image_crc),
+    CHECK_RESULT(escupdate_session_mark_verified(&session, test_image_crc),
                  ESCUPDATE_ERR_STATE);
     CHECK_RESULT(escupdate_session_mark_committed(&session),
                  ESCUPDATE_ERR_STATE);
@@ -898,11 +1115,11 @@ static void test_zero_crc_is_valid(void)
     escupdate_session_t session;
     escupdate_message_t msg;
     escupdate_action_t action;
+    escupdate_result_t result;
 
-    start_receiving(&session, 1u, 0ul);
-    CHECK_RESULT(send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 1u, &action),
-                 ESCUPDATE_OK);
-    CHECK_RESULT(escupdate_session_mark_written(&session), ESCUPDATE_OK);
+    start_receiving(&session, IMAGE_LENGTH, 0ul);
+    result = send_remaining_image(&session);
+    CHECK_RESULT(result, ESCUPDATE_OK);
 
     message_init(&msg, ESCUPDATE_KIND_VERIFY, LOCAL_NODE);
     msg.token = SESSION_TOKEN;
@@ -979,11 +1196,21 @@ static void test_unknown_kind(void)
 
 int main(void)
 {
+    uint16_t index;
+
+    for (index = 0u; index < (uint16_t)ESCUPDATE_IMAGE_MIN_BYTES; index++) {
+        test_image[index] = (uint8_t)((index * 7u + 3u) & 0xFFu);
+    }
+    test_image_crc = escupdate_crc32(test_image,
+                                     (uint16_t)ESCUPDATE_IMAGE_MIN_BYTES);
+
     test_crc32_vector();
     test_manifest_layout_pending();
     test_manifest_layout_committed();
     test_manifest_decode_rejects();
     test_manifest_encode_validation();
+    test_identity_record();
+    test_reset_target_and_image_check();
     test_lock_only_local_node();
     test_enter_requires_locked_and_identity();
     test_enter_nonce_freshness();

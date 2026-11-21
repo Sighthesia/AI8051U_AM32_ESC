@@ -23,6 +23,7 @@
 #define TEST_FLASH_BYTES    (BOOTLOADER_IAP_FLASH_END - BOOTLOADER_IAP_FLASH_BASE)
 #define TEST_UNLIMITED      0xFFFFFFFFul
 #define TEST_LOG_CALLS      8u
+#define TEST_IMAGE_LEN      ((uint16_t)ESCUPDATE_IMAGE_MIN_BYTES)
 
 /* 8-byte image whose CRC32/ISO-HDLC is exactly zero (computed offline with
  * the same parameters as escupdate_protocol.h).  Used to prove that a zero
@@ -31,6 +32,8 @@ static const uint8_t zero_crc_image[8] = {
     0x00u, 0xFFu, 0x5Au, 0xA5u, 0xD5u, 0x03u, 0xEDu, 0x14u
 };
 
+static uint8_t test_image[TEST_IMAGE_LEN];
+static uint32_t test_image_crc;
 static uint8_t flash_mem[TEST_FLASH_BYTES];
 static bootloader_iap_flash_t flash_ops;
 static bootloader_iap_t iap;
@@ -339,6 +342,13 @@ static void make_manifest(escupdate_manifest_t *manifest, uint16_t length,
     manifest->image_length = length;
     manifest->crc32 = crc32;
     manifest->generation = generation;
+    manifest->target_origin = ESCUPDATE_APP_ORIGIN;
+    manifest->image_abi = ESCUPDATE_IMAGE_ABI;
+}
+
+static void seed_valid_image(void)
+{
+    seed_bytes(TEST_APP_ORIGIN, test_image, TEST_IMAGE_LEN);
 }
 
 /* ---- Address policy ---- */
@@ -426,7 +436,7 @@ static void test_manifest_invalidate(void)
     uint8_t expected[ESCUPDATE_MANIFEST_LEN];
 
     fixture_reset();
-    make_manifest(&pending, 300u, 0x12345678ul, 7u);
+    make_manifest(&pending, TEST_IMAGE_LEN, 0x12345678ul, 7u);
 
     CHECK(bootloader_iap_armed(&iap) == 0u);
     CHECK_RESULT(bootloader_iap_erase_app(&iap), BOOTLOADER_IAP_ERR_NOT_ARMED);
@@ -485,7 +495,7 @@ static void test_erase_app(void)
     escupdate_manifest_t pending;
 
     fixture_reset();
-    make_manifest(&pending, 8u, 0ul, 1u);
+    make_manifest(&pending, TEST_IMAGE_LEN, test_image_crc, 1u);
     seed_fill(TEST_APP_ORIGIN, 0xAAu, ESCUPDATE_MAX_IMAGE_BYTES);
     CHECK_RESULT(bootloader_iap_manifest_invalidate(&iap, &pending),
                  BOOTLOADER_IAP_OK);
@@ -532,7 +542,7 @@ static void test_write_chunk(void)
     }
 
     fixture_reset();
-    make_manifest(&pending, 8u, 0ul, 1u);
+    make_manifest(&pending, TEST_IMAGE_LEN, test_image_crc, 1u);
     CHECK_RESULT(bootloader_iap_manifest_invalidate(&iap, &pending),
                  BOOTLOADER_IAP_OK);
 
@@ -667,33 +677,34 @@ static void test_manifest_commit(void)
 
     /* No pending record at all. */
     fixture_reset();
-    make_manifest(&pending, 8u, 0ul, 3u);
+    make_manifest(&pending, TEST_IMAGE_LEN, test_image_crc, 3u);
     CHECK_RESULT(bootloader_iap_manifest_commit(&iap, &pending),
                  BOOTLOADER_IAP_ERR_MANIFEST);
     CHECK(program_calls == 0ul);
 
     /* Pending record for a different image. */
     fixture_reset();
-    make_manifest(&pending, 8u, 0ul, 3u);
+    make_manifest(&pending, TEST_IMAGE_LEN, test_image_crc, 3u);
     CHECK_RESULT(bootloader_iap_manifest_invalidate(&iap, &pending),
                  BOOTLOADER_IAP_OK);
-    make_manifest(&committed, 8u, 0ul, 4u);
+    make_manifest(&committed, TEST_IMAGE_LEN, test_image_crc, 4u);
     CHECK_RESULT(bootloader_iap_manifest_commit(&iap, &committed),
                  BOOTLOADER_IAP_ERR_MANIFEST);
 
     /* Pending record matches but the image has not been written. */
     fixture_reset();
-    make_manifest(&pending, 8u, 0ul, 3u);
+    make_manifest(&pending, TEST_IMAGE_LEN, test_image_crc, 3u);
     CHECK_RESULT(bootloader_iap_manifest_invalidate(&iap, &pending),
                  BOOTLOADER_IAP_OK);
     CHECK_RESULT(bootloader_iap_manifest_commit(&iap, &pending),
-                 BOOTLOADER_IAP_ERR_CRC);
+                 BOOTLOADER_IAP_ERR_MANIFEST);
     CHECK(bootloader_iap_armed(&iap) == 0u);
 
-    /* Correct image: commit succeeds and only bytes 14..15 are programmed. */
+    /* Correct image: commit succeeds and only the two commit bytes are
+     * programmed. */
     fixture_reset();
-    make_manifest(&pending, 8u, 0ul, 3u);
-    seed_bytes(TEST_APP_ORIGIN, zero_crc_image, 8u);
+    make_manifest(&pending, TEST_IMAGE_LEN, test_image_crc, 3u);
+    seed_valid_image();
     CHECK_RESULT(bootloader_iap_manifest_invalidate(&iap, &pending),
                  BOOTLOADER_IAP_OK);
     log_start = program_log_count;
@@ -735,8 +746,8 @@ static void test_commit_torn_and_readback(void)
 
     /* Only one commit byte becomes durable: the record must not decode. */
     fixture_reset();
-    make_manifest(&pending, 8u, 0ul, 5u);
-    seed_bytes(TEST_APP_ORIGIN, zero_crc_image, 8u);
+    make_manifest(&pending, TEST_IMAGE_LEN, test_image_crc, 5u);
+    seed_valid_image();
     CHECK_RESULT(bootloader_iap_manifest_invalidate(&iap, &pending),
                  BOOTLOADER_IAP_OK);
     program_fail_after = 1ul;
@@ -749,8 +760,8 @@ static void test_commit_torn_and_readback(void)
     /* The commit marker became durable but its readback failed: the module
      * must not report success. */
     fixture_reset();
-    make_manifest(&pending, 8u, 0ul, 6u);
-    seed_bytes(TEST_APP_ORIGIN, zero_crc_image, 8u);
+    make_manifest(&pending, TEST_IMAGE_LEN, test_image_crc, 6u);
+    seed_valid_image();
     CHECK_RESULT(bootloader_iap_manifest_invalidate(&iap, &pending),
                  BOOTLOADER_IAP_OK);
     read_fail_after = 2ul;
@@ -769,8 +780,8 @@ static void test_boot_check(void)
     fixture_reset();
     CHECK(bootloader_iap_boot_check(&iap, &decoded) == 0u);
 
-    make_manifest(&pending, 8u, 0ul, 1u);
-    seed_bytes(TEST_APP_ORIGIN, zero_crc_image, 8u);
+    make_manifest(&pending, TEST_IMAGE_LEN, test_image_crc, 1u);
+    seed_valid_image();
     CHECK_RESULT(bootloader_iap_manifest_invalidate(&iap, &pending),
                  BOOTLOADER_IAP_OK);
     CHECK(bootloader_iap_boot_check(&iap, &decoded) == 0u);
@@ -778,7 +789,7 @@ static void test_boot_check(void)
                  BOOTLOADER_IAP_OK);
 
     CHECK(bootloader_iap_boot_check(&iap, &decoded) == 1u);
-    CHECK_U32(decoded.crc32, 0ul);
+    CHECK_U32(decoded.crc32, test_image_crc);
     CHECK(bootloader_iap_boot_check(&iap, 0) == 1u);
 
     /* One changed image byte breaks the CRC and refuses the boot. */
@@ -812,6 +823,20 @@ static void test_no_protected_access(void)
 
 int main(void)
 {
+    uint16_t index;
+
+    for (index = 0u; index < TEST_IMAGE_LEN; index++) {
+        test_image[index] = (uint8_t)(((uint16_t)index * 9u + 5u) & 0xFFu);
+    }
+    test_image[0] = ESCUPDATE_RESET_OPCODE;
+    test_image[1] = 0x10u;
+    test_image[2] = 0x03u;
+    CHECK(escupdate_identity_encode(ESCUPDATE_APP_ORIGIN,
+                                    ESCUPDATE_IMAGE_ABI,
+                                    &test_image[ESCUPDATE_IDENTITY_OFFSET],
+                                    ESCUPDATE_IDENTITY_LEN) == ESCUPDATE_OK);
+    test_image_crc = escupdate_crc32(test_image, TEST_IMAGE_LEN);
+
     test_range_policy();
     test_manifest_invalidate();
     test_erase_app();

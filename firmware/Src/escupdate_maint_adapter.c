@@ -23,11 +23,14 @@ static escupdate_maint_io_result_t escupdateMaintAdapterStubSafe(void *context)
 }
 
 static escupdate_maint_io_result_t escupdateMaintAdapterStubErase(
-    void *context, uint16_t image_length, uint32_t image_crc32)
+    void *context, uint16_t image_length, uint32_t image_crc32,
+    uint32_t target_origin, uint16_t image_abi)
 {
     (void)context;
     (void)image_length;
     (void)image_crc32;
+    (void)target_origin;
+    (void)image_abi;
     return ESCUPDATE_MAINT_IO_FAILED;
 }
 
@@ -51,11 +54,14 @@ static escupdate_maint_io_result_t escupdateMaintAdapterStubVerify(
 }
 
 static escupdate_maint_io_result_t escupdateMaintAdapterStubCommit(
-    void *context, uint16_t image_length, uint32_t image_crc32)
+    void *context, uint16_t image_length, uint32_t image_crc32,
+    uint32_t target_origin, uint16_t image_abi)
 {
     (void)context;
     (void)image_length;
     (void)image_crc32;
+    (void)target_origin;
+    (void)image_abi;
     return ESCUPDATE_MAINT_IO_FAILED;
 }
 
@@ -116,6 +122,8 @@ static void escupdateMaintAdapterClearMessage(escupdate_message_t *msg)
     msg->sequence = 0u;
     msg->offset = 0ul;
     msg->length = 0u;
+    msg->target_origin = ESCUPDATE_APP_ORIGIN;
+    msg->image_abi = ESCUPDATE_IMAGE_ABI;
 }
 
 /*
@@ -180,6 +188,8 @@ static uint8_t escupdateMaintAdapterStatus(escupdate_maint_result_t result,
         return ESCBUS_MAINT_ERR_CRC;
     case ESCUPDATE_MAINT_ERR_MANIFEST:
         return ESCBUS_MAINT_ERR_MANIFEST;
+    case ESCUPDATE_MAINT_ERR_DECLARATION:
+        return ESCBUS_MAINT_ERR_DECLARATION;
     case ESCUPDATE_MAINT_ERR_OPERATION:
         /* No dedicated wire code exists; never report it as success. */
         return ESCBUS_MAINT_ERR_STATE;
@@ -362,6 +372,8 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
         msg.token = erase.token;
         msg.length = erase.image_length;
         msg.offset = erase.image_crc32;
+        msg.target_origin = erase.target_origin;
+        msg.image_abi = erase.image_abi;
         result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg, 0,
                                         0u, 0u);
         ack->status = escupdateMaintAdapterStatus(result, request);

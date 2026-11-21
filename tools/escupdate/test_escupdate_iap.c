@@ -14,7 +14,7 @@
 #define LOCAL_NODE      3u
 #define SESSION_NONCE   0x2468u
 #define SESSION_TOKEN   0x1357u
-#define TEST_IMAGE_LEN  300u
+#define TEST_IMAGE_LEN  ((uint16_t)ESCUPDATE_IMAGE_MIN_BYTES)
 
 static const uint8_t local_uid[7] = {
     0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u, 0x77u
@@ -263,6 +263,8 @@ static void manifest_for(escupdate_manifest_t *manifest,
     manifest->image_length = image_length;
     manifest->crc32 = crc32;
     manifest->generation = generation;
+    manifest->target_origin = ESCUPDATE_APP_ORIGIN;
+    manifest->image_abi = ESCUPDATE_IMAGE_ABI;
 }
 
 static iap_result_t program_image(const uint8_t *image, uint16_t length)
@@ -313,7 +315,7 @@ static void arm_app_updates(void)
 {
     escupdate_manifest_t pending;
 
-    manifest_for(&pending, 1u, 0ul, 0x1234u);
+    manifest_for(&pending, TEST_IMAGE_LEN, 0ul, 0x1234u);
     CHECK_RESULT(iap_manifest_invalidate(&model, &pending), IAP_OK);
 }
 
@@ -374,6 +376,8 @@ static void session_request_erase(escupdate_session_t *session,
     msg.token = SESSION_TOKEN;
     msg.length = image_length;
     msg.offset = image_crc32;
+    msg.target_origin = ESCUPDATE_APP_ORIGIN;
+    msg.image_abi = ESCUPDATE_IMAGE_ABI;
     CHECK_SESSION(escupdate_session_accept(session, &msg, 0u, action),
                   ESCUPDATE_OK);
     CHECK_ACTION(*action, ESCUPDATE_ACTION_ERASE_APP);
@@ -618,7 +622,7 @@ static void test_app_ops_require_confirmed_invalidation(void)
      * Invalidation erase/program succeeded but its readback failed.  There is
      * no committed record, yet no successful confirmation exists either.
      */
-    manifest_for(&pending, 4u, 0ul, 0x2001u);
+    manifest_for(&pending, TEST_IMAGE_LEN, 0ul, 0x2001u);
     iap_model_fail_reads_after(&model, 0ul);
     CHECK_RESULT(iap_manifest_invalidate(&model, &pending), IAP_ERR_READ);
     CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
@@ -649,7 +653,7 @@ static void test_app_ops_require_confirmed_invalidation(void)
 
     /* Torn pending write leaves no confirmation and no bootable record. */
     iap_model_init(&model);
-    manifest_for(&pending, 4u, 0ul, 0x2002u);
+    manifest_for(&pending, TEST_IMAGE_LEN, 0ul, 0x2002u);
     iap_model_cut_writes_after(&model, 5ul);
     CHECK_RESULT(iap_manifest_invalidate(&model, &pending), IAP_ERR_FAULT);
     iap_model_faults_clear(&model);
@@ -672,7 +676,7 @@ static void test_app_ops_require_confirmed_invalidation(void)
 
     /* Invalidation interrupted before the manifest page erase is unarmed too. */
     iap_model_init(&model);
-    manifest_for(&pending, 4u, 0ul, 0x2004u);
+    manifest_for(&pending, TEST_IMAGE_LEN, 0ul, 0x2004u);
     iap_model_cut_erases_after(&model, 0ul);
     CHECK_RESULT(iap_manifest_invalidate(&model, &pending), IAP_ERR_FAULT);
     iap_model_faults_clear(&model);
@@ -709,7 +713,7 @@ static void test_raw_committed_record_blocks_app_ops(void)
     escupdate_manifest_t manifest;
 
     iap_model_init(&model);
-    manifest_for(&manifest, 4u, 0x12345678ul, 0x3001u);
+    manifest_for(&manifest, TEST_IMAGE_LEN, 0x12345678ul, 0x3001u);
     CHECK(escupdate_manifest_encode_committed(&manifest, committed,
                                               ESCUPDATE_MANIFEST_LEN)
           == ESCUPDATE_OK);
@@ -724,7 +728,7 @@ static void test_raw_committed_record_blocks_app_ops(void)
     CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, data, 4u),
                  IAP_ERR_MANIFEST);
     CHECK_UNCHANGED(ESCUPDATE_APP_ORIGIN, 4u);
-    CHECK(manifest_raw(14u) == 0x5Au && manifest_raw(15u) == 0xA5u);
+    CHECK(manifest_raw(ESCUPDATE_MANIFEST_COMMIT_OFFSET) == 0x5Au && manifest_raw((uint16_t)(ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u)) == 0xA5u);
 }
 
 static void test_committed_manifest_blocks_generic_ops(void)
@@ -904,7 +908,7 @@ static void test_cut_during_erase_and_partial_update(void)
     iap_model_faults_clear(&model);
     snapshot_flash();
     CHECK_RESULT(iap_manifest_commit(&model, &new_manifest), IAP_ERR_CRC);
-    CHECK(manifest_raw(14u) == 0xFFu && manifest_raw(15u) == 0xFFu);
+    CHECK(manifest_raw(ESCUPDATE_MANIFEST_COMMIT_OFFSET) == 0xFFu && manifest_raw((uint16_t)(ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u)) == 0xFFu);
     CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
     CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, new_image,
                                  22u),
@@ -997,7 +1001,7 @@ static void test_read_errors_and_crc_mismatch(void)
     CHECK_RESULT(iap_manifest_invalidate(&model, &manifest), IAP_OK);
     CHECK_RESULT(program_image(image, TEST_IMAGE_LEN), IAP_OK);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_ERR_CRC);
-    CHECK(manifest_raw(14u) == 0xFFu && manifest_raw(15u) == 0xFFu);
+    CHECK(manifest_raw(ESCUPDATE_MANIFEST_COMMIT_OFFSET) == 0xFFu && manifest_raw((uint16_t)(ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u)) == 0xFFu);
     CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
     CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, image, 1u),
                  IAP_ERR_NOT_ARMED);
@@ -1012,12 +1016,12 @@ static void test_read_errors_and_crc_mismatch(void)
 
     iap_model_fail_reads_after(&model, 0ul);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_ERR_READ);
-    CHECK(manifest_raw(14u) == 0xFFu && manifest_raw(15u) == 0xFFu);
+    CHECK(manifest_raw(ESCUPDATE_MANIFEST_COMMIT_OFFSET) == 0xFFu && manifest_raw((uint16_t)(ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u)) == 0xFFu);
     CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
 
     iap_model_fail_reads_after(&model, 1ul);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_ERR_READ);
-    CHECK(manifest_raw(14u) == 0xFFu && manifest_raw(15u) == 0xFFu);
+    CHECK(manifest_raw(ESCUPDATE_MANIFEST_COMMIT_OFFSET) == 0xFFu && manifest_raw((uint16_t)(ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u)) == 0xFFu);
     CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, image, 1u),
                  IAP_ERR_NOT_ARMED);
 
@@ -1029,21 +1033,27 @@ static void test_read_errors_and_crc_mismatch(void)
 
 static void test_zero_crc_is_valid(void)
 {
-    /* 12 bytes chosen so CRC32/ISO-HDLC is zero; zero is a valid value. */
-    static const uint8_t image[12] = {
-        0x13u, 0x37u, 0xC0u, 0xDEu, 0x55u, 0xAAu, 0x01u, 0x7Eu,
-        0x30u, 0xEDu, 0xBCu, 0x36u
-    };
+    /* The 528-byte image is chosen so CRC32/ISO-HDLC is exactly zero; zero is
+     * a valid value and must not be used as a failure sentinel. */
+    static const uint8_t tail[4] = { 0x7Eu, 0x6Au, 0x2Fu, 0xA4u };
+    uint8_t image[TEST_IMAGE_LEN];
     escupdate_manifest_t manifest;
     uint32_t actual_crc32;
+    uint16_t index;
 
-    CHECK_U32(escupdate_crc32(image, 12u), 0ul);
-    prepare_pending(image, 12u, 14u, &manifest);
+    for (index = 0u; index < (uint16_t)(TEST_IMAGE_LEN - 4u); index++) {
+        image[index] = (uint8_t)(((uint16_t)index * 7u + 3u) & 0xFFu);
+    }
+    for (index = 0u; index < 4u; index++) {
+        image[TEST_IMAGE_LEN - 4u + index] = tail[index];
+    }
+    CHECK_U32(escupdate_crc32(image, TEST_IMAGE_LEN), 0ul);
+    prepare_pending(image, TEST_IMAGE_LEN, 14u, &manifest);
     CHECK_U32(manifest.crc32, 0ul);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_OK);
 
     actual_crc32 = 0xFFFFFFFFul;
-    CHECK_RESULT(iap_read_crc(&model, ESCUPDATE_APP_ORIGIN, 12u,
+    CHECK_RESULT(iap_read_crc(&model, ESCUPDATE_APP_ORIGIN, TEST_IMAGE_LEN,
                               &actual_crc32),
                  IAP_OK);
     CHECK_U32(actual_crc32, 0ul);
@@ -1054,7 +1064,7 @@ static void test_zero_crc_is_valid(void)
 
     iap_model_fail_reads_after(&model, 0ul);
     actual_crc32 = 0xDEADBEEFul;
-    CHECK_RESULT(iap_read_crc(&model, ESCUPDATE_APP_ORIGIN, 12u,
+    CHECK_RESULT(iap_read_crc(&model, ESCUPDATE_APP_ORIGIN, TEST_IMAGE_LEN,
                               &actual_crc32),
                  IAP_ERR_READ);
     CHECK_U32(actual_crc32, 0xDEADBEEFul);
@@ -1091,18 +1101,18 @@ static void test_commit_marker_last(void)
 
     fill_pattern(image, TEST_IMAGE_LEN, 0xB1u);
     prepare_pending(image, TEST_IMAGE_LEN, 16u, &manifest);
-    CHECK(manifest_raw(14u) == 0xFFu && manifest_raw(15u) == 0xFFu);
+    CHECK(manifest_raw(ESCUPDATE_MANIFEST_COMMIT_OFFSET) == 0xFFu && manifest_raw((uint16_t)(ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u)) == 0xFFu);
 
     other = manifest;
     other.generation = (uint16_t)(manifest.generation + 1u);
     CHECK_RESULT(iap_manifest_commit(&model, &other), IAP_ERR_MANIFEST);
-    CHECK(manifest_raw(14u) == 0xFFu && manifest_raw(15u) == 0xFFu);
+    CHECK(manifest_raw(ESCUPDATE_MANIFEST_COMMIT_OFFSET) == 0xFFu && manifest_raw((uint16_t)(ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u)) == 0xFFu);
     CHECK_RESULT(iap_erase_app(&model), IAP_ERR_NOT_ARMED);
     CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, image, 1u),
                  IAP_ERR_NOT_ARMED);
 
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_OK);
-    CHECK(manifest_raw(14u) == 0x5Au && manifest_raw(15u) == 0xA5u);
+    CHECK(manifest_raw(ESCUPDATE_MANIFEST_COMMIT_OFFSET) == 0x5Au && manifest_raw((uint16_t)(ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u)) == 0xA5u);
     CHECK_RESULT(iap_manifest_valid(&model, &decoded), IAP_OK);
     CHECK_MANIFEST(&decoded, &manifest);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_ERR_MANIFEST);
@@ -1140,8 +1150,8 @@ static void test_commit_torn_marker_bytes(void)
                                          image, 1u),
                          IAP_ERR_MANIFEST);
         }
-        CHECK(manifest_raw(14u) == (cut >= 1u ? 0x5Au : 0xFFu));
-        CHECK(manifest_raw(15u) == (cut >= 2u ? 0xA5u : 0xFFu));
+        CHECK(manifest_raw(ESCUPDATE_MANIFEST_COMMIT_OFFSET) == (cut >= 1u ? 0x5Au : 0xFFu));
+        CHECK(manifest_raw((uint16_t)(ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u)) == (cut >= 2u ? 0xA5u : 0xFFu));
         iap_model_faults_clear(&model);
     }
 }
@@ -1195,13 +1205,14 @@ static void test_live_session_write_failure_not_counted(void)
     escupdate_manifest_t manifest;
     escupdate_message_t msg;
     escupdate_action_t action;
-    uint8_t image[22];
+    uint8_t image[TEST_IMAGE_LEN];
 
-    fill_pattern(image, 22u, 0xF1u);
+    fill_pattern(image, TEST_IMAGE_LEN, 0xF1u);
     iap_model_init(&model);
     session_start_active(&session);
-    manifest_for(&manifest, 22u, escupdate_crc32(image, 22u), 19u);
-    session_request_erase(&session, 22u, manifest.crc32, &action);
+    manifest_for(&manifest, TEST_IMAGE_LEN,
+                 escupdate_crc32(image, TEST_IMAGE_LEN), 19u);
+    session_request_erase(&session, TEST_IMAGE_LEN, manifest.crc32, &action);
     CHECK_RESULT(iap_manifest_invalidate(&model, &manifest), IAP_OK);
     CHECK_RESULT(iap_erase_app(&model), IAP_OK);
     CHECK_SESSION(escupdate_session_mark_erased(&session), ESCUPDATE_OK);
@@ -1250,7 +1261,7 @@ static void test_live_session_vs_reboot_after_commit_readback_failure(void)
     snapshot_flash();
     iap_model_fail_reads_after(&model, 2ul);
     CHECK_RESULT(iap_manifest_commit(&model, &manifest), IAP_ERR_READ);
-    CHECK(manifest_raw(14u) == 0x5Au && manifest_raw(15u) == 0xA5u);
+    CHECK(manifest_raw(ESCUPDATE_MANIFEST_COMMIT_OFFSET) == 0x5Au && manifest_raw((uint16_t)(ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u)) == 0xA5u);
     iap_model_faults_clear(&model);
     CHECK_RESULT(iap_erase_app(&model), IAP_ERR_MANIFEST);
     CHECK_RESULT(iap_write_chunk(&model, ESCUPDATE_APP_ORIGIN, image, 1u),

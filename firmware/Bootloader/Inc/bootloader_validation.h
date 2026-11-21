@@ -40,7 +40,7 @@
  *
  * Read contract:
  *   The reader below is the only code that touches code flash.  It accepts
- *   either the exact 16-byte committed-manifest start at
+ *   either the exact 24-byte committed-manifest start at
  *   ESCUPDATE_APP_LIMIT, or a request wholly inside
  *   [ESCUPDATE_APP_ORIGIN, ESCUPDATE_APP_LIMIT) with length 1..
  *   BOOT_WINDOW_MAX_READ_BYTES.  Everything else, including the settings and
@@ -147,7 +147,7 @@ uint32_t bootloader_timer_advance(bootloader_timer_t *timer, uint16_t raw);
 
 /*
  * Pure address policy for one code-flash read.  Returns 1 only for the exact
- * 16-byte manifest start or for a request wholly inside the app window with
+ * 24-byte manifest start or for a request wholly inside the app window with
  * length 1..BOOT_WINDOW_MAX_READ_BYTES.  The address+length sum is computed
  * in 32 bits and a wrapped sum is refused.
  */

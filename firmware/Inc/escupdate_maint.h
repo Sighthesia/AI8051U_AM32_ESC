@@ -84,11 +84,14 @@ typedef escupdate_maint_io_result_t (*escupdate_maint_safe_fn)(void *context);
 
 /*
  * Invalidate the manifest, erase the application window and confirm the
- * erase.  image_crc32 is the expected full-image CRC carried by ERASE; return
- * DURABLE only after the erase is complete and readable back.
+ * erase.  image_crc32 is the expected full-image CRC carried by ERASE;
+ * target_origin and image_abi are the already-checked declaration that the
+ * pending manifest must record.  Return DURABLE only after the erase is
+ * complete and readable back.
  */
 typedef escupdate_maint_io_result_t (*escupdate_maint_erase_fn)(
-    void *context, uint16_t image_length, uint32_t image_crc32);
+    void *context, uint16_t image_length, uint32_t image_crc32,
+    uint32_t target_origin, uint16_t image_abi);
 
 /*
  * Program exactly `length` bytes at the absolute application address and read
@@ -107,12 +110,13 @@ typedef escupdate_maint_io_result_t (*escupdate_maint_verify_fn)(
     void *context, uint16_t image_length, uint32_t *actual_crc32);
 
 /*
- * Write the committed 16-byte manifest last and decode its full readback.
+ * Write the committed 24-byte manifest last and decode its full readback.
  * Return DURABLE only after the readback decodes as a committed record for
- * this image length and CRC.
+ * this image length, CRC, target origin and image ABI.
  */
 typedef escupdate_maint_io_result_t (*escupdate_maint_commit_fn)(
-    void *context, uint16_t image_length, uint32_t image_crc32);
+    void *context, uint16_t image_length, uint32_t image_crc32,
+    uint32_t target_origin, uint16_t image_abi);
 
 /*
  * Re-confirm that the committed manifest is readable and valid before RUN is
@@ -146,6 +150,7 @@ typedef enum escupdate_maint_mode {
  *   OK for VERIFY                           -> VERIFIED
  *   OK for RUN                              -> COMMITTED
  *   ERR_*                                   -> the matching MAINT_ERR_*;
+ *   ERR_DECLARATION                         -> MAINT_ERR_DECLARATION (0x1C);
  *   ERR_OPERATION has no dedicated wire code and must be reported as
  *   MAINT_ERR_STATE, never as a success.
  */
@@ -163,6 +168,7 @@ typedef enum escupdate_maint_result {
     ESCUPDATE_MAINT_ERR_RANGE,
     ESCUPDATE_MAINT_ERR_CRC,
     ESCUPDATE_MAINT_ERR_MANIFEST,
+    ESCUPDATE_MAINT_ERR_DECLARATION,
     ESCUPDATE_MAINT_ERR_OPERATION
 } escupdate_maint_result_t;
 

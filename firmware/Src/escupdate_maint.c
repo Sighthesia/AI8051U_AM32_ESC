@@ -77,6 +77,8 @@ static escupdate_maint_result_t escupdate_maint_map_result(
         return ESCUPDATE_MAINT_ERR_CRC;
     case ESCUPDATE_ERR_MANIFEST:
         return ESCUPDATE_MAINT_ERR_MANIFEST;
+    case ESCUPDATE_ERR_DECLARATION:
+        return ESCUPDATE_MAINT_ERR_DECLARATION;
     case ESCUPDATE_ERR_CAPACITY:
         return ESCUPDATE_MAINT_ERR_STATE;
     }
@@ -271,6 +273,18 @@ static escupdate_maint_result_t escupdate_maint_accept_erase(
     escupdate_action_t action;
     escupdate_result_t result;
 
+    /*
+     * The declaration is checked before the session accepts ERASE.  That call
+     * is what moves ACTIVE -> ERASING, so a refusal here leaves the session
+     * unchanged and a corrected ERASE can still be admitted.  No durable
+     * callback has run at this point.
+     */
+    result = escupdate_declaration_check(msg->length, msg->target_origin,
+                                         msg->image_abi);
+    if (result != ESCUPDATE_OK) {
+        return escupdate_maint_map_result(result);
+    }
+
     result = escupdate_session_accept(&gate->session, msg, 0u, &action);
     if (result != ESCUPDATE_OK) {
         return escupdate_maint_map_result(result);
@@ -286,7 +300,9 @@ static escupdate_maint_result_t escupdate_maint_accept_erase(
     /* msg->offset carried the expected image CRC32, not an address. */
     if (gate->ops.erase_app(gate->ops.context,
                             gate->session.image_length,
-                            gate->session.image_crc32)
+                            gate->session.image_crc32,
+                            gate->session.target_origin,
+                            gate->session.image_abi)
         != ESCUPDATE_MAINT_IO_DURABLE) {
         escupdate_maint_lock_down(gate);
         return ESCUPDATE_MAINT_ERR_OPERATION;
@@ -444,7 +460,9 @@ escupdate_maint_result_t escupdate_maint_accept(
         }
         if (gate->ops.commit_manifest(gate->ops.context,
                                       gate->session.image_length,
-                                      gate->session.image_crc32)
+                                      gate->session.image_crc32,
+                                      gate->session.target_origin,
+                                      gate->session.image_abi)
             != ESCUPDATE_MAINT_IO_DURABLE) {
             escupdate_maint_lock_down(gate);
             return ESCUPDATE_MAINT_ERR_MANIFEST;

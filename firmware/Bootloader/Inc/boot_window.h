@@ -71,9 +71,11 @@
  *   are enforced by that API and are tested against the same code.
  *
  * Boot decision:
- *   At expiry the policy reads the fixed 16-byte manifest from
- *   BOOT_WINDOW_MANIFEST_ADDRESS, decodes it with escupdate_manifest_decode()
- *   and computes CRC32/ISO-HDLC over exactly the declared image length using
+ *   At expiry the policy reads the fixed 24-byte manifest from
+ *   BOOT_WINDOW_MANIFEST_ADDRESS, decodes it with escupdate_manifest_decode(),
+ *   reads the 16-byte identity record at APP_ORIGIN + 0x200 and the reset LJMP
+ *   at APP_ORIGIN, requires both to agree with the declared image, and then
+ *   computes CRC32/ISO-HDLC over exactly the declared image length using
  *   escupdate_crc32_update().  Read completion is reported separately from
  *   CRC value: a successful read of bytes whose CRC is zero is valid.  Missing,
  *   torn, pending or invalid manifest, any failed/partial read, or a CRC

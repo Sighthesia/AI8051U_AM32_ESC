@@ -397,9 +397,10 @@ iap_result_t iap_manifest_commit(iap_model_t *model,
 
     result = iap_program_raw(model,
                              IAP_MODEL_MANIFEST_ADDRESS
-                                 + ESCUPDATE_MANIFEST_LEN - 2u,
-                             &committed_expected[ESCUPDATE_MANIFEST_LEN - 2u],
-                             2u);
+                                 + ESCUPDATE_MANIFEST_COMMIT_OFFSET,
+                             &committed_expected[
+                                 ESCUPDATE_MANIFEST_COMMIT_OFFSET],
+                             ESCUPDATE_MANIFEST_COMMIT_BYTES);
     if (result != IAP_OK) {
         return result;
     }

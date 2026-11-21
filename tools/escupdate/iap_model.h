@@ -189,7 +189,7 @@ iap_result_t iap_read_bytes(iap_model_t *model,
                             uint16_t length);
 
 /*
- * Invalidate: erase the manifest page, write the pending 16-byte record,
+ * Invalidate: erase the manifest page, write the pending 24-byte record,
  * read it back and require that it is not decodable as committed.  OK is the
  * confirmation the caller needs before the first app erase.  The permission
  * latch is revoked at entry and set only after the exact pending bytes are
@@ -216,7 +216,7 @@ iap_result_t iap_manifest_invalidate(iap_model_t *model,
 iap_result_t iap_manifest_commit(iap_model_t *model,
                                  const escupdate_manifest_t *manifest);
 
-/* Decode the 16-byte record.  IAP_ERR_MANIFEST covers pending/torn bytes. */
+/* Decode the 24-byte record.  IAP_ERR_MANIFEST covers pending/torn bytes. */
 iap_result_t iap_manifest_valid(iap_model_t *model,
                                 escupdate_manifest_t *manifest);
 

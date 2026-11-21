@@ -19,10 +19,10 @@
 #define OTHER_NODE          4u
 #define SESSION_NONCE       0x1234u
 #define SECOND_NONCE        0x2345u
-#define IMAGE_LENGTH        64u
+#define IMAGE_LENGTH        ((uint16_t)ESCUPDATE_IMAGE_MIN_BYTES)
 #define FIRST_CHUNK         22u
 #define SECOND_CHUNK        22u
-#define THIRD_CHUNK         20u
+#define THIRD_CHUNK         22u
 
 static const uint8_t local_uid[7] = {
     0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u, 0x77u
@@ -32,16 +32,7 @@ static const uint8_t other_uid[7] = {
     0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u, 0x78u
 };
 
-static const uint8_t test_image[IMAGE_LENGTH] = {
-    0x00u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u,
-    0x08u, 0x09u, 0x0Au, 0x0Bu, 0x0Cu, 0x0Du, 0x0Eu, 0x0Fu,
-    0x10u, 0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u,
-    0x18u, 0x19u, 0x1Au, 0x1Bu, 0x1Cu, 0x1Du, 0x1Eu, 0x1Fu,
-    0x20u, 0x21u, 0x22u, 0x23u, 0x24u, 0x25u, 0x26u, 0x27u,
-    0x28u, 0x29u, 0x2Au, 0x2Bu, 0x2Cu, 0x2Du, 0x2Eu, 0x2Fu,
-    0x30u, 0x31u, 0x32u, 0x33u, 0x34u, 0x35u, 0x36u, 0x37u,
-    0x38u, 0x39u, 0x3Au, 0x3Bu, 0x3Cu, 0x3Du, 0x3Eu, 0x3Fu
-};
+static uint8_t test_image[IMAGE_LENGTH];
 
 typedef struct adapter_fixture {
     iap_model_t model;
@@ -126,6 +117,8 @@ static void fixture_init(void)
     fixture.pending.image_length = IMAGE_LENGTH;
     fixture.pending.crc32 = crc;
     fixture.pending.generation = fixture.generation;
+    fixture.pending.target_origin = ESCUPDATE_APP_ORIGIN;
+    fixture.pending.image_abi = ESCUPDATE_IMAGE_ABI;
 }
 
 static escupdate_maint_io_result_t fixture_safe_outputs(void *context)
@@ -140,7 +133,9 @@ static escupdate_maint_io_result_t fixture_safe_outputs(void *context)
 
 static escupdate_maint_io_result_t fixture_erase_app(void *context,
                                                      uint16_t image_length,
-                                                     uint32_t image_crc32)
+                                                     uint32_t image_crc32,
+                                                     uint32_t target_origin,
+                                                     uint16_t image_abi)
 {
     adapter_fixture_t *state;
 
@@ -153,6 +148,8 @@ static escupdate_maint_io_result_t fixture_erase_app(void *context,
     }
     state->pending.image_length = image_length;
     state->pending.crc32 = image_crc32;
+    state->pending.target_origin = target_origin;
+    state->pending.image_abi = image_abi;
     if (iap_manifest_invalidate(&state->model, &state->pending) != IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
@@ -210,7 +207,8 @@ static escupdate_maint_io_result_t fixture_verify_app(void *context,
 }
 
 static escupdate_maint_io_result_t fixture_commit_manifest(
-    void *context, uint16_t image_length, uint32_t image_crc32)
+    void *context, uint16_t image_length, uint32_t image_crc32,
+    uint32_t target_origin, uint16_t image_abi)
 {
     adapter_fixture_t *state;
     escupdate_manifest_t manifest;
@@ -225,6 +223,8 @@ static escupdate_maint_io_result_t fixture_commit_manifest(
     manifest.image_length = image_length;
     manifest.crc32 = image_crc32;
     manifest.generation = state->generation;
+    manifest.target_origin = target_origin;
+    manifest.image_abi = image_abi;
     if (iap_manifest_commit(&state->model, &manifest) != IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
@@ -312,13 +312,24 @@ static uint8_t build_enter(uint8_t *payload, uint8_t node, const uint8_t *uid,
     return ESCBUS_MAINT_ENTER_LEN;
 }
 
-static uint8_t build_erase(uint8_t *payload, uint16_t token,
-                           uint16_t image_length, uint32_t image_crc32)
+static uint8_t build_erase_declared(uint8_t *payload, uint16_t token,
+                                    uint16_t image_length, uint32_t image_crc32,
+                                    uint32_t target_origin,
+                                    uint16_t image_abi)
 {
     put_le16(&payload[0], token);
     put_le16(&payload[2], image_length);
     put_le32(&payload[4], image_crc32);
+    put_le32(&payload[8], target_origin);
+    put_le16(&payload[12], image_abi);
     return ESCBUS_MAINT_ERASE_LEN;
+}
+
+static uint8_t build_erase(uint8_t *payload, uint16_t token,
+                           uint16_t image_length, uint32_t image_crc32)
+{
+    return build_erase_declared(payload, token, image_length, image_crc32,
+                                ESCUPDATE_APP_ORIGIN, ESCUPDATE_IMAGE_ABI);
 }
 
 static uint8_t build_data(uint8_t *payload, uint16_t token, uint16_t sequence,
@@ -606,6 +617,105 @@ static void test_missing_iap_callbacks_refuse_update(void)
     CHECK_U8(escupdate_maint_adapter_normal_allowed(), 0u);
 }
 
+static void send_remaining_chunks(escbus_frame_t *frame,
+                                    escbus_maint_ack_t *ack,
+                                    uint8_t *payload, uint16_t token,
+                                    uint8_t *seq, uint16_t relative)
+{
+    uint16_t chunk;
+    uint16_t sequence;
+
+    sequence = 4u;
+    while (relative < IMAGE_LENGTH) {
+        chunk = (uint16_t)(IMAGE_LENGTH - relative);
+        if (chunk > (uint16_t)ESCBUS_MAINT_DATA_MAX_CHUNK) {
+            chunk = (uint16_t)ESCBUS_MAINT_DATA_MAX_CHUNK;
+        }
+        frame_init(frame, ESCBUS_TYPE_MAINT_DATA, LOCAL_NODE, *seq, payload,
+                   build_data(payload, token, sequence, (uint32_t)relative,
+                              &test_image[relative], (uint8_t)chunk));
+        CHECK_U8(escupdate_maint_adapter_handle(frame, ack),
+                 ESCUPDATE_MAINT_ADAPTER_ACK);
+        CHECK_U8(ack->status, ESCBUS_MAINT_STATUS_ACCEPTED);
+        (*seq)++;
+        sequence++;
+        relative = (uint16_t)(relative + chunk);
+    }
+}
+
+/* ERASE is exactly 14 bytes and the declaration is checked before the
+ * session moves or a durable callback runs.  A corrected frame in the same
+ * ACTIVE session is accepted. */
+static void test_erase_exact_length_and_declaration(void)
+{
+    escbus_frame_t frame;
+    escbus_maint_ack_t ack;
+    uint8_t payload[ESCBUS_MAINT_DATA_MAX_LEN];
+    uint16_t token;
+    uint32_t crc;
+
+    init_fixture(1);
+    crc = escupdate_crc32(test_image, IMAGE_LENGTH);
+
+    frame_init(&frame, ESCBUS_TYPE_MAINT_LOCK, LOCAL_NODE, 0xA1u,
+               payload, build_lock(payload, LOCAL_NODE));
+    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+             ESCUPDATE_MAINT_ADAPTER_ACK);
+    frame_init(&frame, ESCBUS_TYPE_MAINT_ENTER, LOCAL_NODE, 0xA2u,
+               payload, build_enter(payload, LOCAL_NODE, local_uid,
+                                    SESSION_NONCE));
+    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+             ESCUPDATE_MAINT_ADAPTER_ACK);
+    token = ack.token;
+    CHECK(token != 0u);
+
+    /* Legacy 8-byte payload and the adjacent lengths are dropped, not ACKed. */
+    build_erase_declared(payload, token, IMAGE_LENGTH, crc,
+                         ESCUPDATE_APP_ORIGIN, ESCUPDATE_IMAGE_ABI);
+    frame_init(&frame, ESCBUS_TYPE_MAINT_ERASE, LOCAL_NODE, 0xA3u, payload,
+               (uint8_t)(ESCBUS_MAINT_ERASE_LEN - 6u));
+    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+             ESCUPDATE_MAINT_ADAPTER_IGNORED);
+
+    frame_init(&frame, ESCBUS_TYPE_MAINT_ERASE, LOCAL_NODE, 0xA4u, payload,
+               (uint8_t)(ESCBUS_MAINT_ERASE_LEN - 1u));
+    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+             ESCUPDATE_MAINT_ADAPTER_IGNORED);
+
+    frame_init(&frame, ESCBUS_TYPE_MAINT_ERASE, LOCAL_NODE, 0xA5u, payload,
+               (uint8_t)(ESCBUS_MAINT_ERASE_LEN + 1u));
+    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+             ESCUPDATE_MAINT_ADAPTER_IGNORED);
+    CHECK_U16(fixture.erase_calls, 0u);
+
+    /* Wrong literal origin and wrong image ABI map to ERR_DECLARATION. */
+    frame_init(&frame, ESCBUS_TYPE_MAINT_ERASE, LOCAL_NODE, 0xA6u, payload,
+               build_erase_declared(payload, token, IMAGE_LENGTH, crc,
+                                    ESCUPDATE_APP_ORIGIN + 1ul,
+                                    ESCUPDATE_IMAGE_ABI));
+    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+             ESCUPDATE_MAINT_ADAPTER_ACK);
+    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_DECLARATION);
+    CHECK_U16(fixture.erase_calls, 0u);
+
+    frame_init(&frame, ESCBUS_TYPE_MAINT_ERASE, LOCAL_NODE, 0xA7u, payload,
+               build_erase_declared(payload, token, IMAGE_LENGTH, crc,
+                                    ESCUPDATE_APP_ORIGIN,
+                                    (uint16_t)(ESCUPDATE_IMAGE_ABI + 1u)));
+    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+             ESCUPDATE_MAINT_ADAPTER_ACK);
+    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_DECLARATION);
+    CHECK_U16(fixture.erase_calls, 0u);
+
+    /* The session is still ACTIVE: the corrected frame erases exactly once. */
+    frame_init(&frame, ESCBUS_TYPE_MAINT_ERASE, LOCAL_NODE, 0xA8u, payload,
+               build_erase(payload, token, IMAGE_LENGTH, crc));
+    CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+             ESCUPDATE_MAINT_ADAPTER_ACK);
+    CHECK_U8(ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U16(fixture.erase_calls, 1u);
+}
+
 static void test_full_session_and_ack_context(void)
 {
     escbus_frame_t frame;
@@ -745,9 +855,14 @@ static void test_full_session_and_ack_context(void)
     CHECK_U8(ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
     CHECK_U8(ack.series, 3u);
     CHECK_U16(ack.token, token);
-    CHECK_U16(fixture.write_calls, 3u);
 
     seq++;
+    send_remaining_chunks(&frame, &ack, payload, token, &seq,
+                          (uint16_t)(FIRST_CHUNK + SECOND_CHUNK
+                                     + THIRD_CHUNK));
+    CHECK_U16(fixture.write_calls, (uint16_t)(IMAGE_LENGTH
+                                              / ESCUPDATE_MAX_CHUNK_BYTES));
+
     frame_init(&frame, ESCBUS_TYPE_MAINT_VERIFY, LOCAL_NODE, seq,
                payload, build_token(payload, (uint16_t)(token ^ 0xFFFFu)));
     CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
@@ -1010,10 +1125,17 @@ static void test_zero_uid_identity_fails_closed(void)
 
 int main(void)
 {
+    uint16_t index;
+
+    for (index = 0u; index < IMAGE_LENGTH; index++) {
+        test_image[index] = (uint8_t)(((uint16_t)index * 11u + 7u) & 0xFFu);
+    }
+
     test_non_maint_and_addressing_are_ignored();
     test_payload_node_mismatch_is_refused();
     test_default_stubs_fail_closed();
     test_missing_iap_callbacks_refuse_update();
+    test_erase_exact_length_and_declaration();
     test_full_session_and_ack_context();
     test_exit_requires_fresh_handshake();
     test_reset_link_loss_and_timeout_stay_locked();

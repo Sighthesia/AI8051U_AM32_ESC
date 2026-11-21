@@ -20,10 +20,10 @@
 #define SESSION_NONCE       0x1234u
 #define SECOND_NONCE        0x2345u
 #define SESSION_TOKEN       0x5A5Au
-#define IMAGE_LENGTH        64u
+#define IMAGE_LENGTH        ((uint16_t)ESCUPDATE_IMAGE_MIN_BYTES)
 #define FIRST_CHUNK         22u
 #define SECOND_CHUNK        22u
-#define THIRD_CHUNK         20u
+#define THIRD_CHUNK         22u
 
 #define ORDER_SAFE          1
 #define ORDER_ERASE         2
@@ -40,16 +40,7 @@ static const uint8_t other_uid[7] = {
     0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u, 0x78u
 };
 
-static const uint8_t test_image[IMAGE_LENGTH] = {
-    0x00u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u,
-    0x08u, 0x09u, 0x0Au, 0x0Bu, 0x0Cu, 0x0Du, 0x0Eu, 0x0Fu,
-    0x10u, 0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u,
-    0x18u, 0x19u, 0x1Au, 0x1Bu, 0x1Cu, 0x1Du, 0x1Eu, 0x1Fu,
-    0x20u, 0x21u, 0x22u, 0x23u, 0x24u, 0x25u, 0x26u, 0x27u,
-    0x28u, 0x29u, 0x2Au, 0x2Bu, 0x2Cu, 0x2Du, 0x2Eu, 0x2Fu,
-    0x30u, 0x31u, 0x32u, 0x33u, 0x34u, 0x35u, 0x36u, 0x37u,
-    0x38u, 0x39u, 0x3Au, 0x3Bu, 0x3Cu, 0x3Du, 0x3Eu, 0x3Fu
-};
+static uint8_t test_image[IMAGE_LENGTH];
 
 typedef struct maint_fixture {
     escupdate_maint_t gate;
@@ -76,7 +67,7 @@ typedef struct maint_fixture {
     uint16_t verify_calls;
     uint16_t commit_calls;
     uint16_t run_calls;
-    uint8_t order[16];
+    uint8_t order[64];
     uint8_t order_len;
 } maint_fixture_t;
 
@@ -177,7 +168,9 @@ static escupdate_maint_io_result_t fixture_safe_outputs(void *context)
 
 static escupdate_maint_io_result_t fixture_erase_app(void *context,
                                                      uint16_t image_length,
-                                                     uint32_t image_crc32)
+                                                     uint32_t image_crc32,
+                                                     uint32_t target_origin,
+                                                     uint16_t image_abi)
 {
     maint_fixture_t *state;
 
@@ -194,6 +187,8 @@ static escupdate_maint_io_result_t fixture_erase_app(void *context,
     state->pending.image_length = image_length;
     state->pending.crc32 = image_crc32;
     state->pending.generation = state->generation;
+    state->pending.target_origin = target_origin;
+    state->pending.image_abi = image_abi;
     if (iap_manifest_invalidate(&state->model, &state->pending) != IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
@@ -264,7 +259,8 @@ static escupdate_maint_io_result_t fixture_verify_app(void *context,
 }
 
 static escupdate_maint_io_result_t fixture_commit_manifest(
-    void *context, uint16_t image_length, uint32_t image_crc32)
+    void *context, uint16_t image_length, uint32_t image_crc32,
+    uint32_t target_origin, uint16_t image_abi)
 {
     maint_fixture_t *state;
 
@@ -279,6 +275,8 @@ static escupdate_maint_io_result_t fixture_commit_manifest(
     state->pending.image_length = image_length;
     state->pending.crc32 = image_crc32;
     state->pending.generation = state->generation;
+    state->pending.target_origin = target_origin;
+    state->pending.image_abi = image_abi;
     if (iap_manifest_commit(&state->model, &state->pending) != IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
@@ -313,9 +311,11 @@ static void fixture_reset(void)
     iap_model_init(&fixture.model);
     fixture.pending.magic = ESCUPDATE_MANIFEST_MAGIC;
     fixture.pending.abi = ESCUPDATE_MANIFEST_ABI;
-    fixture.pending.image_length = (uint16_t)IMAGE_LENGTH;
+    fixture.pending.image_length = IMAGE_LENGTH;
     fixture.pending.crc32 = fixture_image_crc32;
     fixture.pending.generation = 1u;
+    fixture.pending.target_origin = ESCUPDATE_APP_ORIGIN;
+    fixture.pending.image_abi = ESCUPDATE_IMAGE_ABI;
     fixture.generation = 1u;
     fixture.image_crc32 = fixture_image_crc32;
     fixture.last_image_length = 0u;
@@ -368,6 +368,8 @@ static void message_init(escupdate_message_t *msg, escupdate_kind_t kind)
     msg->sequence = 0u;
     msg->offset = 0ul;
     msg->length = 0u;
+    msg->target_origin = ESCUPDATE_APP_ORIGIN;
+    msg->image_abi = ESCUPDATE_IMAGE_ABI;
 }
 
 static void message_set_uid(escupdate_message_t *msg, const uint8_t uid[7])
@@ -420,8 +422,26 @@ static escupdate_maint_result_t do_erase(uint16_t token)
 
     message_init(&msg, ESCUPDATE_KIND_ERASE_APP);
     msg.token = token;
-    msg.length = (uint16_t)IMAGE_LENGTH;
+    msg.length = IMAGE_LENGTH;
     msg.offset = fixture_image_crc32;
+    msg.target_origin = ESCUPDATE_APP_ORIGIN;
+    msg.image_abi = ESCUPDATE_IMAGE_ABI;
+    return escupdate_maint_accept(&fixture.gate, &msg, 0, 0u, 0u);
+}
+
+static escupdate_maint_result_t do_erase_declared(uint16_t token,
+                                                  uint16_t image_length,
+                                                  uint32_t target_origin,
+                                                  uint16_t image_abi)
+{
+    escupdate_message_t msg;
+
+    message_init(&msg, ESCUPDATE_KIND_ERASE_APP);
+    msg.token = token;
+    msg.length = image_length;
+    msg.offset = fixture_image_crc32;
+    msg.target_origin = target_origin;
+    msg.image_abi = image_abi;
     return escupdate_maint_accept(&fixture.gate, &msg, 0, 0u, 0u);
 }
 
@@ -470,22 +490,34 @@ static escupdate_maint_result_t fixture_handshake(uint16_t nonce,
     return do_enter(LOCAL_NODE, local_uid, nonce, token);
 }
 
-static escupdate_maint_result_t fixture_send_three_chunks(uint16_t token)
+static escupdate_maint_result_t fixture_send_image(uint16_t token)
 {
     escupdate_maint_result_t result;
+    uint16_t chunk;
+    uint32_t remaining;
+    uint16_t relative;
+    uint16_t attempts;
 
-    result = do_data(token, 0u, 0u, &test_image[0], (uint8_t)FIRST_CHUNK);
-    if (result != ESCUPDATE_MAINT_OK) {
-        return result;
+    attempts = 0u;
+    result = ESCUPDATE_MAINT_OK;
+    while (fixture.gate.session.received < IMAGE_LENGTH && attempts < 4096u) {
+        remaining = (uint32_t)IMAGE_LENGTH
+                    - (uint32_t)fixture.gate.session.received;
+        if (remaining > (uint32_t)ESCUPDATE_MAX_CHUNK_BYTES) {
+            chunk = (uint16_t)ESCUPDATE_MAX_CHUNK_BYTES;
+        } else {
+            chunk = (uint16_t)remaining;
+        }
+        relative = fixture.gate.session.received;
+        result = do_data(token, fixture.gate.session.next_sequence,
+                         relative, &test_image[relative],
+                         (uint8_t)chunk);
+        if (result != ESCUPDATE_MAINT_OK) {
+            return result;
+        }
+        attempts++;
     }
-    result = do_data(token, 1u, (uint16_t)FIRST_CHUNK,
-                     &test_image[FIRST_CHUNK], (uint8_t)SECOND_CHUNK);
-    if (result != ESCUPDATE_MAINT_OK) {
-        return result;
-    }
-    return do_data(token, 2u, (uint16_t)(FIRST_CHUNK + SECOND_CHUNK),
-                   &test_image[FIRST_CHUNK + SECOND_CHUNK],
-                   (uint8_t)THIRD_CHUNK);
+    return result;
 }
 
 static escupdate_maint_result_t fixture_full_update(uint16_t nonce,
@@ -501,7 +533,7 @@ static escupdate_maint_result_t fixture_full_update(uint16_t nonce,
     if (result != ESCUPDATE_MAINT_OK) {
         return result;
     }
-    result = fixture_send_three_chunks(token);
+    result = fixture_send_image(token);
     if (result != ESCUPDATE_MAINT_OK) {
         return result;
     }
@@ -814,7 +846,8 @@ static void test_token_nonce_sequence_admission(void)
                          (uint16_t)(FIRST_CHUNK + SECOND_CHUNK),
                          &test_image[FIRST_CHUNK + SECOND_CHUNK],
                          (uint8_t)THIRD_CHUNK), ESCUPDATE_MAINT_OK);
-    CHECK_U16(fixture.gate.session.received, (uint16_t)IMAGE_LENGTH);
+    CHECK_RESULT(fixture_send_image(SESSION_TOKEN), ESCUPDATE_MAINT_OK);
+    CHECK_U16(fixture.gate.session.received, IMAGE_LENGTH);
 
     CHECK_RESULT(do_verify(SESSION_TOKEN ^ 0xFFFFu), ESCUPDATE_MAINT_ERR_TOKEN);
     CHECK_U16(fixture.verify_calls, 0u);
@@ -827,6 +860,78 @@ static void test_token_nonce_sequence_admission(void)
     CHECK_U16(fixture.run_calls, 0u);
     CHECK_RESULT(do_run(SESSION_TOKEN), ESCUPDATE_MAINT_OK);
     CHECK_U16(fixture.run_calls, 1u);
+}
+
+/* A refused ERASE declaration must not move ACTIVE -> ERASING, must not
+ * clear the fresh handshake and must not reach any durable callback.  A later
+ * corrected ERASE in the same session must still be accepted. */
+static void test_erase_declaration_refused_before_state_change(void)
+{
+    uint16_t erase_before;
+    uint16_t write_before;
+    uint16_t verify_before;
+    uint16_t commit_before;
+    uint16_t run_before;
+    uint16_t safe_before;
+
+    fixture_reset();
+    CHECK_RESULT(fixture_handshake(SESSION_NONCE, SESSION_TOKEN),
+                 ESCUPDATE_MAINT_OK);
+    CHECK_SESSION(&fixture.gate.session, ESCUPDATE_STATE_ACTIVE);
+    CHECK_U8(fixture.gate.handshake, 1u);
+
+    erase_before = fixture.erase_calls;
+    write_before = fixture.write_calls;
+    verify_before = fixture.verify_calls;
+    commit_before = fixture.commit_calls;
+    run_before = fixture.run_calls;
+    safe_before = fixture.safe_calls;
+
+    CHECK_RESULT(do_erase_declared(SESSION_TOKEN, IMAGE_LENGTH,
+                                   ESCUPDATE_APP_ORIGIN + 1ul,
+                                   ESCUPDATE_IMAGE_ABI),
+                 ESCUPDATE_MAINT_ERR_DECLARATION);
+    CHECK_SESSION(&fixture.gate.session, ESCUPDATE_STATE_ACTIVE);
+    CHECK_U8(fixture.gate.handshake, 1u);
+
+    CHECK_RESULT(do_erase_declared(SESSION_TOKEN, IMAGE_LENGTH,
+                                   ESCUPDATE_APP_ORIGIN,
+                                   (uint16_t)(ESCUPDATE_IMAGE_ABI + 1u)),
+                 ESCUPDATE_MAINT_ERR_DECLARATION);
+    CHECK_SESSION(&fixture.gate.session, ESCUPDATE_STATE_ACTIVE);
+    CHECK_U8(fixture.gate.handshake, 1u);
+
+    CHECK_RESULT(do_erase_declared(SESSION_TOKEN,
+                                   (uint16_t)(ESCUPDATE_IMAGE_MIN_BYTES - 1u),
+                                   ESCUPDATE_APP_ORIGIN,
+                                   ESCUPDATE_IMAGE_ABI),
+                 ESCUPDATE_MAINT_ERR_LENGTH);
+    CHECK_SESSION(&fixture.gate.session, ESCUPDATE_STATE_ACTIVE);
+    CHECK_U8(fixture.gate.handshake, 1u);
+
+    CHECK_RESULT(do_erase_declared(SESSION_TOKEN,
+                                   (uint16_t)(ESCUPDATE_MAX_IMAGE_BYTES + 1u),
+                                   ESCUPDATE_APP_ORIGIN,
+                                   ESCUPDATE_IMAGE_ABI),
+                 ESCUPDATE_MAINT_ERR_LENGTH);
+    CHECK_SESSION(&fixture.gate.session, ESCUPDATE_STATE_ACTIVE);
+    CHECK_U8(fixture.gate.handshake, 1u);
+
+    /* No durable callback ran while the declaration was refused. */
+    CHECK_U16(fixture.erase_calls, erase_before);
+    CHECK_U16(fixture.write_calls, write_before);
+    CHECK_U16(fixture.verify_calls, verify_before);
+    CHECK_U16(fixture.commit_calls, commit_before);
+    CHECK_U16(fixture.run_calls, run_before);
+    CHECK_U16(fixture.safe_calls, safe_before);
+
+    /* Same session, corrected declaration: the first durable boundary now
+     * runs exactly once and the session advances. */
+    CHECK_RESULT(do_erase(SESSION_TOKEN), ESCUPDATE_MAINT_OK);
+    CHECK_SESSION(&fixture.gate.session, ESCUPDATE_STATE_RECEIVING);
+    CHECK_U16(fixture.erase_calls, (uint16_t)(erase_before + 1u));
+    CHECK_U32(fixture.gate.session.target_origin, ESCUPDATE_APP_ORIGIN);
+    CHECK_U16(fixture.gate.session.image_abi, ESCUPDATE_IMAGE_ABI);
 }
 
 static void test_verify_is_withheld_until_committed(void)
@@ -863,7 +968,7 @@ static void test_run_before_verify_is_refused(void)
     CHECK_RESULT(fixture_handshake(SESSION_NONCE, SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     CHECK_RESULT(do_erase(SESSION_TOKEN), ESCUPDATE_MAINT_OK);
-    CHECK_RESULT(fixture_send_three_chunks(SESSION_TOKEN),
+    CHECK_RESULT(fixture_send_image(SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
 
     CHECK_RESULT(do_run(SESSION_TOKEN), ESCUPDATE_MAINT_ERR_STATE);
@@ -925,7 +1030,7 @@ static void test_verify_read_failure_keeps_lock(void)
     CHECK_RESULT(fixture_handshake(SESSION_NONCE, SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     CHECK_RESULT(do_erase(SESSION_TOKEN), ESCUPDATE_MAINT_OK);
-    CHECK_RESULT(fixture_send_three_chunks(SESSION_TOKEN),
+    CHECK_RESULT(fixture_send_image(SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     iap_model_fail_reads_after(&fixture.model, 0ul);
 
@@ -944,7 +1049,7 @@ static void test_verify_crc_mismatch_keeps_lock(void)
     CHECK_RESULT(fixture_handshake(SESSION_NONCE, SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     CHECK_RESULT(do_erase(SESSION_TOKEN), ESCUPDATE_MAINT_OK);
-    CHECK_RESULT(fixture_send_three_chunks(SESSION_TOKEN),
+    CHECK_RESULT(fixture_send_image(SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     fixture.verify_override_active = 1u;
     fixture.verify_override = fixture_image_crc32 ^ 1ul;
@@ -964,7 +1069,7 @@ static void test_commit_failure_keeps_lock(void)
     CHECK_RESULT(fixture_handshake(SESSION_NONCE, SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     CHECK_RESULT(do_erase(SESSION_TOKEN), ESCUPDATE_MAINT_OK);
-    CHECK_RESULT(fixture_send_three_chunks(SESSION_TOKEN),
+    CHECK_RESULT(fixture_send_image(SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     iap_model_cut_writes_after(&fixture.model, 0ul);
 
@@ -1018,7 +1123,7 @@ static void test_missing_callbacks_fail_closed(void)
     CHECK_RESULT(fixture_handshake(SESSION_NONCE, SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     CHECK_RESULT(do_erase(SESSION_TOKEN), ESCUPDATE_MAINT_OK);
-    CHECK_RESULT(fixture_send_three_chunks(SESSION_TOKEN),
+    CHECK_RESULT(fixture_send_image(SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     fixture.gate.ops.verify_app = 0;
     CHECK_RESULT(do_verify(SESSION_TOKEN), ESCUPDATE_MAINT_ERR_OPERATION);
@@ -1028,7 +1133,7 @@ static void test_missing_callbacks_fail_closed(void)
     CHECK_RESULT(fixture_handshake(SESSION_NONCE, SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     CHECK_RESULT(do_erase(SESSION_TOKEN), ESCUPDATE_MAINT_OK);
-    CHECK_RESULT(fixture_send_three_chunks(SESSION_TOKEN),
+    CHECK_RESULT(fixture_send_image(SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     fixture.gate.ops.commit_manifest = 0;
     CHECK_RESULT(do_verify(SESSION_TOKEN), ESCUPDATE_MAINT_ERR_MANIFEST);
@@ -1097,7 +1202,7 @@ static void test_commit_callback_direct_failure(void)
     CHECK_RESULT(fixture_handshake(SESSION_NONCE, SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     CHECK_RESULT(do_erase(SESSION_TOKEN), ESCUPDATE_MAINT_OK);
-    CHECK_RESULT(fixture_send_three_chunks(SESSION_TOKEN),
+    CHECK_RESULT(fixture_send_image(SESSION_TOKEN),
                  ESCUPDATE_MAINT_OK);
     fixture.commit_ok = 0u;
 
@@ -1217,7 +1322,12 @@ static void test_null_and_malformed_inputs(void)
 
 int main(void)
 {
-    fixture_image_crc32 = escupdate_crc32(test_image, (uint16_t)IMAGE_LENGTH);
+    uint16_t index;
+
+    for (index = 0u; index < IMAGE_LENGTH; index++) {
+        test_image[index] = (uint8_t)(((uint16_t)index * 5u + 1u) & 0xFFu);
+    }
+    fixture_image_crc32 = escupdate_crc32(test_image, IMAGE_LENGTH);
 
     test_init_and_hello();
     test_lock_requires_confirmed_safe_outputs();
@@ -1225,6 +1335,7 @@ int main(void)
     test_abort_and_link_loss_need_fresh_handshake();
     test_reset_never_restores_normal();
     test_token_nonce_sequence_admission();
+    test_erase_declaration_refused_before_state_change();
     test_verify_is_withheld_until_committed();
     test_run_before_verify_is_refused();
     test_erase_failure_keeps_lock();

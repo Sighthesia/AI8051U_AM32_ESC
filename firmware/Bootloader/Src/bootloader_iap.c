@@ -403,6 +403,50 @@ bootloader_iap_result_t bootloader_iap_read_crc(bootloader_iap_t *iap,
     return BOOTLOADER_IAP_OK;
 }
 
+/* ---- Image identity and reset target ---- */
+
+/*
+ * Read the 16-byte identity record and the three-byte reset LJMP from the
+ * declared image and check them against the manifest.  These are flash reads,
+ * not a second write: the record is ordinary image DATA programmed earlier.
+ * A failed read is READBACK; a metadata mismatch is MANIFEST; a reset target
+ * outside the declared span is RANGE.
+ */
+static bootloader_iap_result_t bootloader_iap_check_image(
+    bootloader_iap_t *iap, const escupdate_manifest_t *manifest)
+{
+    uint8_t record[ESCUPDATE_IDENTITY_LEN];
+    uint8_t reset[3];
+    escupdate_result_t result;
+
+    if (manifest == 0) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    if ((uint32_t)manifest->image_length < ESCUPDATE_IMAGE_MIN_BYTES) {
+        return BOOTLOADER_IAP_ERR_MANIFEST;
+    }
+    if (bootloader_iap_read_raw(iap,
+                                manifest->target_origin
+                                    + ESCUPDATE_IDENTITY_OFFSET,
+                                record, ESCUPDATE_IDENTITY_LEN)
+        != BOOTLOADER_IAP_OK) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+    if (bootloader_iap_read_raw(iap, manifest->target_origin,
+                                reset, 3u) != BOOTLOADER_IAP_OK) {
+        return BOOTLOADER_IAP_ERR_READBACK;
+    }
+
+    result = escupdate_image_check(manifest, record, reset);
+    if (result == ESCUPDATE_OK) {
+        return BOOTLOADER_IAP_OK;
+    }
+    if (result == ESCUPDATE_ERR_RANGE) {
+        return BOOTLOADER_IAP_ERR_RANGE;
+    }
+    return BOOTLOADER_IAP_ERR_MANIFEST;
+}
+
 /* ---- Manifest commit ---- */
 
 bootloader_iap_result_t bootloader_iap_manifest_commit(
@@ -446,6 +490,13 @@ bootloader_iap_result_t bootloader_iap_manifest_commit(
     if (bootloader_iap_bytes_equal(readback, pending_bytes,
                                    ESCUPDATE_MANIFEST_LEN) == 0u) {
         return BOOTLOADER_IAP_ERR_MANIFEST;
+    }
+
+    /* Identity record, reset target and declaration, read from flash before
+     * the marker can become durable. */
+    result = bootloader_iap_check_image(iap, manifest);
+    if (result != BOOTLOADER_IAP_OK) {
+        return result;
     }
 
     /* Full declared-image readback before the commit marker is durable. */
@@ -518,6 +569,9 @@ uint8_t bootloader_iap_boot_check(bootloader_iap_t *iap,
     uint32_t actual_crc;
 
     if (bootloader_iap_manifest_valid(iap, &decoded) != BOOTLOADER_IAP_OK) {
+        return 0u;
+    }
+    if (bootloader_iap_check_image(iap, &decoded) != BOOTLOADER_IAP_OK) {
         return 0u;
     }
     if (bootloader_iap_read_crc(iap, ESCUPDATE_APP_ORIGIN,

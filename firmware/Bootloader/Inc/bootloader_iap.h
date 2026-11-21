@@ -16,7 +16,7 @@
  *   [0x00FFF600, 0x00FFF800)  manifest page       one 512-byte page
  *   [0x00FFF800, 0x01000000)  protected tail      never erased or programmed
  *
- * The 16-byte manifest record lives at 0x00FFF600 and is the only part of the
+ * The 24-byte manifest record lives at 0x00FFF600 and is the only part of the
  * manifest page this module writes.  The tail contains the product settings
  * page; this module has no request that can address it.
  *
@@ -39,10 +39,13 @@
  *     before this module reports success.  A readback failure, a partial
  *     program or a mismatching byte is an error, never a durable ACK.
  *   - Commit reads the pending record, requires it to match the requested
+ *     image, reads the identity record and reset target from the declared
  *     image, reads back the complete declared image and compares its
  *     CRC32/ISO-HDLC, and only then programs the last two bytes of the record
- *     (the commit field).  Bytes 0..13 are never reprogrammed.  The committed
- *     record is read back and decoded field for field before success.
+ *     (the commit field).  Bytes 0..21 are never reprogrammed.  The committed
+ *     record is read back and decoded field for field before success.  A
+ *     failure at or after the marker program is reported as an error; the
+ *     module never claims the durable state and never retries by itself.
  *   - A zero CRC is an ordinary value.  Read completion is reported by the
  *     result code, never by a CRC value, and the CRC output is left untouched
  *     when the read fails.
@@ -78,9 +81,10 @@
 #define BOOTLOADER_IAP_MANIFEST_PAGE_BYTES  BOOTLOADER_IAP_PAGE_BYTES
 #define BOOTLOADER_IAP_PROTECTED_START      0x00FFF800ul
 
-/* Byte offset of the commit field inside the 16-byte manifest record. */
-#define BOOTLOADER_IAP_COMMIT_OFFSET        14u
-#define BOOTLOADER_IAP_COMMIT_BYTES         2u
+/* Byte offset of the commit field inside the manifest record.  One shared
+ * definition: the protocol encoder, this module and the host model use it. */
+#define BOOTLOADER_IAP_COMMIT_OFFSET        ESCUPDATE_MANIFEST_COMMIT_OFFSET
+#define BOOTLOADER_IAP_COMMIT_BYTES         ESCUPDATE_MANIFEST_COMMIT_BYTES
 
 /* Largest single program request.  Matches the maintenance DATA chunk limit. */
 #define BOOTLOADER_IAP_MAX_CHUNK_BYTES      ESCUPDATE_MAX_CHUNK_BYTES
@@ -154,7 +158,7 @@ uint8_t bootloader_iap_app_write_ok(uint32_t address, uint16_t length);
  */
 uint8_t bootloader_iap_app_erase_page_ok(uint32_t page_address);
 
-/* 1 only for the exact 16-byte manifest record start. */
+/* 1 only for the exact 24-byte manifest record start. */
 uint8_t bootloader_iap_manifest_record_ok(uint32_t address, uint16_t length);
 
 /* 1 only for the manifest page origin; no other page may be erased for it. */
@@ -212,24 +216,26 @@ bootloader_iap_result_t bootloader_iap_read_crc(bootloader_iap_t *iap,
                                                 uint32_t *crc32);
 
 /*
- * Commit last: require the pending record on flash to match `manifest`, verify
- * the complete declared image by readback CRC, program only bytes 14..15 of
- * the record, then read back and decode the full record.  The latch is revoked
- * at entry and is never restored here.
+ * Commit last: require the pending record on flash to match `manifest`, check
+ * the image identity record at APP_ORIGIN + 0x200, the reset target and the
+ * manifest declaration, verify the complete declared image by readback CRC,
+ * program only the two commit bytes, then read back and decode the full
+ * record.  The latch is revoked at entry and is never restored here.
  */
 bootloader_iap_result_t bootloader_iap_manifest_commit(
     bootloader_iap_t *iap, const escupdate_manifest_t *manifest);
 
-/* Read and decode the 16-byte record.  Pending or torn bytes are refused. */
+/* Read and decode the 24-byte record.  Pending or torn bytes are refused. */
 bootloader_iap_result_t bootloader_iap_manifest_valid(
     bootloader_iap_t *iap, escupdate_manifest_t *manifest);
 
 /*
  * Boot decision, independent of any live session: 1 only when the record
- * decodes as committed and a full declared-image readback CRC matches.  Any
- * read failure, pending/torn record or CRC mismatch returns 0 and the caller
- * must stay in the loader.  When `manifest` is non-null it receives the
- * decoded committed record on success.
+ * decodes as committed, the identity record and reset target agree with the
+ * declared image and a full declared-image readback CRC matches.  Any read
+ * failure, pending/torn record, identity mismatch or CRC mismatch returns 0
+ * and the caller must stay in the loader.  When `manifest` is non-null it
+ * receives the decoded committed record on success.
  */
 uint8_t bootloader_iap_boot_check(bootloader_iap_t *iap,
                                   escupdate_manifest_t *manifest);

@@ -34,6 +34,8 @@ static void loader_transaction_clear_message(escupdate_message_t *msg)
     msg->sequence = 0u;
     msg->offset = 0ul;
     msg->length = 0u;
+    msg->target_origin = ESCUPDATE_APP_ORIGIN;
+    msg->image_abi = ESCUPDATE_IMAGE_ABI;
 }
 
 /* ---- Boot-window read bridge: the RAM model is the byte source ---- */
@@ -78,7 +80,8 @@ static escupdate_maint_io_result_t loader_transaction_safe_outputs(
  * only when the invalidation readback and the whole app erase succeeded.
  */
 static escupdate_maint_io_result_t loader_transaction_erase_app(
-    void *context, uint16_t image_length, uint32_t image_crc32)
+    void *context, uint16_t image_length, uint32_t image_crc32,
+    uint32_t target_origin, uint16_t image_abi)
 {
     loader_transaction_t *transaction;
     escupdate_manifest_t current;
@@ -104,6 +107,8 @@ static escupdate_maint_io_result_t loader_transaction_erase_app(
     pending.image_length = image_length;
     pending.crc32 = image_crc32;
     pending.generation = transaction->generation;
+    pending.target_origin = target_origin;
+    pending.image_abi = image_abi;
 
     if (iap_manifest_invalidate(&transaction->model, &pending) != IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
@@ -165,9 +170,37 @@ static escupdate_maint_io_result_t loader_transaction_verify_app(
     return ESCUPDATE_MAINT_IO_DURABLE;
 }
 
+/*
+ * Read the identity record and reset target from the modeled image and check
+ * them against the manifest.  The RAM model deliberately owns only manifest
+ * sequencing; this is the live-path G6 metadata check.
+ */
+static uint8_t loader_transaction_image_ok(
+    loader_transaction_t *transaction, const escupdate_manifest_t *manifest)
+{
+    uint8_t record[ESCUPDATE_IDENTITY_LEN];
+    uint8_t reset[3];
+
+    if (manifest->image_length < ESCUPDATE_IMAGE_MIN_BYTES) {
+        return 0u;
+    }
+    if (iap_read_bytes(&transaction->model,
+                       manifest->target_origin + ESCUPDATE_IDENTITY_OFFSET,
+                       record, ESCUPDATE_IDENTITY_LEN) != IAP_OK) {
+        return 0u;
+    }
+    if (iap_read_bytes(&transaction->model, manifest->target_origin,
+                       reset, 3u) != IAP_OK) {
+        return 0u;
+    }
+    return (uint8_t)(escupdate_image_check(manifest, record, reset)
+                     == ESCUPDATE_OK ? 1u : 0u);
+}
+
 /* Write the committed record last and decode its readback. */
 static escupdate_maint_io_result_t loader_transaction_commit_manifest(
-    void *context, uint16_t image_length, uint32_t image_crc32)
+    void *context, uint16_t image_length, uint32_t image_crc32,
+    uint32_t target_origin, uint16_t image_abi)
 {
     loader_transaction_t *transaction;
     escupdate_manifest_t manifest;
@@ -181,7 +214,12 @@ static escupdate_maint_io_result_t loader_transaction_commit_manifest(
     manifest.image_length = image_length;
     manifest.crc32 = image_crc32;
     manifest.generation = transaction->generation;
+    manifest.target_origin = target_origin;
+    manifest.image_abi = image_abi;
 
+    if (loader_transaction_image_ok(transaction, &manifest) == 0u) {
+        return ESCUPDATE_MAINT_IO_FAILED;
+    }
     if (iap_manifest_commit(&transaction->model, &manifest) != IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
@@ -196,6 +234,12 @@ static escupdate_maint_io_result_t loader_transaction_confirm_run(void *context)
 
     transaction = (loader_transaction_t *)context;
     if (transaction == 0) {
+        return ESCUPDATE_MAINT_IO_FAILED;
+    }
+    if (iap_manifest_valid(&transaction->model, &manifest) != IAP_OK) {
+        return ESCUPDATE_MAINT_IO_FAILED;
+    }
+    if (loader_transaction_image_ok(transaction, &manifest) == 0u) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
     if (iap_boot_decision(&transaction->model, &manifest) != IAP_BOOT_RUN_APP) {

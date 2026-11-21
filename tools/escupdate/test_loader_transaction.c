@@ -47,10 +47,10 @@
 #define SESSION_NONCE       0x1234u
 #define SECOND_NONCE        0x2345u
 #define THIRD_NONCE         0x3456u
-#define IMAGE_LENGTH        64u
+#define IMAGE_LENGTH        ((uint16_t)ESCUPDATE_IMAGE_MIN_BYTES)
 #define FIRST_CHUNK         22u
 #define SECOND_CHUNK        22u
-#define THIRD_CHUNK         20u
+#define THIRD_CHUNK         22u
 
 #define BOOT_DEADLINE       ((uint32_t)BOOT_WINDOW_TIMEOUT_US)
 #define APP_PAGES           ((uint32_t)((ESCUPDATE_APP_LIMIT \
@@ -64,28 +64,8 @@ static const uint8_t other_uid[7] = {
     0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u, 0x78u
 };
 
-static const uint8_t image_a[IMAGE_LENGTH] = {
-    0x00u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u,
-    0x08u, 0x09u, 0x0Au, 0x0Bu, 0x0Cu, 0x0Du, 0x0Eu, 0x0Fu,
-    0x10u, 0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u,
-    0x18u, 0x19u, 0x1Au, 0x1Bu, 0x1Cu, 0x1Du, 0x1Eu, 0x1Fu,
-    0x20u, 0x21u, 0x22u, 0x23u, 0x24u, 0x25u, 0x26u, 0x27u,
-    0x28u, 0x29u, 0x2Au, 0x2Bu, 0x2Cu, 0x2Du, 0x2Eu, 0x2Fu,
-    0x30u, 0x31u, 0x32u, 0x33u, 0x34u, 0x35u, 0x36u, 0x37u,
-    0x38u, 0x39u, 0x3Au, 0x3Bu, 0x3Cu, 0x3Du, 0x3Eu, 0x3Fu
-};
-
-/* Same length, different content: a second generation of the same image. */
-static const uint8_t image_b[IMAGE_LENGTH] = {
-    0x80u, 0x81u, 0x82u, 0x83u, 0x84u, 0x85u, 0x86u, 0x87u,
-    0x88u, 0x89u, 0x8Au, 0x8Bu, 0x8Cu, 0x8Du, 0x8Eu, 0x8Fu,
-    0x90u, 0x91u, 0x92u, 0x93u, 0x94u, 0x95u, 0x96u, 0x97u,
-    0x98u, 0x99u, 0x9Au, 0x9Bu, 0x9Cu, 0x9Du, 0x9Eu, 0x9Fu,
-    0xA0u, 0xA1u, 0xA2u, 0xA3u, 0xA4u, 0xA5u, 0xA6u, 0xA7u,
-    0xA8u, 0xA9u, 0xAAu, 0xABu, 0xACu, 0xADu, 0xAEu, 0xAFu,
-    0xB0u, 0xB1u, 0xB2u, 0xB3u, 0xB4u, 0xB5u, 0xB6u, 0xB7u,
-    0xB8u, 0xB9u, 0xBAu, 0xBBu, 0xBCu, 0xBDu, 0xBEu, 0xBFu
-};
+static uint8_t image_a[IMAGE_LENGTH];
+static uint8_t image_b[IMAGE_LENGTH];
 
 /* One decoded reply plus the raw frame it came from. */
 typedef struct peer_reply {
@@ -232,6 +212,8 @@ static void flash_manifest(uint16_t length, uint32_t crc32, uint16_t generation,
     manifest.image_length = length;
     manifest.crc32 = crc32;
     manifest.generation = generation;
+    manifest.target_origin = ESCUPDATE_APP_ORIGIN;
+    manifest.image_abi = ESCUPDATE_IMAGE_ABI;
 
     if (committed != 0u) {
         CHECK(escupdate_manifest_encode_committed(&manifest, raw,
@@ -319,7 +301,13 @@ static uint8_t payload_erase(uint8_t *out, uint16_t token, uint16_t length,
     out[5] = (uint8_t)((crc32 >> 8) & 0xFFul);
     out[6] = (uint8_t)((crc32 >> 16) & 0xFFul);
     out[7] = (uint8_t)((crc32 >> 24) & 0xFFul);
-    return 8u;
+    out[8] = (uint8_t)(ESCUPDATE_APP_ORIGIN & 0xFFul);
+    out[9] = (uint8_t)((ESCUPDATE_APP_ORIGIN >> 8) & 0xFFul);
+    out[10] = (uint8_t)((ESCUPDATE_APP_ORIGIN >> 16) & 0xFFul);
+    out[11] = (uint8_t)((ESCUPDATE_APP_ORIGIN >> 24) & 0xFFul);
+    out[12] = (uint8_t)(ESCUPDATE_IMAGE_ABI & 0xFFu);
+    out[13] = (uint8_t)(ESCUPDATE_IMAGE_ABI >> 8);
+    return ESCBUS_MAINT_ERASE_LEN;
 }
 
 static uint8_t payload_data(uint8_t *out, uint16_t token, uint16_t sequence,
@@ -515,32 +503,75 @@ static uint8_t peer_run(uint16_t token, uint32_t now, peer_reply_t *out)
     return out->ack.status;
 }
 
-/* LOCK+HELLO+ENTER+ERASE+DATA*3+VERIFY+RUN over wire bytes; 1 on success. */
+static uint8_t send_image_chunks(uint16_t token, const uint8_t *image,
+                                 uint32_t now)
+{
+    uint16_t chunk;
+    uint16_t offset;
+    uint16_t sequence;
+    uint8_t status;
+
+    offset = 0u;
+    sequence = 1u;
+    while (offset < IMAGE_LENGTH) {
+        chunk = (uint16_t)(IMAGE_LENGTH - offset);
+        if (chunk > (uint16_t)ESCBUS_MAINT_DATA_MAX_CHUNK) {
+            chunk = (uint16_t)ESCBUS_MAINT_DATA_MAX_CHUNK;
+        }
+        status = peer_data(token, sequence, (uint32_t)offset,
+                           &image[offset], (uint8_t)chunk, now, &reply);
+        if (status != ESCBUS_MAINT_STATUS_ACCEPTED) {
+            return 0u;
+        }
+        offset = (uint16_t)(offset + chunk);
+        sequence++;
+    }
+    return 1u;
+}
+
+/* LOCK+HELLO+ENTER+ERASE+DATA*all+VERIFY+RUN over wire bytes; 1 on success. */
+static uint8_t send_remaining_chunks(uint16_t token, const uint8_t *image,
+                                     uint16_t start_offset,
+                                     uint16_t start_sequence, uint32_t now)
+{
+    uint16_t chunk;
+    uint16_t offset;
+    uint16_t sequence;
+    uint8_t status;
+
+    offset = start_offset;
+    sequence = start_sequence;
+    while (offset < IMAGE_LENGTH) {
+        chunk = (uint16_t)(IMAGE_LENGTH - offset);
+        if (chunk > (uint16_t)ESCBUS_MAINT_DATA_MAX_CHUNK) {
+            chunk = (uint16_t)ESCBUS_MAINT_DATA_MAX_CHUNK;
+        }
+        status = peer_data(token, sequence, (uint32_t)offset,
+                           &image[offset], (uint8_t)chunk, now, &reply);
+        if (status != ESCBUS_MAINT_STATUS_ACCEPTED) {
+            return 0u;
+        }
+        offset = (uint16_t)(offset + chunk);
+        sequence++;
+    }
+    return 1u;
+}
+
 static uint8_t full_update(const uint8_t *image, uint16_t nonce, uint32_t now)
 {
     uint16_t token;
     uint32_t crc32;
 
-    crc32 = escupdate_crc32(image, (uint16_t)IMAGE_LENGTH);
+    crc32 = escupdate_crc32(image, IMAGE_LENGTH);
     token = open_session(nonce, now);
     if (token == 0u) {
         return 0u;
     }
-    if (peer_erase(token, (uint16_t)IMAGE_LENGTH, crc32, now, &reply)
+    if (peer_erase(token, IMAGE_LENGTH, crc32, now, &reply)
         != ESCBUS_MAINT_STATUS_ACCEPTED) {
         return 0u;
     }
-    if (peer_data(token, 1u, 0ul, image, FIRST_CHUNK, now, &reply)
-        != ESCBUS_MAINT_STATUS_ACCEPTED) {
-        return 0u;
-    }
-    if (peer_data(token, 2u, (uint32_t)FIRST_CHUNK, image + FIRST_CHUNK,
-                  SECOND_CHUNK, now, &reply) != ESCBUS_MAINT_STATUS_ACCEPTED) {
-        return 0u;
-    }
-    if (peer_data(token, 3u, (uint32_t)(FIRST_CHUNK + SECOND_CHUNK),
-                  image + FIRST_CHUNK + SECOND_CHUNK, THIRD_CHUNK, now, &reply)
-        != ESCBUS_MAINT_STATUS_ACCEPTED) {
+    if (send_image_chunks(token, image, now) == 0u) {
         return 0u;
     }
     if (peer_verify(token, now, &reply) != ESCBUS_MAINT_STATUS_VERIFIED) {
@@ -658,16 +689,9 @@ static void test_loader_maintenance_after_deadline(void)
     CHECK_U8(loader_transaction_force_zero(&transaction), 1u);
     CHECK_U8(loader_transaction_normal_allowed(&transaction), 0u);
 
-    CHECK_U8(peer_erase(token, (uint16_t)IMAGE_LENGTH, crc32, late, &reply),
+    CHECK_U8(peer_erase(token, IMAGE_LENGTH, crc32, late, &reply),
              ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(peer_data(token, 1u, 0ul, image_a, FIRST_CHUNK, late, &reply),
-             ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(peer_data(token, 2u, (uint32_t)FIRST_CHUNK, image_a + FIRST_CHUNK,
-                       SECOND_CHUNK, late, &reply),
-             ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(peer_data(token, 3u, (uint32_t)(FIRST_CHUNK + SECOND_CHUNK),
-                       image_a + FIRST_CHUNK + SECOND_CHUNK, THIRD_CHUNK,
-                       late, &reply), ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(send_image_chunks(token, image_a, late), 1u);
     CHECK_U8(peer_verify(token, late, &reply),
              ESCBUS_MAINT_STATUS_VERIFIED);
     /* VERIFIED is not a start permission; only the COMMITTED RUN reply is. */
@@ -954,8 +978,8 @@ static void test_update_transaction(void)
     CHECK_U8(reply.ack.series, 0u);
     /* The manifest page plus every application page were erased. */
     CHECK_U32(transaction.model.erase_pages_ok, APP_PAGES + 1ul);
-    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[14], 0xFFu);
-    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[15], 0xFFu);
+    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[ESCUPDATE_MANIFEST_COMMIT_OFFSET], 0xFFu);
+    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u], 0xFFu);
     /* The pending record is the only programmed data so far. */
     written = transaction.model.programmed_bytes;
 
@@ -980,8 +1004,14 @@ static void test_update_transaction(void)
                        now_us(), &reply);
     CHECK_U8(status, ESCBUS_MAINT_STATUS_ACCEPTED);
     CHECK_U8(reply.ack.series, 3u);
+    written = transaction.model.programmed_bytes;
+    CHECK_U8(send_remaining_chunks(token, image_a,
+                                   (uint16_t)(FIRST_CHUNK + SECOND_CHUNK
+                                              + THIRD_CHUNK),
+                                   4u, now_us()), 1u);
     CHECK_U32(transaction.model.programmed_bytes,
-              written + (uint32_t)IMAGE_LENGTH);
+              written + (uint32_t)(IMAGE_LENGTH - FIRST_CHUNK
+                                   - SECOND_CHUNK - THIRD_CHUNK));
     CHECK_BYTES(flash_at(ESCUPDATE_APP_ORIGIN), image_a,
                 (uint16_t)IMAGE_LENGTH);
 
@@ -1001,8 +1031,8 @@ static void test_update_transaction(void)
     CHECK_U16(manifest.image_length, (uint16_t)IMAGE_LENGTH);
     CHECK_U32(manifest.crc32, crc32);
     CHECK_U16(manifest.generation, 1u);
-    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[14], 0x5Au);
-    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[15], 0xA5u);
+    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[ESCUPDATE_MANIFEST_COMMIT_OFFSET], 0x5Au);
+    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u], 0xA5u);
 
     /* RUN is a model-level permission only; nothing jumps. */
     status = peer_run(token, now_us(), &reply);
@@ -1029,6 +1059,77 @@ static void test_update_transaction(void)
     CHECK_U8(loader_transaction_force_zero(&transaction), 1u);
     CHECK_U8(loader_transaction_poll(&transaction, now_us() + BOOT_DEADLINE),
              BOOT_WINDOW_BOOT_APP);
+}
+
+/*
+ * Commit-marker uncertainty: the marker program is durable, its readback
+ * fails.  The live VERIFY reply must not be VERIFIED/COMMITTED, the same
+ * session must not replay into any durable callback, and an independent boot
+ * must decide from the bytes actually on flash.
+ */
+static void test_commit_readback_uncertainty(void)
+{
+    escupdate_manifest_t manifest;
+    uint16_t token;
+    uint32_t crc32;
+    uint32_t programmed_after;
+    uint32_t erased_after;
+
+    txn_start();
+    crc32 = escupdate_crc32(image_a, IMAGE_LENGTH);
+    token = open_session(SESSION_NONCE, now_us());
+    CHECK(token != 0u);
+    CHECK_U8(peer_erase(token, IMAGE_LENGTH, crc32, now_us(), &reply),
+             ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(send_image_chunks(token, image_a, now_us()), 1u);
+
+    /* Four reads succeed (identity, reset, pending record, full-image CRC);
+     * the marker program succeeds; its readback is the next read and fails. */
+    iap_model_fail_reads_after(&transaction.model, 5ul);
+    CHECK_U8(peer_verify(token, now_us(), &reply),
+             ESCBUS_MAINT_ERR_MANIFEST);
+    CHECK_U8(reply.ack.status != ESCBUS_MAINT_STATUS_VERIFIED, 1u);
+    CHECK_U8(reply.ack.status != ESCBUS_MAINT_STATUS_COMMITTED, 1u);
+    CHECK_U8(loader_transaction_run_permitted(&transaction), 0u);
+    CHECK_U8(loader_transaction_force_zero(&transaction), 1u);
+    CHECK_U8(loader_transaction_normal_allowed(&transaction), 0u);
+
+    /* The marker itself did become durable; only the confirmation is unknown. */
+    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[ESCUPDATE_MANIFEST_COMMIT_OFFSET],
+             0x5Au);
+    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[
+                 ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u], 0xA5u);
+    CHECK(escupdate_manifest_decode(flash_at(ESCUPDATE_APP_LIMIT),
+                                    ESCUPDATE_MANIFEST_LEN,
+                                    &manifest) == ESCUPDATE_OK);
+    CHECK_U32(manifest.crc32, crc32);
+
+    programmed_after = transaction.model.programmed_bytes;
+    erased_after = transaction.model.erase_pages_ok;
+    iap_model_faults_clear(&transaction.model);
+
+    /* The session is locked: no RUN, VERIFY, ERASE or DATA replay reaches a
+     * durable callback. */
+    CHECK_U8(peer_run(token, now_us(), &reply), ESCBUS_MAINT_ERR_STATE);
+    CHECK_U8(peer_verify(token, now_us(), &reply), ESCBUS_MAINT_ERR_STATE);
+    CHECK_U8(peer_erase(token, IMAGE_LENGTH, crc32, now_us(), &reply),
+             ESCBUS_MAINT_ERR_STATE);
+    CHECK_U8(peer_data(token, 1u, 0ul, image_a, FIRST_CHUNK, now_us(), &reply),
+             ESCBUS_MAINT_ERR_STATE);
+    CHECK_U32(transaction.model.programmed_bytes, programmed_after);
+    CHECK_U32(transaction.model.erase_pages_ok, erased_after);
+
+    /* Independent boot: the durable marker plus the intact image boots; a
+     * later corruption is judged only from flash and stays in the loader. */
+    loader_transaction_power_cycle(&transaction, now_us());
+    CHECK_U8(loader_transaction_poll(&transaction, now_us() + BOOT_DEADLINE),
+             BOOT_WINDOW_BOOT_APP);
+
+    loader_transaction_power_cycle(&transaction, now_us());
+    flash_at(ESCUPDATE_APP_ORIGIN)[4] =
+        (uint8_t)(flash_at(ESCUPDATE_APP_ORIGIN)[4] ^ 0x01u);
+    CHECK_U8(loader_transaction_poll(&transaction, now_us() + BOOT_DEADLINE),
+             BOOT_WINDOW_BOOT_LOADER);
 }
 
 static void test_command_guards(void)
@@ -1093,16 +1194,9 @@ static void test_crc_mismatch_locks(void)
 
     token = open_session(SESSION_NONCE, now_us());
     CHECK(token != 0u);
-    CHECK_U8(peer_erase(token, (uint16_t)IMAGE_LENGTH, wrong_crc32, now_us(),
-                        &reply), ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(peer_data(token, 1u, 0ul, image_a, FIRST_CHUNK, now_us(), &reply),
+    CHECK_U8(peer_erase(token, IMAGE_LENGTH, wrong_crc32, now_us(), &reply),
              ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(peer_data(token, 2u, (uint32_t)FIRST_CHUNK, image_a + FIRST_CHUNK,
-                       SECOND_CHUNK, now_us(), &reply),
-             ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(peer_data(token, 3u, (uint32_t)(FIRST_CHUNK + SECOND_CHUNK),
-                       image_a + FIRST_CHUNK + SECOND_CHUNK, THIRD_CHUNK,
-                       now_us(), &reply), ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(send_image_chunks(token, image_a, now_us()), 1u);
 
     /* The readback CRC does not match the declared CRC: fail closed. */
     CHECK_U8(peer_verify(token, now_us(), &reply), ESCBUS_MAINT_ERR_CRC);
@@ -1294,8 +1388,8 @@ static void test_torn_manifest(void)
     CHECK(escupdate_manifest_decode(flash_at(ESCUPDATE_APP_LIMIT),
                                     ESCUPDATE_MANIFEST_LEN,
                                     &manifest) == ESCUPDATE_ERR_MANIFEST);
-    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[14], 0xFFu);
-    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[15], 0xFFu);
+    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[ESCUPDATE_MANIFEST_COMMIT_OFFSET], 0xFFu);
+    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u], 0xFFu);
     CHECK_TAIL_PRESERVED();
 
     /* Scenario C: the image is complete but the commit marker write is torn.
@@ -1305,21 +1399,14 @@ static void test_torn_manifest(void)
     CHECK(token != 0u);
     CHECK_U8(peer_erase(token, (uint16_t)IMAGE_LENGTH, crc32_a, now_us(),
                         &reply), ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(peer_data(token, 1u, 0ul, image_a, FIRST_CHUNK, now_us(), &reply),
-             ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(peer_data(token, 2u, (uint32_t)FIRST_CHUNK, image_a + FIRST_CHUNK,
-                       SECOND_CHUNK, now_us(), &reply),
-             ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(peer_data(token, 3u, (uint32_t)(FIRST_CHUNK + SECOND_CHUNK),
-                       image_a + FIRST_CHUNK + SECOND_CHUNK, THIRD_CHUNK,
-                       now_us(), &reply), ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(send_image_chunks(token, image_a, now_us()), 1u);
     iap_model_cut_writes_after(&transaction.model, 0ul);
     CHECK_U8(peer_verify(token, now_us(), &reply), ESCBUS_MAINT_ERR_MANIFEST);
     CHECK_U8(loader_transaction_run_permitted(&transaction), 0u);
     CHECK_U8(peer_run(token, now_us(), &reply), ESCBUS_MAINT_ERR_STATE);
     iap_model_faults_clear(&transaction.model);
-    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[14], 0xFFu);
-    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[15], 0xFFu);
+    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[ESCUPDATE_MANIFEST_COMMIT_OFFSET], 0xFFu);
+    CHECK_U8(flash_at(ESCUPDATE_APP_LIMIT)[ESCUPDATE_MANIFEST_COMMIT_OFFSET + 1u], 0xFFu);
     CHECK_BYTES(flash_at(ESCUPDATE_APP_ORIGIN), image_a,
                 (uint16_t)IMAGE_LENGTH);
     loader_transaction_power_cycle(&transaction, now_us());
@@ -1346,14 +1433,7 @@ static void test_second_generation(void)
                         &reply), ESCBUS_MAINT_STATUS_ACCEPTED);
     /* Invalidating the old image revokes the earlier RUN permission. */
     CHECK_U8(loader_transaction_run_permitted(&transaction), 0u);
-    CHECK_U8(peer_data(token, 1u, 0ul, image_b, FIRST_CHUNK, now_us(), &reply),
-             ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(peer_data(token, 2u, (uint32_t)FIRST_CHUNK, image_b + FIRST_CHUNK,
-                       SECOND_CHUNK, now_us(), &reply),
-             ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(peer_data(token, 3u, (uint32_t)(FIRST_CHUNK + SECOND_CHUNK),
-                       image_b + FIRST_CHUNK + SECOND_CHUNK, THIRD_CHUNK,
-                       now_us(), &reply), ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(send_image_chunks(token, image_b, now_us()), 1u);
     CHECK_U8(peer_verify(token, now_us(), &reply),
              ESCBUS_MAINT_STATUS_VERIFIED);
     CHECK_U8(peer_run(token, now_us(), &reply), ESCBUS_MAINT_STATUS_COMMITTED);
@@ -1372,14 +1452,34 @@ static void test_second_generation(void)
              BOOT_WINDOW_BOOT_APP);
 }
 
+static void build_image(uint8_t *data, uint8_t seed)
+{
+    uint16_t index;
+
+    for (index = 0u; index < IMAGE_LENGTH; index++) {
+        data[index] = (uint8_t)(((uint16_t)index * 3u + seed) & 0xFFu);
+    }
+    data[0] = ESCUPDATE_RESET_OPCODE;
+    data[1] = 0x10u;
+    data[2] = 0x03u;
+    CHECK(escupdate_identity_encode(ESCUPDATE_APP_ORIGIN,
+                                    ESCUPDATE_IMAGE_ABI,
+                                    &data[ESCUPDATE_IDENTITY_OFFSET],
+                                    ESCUPDATE_IDENTITY_LEN) == ESCUPDATE_OK);
+}
+
 int main(void)
 {
+    build_image(image_a, 0x11u);
+    build_image(image_b, 0x91u);
+
     test_idle_high_deadline();
     test_loader_maintenance_after_deadline();
     test_identity_and_frame_hygiene();
     test_enter_gate_and_hold();
     test_non_target_silence();
     test_update_transaction();
+    test_commit_readback_uncertainty();
     test_command_guards();
     test_crc_mismatch_locks();
     test_durable_ack();

@@ -89,12 +89,17 @@ static void test_timer_32bit_wrap(void)
 static void test_read_range_manifest(void)
 {
     /* The fixed committed-manifest record is the only read at APP_LIMIT. */
-    CHECK(bootloader_read_range_ok(0x00FFF600ul, 16u) == 1u);
-    CHECK(bootloader_read_range_ok(0x00FFF600ul, 15u) == 0u);
-    CHECK(bootloader_read_range_ok(0x00FFF600ul, 17u) == 0u);
+    CHECK(bootloader_read_range_ok(0x00FFF600ul,
+                                   ESCUPDATE_MANIFEST_LEN) == 1u);
+    CHECK(bootloader_read_range_ok(
+              0x00FFF600ul, (uint16_t)(ESCUPDATE_MANIFEST_LEN - 1u)) == 0u);
+    CHECK(bootloader_read_range_ok(
+              0x00FFF600ul, (uint16_t)(ESCUPDATE_MANIFEST_LEN + 1u)) == 0u);
     CHECK(bootloader_read_range_ok(0x00FFF600ul, 32u) == 0u);
-    CHECK(bootloader_read_range_ok(0x00FFF601ul, 16u) == 0u);
-    CHECK(bootloader_read_range_ok(0x00FFF5FFul, 16u) == 0u);
+    CHECK(bootloader_read_range_ok(
+              0x00FFF601ul, ESCUPDATE_MANIFEST_LEN) == 0u);
+    CHECK(bootloader_read_range_ok(
+              0x00FFF5FFul, ESCUPDATE_MANIFEST_LEN) == 0u);
     CHECK(bootloader_read_range_ok(0x00FFF60Ful, 1u) == 0u);
 }
 
