@@ -15,4 +15,9 @@ description: Project-specific ESC update contract traps and dry-run verification
 
 - The host planner must import `firmware/DirectApp/tools/image_manifest.py`; do not create another HEX parser.
 - Registry entries require manually recorded UID/provenance and exact label/motor/Node mapping. Empty registry means no selectable target.
-- `--dry-run` must report `transport_opened=false` and `isp_called=false`; the transport entry point must raise rather than open a port.
+- `--dry-run` reports `transport_opened=false` and `isp_called=false`. Exercise updater transport with injected in-memory links for offline acceptance.
+
+## Bound Transfer Fixtures
+
+- After ERASE, assert admission before entering a DATA loop. Stop the fixture on a failed transition or unchanged offset and cap the number of iterations.
+- The G6 v2 migration exposed a loop in `test_escupdate_protocol.c` when a legacy ERASE fixture was refused and `received` never advanced. The bounded loop in `372b512` passed the strict update suite with 13,380 checks. Limit host test runtime and diagnostic output during protocol migrations.

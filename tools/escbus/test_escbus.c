@@ -1119,6 +1119,8 @@ static void test_maint_decode_requests(void)
     eq_int(erase.token, ESCBUS_GEN_MAINT_TOKEN, "ERASE token");
     eq_int(erase.image_length, ESCBUS_GEN_MAINT_IMAGE_LENGTH, "ERASE 镜像长度是独立字段");
     ok(erase.image_crc32 == ESCBUS_GEN_MAINT_IMAGE_CRC, "ERASE 镜像 CRC 是独立字段");
+    ok(erase.target_origin == ESCBUS_GEN_MAINT_IMAGE_ORIGIN, "ERASE 声明的 origin 独立解码");
+    eq_int(erase.image_abi, ESCBUS_GEN_MAINT_IMAGE_ABI, "ERASE 声明的 image ABI 独立解码");
 
     eq_int(escbus_maint_decode_data(escbus_gen_maint_payload[MV_DATA4],
                                     escbus_gen_maint_payload_len[MV_DATA4], &data), 1,
@@ -1183,8 +1185,9 @@ static void test_maint_reject_lengths(void)
     eq_int(escbus_maint_decode_hello(buf, 9u, &hello), 0, "HELLO 多一字节拒绝");
     eq_int(escbus_maint_decode_enter(buf, 9u, &enter), 0, "ENTER 短一字节拒绝");
     eq_int(escbus_maint_decode_enter(buf, 11u, &enter), 0, "ENTER 多一字节拒绝");
-    eq_int(escbus_maint_decode_erase(buf, 7u, &erase), 0, "ERASE 短一字节拒绝");
-    eq_int(escbus_maint_decode_erase(buf, 9u, &erase), 0, "ERASE 多一字节拒绝");
+    eq_int(escbus_maint_decode_erase(buf, 8u, &erase), 0, "旧 8 字节 ERASE 拒绝");
+    eq_int(escbus_maint_decode_erase(buf, 13u, &erase), 0, "ERASE 短一字节拒绝");
+    eq_int(escbus_maint_decode_erase(buf, 15u, &erase), 0, "ERASE 多一字节拒绝");
     eq_int(escbus_maint_decode_token(buf, 1u, &token), 0, "VERIFY/RUN 短一字节拒绝");
     eq_int(escbus_maint_decode_token(buf, 3u, &token), 0, "VERIFY/RUN 多一字节拒绝");
     eq_int(escbus_maint_decode_empty(buf, 1u), 0, "ABORT/EXIT 非空拒绝");
@@ -1345,9 +1348,12 @@ static void test_maint_ack(void)
     buf[1] = 0x04u;
     eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
            "ACK 未知 status 0x04 拒绝");
-    buf[1] = 0x1Cu;
+    buf[1] = ESCBUS_MAINT_ERR_DECLARATION;
+    eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 1,
+           "ACK status 0x1C 是已知错误");
+    buf[1] = 0x1Du;
     eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
-           "ACK 未知 status 0x1C 拒绝");
+           "ACK 未知 status 0x1D 拒绝");
     buf[1] = 0xFFu;
     eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
            "ACK status 0xFF 拒绝");
@@ -1397,10 +1403,13 @@ static void test_maint_status_rule(void)
     eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_RANGE), 1, "ERR_RANGE 是失败");
     eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_CRC), 1, "ERR_CRC 是失败");
     eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_MANIFEST), 1, "ERR_MANIFEST 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_DECLARATION), 1,
+           "ERR_DECLARATION 是失败");
 
     eq_int(escbus_maint_status_known(0x04u), 0, "未知 status 0x04 不认识");
     eq_int(escbus_maint_status_known(0x0Fu), 0, "未知 status 0x0F 不认识");
-    eq_int(escbus_maint_status_known(0x1Cu), 0, "未知 status 0x1C 不认识");
+    eq_int(escbus_maint_status_known(0x1Cu), 1, "status 0x1C 是已知错误");
+    eq_int(escbus_maint_status_known(0x1Du), 0, "未知 status 0x1D 不认识");
 
     /* 只有 VERIFIED/COMMITTED 才越过“已提交”这条线；ACCEPTED 与 CRC_MATCHED 不越过。 */
     ok(ESCBUS_MAINT_STATUS_ACCEPTED < ESCBUS_MAINT_STATUS_VERIFIED,
@@ -1565,7 +1574,7 @@ static void test_maint_payload_lengths(void)
     eq_int(ESCBUS_MAINT_LOCK_LEN, 1u, "LOCK 载荷 1 字节");
     eq_int(ESCBUS_MAINT_HELLO_LEN, 8u, "HELLO 载荷 8 字节 (node1+uid7)");
     eq_int(ESCBUS_MAINT_ENTER_LEN, 10u, "ENTER 载荷 10 字节 (node1+uid7+nonce2)");
-    eq_int(ESCBUS_MAINT_ERASE_LEN, 8u, "ERASE 载荷 8 字节 (token2+len2+crc4)");
+    eq_int(ESCBUS_MAINT_ERASE_LEN, 14u, "ERASE 载荷 14 字节 (token2+len2+crc4+origin4+abi2)");
     eq_int(ESCBUS_MAINT_TOKEN_LEN, 2u, "VERIFY/RUN 载荷 2 字节");
     eq_int(ESCBUS_MAINT_EMPTY_LEN, 0u, "ABORT/EXIT 载荷 0 字节");
     eq_int(ESCBUS_MAINT_ACK_LEN, 14u, "ACK 载荷 14 字节 (5+token2+uid7)");
