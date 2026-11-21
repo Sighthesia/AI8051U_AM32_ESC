@@ -23,6 +23,7 @@ UID_BYTES = bytes.fromhex(UID)
 OTHER_UID_BYTES = bytes.fromhex("AABBCCDDEEFF00")
 FC_DEVICE = 100
 FC_SOURCE = (1, 1)
+GCS_SOURCE = (255, 190)
 
 
 class Image:
@@ -60,7 +61,11 @@ class FakeClock:
 
 
 class FakeLink:
-    """Injected transport.  It never opens a port or imports pymavlink."""
+    """Injected transport.  It never opens a port or imports pymavlink.
+
+    Like ``MavlinkSerialControlLink``, the local source IDs are this GCS's own
+    IDs and differ from the addressed FC target IDs that replies carry.
+    """
 
     def __init__(self, clock, responder=None):
         self.clock = clock
@@ -70,8 +75,10 @@ class FakeLink:
         self.queue = []
         self.fail_send = None
         self.closed = False
-        self.source_system = FC_SOURCE[0]
-        self.source_component = FC_SOURCE[1]
+        self.source_system = GCS_SOURCE[0]
+        self.source_component = GCS_SOURCE[1]
+        self.target_system = FC_SOURCE[0]
+        self.target_component = FC_SOURCE[1]
 
     def send(self, device, payload):
         request = uploader.parse_typed_request(payload)
@@ -863,6 +870,51 @@ class LiveEntryPointTests(unittest.TestCase):
         self.assertFalse(report["hello_enter_observed"])
         self.assertEqual(command_names(fake_link.attempts),
                          ["BEGIN", "ERASE", "DATA:1", "VERIFY", "RUN"])
+
+    def run_live_upload_with_link(self, link):
+        opener = mock.Mock(return_value=link)
+        with mock.patch.object(uploader, "open_mavlink_link", opener), \
+                mock.patch.object(uploader, "validate_image", return_value=LiveImage()), \
+                mock.patch.object(uploader.time, "monotonic", link.clock):
+            report = uploader.run_live_upload(
+                image_path=self.image,
+                registry_path=self.registry,
+                uid=UID,
+                connect="udp:127.0.0.1:14550",
+                device=FC_DEVICE,
+            )
+        opener.assert_called_once()
+        return report
+
+    def test_live_upload_accepts_fc_target_replies_over_gcs_source_forgeries(self):
+        clock = FakeClock()
+
+        def responder(request):
+            # Same shape as the FC answer, but sent with this GCS's own IDs.
+            return [completed(request, source=GCS_SOURCE)] + complete_all(request)
+
+        link = FakeLink(clock, responder)
+        report = self.run_live_upload_with_link(link)
+        self.assertEqual(report.transport_mode, "mavlink-live")
+        self.assertEqual(report.completed_commands,
+                         ("BEGIN", "ERASE", "DATA:1", "VERIFY", "RUN"))
+        self.assertEqual(report.ignored_replies, len(link.attempts))
+        self.assertTrue(link.closed)
+
+    def test_live_upload_rejects_a_full_reply_pair_from_gcs_source_ids(self):
+        clock = FakeClock()
+
+        def responder(request):
+            return [queued(request, source=GCS_SOURCE),
+                    completed(request, source=GCS_SOURCE)]
+
+        link = FakeLink(clock, responder)
+        with self.assertRaises(uploader.UploadError) as caught:
+            self.run_live_upload_with_link(link)
+        self.assertEqual(caught.exception.stage, "BEGIN")
+        self.assertTrue(caught.exception.uncertain)
+        self.assertEqual(command_names(link.attempts), ["BEGIN", "ABORT"])
+        self.assertTrue(link.closed)
 
     def test_live_cli_reports_uncertain_failure_without_success_claim(self):
         clock = FakeClock()

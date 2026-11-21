@@ -933,10 +933,13 @@ def run_live_upload(*, image_path: str | Path, registry_path: str | Path,
         heartbeat_timeout_s=heartbeat_timeout_s,
     )
     try:
+        # Replies come from the addressed FC, so they carry the target
+        # system/component.  ``link.source_system``/``link.source_component``
+        # are this GCS's own local IDs and never match a reply.
         client = UpdateUploader(
             link, device,
             timeouts=timeouts or ResultTimeouts(),
-            expected_source=(link.source_system, link.source_component),
+            expected_source=(link.target_system, link.target_component),
             transport_mode="mavlink-live",
             progress=progress,
         )
