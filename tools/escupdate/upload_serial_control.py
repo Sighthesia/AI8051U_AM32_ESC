@@ -24,6 +24,10 @@ sent in ERASE come from that validated record, never from a CLI flag.
 
 This is software only.  No physical ESC Bus, flight-controller SERIAL_CONTROL
 transfer, reset, or ESC-side update path has been validated here.
+
+The target is selected by UID or by ESC Bus Node (``--uid`` or ``--node``,
+mutually exclusive); a Node resolves the unique matching registry entry and
+then follows exactly the same validation.
 """
 
 from __future__ import annotations
@@ -463,7 +467,7 @@ class SerialControlTransport(Protocol):
 def parse_result_reply(message: SerialControlMessage, device: int,
                        expected_source: tuple[int, int] | None = None) -> UpdateResult | None:
     """Accept only a v2 reply-flagged, echoed-device, exact 20-byte result."""
-    data = _result_envelope_data(message, device, expected_source)
+    data = result_envelope_body(message, device, expected_source)
     if data is None or (data[0] | (data[1] << 8)) != UPDATE_RESULT_WORD:
         return None
     command = data[2]
@@ -486,7 +490,7 @@ def parse_result_reply(message: SerialControlMessage, device: int,
     )
 
 
-def _result_envelope_data(message: SerialControlMessage, device: int,
+def result_envelope_body(message: SerialControlMessage, device: int,
                           expected_source: tuple[int, int] | None = None) -> bytes | None:
     """Return the 20-byte result body for a matching reply envelope."""
     if not isinstance(message, SerialControlMessage):
@@ -511,7 +515,7 @@ def _result_envelope_data(message: SerialControlMessage, device: int,
 def result_envelope_version(message: SerialControlMessage, device: int,
                             expected_source: tuple[int, int] | None = None) -> int | None:
     """Return a matching reply's protocol version, or None if the envelope is foreign."""
-    data = _result_envelope_data(message, device, expected_source)
+    data = result_envelope_body(message, device, expected_source)
     return None if data is None else data[1]
 
 
@@ -935,8 +939,13 @@ class MavlinkSerialControlLink:
     """
 
     def __init__(self, mav: Any, source_system: int, source_component: int,
-                 target_system: int, target_component: int):
+                 target_system: int, target_component: int,
+                 request_parser: Callable[[bytes], Any] | None = None):
         self._mav = mav
+        # The declared v2 request contract this link may carry.  The update
+        # client keeps the update parser; the provisioning CLI injects its own
+        # so every payload still parses as one exact typed request.
+        self._request_parser = request_parser or parse_typed_request
         self.source_system = source_system
         self.source_component = source_component
         self.target_system = target_system
@@ -949,8 +958,8 @@ class MavlinkSerialControlLink:
         data = bytes(payload)
         if not 1 <= len(data) <= SERIAL_CONTROL_MAX_DATA:
             raise ValueError("SERIAL_CONTROL payload length must be 1..70")
-        if parse_typed_request(data) is None:
-            raise ValueError("only the typed FC update request contract may be sent")
+        if self._request_parser(data) is None:
+            raise ValueError("only a typed FC SERIAL_CONTROL request contract may be sent")
         # SERIAL_CONTROL.data is a fixed 70-byte MAVLink array; pymavlink's
         # encoder indexes all 70 entries even when count is smaller.
         wire_data = data + bytes(SERIAL_CONTROL_MAX_DATA - len(data))
@@ -1078,8 +1087,13 @@ def open_mavlink_link(connect: str, *, source_system: int = 255,
                       source_component: int = 190,
                       target_system: int | None = None,
                       target_component: int = 1,
-                      heartbeat_timeout_s: float = 10.0) -> MavlinkSerialControlLink:
-    """Open a real MAVLink connection.  Only ``main(--live)`` calls this."""
+                      heartbeat_timeout_s: float = 10.0,
+                      request_parser: Callable[[bytes], Any] | None = None) -> MavlinkSerialControlLink:
+    """Open a real MAVLink connection.  Only the explicit live entry points call this.
+
+    ``request_parser`` selects the typed request contract the returned link
+    will accept; it defaults to the update contract.
+    """
     try:
         from pymavlink import mavutil
     except ImportError as exc:
@@ -1129,6 +1143,7 @@ def open_mavlink_link(connect: str, *, source_system: int = 255,
         return MavlinkSerialControlLink(
             connection, source_system, source_component,
             int(target_system), int(target_component),
+            request_parser=request_parser,
         )
     except UploadTransportError:
         try:
@@ -1145,7 +1160,8 @@ def open_mavlink_link(connect: str, *, source_system: int = 255,
 
 
 def run_live_upload(*, image_path: str | Path, registry_path: str | Path,
-                    uid: str, connect: str, device: int,
+                    connect: str, device: int,
+                    uid: str | None = None, node: int | None = None,
                     expected_sha256: str | None = None,
                     source_system: int = 255, source_component: int = 190,
                     target_system: int | None = None, target_component: int = 1,
@@ -1155,7 +1171,7 @@ def run_live_upload(*, image_path: str | Path, registry_path: str | Path,
     """Validate inputs before opening the explicit live MAVLink transport."""
     validate_fc_device(device)
     registry = load_registry(registry_path)
-    target = select_target(registry, uid)
+    target = select_target_entry(registry, uid=uid, node=node)
     image = validate_image(image_path, expected_sha256)
     link = open_mavlink_link(
         connect,
@@ -1242,6 +1258,26 @@ def select_target(registry: dict[str, Any], uid: str) -> dict[str, Any]:
     return matches[0]
 
 
+def select_target_node(registry: dict[str, Any], node: int) -> dict[str, Any]:
+    """Resolve the one registry entry that already carries this ESC Bus Node."""
+    if not isinstance(node, int) or isinstance(node, bool) or not 1 <= node <= NODE_COUNT:
+        raise UpdatePlanError("target Node must be an integer in 1..%d" % NODE_COUNT)
+    matches = [entry for entry in registry["entries"] if entry["node"] == node]
+    if len(matches) != 1:
+        raise UpdatePlanError("Node must identify exactly one registry entry")
+    return matches[0]
+
+
+def select_target_entry(registry: dict[str, Any], *, uid: str | None = None,
+                        node: int | None = None) -> dict[str, Any]:
+    """Exactly one of UID or Node selects the registry target."""
+    if (uid is None) == (node is None):
+        raise UpdatePlanError("exactly one of UID or Node must select the target")
+    if uid is not None:
+        return select_target(registry, uid)
+    return select_target_node(registry, node)
+
+
 def validate_image(path: str | Path, expected_sha256: str | None = None):
     manifest = _load_image_manifest()
     try:
@@ -1267,10 +1303,12 @@ def validate_image(path: str | Path, expected_sha256: str | None = None):
     return image
 
 
-def make_dry_run(image_path: str | Path, registry_path: str | Path, uid: str,
-                 expected_sha256: str | None = None) -> dict[str, Any]:
+def make_dry_run(image_path: str | Path, registry_path: str | Path,
+                 uid: str | None = None,
+                 expected_sha256: str | None = None,
+                 node: int | None = None) -> dict[str, Any]:
     registry = load_registry(registry_path)
-    target = select_target(registry, uid)
+    target = select_target_entry(registry, uid=uid, node=node)
     image = validate_image(image_path, expected_sha256)
     declaration = image_declaration(image.image_bytes)
     image_hash = hashlib.sha256(Path(image_path).read_bytes()).hexdigest()
@@ -1349,7 +1387,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True)
     parser.add_argument("--registry", required=True)
-    parser.add_argument("--uid", required=True)
+    selector = parser.add_mutually_exclusive_group(required=True)
+    selector.add_argument("--uid",
+                         help="seven-byte MCU UID of the target ESC")
+    selector.add_argument("--node", type=int,
+                         help="ESC Bus Node 1..%d; resolves the unique matching "
+                              "registry entry" % NODE_COUNT)
     parser.add_argument("--sha256")
     parser.add_argument("--dry-run", action="store_true",
                         help="required unless --live; never opens a transport")
@@ -1387,6 +1430,7 @@ def main(argv: list[str] | None = None) -> int:
                 image_path=args.image,
                 registry_path=args.registry,
                 uid=args.uid,
+                node=args.node,
                 connect=args.connect,
                 device=args.device,
                 expected_sha256=args.sha256,
@@ -1416,7 +1460,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.dry_run:
         parser.error("only --dry-run or --live is supported; serial transport is opt-in")
     try:
-        print(json.dumps(make_dry_run(args.image, args.registry, args.uid, args.sha256),
+        print(json.dumps(make_dry_run(args.image, args.registry, args.uid,
+                                      args.sha256, node=args.node),
                          sort_keys=True, indent=2))
     except UpdatePlanError as exc:
         parser.error(str(exc))

@@ -1243,6 +1243,85 @@ class LiveEntryPointTests(unittest.TestCase):
         opener.assert_not_called()
         self.assertIn("PLAN_ONLY_NOT_FLASHABLE", output.getvalue())
 
+    def test_dry_run_cli_can_select_the_target_by_node(self):
+        opener = mock.Mock(side_effect=AssertionError("must not open a transport"))
+        with mock.patch.object(uploader, "open_mavlink_link", opener), \
+                mock.patch.object(uploader, "validate_image", return_value=Image()):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                status = uploader.main([
+                    "--dry-run", "--image", str(self.image),
+                    "--registry", str(self.registry), "--node", "1",
+                ])
+        self.assertEqual(status, 0)
+        opener.assert_not_called()
+        plan = json.loads(output.getvalue())
+        self.assertEqual(plan["uid"], UID)
+        self.assertEqual(plan["node"], 1)
+        self.assertEqual(plan["service_label"], 1)
+        self.assertEqual(plan["pictured_motor"], 1)
+
+    def test_uid_and_node_selector_are_mutually_exclusive_and_required(self):
+        for argv in ([], ["--uid", UID, "--node", "1"]):
+            with self.subTest(argv=argv):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit):
+                        uploader.main(["--dry-run", "--image", str(self.image),
+                                       "--registry", str(self.registry)] + argv)
+
+    def test_an_unknown_or_ambiguous_selector_is_rejected_in_planning(self):
+        for kwargs in ({"node": 2}, {"node": 0}, {"node": 7},
+                       {"uid": UID, "node": 1}, {}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(uploader.UpdatePlanError):
+                    uploader.make_dry_run(self.image, self.registry, **kwargs)
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                uploader.main(["--dry-run", "--image", str(self.image),
+                               "--registry", str(self.registry), "--node", "2"])
+
+    def test_select_target_node_uses_the_registry_mapping(self):
+        registry = uploader.load_registry(self.registry)
+        self.assertEqual(uploader.select_target_node(registry, 1)["uid"], UID)
+        self.assertEqual(uploader.select_target_entry(registry, node=1)["uid"], UID)
+        self.assertEqual(uploader.select_target_entry(registry, uid=UID)["node"], 1)
+        with self.assertRaises(uploader.UpdatePlanError):
+            uploader.select_target_node(registry, 2)
+        with self.assertRaises(uploader.UpdatePlanError):
+            uploader.select_target_entry(registry)
+        duplicated = {"version": 1, "entries": [registry_entry(),
+                                                 registry_entry(uid="AABBCCDDEEFF00")]}
+        with self.assertRaises(uploader.UpdatePlanError):
+            uploader.select_target_node(duplicated, 1)
+
+    def test_live_upload_resolves_the_target_by_node(self):
+        clock = FakeClock()
+        fake_link = FakeLink(clock, complete_all)
+        opener = mock.Mock(return_value=fake_link)
+        with mock.patch.object(uploader, "open_mavlink_link", opener), \
+                mock.patch.object(uploader, "validate_image", return_value=LiveImage()), \
+                mock.patch.object(uploader.time, "monotonic", clock):
+            report = uploader.run_live_upload(
+                image_path=self.image, registry_path=self.registry,
+                node=1, connect="udp:127.0.0.1:14550", device=FC_DEVICE)
+        opener.assert_called_once()
+        self.assertEqual((report.uid, report.node), (UID, 1))
+        self.assertEqual([request.node for request in fake_link.attempts],
+                         [1] * len(fake_link.attempts))
+        self.assertEqual(report.completed_commands[0], "BEGIN")
+
+    def test_live_upload_with_an_unknown_node_sends_nothing(self):
+        opener = mock.Mock(side_effect=AssertionError("must not open a transport"))
+        with mock.patch.object(uploader, "open_mavlink_link", opener):
+            for kwargs in ({"node": 2}, {"node": 7}, {}):
+                with self.subTest(kwargs=kwargs):
+                    with self.assertRaises(uploader.UpdatePlanError):
+                        uploader.run_live_upload(
+                            image_path=self.image, registry_path=self.registry,
+                            connect="udp:127.0.0.1:14550", device=FC_DEVICE,
+                            **kwargs)
+        opener.assert_not_called()
+
     def test_cli_without_explicit_mode_is_rejected(self):
         opener = mock.Mock(side_effect=AssertionError("must not open a transport"))
         with mock.patch.object(uploader, "open_mavlink_link", opener), \

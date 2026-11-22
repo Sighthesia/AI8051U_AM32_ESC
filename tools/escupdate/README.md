@@ -1,5 +1,15 @@
 # ESC update tooling
 
+Two host tools, both software-only:
+
+- `provision_esc.py` discovers ESCs, blinks one so the operator can identify
+  it, writes a persistent node ID, and produces the UID registry.
+- `upload_serial_control.py` validates, plans and (with `--live`) uploads a
+  BootApp image to an ESC that already has a node ID.
+
+Neither tool opens a port unless `--live` is given, and neither has been run
+against hardware.
+
 `upload_serial_control.py` has two modes:
 
 - **Dry run** (explicit `--dry-run`; never opens a transport): validate an
@@ -12,12 +22,79 @@
   work; no physical ESC Bus, FC transfer, reset or ESC-side update path has
   been validated.
 
+## Provisioning (`provision_esc.py`)
+
+| Subcommand | What it does |
+|---|---|
+| `discover` | Multi-round `PROV_DISCOVER`; prints `UID`, `node` (or `UNASSIGNED`) and `mode`, and flags duplicate UIDs/node conflicts and missing nodes |
+| `identify --uid <14HEX>` | Blinks that ESC's P4.1 LED for `--duration-s` (default 3 s) |
+| `assign --uid <14HEX> --node <1..6>` | Writes the `ESCN` record and verifies `COMPLETED` with the matching `assigned_node` |
+| `wizard --registry <path>` | Discovery plus one blink/prompt per ESC, then writes a registry the uploader accepts |
+
+```sh
+# No transport is opened: every request is encoded and printed.
+python3 tools/escupdate/provision_esc.py discover --dry-run
+python3 tools/escupdate/provision_esc.py assign --dry-run \
+  --uid 11223344556677 --node 3
+
+# Live (SERIAL3_PROTOCOL=52 preflight is mandatory, exactly as for the uploader).
+python3 tools/escupdate/provision_esc.py discover --live \
+  --connect 'udp:127.0.0.1:14550' --device 103 --rounds 4 --json
+```
+
+Every request carries the v2 word `0x02E1`; replies are the same fixed 20-byte
+`0x02E2` frame the update commands use, with `DISCOVERED` (6) added for the
+announcements of a discovery round. `--dry-run` output always states
+`transport_opened: false`, and the reports state `esc_bus_validated: false`.
+
+Discovery repeats a broadcast round with a distinct nonzero seed; announcements
+are merged by UID across rounds. Live mode draws a random base seed unless
+`--seed` pins it, so two operators do not schedule the same slots.
+
+### Interactive wizard
+
+The wizard discovers the ESCs, prints the HEXA X map, then blinks and prompts
+for each one:
+
+| service_label | arm | node |
+|---:|---|---:|
+| 1 | `r` | 1 |
+| 2 | `l` | 4 |
+| 3 | `rf` | 6 |
+| 4 | `rb` | 2 |
+| 5 | `lb` | 3 |
+| 6 | `lf` | 5 |
+
+Accepted answers are a motor/node number `1..6`, an arm name `rb lb l lf rf`,
+`r` to re-blink, `s` to skip and `q` to quit. A duplicate node is refused and
+the prompt repeats; `q` (or a closed stdin) writes nothing. Because `r` is the
+re-blink verb, the right arm is chosen by its number (`1`).
+
+The registry is written atomically and re-read with the uploader's own
+`load_registry` before it replaces the file, so a registry that the uploader
+would reject is never left in place. `--firmware-track` is required;
+`--isp-provenance` defaults to a `PROV_ASSIGN <UTC timestamp>` record. ESCs that
+already carry a node are kept without a Flash write unless `--reassign-all` is
+given. Warnings are printed for nodes no ESC claims, and stdout carries the
+summary JSON while operator text goes to stderr.
+
 ## Dry run
 
 ```sh
 python3 tools/escupdate/upload_serial_control.py --dry-run \
   --image firmware/BootApp/Objects/BootApp/AI8051U_BootApp.hex \
   --registry tools/escupdate/uid_registry.json --uid 11223344556677
+```
+
+The target is selected by `--uid` **or** by `--node 1..6`; the two are mutually
+exclusive and one is required. `--node` resolves the unique matching registry
+entry and then runs the same validation, so a plan produced by the wizard can
+be targeted the same way the aircraft is wired:
+
+```sh
+python3 tools/escupdate/upload_serial_control.py --dry-run \
+  --image firmware/BootApp/Objects/BootApp/AI8051U_BootApp.hex \
+  --registry tools/escupdate/uid_registry.json --node 3
 ```
 
 A registry entry is not created from an image or a guessed UID; it must contain
@@ -224,3 +301,17 @@ They also model the live preflight with fake
 non-52 values, foreign source IDs, missing parameters and timeouts all leave
 the `SERIAL_CONTROL` send log empty, while only `SERIAL3_PROTOCOL=52` proceeds
 to the typed BEGIN.
+
+`test_provision.py` pins the provisioning side the same way: the 7/12/12-byte
+request layouts, the 20-byte `0x02E2` replies (including `DISCOVERED` and
+node `0`), the rule that the update and provisioning parsers are disjoint,
+multi-round discovery merge and duplicate/missing-node findings, the
+IDENTIFY/ASSIGN completion rules (matching `assigned_node`, `PROV_OK`,
+`FAILED`/`TIMEOUT`/`REJECTED` without replay) and the wizard. The wizard tests
+feed injected stdin/stdout and check that the registry it writes validates
+against `uid_registry.schema.json`, is accepted by the uploader's
+`load_registry`, and can be selected by `--node`. Every `--dry-run` test asserts
+that `open_mavlink_link` was never called.
+
+The uploader's `--node` selector is tested for mutual exclusion, unknown nodes,
+and target resolution in both planning and `--live`.
