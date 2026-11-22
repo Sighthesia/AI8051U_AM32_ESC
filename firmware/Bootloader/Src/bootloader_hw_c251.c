@@ -34,18 +34,13 @@ void bootloader_hw_safe_outputs(void)
 {
     EA = 0;
 
-    /* DRV_ENABLE first and through the latch before the mode changes, so the
-     * pin is never left floating through an intermediate configuration. */
     P35 = 0;
     P3M1 &= (uint8_t)~BOOTLOADER_HW_DRV_ENABLE_MASK;
     P3M0 |= (uint8_t)BOOTLOADER_HW_DRV_ENABLE_MASK;
-    P35 = 0;
 
-    /* Six MOSFET gate signals: push-pull LOW. */
     P0 &= (uint8_t)~BOOTLOADER_HW_MOSFET_MASK;
     P0M1 &= (uint8_t)~BOOTLOADER_HW_MOSFET_MASK;
     P0M0 |= (uint8_t)BOOTLOADER_HW_MOSFET_MASK;
-    P0 &= (uint8_t)~BOOTLOADER_HW_MOSFET_MASK;
 
     /* The PWM blocks can re-drive those pins from their own enable registers,
      * so stopping the counters is part of making the latches above stick.
@@ -60,6 +55,11 @@ void bootloader_hw_safe_outputs(void)
      * product, so this net is a plain GPIO there; clearing the block removes
      * the one remaining way the loader could be re-entered asynchronously. */
     CMPCR1 = 0u;
+
+    /* P4.1 LED push-pull, initially off. */
+    P4 &= (uint8_t)~BOOTLOADER_HW_LED_MASK;
+    P4M1 &= (uint8_t)~BOOTLOADER_HW_LED_MASK;
+    P4M0 |= (uint8_t)BOOTLOADER_HW_LED_MASK;
 }
 
 uint8_t bootloader_hw_outputs_are_safe(void)
@@ -77,35 +77,23 @@ uint8_t bootloader_hw_outputs_are_safe(void)
 
 void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
 {
+    uint8_t index;
+
     if (uid == 0) {
         return;
     }
     /* CHIPID0..CHIPID6 live in the 0x7EFDxx extension area: EAXFR required. */
     P_SW2 |= 0x80u;
-    uid[0] = CHIPID0;
-    uid[1] = CHIPID1;
-    uid[2] = CHIPID2;
-    uid[3] = CHIPID3;
-    uid[4] = CHIPID4;
-    uid[5] = CHIPID5;
-    uid[6] = CHIPID6;
+    for (index = 0u; index < BOOTLOADER_HW_UID_LEN; index++) {
+        uid[index] = CHIPID[index];
+    }
 }
 
 /* ---- Identification LED ---- */
 
 void bootloader_hw_led_set(uint8_t on)
 {
-    EA = 0;
-    /* Latch low first so the pin never glows through the mode change (P4.1 is
-     * a high-impedance input until the mode bits below make it push-pull). */
-    P4 &= (uint8_t)~BOOTLOADER_HW_LED_MASK;
-    P4M1 &= (uint8_t)~BOOTLOADER_HW_LED_MASK;
-    P4M0 |= BOOTLOADER_HW_LED_MASK;
-    if (on != 0u) {
-        P4 |= BOOTLOADER_HW_LED_MASK;
-    } else {
-        P4 &= (uint8_t)~BOOTLOADER_HW_LED_MASK;
-    }
+    P41 = (on != 0u) ? 1 : 0;
 }
 
 /* ---- UART1 on CN3, polled ---- */
@@ -114,13 +102,12 @@ void bootloader_hw_uart_init(void)
 {
     EA = 0;
 
-    /* Mode 3 (9-bit, variable baud, REN set), timer 2 at 1T as the baud
-     * generator, T2 started, odd parity enabled: the product's frame format. */
+    P_SW2 |= 0x80u;
     SCON = BOOTLOADER_HW_UART_SCON;
-    AUXR |= BOOTLOADER_HW_UART_AUXR_SET;
+    AUXR |= (uint8_t)(BOOTLOADER_HW_UART_AUXR_SET
+                      | BOOTLOADER_HW_UART_AUXR_START);
     T2L = BOOTLOADER_HW_UART_T2L;
     T2H = BOOTLOADER_HW_UART_T2H;
-    AUXR |= BOOTLOADER_HW_UART_AUXR_START;
     USARTCR2 = BOOTLOADER_HW_UART_CR2;
 
     /* No UART interrupt: the loader polls RI, and EA stays clear. */
@@ -128,9 +115,11 @@ void bootloader_hw_uart_init(void)
     RI = 0;
     TI = 0;
 
-    /* CN3 route, then both pins released as high-impedance inputs. */
+    /* CN3 route, digital input enabled, both pins released as high-impedance
+     * inputs (P1NCS resets to 0 = Schmitt trigger enabled). */
     P_SW1 = (uint8_t)((P_SW1 & BOOTLOADER_HW_UART_S1_MASK)
                       | BOOTLOADER_HW_UART_S1_VALUE);
+    P1IE |= (uint8_t)BOOTLOADER_HW_CN3_MASK;
     P1M1 |= (uint8_t)BOOTLOADER_HW_CN3_MASK;
     P1M0 &= (uint8_t)~BOOTLOADER_HW_CN3_MASK;
     P1 |= (uint8_t)BOOTLOADER_HW_CN3_MASK;
@@ -253,10 +242,7 @@ void bootloader_hw_quiesce_for_handoff(void)
     /* IAP disabled: no command may survive into the application. */
     IAP_CONTR = 0;
     /* DRV_ENABLE stays low across the jump. */
-    P35 = 0;
-    P3M1 &= (uint8_t)~BOOTLOADER_HW_DRV_ENABLE_MASK;
-    P3M0 |= (uint8_t)BOOTLOADER_HW_DRV_ENABLE_MASK;
-    P35 = 0;
+    bootloader_hw_safe_outputs();
 }
 
 #endif /* BOOTLOADER_HOST_TEST */

@@ -139,6 +139,7 @@ void main(void)
     uint8_t uid[BOOTLOADER_HW_UID_LEN];
     uint8_t local_node;
     uint8_t warm_ok;
+    uint8_t rx_seen;
     uint8_t byte;
     uint16_t raw;
     uint32_t now_us;
@@ -152,7 +153,6 @@ void main(void)
     WTST = 0x00;
 
     bootloader_hw_safe_outputs();
-    bootloader_hw_led_set(0u);
 
     clock_status = bootloader_clock_init();
     if (bootloader_timer_start(clock_status) == 0u) {
@@ -189,8 +189,10 @@ void main(void)
                             (warm_ok != 0u) ? &warm_entry : 0);
 
     now_us = 0ul;
+    rx_seen = 0u;
     for (;;) {
         if (bootloader_hw_uart_poll_rx(&byte) != 0u) {
+            rx_seen = 1u;
             (void)bootloader_runtime_feed_byte(&bootloaderTargetRuntime, byte,
                                               now_us);
             continue;
@@ -201,7 +203,8 @@ void main(void)
         now_us = bootloader_timer_advance(&bootloaderTargetTimer, raw);
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
         if (bootloaderTargetRuntime.identify_active == 0u) {
-            bootloader_hw_led_set((uint8_t)((uint16_t)(now_us >> 16) & 0x08u));
+            bootloader_hw_led_set(
+                (uint8_t)(rx_seen | ((uint16_t)(now_us >> 16) & 0x08u)));
         }
     }
 }
