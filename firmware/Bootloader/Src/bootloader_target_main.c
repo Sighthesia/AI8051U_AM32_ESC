@@ -144,8 +144,12 @@ void main(void)
     uint32_t now_us;
 
     /* No interrupt is ever enabled: EA is cleared here and again by every
-     * module that must not be preempted. */
+     * module that must not be preempted.  Clear flash/XDATA wait states
+     * (WTST resets to 7, which slows 40 MHz execution ~8x and causes 500 kbaud
+     * polled UART RX overruns; matches peripherals.c). */
     EA = 0;
+    CKCON = 0x00;
+    WTST = 0x00;
 
     bootloader_hw_safe_outputs();
     bootloader_hw_led_set(0u);
@@ -184,15 +188,17 @@ void main(void)
     bootloader_runtime_init(&bootloaderTargetRuntime, local_node, uid, 0ul, &io,
                             (warm_ok != 0u) ? &warm_entry : 0);
 
+    now_us = 0ul;
     for (;;) {
+        if (bootloader_hw_uart_poll_rx(&byte) != 0u) {
+            (void)bootloader_runtime_feed_byte(&bootloaderTargetRuntime, byte,
+                                              now_us);
+            continue;
+        }
         if (bootloader_timer_read_raw(&raw) == 0u) {
             bootloader_target_park();
         }
         now_us = bootloader_timer_advance(&bootloaderTargetTimer, raw);
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
-        if (bootloader_hw_uart_poll_rx(&byte) != 0u) {
-            (void)bootloader_runtime_feed_byte(&bootloaderTargetRuntime, byte,
-                                              now_us);
-        }
     }
 }
