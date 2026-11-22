@@ -1133,14 +1133,14 @@ static void test_maint_decode_requests(void)
     eq_int(data.chunk[3], 0xEF, "DATA 块末字节");
 
     /* 最大块：22 字节数据 + 8 字节头 = 30 字节载荷，仍在 32 以内；
-     * 偏移 0xE5EA + 22 = 0xE600 正好是应用区上限（ESCUPDATE_APP_LIMIT）。 */
+     * 偏移 0xA5EA + 22 = 0xA600 正好是应用区上限（ESCUPDATE_APP_LIMIT）。 */
     eq_int(escbus_maint_decode_data(escbus_gen_maint_payload[MV_DATA22],
                                     escbus_gen_maint_payload_len[MV_DATA22], &data), 1,
            "DATA 最大块解码");
     eq_int(data.chunk_len, ESCBUS_MAINT_DATA_MAX_CHUNK, "最大块长度 22");
     eq_int(escbus_gen_maint_payload_len[MV_DATA22], 30u, "最大块载荷 30 字节");
-    eq_int(data.offset, 0xE5EA, "最大块偏移");
-    eq_int((long)data.offset + (long)data.chunk_len, 0xE600, "最大块正好到达应用区上限");
+    eq_int(data.offset, 0xA5EA, "最大块偏移");
+    eq_int((long)data.offset + (long)data.chunk_len, 0xA600, "最大块正好到达应用区上限");
     for (i = 0u; i < data.chunk_len; i++) {
         eq_int(data.chunk[i], (uint8_t)(i + 1u), "最大块数据序贯");
     }

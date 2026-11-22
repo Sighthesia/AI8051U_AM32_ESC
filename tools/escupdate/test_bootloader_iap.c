@@ -501,8 +501,8 @@ static void test_erase_app(void)
                  BOOTLOADER_IAP_OK);
     CHECK_RESULT(bootloader_iap_erase_app(&iap), BOOTLOADER_IAP_OK);
     CHECK_REGION(TEST_APP_ORIGIN, 0xFFu, ESCUPDATE_MAX_IMAGE_BYTES);
-    /* 115 application pages plus the manifest page. */
-    CHECK_U32(erase_calls, 116ul);
+    /* 83 application pages plus the manifest page. */
+    CHECK_U32(erase_calls, 84ul);
     CHECK(protected_touched == 0ul);
     CHECK(out_of_flash_calls == 0ul);
 
@@ -829,7 +829,7 @@ int main(void)
         test_image[index] = (uint8_t)(((uint16_t)index * 9u + 5u) & 0xFFu);
     }
     test_image[0] = ESCUPDATE_RESET_OPCODE;
-    test_image[1] = 0x10u;
+    test_image[1] = 0x50u;
     test_image[2] = 0x03u;
     CHECK(escupdate_identity_encode(ESCUPDATE_APP_ORIGIN,
                                     ESCUPDATE_IMAGE_ABI,

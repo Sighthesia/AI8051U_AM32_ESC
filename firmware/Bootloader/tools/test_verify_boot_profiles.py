@@ -19,9 +19,9 @@ BOOTAPP_TEXT = vp._read(vp.BOOTAPP_PROJ)
 DIRECTAPP_TEXT = vp._read(vp.DIRECTAPP_PROJ)
 LOADER_TEXT = vp._read(vp.LOADER_PROJ)
 
-# Synthetic capacity evidence.  The loader image uses 274 bytes of its 4096-byte
-# window; the maintenance boundary uses 5011 bytes, so the measured boundary
-# alone is larger than the whole window and the refusal must hold.
+# Synthetic capacity evidence.  The loader image uses 274 bytes of the
+# 20480-byte (0x5000) loader window; the maintenance boundary uses 5011 bytes,
+# so the measured boundary alone fits with room to spare.
 LOADER_MAP_TEXT = """\
 INPUT MODULES INCLUDED:
   .\\Objects\\Bootloader\\START251.obj (?C_START)
@@ -38,9 +38,9 @@ BOOTAPP_MAP_TEXT = """\
 INPUT MODULES INCLUDED:
   .\\Objects\\BootApp\\START251.obj (?C_START)
   .\\Objects\\BootApp\\escbus.obj (escbus)
-FF1000H   FF1002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
-FF1003H   FF238AH   001388H   BYTE   INSEG    CODE           ?PR?ESCBUS_FEED?_?ESCBUS
-FF238BH   FF2392H   000008H   BYTE   UNIT     CODE           ?C_C51STARTUP
+FF5000H   FF5002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
+FF5003H   FF638AH   001388H   BYTE   INSEG    CODE           ?PR?ESCBUS_FEED?_?ESCBUS
+FF638BH   FF6392H   000008H   BYTE   UNIT     CODE           ?C_C51STARTUP
 Program Size: data=8.0 edata+hdata=382 xdata=0 const=0 code=5011
 """
 
@@ -53,10 +53,10 @@ def hex_record(record_type, offset, data=b""):
 
 
 def valid_bootapp_hex():
-    """Minimal BootApp HEX: LJMP at FF1000 targets an explicit byte."""
+    """Minimal BootApp HEX: LJMP at FF5000 targets an explicit byte."""
     return "\n".join([
         hex_record(0x04, 0, b"\x00\xFF"),
-        hex_record(0x00, 0x1000, b"\x02\x10\x03\x22\x22"),
+        hex_record(0x00, 0x5000, b"\x02\x50\x03\x22\x22"),
         hex_record(0x01, 0),
     ]) + "\n"
 
@@ -73,9 +73,9 @@ INPUT MODULES INCLUDED:
   .\Objects\BootApp\boot_window.obj (boot_window)
 ACTIVE MEMORY CLASSES OF MODULE:  .\Objects\BootApp\AI8051U_BootApp (?C_START)
 MEMORY MAP OF MODULE:
-FF1000H   FF1002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
-FF1003H   FF100AH   000008H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
-FF100BH   FF100DH   000003H   ---    OFFS..   CODE           ?PR?IV?1
+FF5000H   FF5002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
+FF5003H   FF500AH   000008H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
+FF500BH   FF500DH   000003H   ---    OFFS..   CODE           ?PR?IV?1
 """
 
 
@@ -118,7 +118,7 @@ class StaticProfileTests(TempFileMixin):
     def test_missing_intvector_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "<MiscControls>INTVECTOR(0x1000)</MiscControls>",
+            "<MiscControls>INTVECTOR(0x5000)</MiscControls>",
             "<MiscControls></MiscControls>",
         )
         results = vp.check_bootapp_project(path)
@@ -127,7 +127,7 @@ class StaticProfileTests(TempFileMixin):
     def test_wrong_intvector_offset_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "INTVECTOR(0x1000)",
+            "INTVECTOR(0x5000)",
             "INTVECTOR(0x0800)",
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-05"))
@@ -135,7 +135,7 @@ class StaticProfileTests(TempFileMixin):
     def test_missing_code_base_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "<CodeBaseAddress>0xFF1000</CodeBaseAddress>",
+            "<CodeBaseAddress>0xFF5000</CodeBaseAddress>",
             "<CodeBaseAddress></CodeBaseAddress>",
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-06"))
@@ -143,15 +143,15 @@ class StaticProfileTests(TempFileMixin):
     def test_reserve_without_protected_tail_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "<ReserveString>0xFF0000-0xFF0FFF,0xFFF600-0xFFFFFF</ReserveString>",
-            "<ReserveString>0xFF0000-0xFF0FFF</ReserveString>",
+            "<ReserveString>0xFF0000-0xFF4FFF,0xFFF600-0xFFFFFF</ReserveString>",
+            "<ReserveString>0xFF0000-0xFF4FFF</ReserveString>",
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-07"))
 
     def test_reserve_without_bootloader_gap_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "<ReserveString>0xFF0000-0xFF0FFF,0xFFF600-0xFFFFFF</ReserveString>",
+            "<ReserveString>0xFF0000-0xFF4FFF,0xFFF600-0xFFFFFF</ReserveString>",
             "<ReserveString>0xFFF600-0xFFFFFF</ReserveString>",
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-07"))
@@ -314,9 +314,9 @@ class StaticProfileTests(TempFileMixin):
 
     def test_stale_reset_segment_is_rejected(self):
         text = vp._read(vp.BOOTAPP_STARTUP)
-        self.assertIn("CSEG\tAT\t1000H", text)
+        self.assertIn("CSEG\tAT\t5000H", text)
         path = self.write_text("START251.A51",
-                               text.replace("CSEG\tAT\t1000H", "CSEG\tAT\t0", 1))
+                               text.replace("CSEG\tAT\t5000H", "CSEG\tAT\t0", 1))
         results = vp.check_bootapp_project(startup_path=path)
         self.assertTrue(result_failed(results, "BP-15"))
 
@@ -337,7 +337,7 @@ class StaticProfileTests(TempFileMixin):
         path = self.mutate_project(
             DIRECTAPP_TEXT,
             "<ReserveString>0xFFF800-0xFFFFFF</ReserveString>",
-            "<ReserveString>0xFF0000-0xFF0FFF,0xFFF600-0xFFFFFF</ReserveString>",
+            "<ReserveString>0xFF0000-0xFF4FFF,0xFFF600-0xFFFFFF</ReserveString>",
         )
         self.assertTrue(result_failed(vp.check_directapp_project(path), "DP-04"))
 
@@ -353,7 +353,7 @@ class ArtifactTests(TempFileMixin):
 
     def test_map_without_interrupt_handler_passes(self):
         map_text = VALID_MAP.replace(
-            "FF100BH   FF100DH   000003H   ---    OFFS..   CODE           ?PR?IV?1\n",
+            "FF500BH   FF500DH   000003H   ---    OFFS..   CODE           ?PR?IV?1\n",
             "",
         )
         results = vp.check_bootapp_artifacts(
@@ -385,8 +385,8 @@ class ArtifactTests(TempFileMixin):
 
     def test_hex_below_app_origin_is_rejected_by_existing_validator(self):
         text = valid_bootapp_hex().replace(
-            hex_record(0x00, 0x1000, b"\x02\x10\x03\x22\x22"),
-            hex_record(0x00, 0x0F00, b"\x02\x10\x03\x22\x22"),
+            hex_record(0x00, 0x5000, b"\x02\x50\x03\x22\x22"),
+            hex_record(0x00, 0x0F00, b"\x02\x50\x03\x22\x22"),
         )
         results = vp.check_bootapp_artifacts(*self.write_artifacts(text))
         failed = result("BH-01", results)
@@ -394,7 +394,7 @@ class ArtifactTests(TempFileMixin):
         self.assertIn("outside the BootApp window", failed.detail)
 
     def test_map_startup_below_origin_is_rejected(self):
-        map_text = VALID_MAP.replace("FF1000H   FF1002H", "FF0000H   FF0002H")
+        map_text = VALID_MAP.replace("FF5000H   FF5002H", "FF0000H   FF0002H")
         results = vp.check_bootapp_artifacts(
             *self.write_artifacts(valid_bootapp_hex(), map_text)
         )
@@ -402,7 +402,7 @@ class ArtifactTests(TempFileMixin):
         self.assertTrue(result_failed(results, "BH-06"))
 
     def test_map_startup_above_origin_is_rejected(self):
-        map_text = VALID_MAP.replace("FF1000H   FF1002H", "FF1010H   FF1012H")
+        map_text = VALID_MAP.replace("FF5000H   FF5002H", "FF5010H   FF5012H")
         results = vp.check_bootapp_artifacts(
             *self.write_artifacts(valid_bootapp_hex(), map_text)
         )
@@ -428,7 +428,7 @@ class ArtifactTests(TempFileMixin):
 
     def test_vector_outside_intvector_formula_is_rejected(self):
         map_text = VALID_MAP.replace(
-            "FF100BH   FF100DH", "FF200BH   FF200DH"
+            "FF500BH   FF500DH", "FF600BH   FF600DH"
         )
         results = vp.check_bootapp_artifacts(
             *self.write_artifacts(valid_bootapp_hex(), map_text)
@@ -440,13 +440,13 @@ class ArtifactTests(TempFileMixin):
         "no local no-flash BootApp build artifact",
     )
     def test_repository_build_places_reset_at_app_origin(self):
-        """The real no-flash build uses the local START251 reset at 0xFF1000."""
+        """The real no-flash build uses the local START251 reset at 0xFF5000."""
         results = vp.check_bootapp_artifacts()
         for check_id in ("BH-01", "BH-03", "BH-06", "BH-07", "BH-08"):
             item = result(check_id, results)
             self.assertTrue(item.ok, "%s: %s" % (check_id, item.detail))
         reset = result("BH-06", results)
-        self.assertIn("0xFF1000-0xFF1002", reset.detail)
+        self.assertIn("0xFF5000-0xFF5002", reset.detail)
         self.assertIn("?CO?START251?4", reset.detail)
         modules = result("BH-07", results)
         self.assertIn("local=yes", modules.detail)
@@ -486,27 +486,27 @@ class CapacityTests(TempFileMixin):
             ["BC-%02d" % number for number in range(1, 9)],
         )
 
-    def test_synthetic_boundary_larger_than_the_window_is_refused(self):
+    def test_synthetic_boundary_inside_the_window_is_accepted(self):
         results = self.capacity()
         self.assertEqual([item.check_id for item in results if not item.ok], [])
         verdict = result("BC-08", results).detail
-        self.assertTrue(verdict.startswith("REFUSED:"), verdict)
+        self.assertTrue(verdict.startswith("FITS:"), verdict)
         self.assertIn("5011 B", verdict)
-        self.assertIn("4096 B", verdict)
-        self.assertIn("shortfall 915 B", verdict)
-        self.assertIn("0xFF1400", verdict)
-        self.assertIn("used=274 free=3822", result("BC-03", results).detail)
+        self.assertIn("20480 B", verdict)
+        self.assertIn("0xFF0000, 0xFF5000)", verdict)
+        self.assertIn("used=274 free=20206", result("BC-03", results).detail)
 
-    def test_boundary_that_now_fits_fails_the_verdict(self):
-        small = (BOOTAPP_MAP_TEXT
-                 .replace("FF1003H   FF238AH   001388H",
-                          "FF1003H   FF1102H   000100H")
-                 .replace("const=0 code=5011", "const=0 code=267"))
-        results = self.capacity(bootapp_map=self.write_text("small.map", small))
+    def test_boundary_larger_than_the_window_fails_the_verdict(self):
+        """0x5001 bytes of boundary cannot fit the 0x5000-byte window."""
+        large = (BOOTAPP_MAP_TEXT
+                 .replace("FF5003H   FF638AH   001388H",
+                          "FF5003H   FFA003H   005001H")
+                 .replace("const=0 code=5011", "const=0 code=20481"))
+        results = self.capacity(bootapp_map=self.write_text("large.map", large))
         verdict = result("BC-08", results)
         self.assertFalse(verdict.ok)
-        self.assertTrue(verdict.detail.startswith("CAPACITY AVAILABLE:"),
-                        verdict.detail)
+        self.assertTrue(verdict.detail.startswith("OVERFLOW:"), verdict.detail)
+        self.assertIn("shortfall", verdict.detail)
 
     def test_unproven_verdict_when_evidence_is_missing(self):
         missing = str(self.directory / "absent.map")
@@ -519,7 +519,7 @@ class CapacityTests(TempFileMixin):
     def test_loader_section_above_the_window_is_rejected(self):
         text = LOADER_MAP_TEXT.replace(
             "FF010AH   FF0111H   000008H",
-            "FF1010H   FF1017H   000008H",
+            "FF5010H   FF5017H   000008H",
         )
         results = self.capacity(loader_map=self.write_text("high.map", text))
         self.assertTrue(result_failed(results, "BC-03"))
@@ -539,7 +539,7 @@ class CapacityTests(TempFileMixin):
 
     def test_boundary_section_outside_the_app_window_is_rejected(self):
         text = BOOTAPP_MAP_TEXT.replace(
-            "FF1003H   FF238AH   001388H",
+            "FF5003H   FF638AH   001388H",
             "FFF5F0H   FFF7D7H   001388H",
         )
         results = self.capacity(
@@ -550,7 +550,7 @@ class CapacityTests(TempFileMixin):
     def test_loader_reserve_without_the_window_is_rejected(self):
         path = self.mutate_project(
             LOADER_TEXT,
-            "<ReserveString>0xFF1000-0xFFFFFF</ReserveString>",
+            "<ReserveString>0xFF5000-0xFFFFFF</ReserveString>",
             "<ReserveString>0xFFF600-0xFFFFFF</ReserveString>",
         )
         results = self.capacity(loader_proj=path)
@@ -562,7 +562,7 @@ class CapacityTests(TempFileMixin):
         """A reserve that also covers the loader window leaves no window."""
         path = self.mutate_project(
             LOADER_TEXT,
-            "<ReserveString>0xFF1000-0xFFFFFF</ReserveString>",
+            "<ReserveString>0xFF5000-0xFFFFFF</ReserveString>",
             "<ReserveString>0xFF0000-0xFFFFFF</ReserveString>",
         )
         results = self.capacity(loader_proj=path)
@@ -574,7 +574,7 @@ class CapacityTests(TempFileMixin):
         path = self.mutate_project(
             LOADER_TEXT,
             "<MiscControls>CODE</MiscControls>",
-            "<MiscControls>CODE INTVECTOR(0x1000)</MiscControls>",
+            "<MiscControls>CODE INTVECTOR(0x5000)</MiscControls>",
         )
         results = self.capacity(loader_proj=path)
         self.assertTrue(result_failed(results, "BC-01"))
@@ -584,7 +584,7 @@ class CapacityTests(TempFileMixin):
         header = self.write_text(
             "escupdate_protocol.h",
             vp._read(vp.PROTOCOL_HEADER).replace(
-                "0x00FF1000ul", "0x00FF2000ul", 1),
+                "0x00FF5000ul", "0x00FF2000ul", 1),
         )
         results = self.capacity(header=header)
         self.assertTrue(result_failed(results, "BC-01"))
@@ -629,8 +629,8 @@ class CapacityTests(TempFileMixin):
         os.path.isfile(vp.LOADER_MAP) and os.path.isfile(vp.BOOTAPP_MAP),
         "no local no-flash build artifacts",
     )
-    def test_repository_artifacts_still_refuse_the_window(self):
-        """The real maps keep the refusal arithmetic consistent."""
+    def test_repository_artifacts_keep_the_window_arithmetic_consistent(self):
+        """The real maps must measure a boundary that fits the adopted window."""
         results = vp.check_loader_capacity()
         self.assertEqual([item.check_id for item in results if not item.ok], [])
 
@@ -643,14 +643,12 @@ class CapacityTests(TempFileMixin):
                                  result("BC-05", results).detail).group(1))
         verdict = result("BC-08", results).detail
 
-        self.assertEqual(window, 4096)
+        self.assertEqual(window, 0x5000)
         self.assertEqual(free, window - used)
-        self.assertGreater(required, window)
-        self.assertIn("REFUSED", verdict)
-        self.assertIn("shortfall %d B" % (required - window), verdict)
-        self.assertIn("minimum page-aligned APP_ORIGIN for this maintenance "
-                      "boundary alone would be 0x", verdict)
-        self.assertIn("against the unchanged 0x%06X" % vp.APP_ORIGIN, verdict)
+        self.assertLessEqual(required, window)
+        self.assertIn("FITS", verdict)
+        self.assertIn("%d B to spare" % (window - required), verdict)
+        self.assertIn("adopted 0x%06X" % vp.APP_ORIGIN, verdict)
 
 
 # The G6 v2 identity record escupdate_identity_encode(0x00FF5000, 1, ...)
@@ -842,7 +840,7 @@ class IdentityRecordTests(TempFileMixin):
 
     def test_stale_app_origin_is_rejected_and_restore_passes(self):
         """The validator's origin is the contract, so a stale value fails."""
-        stale = self.identity(origin=vp.APP_ORIGIN)
+        stale = self.identity(origin=0x00FF1000)
         self.assertTrue(result_failed(stale, "BH-09"))
         self.assertTrue(result_failed(stale, "BH-10"))
         self.assertIn("0xFF1200-0xFF120F", result("BH-09", stale).detail)

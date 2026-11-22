@@ -299,7 +299,7 @@
             <DisableWarningNumbers></DisableWarningNumbers>
             <LinkerCmdFile></LinkerCmdFile>
             <Assign></Assign>
-            <ReserveString>0xFF1000-0xFFFFFF</ReserveString>
+            <ReserveString>0xFF5000-0xFFFFFF</ReserveString>
             <CClasses></CClasses>
             <UserClasses></UserClasses>
             <CSection></CSection>

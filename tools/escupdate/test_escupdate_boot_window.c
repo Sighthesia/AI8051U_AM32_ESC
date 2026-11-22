@@ -214,7 +214,7 @@ static void build_image(uint8_t *data, uint16_t length)
         data[index] = (uint8_t)(((uint32_t)index * 7ul + 3ul) & 0xFFul);
     }
     data[0] = ESCUPDATE_RESET_OPCODE;
-    data[1] = 0x10u;
+    data[1] = 0x50u;
     data[2] = 0x03u;
     CHECK(escupdate_identity_encode(ESCUPDATE_APP_ORIGIN,
                                     ESCUPDATE_IMAGE_ABI,
@@ -668,7 +668,7 @@ static void test_missing_reader_latches_loader(void)
 
 int main(void)
 {
-    static const uint8_t zero_tail[4] = { 0xBBu, 0xCEu, 0x2Cu, 0xA1u };
+    static const uint8_t zero_tail[4] = { 0xA4u, 0x4Fu, 0xA4u, 0x9Du };
     uint16_t index;
 
     build_image(image, (uint16_t)TEST_IMAGE_LEN);

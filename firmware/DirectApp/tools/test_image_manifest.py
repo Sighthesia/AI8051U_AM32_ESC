@@ -79,9 +79,9 @@ class ValidImageTests(ValidatorTestCase):
     def test_sparse_out_of_order_image_is_normalized(self):
         path = self.write_hex(
             make_hex(
-                hex_record(0x00, 0x1010, b"\x22\x22"),
+                hex_record(0x00, 0x5010, b"\x22\x22"),
                 entry_record(APP_ORIGIN + 0x10),
-                hex_record(0x00, 0x1020, b"\x33"),
+                hex_record(0x00, 0x5020, b"\x33"),
             )
         )
 
@@ -94,7 +94,7 @@ class ValidImageTests(ValidatorTestCase):
         )
 
         expected = bytearray(b"\xFF" * 0x21)
-        expected[0:3] = b"\x02\x10\x10"
+        expected[0:3] = b"\x02\x50\x10"
         expected[0x10:0x12] = b"\x22\x22"
         expected[0x20] = 0x33
         self.assertEqual(result.image_bytes, bytes(expected))
@@ -114,7 +114,7 @@ class ValidImageTests(ValidatorTestCase):
         )
 
         self.assertEqual(result.entry_address, APP_ORIGIN)
-        self.assertEqual(result.image_bytes[:4], b"\x02\x10\x00\x22")
+        self.assertEqual(result.image_bytes[:4], b"\x02\x50\x00\x22")
 
     def test_record_ending_exactly_at_upper_boundary_is_accepted(self):
         result = validate_bootapp_hex(
@@ -150,7 +150,7 @@ class DigestTests(ValidatorTestCase):
         path = self.write_hex(
             make_hex(
                 entry_record(APP_ORIGIN + 0x10),
-                hex_record(0x00, 0x1010, b"\x22"),
+                hex_record(0x00, 0x5010, b"\x22"),
             )
         )
         result = validate_bootapp_hex(path)
@@ -225,7 +225,7 @@ class RecordStructureTests(ValidatorTestCase):
 
     def test_empty_data_record_is_rejected(self):
         self.assert_rejected(
-            make_hex(hex_record(0x00, 0x1000)), "empty data record"
+            make_hex(hex_record(0x00, 0x5000)), "empty data record"
         )
 
     def test_unsupported_record_types_are_rejected(self):
@@ -239,7 +239,7 @@ class RecordStructureTests(ValidatorTestCase):
 
 class FileBoundTests(ValidatorTestCase):
     def test_limit_admits_full_window_one_byte_record_encoding(self):
-        one_byte_data_record = hex_record(0x00, 0x1000, b"\x00") + "\r\n"
+        one_byte_data_record = hex_record(0x00, 0x5000, b"\x00") + "\r\n"
         auxiliary_records = BASE_RECORD + "\r\n" + EOF_RECORD + "\r\n"
         maximum_encoding = (
             (APP_LIMIT - APP_ORIGIN) * len(one_byte_data_record)
@@ -325,7 +325,7 @@ class EofTests(ValidatorTestCase):
 
     def test_record_after_eof_is_rejected(self):
         text = make_hex(entry_record(APP_ORIGIN)) + hex_record(
-            0x00, 0x1010, b"\x22"
+            0x00, 0x5010, b"\x22"
         ) + "\n"
         self.assert_rejected(text, "after EOF")
 
@@ -351,7 +351,7 @@ class AddressRangeTests(ValidatorTestCase):
         self.assert_rejected(
             make_hex(
                 entry_record(APP_ORIGIN),
-                hex_record(0x00, 0x0FFF, b"\x00\x00"),
+                hex_record(0x00, 0x4FFF, b"\x00\x00"),
             ),
             "outside the BootApp window",
         )
@@ -361,6 +361,16 @@ class AddressRangeTests(ValidatorTestCase):
             make_hex(
                 entry_record(APP_ORIGIN),
                 hex_record(0x00, 0xF600, b"\x00"),
+            ),
+            "outside the BootApp window",
+        )
+
+    def test_stale_pre_0xff5000_origin_is_rejected(self):
+        """The old 0xFF1000 application origin is no longer in the window."""
+        self.assert_rejected(
+            make_hex(
+                hex_record(0x00, 0x1000, b"\x02\x10\x03"),
+                hex_record(0x00, 0x1010, b"\x22"),
             ),
             "outside the BootApp window",
         )
@@ -387,8 +397,8 @@ class AddressRangeTests(ValidatorTestCase):
         self.assert_rejected(
             make_hex(
                 entry_record(APP_ORIGIN + 0x10),
-                hex_record(0x00, 0x1010, b"\x22"),
-                hex_record(0x00, 0x1010, b"\x22"),
+                hex_record(0x00, 0x5010, b"\x22"),
+                hex_record(0x00, 0x5010, b"\x22"),
             ),
             "overlaps",
         )
@@ -397,19 +407,73 @@ class AddressRangeTests(ValidatorTestCase):
         self.assert_rejected(
             make_hex(
                 entry_record(APP_ORIGIN + 0x10),
-                hex_record(0x00, 0x1010, b"\x22\x22"),
-                hex_record(0x00, 0x1011, b"\x33"),
+                hex_record(0x00, 0x5010, b"\x22\x22"),
+                hex_record(0x00, 0x5011, b"\x33"),
             ),
             "overlaps",
         )
+
+
+class RequiredExplicitRegionTests(ValidatorTestCase):
+    """A region the loader reads from flash must be present, not normalized."""
+
+    def test_present_region_is_accepted(self):
+        path = self.write_hex(
+            make_hex(
+                entry_record(APP_ORIGIN),
+                hex_record(0x00, 0x5200, b"\x41\x42\x49\x52"),
+            )
+        )
+
+        result = validate_bootapp_hex(path, required_explicit=(APP_ORIGIN + 0x200, 4))
+
+        self.assertEqual(result.image_bytes[-4:], b"\x41\x42\x49\x52")
+
+    def test_missing_region_is_rejected(self):
+        path = self.write_hex(make_hex(entry_record(APP_ORIGIN)))
+
+        with self.assertRaisesRegex(ImageValidationError, "missing 4 byte"):
+            validate_bootapp_hex(path, required_explicit=(APP_ORIGIN + 0x200, 4))
+
+    def test_partially_present_region_is_rejected(self):
+        path = self.write_hex(
+            make_hex(
+                entry_record(APP_ORIGIN),
+                hex_record(0x00, 0x5200, b"\x41\x42\x49\x52"),
+            )
+        )
+
+        with self.assertRaisesRegex(ImageValidationError, "first 0x%06X"
+                                    % (APP_ORIGIN + 0x204)):
+            validate_bootapp_hex(path, required_explicit=(APP_ORIGIN + 0x200, 5))
+
+    def test_region_outside_the_window_is_rejected(self):
+        path = self.write_hex(
+            make_hex(
+                entry_record(APP_ORIGIN),
+                hex_record(0x00, 0x5200, b"\x41\x42\x49\x52"),
+            )
+        )
+
+        with self.assertRaisesRegex(ImageValidationError, "outside the BootApp window"):
+            validate_bootapp_hex(path, required_explicit=(APP_LIMIT, 16))
+
+    def test_malformed_region_is_rejected(self):
+        path = self.write_hex(make_hex(entry_record(APP_ORIGIN)))
+
+        for value in (0xFF5200, ("0x5000", 16), (APP_ORIGIN + 0x200, 0)):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ImageValidationError,
+                                            "required_explicit"):
+                    validate_bootapp_hex(path, required_explicit=value)
 
 
 class ResetVectorTests(ValidatorTestCase):
     def test_non_ljmp_opcode_is_rejected(self):
         self.assert_rejected(
             make_hex(
-                hex_record(0x00, 0x1000, b"\x00\x10\x10"),
-                hex_record(0x00, 0x1010, b"\x22"),
+                hex_record(0x00, 0x5000, b"\x00\x10\x10"),
+                hex_record(0x00, 0x5010, b"\x22"),
             ),
             "LJMP",
         )
@@ -417,15 +481,15 @@ class ResetVectorTests(ValidatorTestCase):
     def test_reset_vector_must_be_fully_explicit(self):
         self.assert_rejected(
             make_hex(
-                hex_record(0x00, 0x1000, b"\x02\x10"),
-                hex_record(0x00, 0x1010, b"\x22"),
+                hex_record(0x00, 0x5000, b"\x02\x10"),
+                hex_record(0x00, 0x5010, b"\x22"),
             ),
             "not fully present",
         )
 
     def test_reset_target_below_app_range_is_rejected(self):
         self.assert_rejected(
-            make_hex(entry_record(APP_BANK + 0x0FF0)),
+            make_hex(entry_record(APP_BANK + 0x4FF0)),
             "outside the BootApp window",
         )
 
@@ -439,7 +503,7 @@ class ResetVectorTests(ValidatorTestCase):
         self.assert_rejected(
             make_hex(
                 entry_record(APP_ORIGIN + 0x10),
-                hex_record(0x00, 0x1020, b"\x22"),
+                hex_record(0x00, 0x5020, b"\x22"),
             ),
             "not explicitly populated",
         )

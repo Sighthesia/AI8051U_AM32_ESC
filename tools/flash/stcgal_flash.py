@@ -179,34 +179,56 @@ def check_image(path: Path) -> list[tuple[str, bool, str]]:
     checks.append(("sha256", True, digest))
     size = None
     build_txt = path.parent / "build.txt"
-    if build_txt.is_file():
-        m = re.search(r"code=(\d+)", build_txt.read_text(encoding="utf-8",
-                                                          errors="replace"))
-        if m:
-            size = m.group(1)
-    checks.append(("code size", size is not None,
-                   ("%s bytes" % size) if size else "no code= in build.txt"))
-
-    # Cross-check against bench-variants/manifest.json.  A mismatch means the
-    # directory was edited without regenerating the manifest, which is exactly
-    # how a stale image gets flashed.
-    manifest = VARIANTS / "manifest.json"
-    if manifest.is_file():
+    prov_json = path.parent / "provenance.json"
+    prov_rec = None
+    if prov_json.is_file():
         try:
-            entries = json.loads(manifest.read_text(encoding="utf-8"))
+            prov = json.loads(prov_json.read_text(encoding="utf-8"))
         except (ValueError, OSError):
-            entries = []
-        want = {e.get("variant"): e for e in entries if isinstance(e, dict)}
-        name = path.parent.name
-        rec = want.get(name)
-        if rec is None:
-            checks.append(("manifest entry", None,
-                           "%s is not in manifest.json" % name))
-        else:
-            ok = rec.get("sha256") == digest and str(rec.get("bytes")) == str(len(data))
-            checks.append(("manifest matches disk", ok,
-                           "manifest says %s..., %s bytes"
-                           % (str(rec.get("sha256"))[:16], rec.get("bytes"))))
+            prov = {}
+        if isinstance(prov, dict) and prov.get("kind") == "loader":
+            for item in prov.get("images", []):
+                if isinstance(item, dict) and item.get("hex") == path.name:
+                    prov_rec = item
+                    break
+            if prov_rec is not None and prov_rec.get("code") is not None:
+                size = str(prov_rec.get("code"))
+            checks.append(("code size", size is not None,
+                           ("%s bytes (provenance.json)" % size)
+                           if size else "no code size in provenance.json"))
+            ok = prov_rec is not None and prov_rec.get("sha256") == digest
+            checks.append(("provenance matches disk", ok,
+                           ("provenance says %s..." % str(prov_rec.get("sha256"))[:16])
+                           if prov_rec else "%s not listed in provenance.json" % path.name))
+    if prov_rec is None and not (prov_json.is_file() and size is not None):
+        if build_txt.is_file():
+            m = re.search(r"code=(\d+)", build_txt.read_text(encoding="utf-8",
+                                                             errors="replace"))
+            if m:
+                size = m.group(1)
+        checks.append(("code size", size is not None,
+                       ("%s bytes" % size) if size else "no code= in build.txt"))
+
+        # Cross-check against bench-variants/manifest.json.  A mismatch means the
+        # directory was edited without regenerating the manifest, which is exactly
+        # how a stale image gets flashed.
+        manifest = VARIANTS / "manifest.json"
+        if manifest.is_file():
+            try:
+                entries = json.loads(manifest.read_text(encoding="utf-8"))
+            except (ValueError, OSError):
+                entries = []
+            want = {e.get("variant"): e for e in entries if isinstance(e, dict)}
+            name = path.parent.name
+            rec = want.get(name)
+            if rec is None:
+                checks.append(("manifest entry", None,
+                               "%s is not in manifest.json" % name))
+            else:
+                ok = rec.get("sha256") == digest and str(rec.get("bytes")) == str(len(data))
+                checks.append(("manifest matches disk", ok,
+                               "manifest says %s..., %s bytes"
+                               % (str(rec.get("sha256"))[:16], rec.get("bytes"))))
 
     _import_vendored()
     from stcgal.ihex import IHex

@@ -336,7 +336,7 @@ static void test_manifest_layout_pending(void)
         0x34u, 0x12u,
         0xEFu, 0xCDu, 0xABu, 0x89u,
         0xEFu, 0xBEu,
-        0x00u, 0x10u, 0xFFu, 0x00u,
+        0x00u, 0x50u, 0xFFu, 0x00u,
         0x01u, 0x00u,
         0x00u, 0x00u,
         0xFFu, 0xFFu
@@ -380,7 +380,7 @@ static void test_manifest_layout_committed(void)
         0x34u, 0x12u,
         0xEFu, 0xCDu, 0xABu, 0x89u,
         0xEFu, 0xBEu,
-        0x00u, 0x10u, 0xFFu, 0x00u,
+        0x00u, 0x50u, 0xFFu, 0x00u,
         0x01u, 0x00u,
         0x00u, 0x00u,
         0x5Au, 0xA5u
@@ -486,7 +486,7 @@ static void test_manifest_decode_rejects(void)
     CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded),
                  ESCUPDATE_ERR_DECLARATION);
 
-    make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0xE600u,
+    make_committed_record(raw, ESCUPDATE_MANIFEST_ABI, 0xA600u,
                           ESCUPDATE_MANIFEST_COMMIT);
     CHECK_RESULT(escupdate_manifest_decode(raw, 24u, &decoded), ESCUPDATE_OK);
     CHECK_U16(decoded.image_length, ESCUPDATE_MAX_IMAGE_BYTES);
@@ -600,18 +600,18 @@ static void test_reset_target_and_image_check(void)
                                            record, ESCUPDATE_IDENTITY_LEN),
                  ESCUPDATE_OK);
     reset[0] = ESCUPDATE_RESET_OPCODE;
-    reset[1] = 0x10u;
+    reset[1] = 0x50u;
     reset[2] = 0x03u;
     CHECK(escupdate_reset_target_ok(reset, manifest.target_origin,
                                     manifest.image_length) == 1u);
     CHECK(escupdate_reset_target_ok(reset, manifest.target_origin,
                                     (uint16_t)(ESCUPDATE_IMAGE_MIN_BYTES - 1u))
           == 1u);
-    reset[1] = 0x0Fu;
+    reset[1] = 0x4Fu;
     reset[2] = 0xFFu;
     CHECK(escupdate_reset_target_ok(reset, manifest.target_origin,
                                     manifest.image_length) == 0u);
-    reset[1] = 0x10u;
+    reset[1] = 0x50u;
     reset[2] = 0x00u;
     CHECK(escupdate_reset_target_ok(reset, manifest.target_origin,
                                     manifest.image_length) == 1u);
@@ -620,8 +620,15 @@ static void test_reset_target_and_image_check(void)
     CHECK(escupdate_reset_target_ok(reset, manifest.target_origin,
                                     manifest.image_length) == 0u);
 
+    /* The pre-0xFF5000 layout's reset target is not in this window any more. */
     reset[0] = ESCUPDATE_RESET_OPCODE;
     reset[1] = 0x10u;
+    reset[2] = 0x03u;
+    CHECK(escupdate_reset_target_ok(reset, manifest.target_origin,
+                                    manifest.image_length) == 0u);
+
+    reset[0] = ESCUPDATE_RESET_OPCODE;
+    reset[1] = 0x50u;
     reset[2] = 0x03u;
     CHECK_RESULT(escupdate_image_check(&manifest, record, reset),
                  ESCUPDATE_OK);
@@ -939,6 +946,7 @@ static void test_data_length_and_range(void)
     escupdate_action_t action;
     escupdate_result_t result;
     uint16_t attempts;
+    uint16_t tail;
 
     start_receiving(&session, IMAGE_LENGTH, 0ul);
     CHECK_RESULT(send_data(&session, 0u, ESCUPDATE_APP_ORIGIN, 0u, &action),
@@ -962,6 +970,11 @@ static void test_data_length_and_range(void)
                            session.next_offset, 1u, &action),
                  ESCUPDATE_ERR_RANGE);
 
+    /* ESCUPDATE_MAX_IMAGE_BYTES (0xA600) is not a multiple of the 22-byte
+     * chunk, so the loop stops on the last whole chunk and leaves a tail of
+     * ESCUPDATE_MAX_IMAGE_BYTES % 22 bytes.  Both the bound (4096 chunks) and
+     * the tail are derived from the window, so a moved origin cannot make this
+     * loop unbounded or the tail arithmetic stale. */
     start_receiving(&session, (uint16_t)ESCUPDATE_MAX_IMAGE_BYTES, 0ul);
     attempts = 0u;
     while (session.next_offset < ESCUPDATE_APP_LIMIT - 22ul
@@ -972,15 +985,17 @@ static void test_data_length_and_range(void)
         }
         attempts++;
     }
-    CHECK_U32(session.next_offset, ESCUPDATE_APP_LIMIT - 8ul);
+    tail = (uint16_t)(ESCUPDATE_MAX_IMAGE_BYTES % 22u);
+    CHECK(tail > 0u && tail < 22u);
+    CHECK_U32(session.next_offset, ESCUPDATE_APP_LIMIT - (uint32_t)tail);
     CHECK_RESULT(send_data(&session, session.next_sequence, session.next_offset,
-                           9u, &action),
+                           (uint16_t)(tail + 1u), &action),
                  ESCUPDATE_ERR_RANGE);
     CHECK_RESULT(send_data(&session, session.next_sequence, session.next_offset,
                            22u, &action),
                  ESCUPDATE_ERR_RANGE);
     CHECK_RESULT(send_data(&session, session.next_sequence, session.next_offset,
-                           8u, &action),
+                           tail, &action),
                  ESCUPDATE_OK);
     CHECK_RESULT(escupdate_session_mark_written(&session), ESCUPDATE_OK);
     CHECK_U32(session.next_offset, ESCUPDATE_APP_LIMIT);

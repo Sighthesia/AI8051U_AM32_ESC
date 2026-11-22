@@ -385,7 +385,7 @@ uint8_t escbus_maint_decode_erase(const uint8_t *payload, uint8_t len,
 /*
  * DATA：token + 块序号 + 24 位应用区偏移 + 块长度 + 块数据。
  * 偏移是应用区内的偏移（0..ESCUPDATE_MAX_IMAGE_BYTES-1），不是绝对地址；
- * 3 字节足以覆盖 0..0xE600 的应用区。
+ * 3 字节足以覆盖 0..0xA600 的应用区。
  */
 typedef struct escbus_maint_data {
     uint16_t token;

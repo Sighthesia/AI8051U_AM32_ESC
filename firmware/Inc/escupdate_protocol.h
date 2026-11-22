@@ -88,9 +88,9 @@
 #endif
 
 /* ---- BootApp window (must equal image_manifest.py APP_ORIGIN/APP_LIMIT) ---- */
-#define ESCUPDATE_APP_ORIGIN        0x00FF1000ul
+#define ESCUPDATE_APP_ORIGIN        0x00FF5000ul
 #define ESCUPDATE_APP_LIMIT         0x00FFF600ul
-#define ESCUPDATE_MAX_IMAGE_BYTES   (ESCUPDATE_APP_LIMIT - ESCUPDATE_APP_ORIGIN)
+#define ESCUPDATE_MAX_IMAGE_BYTES   0xA600u   /* == APP_LIMIT - APP_ORIGIN */
 
 /*
  * Largest DATA chunk.  22 bytes leave the outer ESC Bus payload header and

@@ -18,9 +18,9 @@ The checks cover two different questions:
   ``image_manifest.validate_bootapp_hex``; this module does not implement a
   second Intel HEX parser.
 
-The map checks require the reset section at ``0xFF1000``, every interrupt
-vector that exists at the ``INTVECTOR(0x1000)`` slot, and the application below
-the manifest page.  A stale reset section below ``0xFF1000`` is a failure.
+The map checks require the reset section at ``0xFF5000``, every interrupt
+vector that exists at the ``INTVECTOR(0x5000)`` slot, and the application below
+the manifest page.  A stale reset section below ``0xFF5000`` is a failure.
 The maintenance-only profile links no interrupt handler, so an empty vector
 table is expected; a vector that does appear must still match the formula.
 
@@ -45,17 +45,18 @@ identity record.  ``--identity-map``/``--identity-hex`` runs them against a
 measured pair; ``firmware/Bootloader/FULL_TARGET_MEASUREMENT.md`` records the
 ``0xFF5000`` candidate they were proven against.
 
-The capacity checks (``BC-01`` .. ``BC-08``) answer one further question: can
-the fixed loader window ``[0xFF0000, 0xFF1000)`` hold that boundary?  They
+The capacity checks (``BC-01`` .. ``BC-08``) answer one further question: does
+the fixed loader window ``[0xFF0000, 0xFF5000)`` hold that boundary?  They
 measure the loader's own no-flash image and the BootApp maintenance image from
 their maps, prove the BootApp measurement excludes the loader-only sources and
-both hardware drivers, and then refuse the layout when the measured boundary is
-larger than the whole window.  The refusal is fail-closed in both directions:
-missing or inconsistent evidence fails, and so does a boundary that would now
-fit, because that would mean the refusal is stale.  The measurement and the
-implemented verdict are recorded in ``firmware/Bootloader/LOADER_WINDOW_CAPACITY.md``;
-these checks never change ``ESCUPDATE_APP_ORIGIN``, the manifest page, the
-settings page or any project file.
+both hardware drivers, and then require the measured boundary to fit the whole
+window.  The verdict is fail-closed in both directions: missing or inconsistent
+evidence fails, and so does a boundary larger than the window.  The window was
+``0xFF1000`` wide (4,096 B) and this check refused it; the measured complete
+loader (19,072 B, ``FULL_TARGET_MEASUREMENT.md``) is what moved the origin to
+``0xFF5000`` and turned the same arithmetic into a fit.  These checks never
+change ``ESCUPDATE_APP_ORIGIN``, the manifest page, the settings page or any
+project file.
 """
 
 from __future__ import annotations
@@ -146,11 +147,11 @@ BOOTAPP_FORBIDDEN_IDENTIFIERS = (
     "DRV_ENABLE", "DRV_NFAULT",
 )
 
-APP_ORIGIN = 0x00FF1000
+APP_ORIGIN = 0x00FF5000
 APP_LIMIT = 0x00FFF600
 PROTECTED_ORIGIN = 0x00FFF600
 PROTECTED_LIMIT = 0x01000000
-VECTOR_OFFSET = 0x1000
+VECTOR_OFFSET = 0x5000
 VECTOR_INTERVAL = 8
 
 # The BootApp identity record of the G6 v2 image contract: 16 bytes of "ABIR"
@@ -345,16 +346,16 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ,
     controls = " ".join(_c251_controls(target))
     results.append(Check(
         "BP-05",
-        "C251 INTVECTOR(0x1000) relocates the interrupt table",
-        re.search(r"\bINTVECTOR\s*\(\s*0x1000\s*\)", controls, re.I) is not None,
+        "C251 INTVECTOR(0x5000) relocates the interrupt table",
+        re.search(r"\bINTVECTOR\s*\(\s*0x5000\s*\)", controls, re.I) is not None,
         controls or "no C251 MiscControls",
     ))
 
     code_base = _normalise_hex(_text(target, "CodeBaseAddress"))
     results.append(Check(
         "BP-06",
-        "C251 application code base is 0xFF1000",
-        code_base == "0XFF1000",
+        "C251 application code base is 0xFF5000",
+        code_base == "0XFF5000",
         code_base or "missing <CodeBaseAddress>",
     ))
 
@@ -371,7 +372,7 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ,
         reserve_detail = "%s: %s" % (reserve_text or "missing", error)
     results.append(Check(
         "BP-07",
-        "L251 reserve covers [0xFF0000,0xFF1000) and [0xFFF600,0x1000000)",
+        "L251 reserve covers [0xFF0000,0xFF5000) and [0xFFF600,0x1000000)",
         reserve_ok,
         reserve_detail,
     ))
@@ -490,7 +491,7 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ,
     if not os.path.isfile(startup_path):
         results.append(Check(
             "BP-15",
-            "local START251.A51 keeps the Keil provenance and reset at 1000H",
+            "local START251.A51 keeps the Keil provenance and reset at 5000H",
             False,
             "missing %s" % os.path.relpath(startup_path, REPO),
         ))
@@ -509,10 +510,10 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ,
             and "Copyright KEIL ELEKTRONIK" in startup_text
             and "not copied from ref/" in startup_text
         )
-        reset_ok = cseg_at.count("1000") == 1 and "0" not in cseg_at
+        reset_ok = cseg_at.count("5000") == 1 and "0" not in cseg_at
         results.append(Check(
             "BP-15",
-            "local START251.A51 keeps the Keil provenance and reset at 1000H",
+            "local START251.A51 keeps the Keil provenance and reset at 5000H",
             provenance_ok and reset_ok,
             "CSEG AT=%s provenance=%s"
             % (", ".join("0x%s" % value for value in cseg_at) or "none",
@@ -758,7 +759,7 @@ def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
     startup_below = [item for item in startup if item[0] < APP_ORIGIN]
     results.append(Check(
         "BH-03",
-        "reset/startup module is not linked below 0xFF1000",
+        "reset/startup module is not linked below 0xFF5000",
         bool(startup) and not startup_below,
         "; ".join("0x%06X-0x%06X %s" % item for item in startup) or "no start251 section",
     ))
@@ -778,14 +779,14 @@ def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
     invalid_vectors = []
     for start, _end, symbol in vector_rows:
         number = int(re.search(r"\?PR\?IV\?(\d+)", symbol, re.I).group(1))
-        # INTVECTOR(0x1000) is relative to the 0xFF0000 bank base.
+        # INTVECTOR(0x5000) is relative to the 0xFF0000 bank base.
         expected = 0x00FF0000 + VECTOR_OFFSET + number * VECTOR_INTERVAL + 3
         if start != expected or start < APP_ORIGIN:
             invalid_vectors.append("%s at 0x%06X (expected 0x%06X)"
                                    % (symbol, start, expected))
     results.append(Check(
         "BH-05",
-        "any interrupt vector uses INTVECTOR(0x1000), none below 0xFF1000",
+        "any interrupt vector uses INTVECTOR(0x5000), none below 0xFF5000",
         not invalid_vectors,
         "; ".join(invalid_vectors)
         or ", ".join("0x%06X %s" % (item[0], item[2]) for item in vector_rows)
@@ -798,7 +799,7 @@ def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
     ]
     results.append(Check(
         "BH-06",
-        "custom START251 reset section is linked at 0xFF1000",
+        "custom START251 reset section is linked at 0xFF5000",
         len(reset_rows) == 1,
         "; ".join("0x%06X-0x%06X %s" % item for item in reset_rows)
         or "; ".join("0x%06X-0x%06X %s" % item for item in startup)
@@ -836,7 +837,7 @@ def _hex_explicit_bytes(hex_text: str) -> dict[int, int]:
     The record-level rules (checksum, declared length, hexadecimal digits) are
     the Task 2a ``image_manifest._parse_record``.  Only the base-address
     folding is local, and it has to be: ``validate_bootapp_hex`` is bound to
-    ``APP_ORIGIN = 0xFF1000`` and to its own reset-vector rule, so it cannot
+    ``APP_ORIGIN = 0xFF5000`` and to its own reset-vector rule, so it cannot
     read an image relocated to another origin.
     """
     explicit: dict[int, int] = {}
@@ -1155,7 +1156,7 @@ def check_loader_capacity(loader_proj: str = LOADER_PROJ,
     window = app_origin - LOADER_ORIGIN if app_origin is not None else 0
     results.append(Check(
         "BC-01",
-        "loader window is still [0xFF0000, ESCUPDATE_APP_ORIGIN) below 0xFF1000",
+        "loader window is still [0xFF0000, ESCUPDATE_APP_ORIGIN) below 0xFF5000",
         app_origin == APP_ORIGIN and window > 0,
         "%s; window=0x%X bytes=%d; expected app origin=0x%06X"
         % (layout_detail, window, window, APP_ORIGIN),
@@ -1212,7 +1213,7 @@ def check_loader_capacity(loader_proj: str = LOADER_PROJ,
     required = bootapp.bytes_used if bootapp is not None else 0
     results.append(Check(
         "BC-05",
-        "maintenance boundary is measured inside [0xFF1000, 0xFFF600)",
+        "maintenance boundary is measured inside [0xFF5000, 0xFFF600)",
         bootapp is not None and bootapp_inside
         and bootapp.bytes_used == bootapp.program_bytes
         and bootapp.reset_start == APP_ORIGIN and bootapp.has_startup,
@@ -1259,32 +1260,36 @@ def check_loader_capacity(loader_proj: str = LOADER_PROJ,
     ))
 
     proven = app_origin == APP_ORIGIN and loader is not None and bootapp is not None
-    refused = proven and required > window > 0
+    fits = proven and 0 < required <= window
     minimum_origin = _page_aligned(LOADER_ORIGIN + required) if required else 0
-    if refused:
+    if fits:
         verdict = (
-            "REFUSED: measured maintenance boundary %d B > loader window %d B; "
-            "shortfall %d B before any loader-only glue, %d B beyond the "
-            "current image's %d B free; minimum page-aligned APP_ORIGIN for "
-            "this maintenance boundary alone would be 0x%06X against the "
-            "unchanged 0x%06X"
-            % (required, window, required - window, required - loader_free,
-               loader_free, minimum_origin, APP_ORIGIN)
+            "FITS: measured maintenance boundary %d B inside the %d B loader "
+            "window [0x%06X, 0x%06X) with %d B to spare, kept clear of the "
+            "measured loader image's %d B (ends 0x%06X); minimum page-aligned "
+            "APP_ORIGIN for this boundary alone would be 0x%06X, and the "
+            "adopted 0x%06X leaves %d B for the loader-only glue"
+            % (required, window, LOADER_ORIGIN, app_origin, window - required,
+               loader_used, loader.highest, minimum_origin, APP_ORIGIN,
+               APP_ORIGIN - LOADER_ORIGIN - loader_used)
         )
     elif proven:
         verdict = (
-            "CAPACITY AVAILABLE: measured boundary %d B fits the %d B window "
-            "with %d B to spare; the refusal is stale, so re-measure and "
-            "revisit the implementation instead of keeping it"
-            % (required, window, window - required)
+            "OVERFLOW: measured maintenance boundary %d B > loader window %d B; "
+            "shortfall %d B before any loader-only glue, %d B beyond the "
+            "current image's %d B free; minimum page-aligned APP_ORIGIN for "
+            "this maintenance boundary alone would be 0x%06X against the "
+            "implemented 0x%06X"
+            % (required, window, required - window, required - loader_free,
+               loader_free, minimum_origin, APP_ORIGIN)
         )
     else:
         verdict = ("UNPROVEN: layout or map evidence is missing, so no capacity "
                    "claim is made")
     results.append(Check(
         "BC-08",
-        "capacity verdict refuses the fixed loader window",
-        refused,
+        "capacity verdict: the loader window holds the measured stack",
+        fits,
         verdict,
         always_detail=True,
     ))
@@ -1308,9 +1313,9 @@ def main(argv: list[str] | None = None) -> int:
                              "carrier (BH-09..BH-13)")
     parser.add_argument("--identity-hex",
                         help="HEX belonging to --identity-map")
-    parser.add_argument("--identity-origin", default="0xFF1000",
+    parser.add_argument("--identity-origin", default="0xFF5000",
                         help="expected BootApp origin for --identity-map "
-                             "(default 0xFF1000)")
+                             "(default 0xFF5000)")
     args = parser.parse_args(argv)
 
     results = validate_projects()

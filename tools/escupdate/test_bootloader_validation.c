@@ -105,8 +105,8 @@ static void test_read_range_manifest(void)
 
 static void test_read_range_app_window(void)
 {
-    CHECK(bootloader_read_range_ok(0x00FF1000ul, 1u) == 1u);
-    CHECK(bootloader_read_range_ok(0x00FF1000ul, 32u) == 1u);
+    CHECK(bootloader_read_range_ok(0x00FF5000ul, 1u) == 1u);
+    CHECK(bootloader_read_range_ok(0x00FF5000ul, 32u) == 1u);
     CHECK(bootloader_read_range_ok(0x00FFF5FFul, 1u) == 1u);
     CHECK(bootloader_read_range_ok(0x00FFF5E0ul, 32u) == 1u);
 
@@ -121,13 +121,17 @@ static void test_read_range_app_window(void)
 static void test_read_range_rejects(void)
 {
     /* Length edges. */
-    CHECK(bootloader_read_range_ok(0x00FF1000ul, 0u) == 0u);
-    CHECK(bootloader_read_range_ok(0x00FF1000ul, 33u) == 0u);
-    CHECK(bootloader_read_range_ok(0x00FF1000ul, 0xFFFFu) == 0u);
+    CHECK(bootloader_read_range_ok(0x00FF5000ul, 0u) == 0u);
+    CHECK(bootloader_read_range_ok(0x00FF5000ul, 33u) == 0u);
+    CHECK(bootloader_read_range_ok(0x00FF5000ul, 0xFFFFu) == 0u);
 
-    /* Below the app window and outside the 24-bit code bank. */
+    /* Below the app window and outside the 24-bit code bank.  The last byte of
+     * the loader window and the pre-0xFF5000 application origin are both
+     * outside the application range. */
     CHECK(bootloader_read_range_ok(0x00000000ul, 1u) == 0u);
     CHECK(bootloader_read_range_ok(0x00FF0FFFul, 1u) == 0u);
+    CHECK(bootloader_read_range_ok(0x00FF4FFFul, 1u) == 0u);
+    CHECK(bootloader_read_range_ok(0x00FF1000ul, 1u) == 0u);
     CHECK(bootloader_read_range_ok(0x01000000ul, 1u) == 0u);
     CHECK(bootloader_read_range_ok(0xFFFFFFFFul, 1u) == 0u);
 

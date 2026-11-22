@@ -23,13 +23,26 @@
 ;  (C251\LIB\START251.A51), used only as build mechanics for the
 ;  experimental BootApp profile.  It is not copied from ref/.
 ;
-;  The sole intentional change from the template is the reset segment
-;  address:  CSEG AT 0  ->  CSEG AT 1000H.
-;  With CodeBaseAddress=0xFF1000 and INTVECTOR(0x1000), that emits the
-;  reset LJMP at 0xFF1000 instead of 0xFF0000.  Interrupt vectors keep the
-;  C251 spacing (vector 1 at 0xFF100B, vector 20 at 0xFF10A3, vector 21 at
-;  0xFF10AB) and the relocatable ?C_C51STARTUP runtime follows them.  All
-;  configuration EQUs below are unchanged from the template.
+;  The two intentional changes from the template are the reset segment
+;  address and the identity record:
+;
+;    CSEG AT 0  ->  CSEG AT 5000H
+;  With CodeBaseAddress=0xFF5000 and INTVECTOR(0x5000), that emits the
+;  reset LJMP at 0xFF5000 instead of 0xFF0000.  Interrupt vectors keep the
+;  C251 spacing (vector 1 at 0xFF500B, vector 20 at 0xFF50A3, vector 21 at
+;  0xFF50AB) and the relocatable ?C_C51STARTUP runtime follows them.
+;
+;    ?PR?BOOTAPPID SEGMENT CODE AT 0FF5200H
+;  That is the 16-byte G6 v2 identity record at APP_ORIGIN + 0x200
+;  (ESCUPDATE_IDENTITY_OFFSET).  It is emitted right after the reset pair, at a
+;  full 24-bit absolute address, so the map row shows `BYTE AT..` and cannot be
+;  confused with the `OFFS..` reset/vector sections.  The bytes are
+;  escupdate_identity_encode(0x00FF5000, ESCUPDATE_IMAGE_ABI) verbatim;
+;  tools/escupdate/run_host_tests.py proves the encoder, and
+;  firmware/Bootloader/tools/verify_boot_profiles.py `BH-09..BH-13` proves this
+;  image carries them.  CRC32/ISO-HDLC over the first 12 bytes is 0x9852D8BD.
+;
+;  All configuration EQUs below are unchanged from the template.
 ;------------------------------------------------------------------------------
 ;
 ;  251 Configuration Bytes Definition for off-chip (external) config bytes
@@ -191,10 +204,21 @@ $ENDIF
 		PUBLIC	?C_STARTUP{Prefix}
 		PUBLIC	?C?STARTUP{Prefix}
 
-		CSEG	AT	1000H
+		CSEG	AT	5000H
 ?C?STARTUP{Prefix}:
 ?C_STARTUP{Prefix}:
 		LJMP	STARTUP1
+
+;  G6 v2 identity record: "ABIR", format 1, reserved 0, image ABI 1, link
+;  origin 0x00FF5000 (little-endian), CRC32/ISO-HDLC 0x9852D8BD (little-endian)
+;  over the preceding 12 bytes.
+?PR?BOOTAPPID	SEGMENT	CODE	AT 0FF5200H
+		RSEG	?PR?BOOTAPPID
+		DB	41H, 42H, 49H, 52H
+		DB	01H, 00H
+		DB	01H, 00H
+		DB	00H, 50H, 0FFH, 00H
+		DB	0BDH, 0D8H, 52H, 98H
 
 		RSEG	?C_C51STARTUP
 

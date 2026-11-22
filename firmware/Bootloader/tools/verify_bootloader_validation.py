@@ -6,7 +6,7 @@ independent jobs:
 
 * ``check_project`` inspects ``AI8051U_Bootloader.uvproj`` and the Bootloader
   source tree.  It proves that the target uses the toolchain default startup at
-  ``0xFF0000``, reserves everything from ``0xFF1000`` upward, links only the
+  ``0xFF0000``, reserves everything from ``0xFF5000`` upward, links only the
   four expected sources, and that *this profile* contains no transport, IAP,
   GPIO/PWM/UART, reset or jump path.  It also ties the 1 us timer assumption to
   the product's ``CPU_FREQUENCY_MHZ``/``TMR0_Init()`` configuration and to
@@ -34,7 +34,7 @@ The register prohibitions have two scopes, and the difference is deliberate:
 * ``check_artifacts`` parses the optional HEX/map pair from the documented UV4
   build.  Intel HEX records are decoded with the existing Task 2a
   ``image_manifest._parse_record`` (this module does not add a second HEX
-  parser).  Every data byte must stay inside ``[0xFF0000, 0xFF1000)``; the
+  parser).  Every data byte must stay inside ``[0xFF0000, 0xFF5000)``; the
   reset LJMP must land on the linked ``?C_C51STARTUP``; and the map must show
   exactly the expected modules.  The app, manifest and settings ranges are
   therefore absent from both artifacts by construction.
@@ -70,8 +70,8 @@ TARGETS_H = os.path.join(FW, "Inc", "targets.h")
 PERIPHERALS_C = os.path.join(FW, "Mcu", "8051u", "Src", "peripherals.c")
 
 BOOT_ORIGIN = 0x00FF0000
-BOOT_LIMIT = 0x00FF1000
-APP_ORIGIN = 0x00FF1000
+BOOT_LIMIT = 0x00FF5000
+APP_ORIGIN = 0x00FF5000
 APP_LIMIT = 0x00FFF600
 MANIFEST_START = 0x00FFF600
 SETTINGS_START = 0x00FFF800
@@ -719,7 +719,7 @@ def check_artifacts(hex_path: str = HEX, map_path: str = MAP) -> list[Check]:
     high = max(explicit)
     results.append(Check(
         "BL-20",
-        "every HEX data byte is inside [0xFF0000, 0xFF1000)",
+        "every HEX data byte is inside [0xFF0000, 0xFF5000)",
         low >= BOOT_ORIGIN and high < BOOT_LIMIT,
         "range=0x%06X..0x%06X bytes=%d sha256=%s"
         % (low, high, len(explicit), digest),
@@ -754,7 +754,7 @@ def check_artifacts(hex_path: str = HEX, map_path: str = MAP) -> list[Check]:
     map_bytes = sum(item.end - item.start + 1 for item in segments)
     results.append(Check(
         "BL-23",
-        "all linked code/constants fit below 0xFF1000 and match the HEX",
+        "all linked code/constants fit below 0xFF5000 and match the HEX",
         bool(segments) and not outside and highest_map == high
         and map_bytes == len(explicit),
         "highest_map=0x%06X highest_hex=0x%06X map_bytes=%d hex_bytes=%d "

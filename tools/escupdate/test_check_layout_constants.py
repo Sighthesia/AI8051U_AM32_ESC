@@ -143,21 +143,21 @@ class LayoutConstantTests(unittest.TestCase):
 
     def test_moved_header_origin_is_rejected_by_every_copy(self):
         header_path = self.mutated(
-            PROTOCOL_HEADER_TEXT, "0x00FF1000ul", "0x00FF5000ul", "h.h")
+            PROTOCOL_HEADER_TEXT, "0x00FF5000ul", "0x00FF2000ul", "h.h")
         results = self.layout(protocol_header=header_path)
-        # APP_LIMIT did not move, so LAY-07 and LAY-02 still hold; everything
-        # that copies the origin, or the window derived from it, must fail.
+        # APP_LIMIT and the declared window did not move, so LAY-07, LAY-12 and
+        # LAY-16 still hold; LAY-02 now fails because the window no longer
+        # equals APP_LIMIT - APP_ORIGIN, and every copy of the origin fails.
         self.assertEqual(
             failed_ids(results),
-            ["LAY-06", "LAY-08", "LAY-09", "LAY-10", "LAY-11", "LAY-12",
-             "LAY-15", "LAY-16"])
+            ["LAY-02", "LAY-06", "LAY-08", "LAY-09", "LAY-10", "LAY-11",
+             "LAY-15"])
 
     def test_max_image_bytes_drift_is_rejected(self):
         header_path = self.mutated(
             PROTOCOL_HEADER_TEXT,
-            "#define ESCUPDATE_MAX_IMAGE_BYTES   (ESCUPDATE_APP_LIMIT "
-            "- ESCUPDATE_APP_ORIGIN)",
-            "#define ESCUPDATE_MAX_IMAGE_BYTES   0xE601", "h.h")
+            "#define ESCUPDATE_MAX_IMAGE_BYTES   0xA600u",
+            "#define ESCUPDATE_MAX_IMAGE_BYTES   0xE601u", "h.h")
         results = self.layout(protocol_header=header_path)
         self.assertIn("LAY-02", failed_ids(results))
         self.assertIn("LAY-12", failed_ids(results))
@@ -198,8 +198,8 @@ class LayoutConstantTests(unittest.TestCase):
 
     def test_unevaluable_header_expression_is_rejected(self):
         header_path = self.mutated(
-            PROTOCOL_HEADER_TEXT, "0x00FF1000ul",
-            "0x00FF1000ul + undefined_constant", "h.h")
+            PROTOCOL_HEADER_TEXT, "0x00FF5000ul",
+            "0x00FF5000ul + undefined_constant", "h.h")
         results = self.layout(protocol_header=header_path)
         self.assertIn("LAY-01", failed_ids(results))
         self.assertIn("undefined_constant", results[0].detail)
@@ -207,8 +207,8 @@ class LayoutConstantTests(unittest.TestCase):
     # ---- the ESC copies ----
 
     def test_manifest_APP_ORIGIN_drift_is_rejected(self):
-        path = self.mutated(MANIFEST_TOOL_TEXT, "APP_BANK + 0x1000",
-                            "APP_BANK + 0x5000", "m.py")
+        path = self.mutated(MANIFEST_TOOL_TEXT, "APP_BANK + 0x5000",
+                            "APP_BANK + 0x6000", "m.py")
         results = self.layout(manifest_tool=path)
         self.assertEqual(failed_ids(results), ["LAY-06"])
 
@@ -219,13 +219,13 @@ class LayoutConstantTests(unittest.TestCase):
         self.assertEqual(failed_ids(results), ["LAY-07"])
 
     def test_layout_include_offset_drift_is_rejected(self):
-        path = self.mutated(LAYOUT_INCLUDE_TEXT, "EQU     1000H",
-                            "EQU     5000H", "l.inc")
+        path = self.mutated(LAYOUT_INCLUDE_TEXT, "EQU     5000H",
+                            "EQU     6000H", "l.inc")
         results = self.layout(layout_include=path)
         self.assertEqual(failed_ids(results), ["LAY-08"])
 
     def test_startup_cseg_drift_is_rejected(self):
-        path = self.mutated(BOOTAPP_STARTUP_TEXT, "CSEG\tAT\t1000H",
+        path = self.mutated(BOOTAPP_STARTUP_TEXT, "CSEG\tAT\t5000H",
                             "CSEG\tAT\t0", "s.A51")
         results = self.layout(bootapp_startup=path)
         self.assertEqual(failed_ids(results), ["LAY-09"])
@@ -238,13 +238,13 @@ class LayoutConstantTests(unittest.TestCase):
         self.assertIn("expected exactly 1", results[8].detail)
 
     def test_project_intvector_drift_is_rejected(self):
-        path = self.mutated(BOOTAPP_PROJECT_TEXT, "INTVECTOR(0x1000)",
-                            "INTVECTOR(0x5000)", "p.uvproj")
+        path = self.mutated(BOOTAPP_PROJECT_TEXT, "INTVECTOR(0x5000)",
+                            "INTVECTOR(0x6000)", "p.uvproj")
         results = self.layout(bootapp_project=path)
         self.assertEqual(failed_ids(results), ["LAY-10"])
 
     def test_project_without_intvector_is_rejected(self):
-        path = self.mutated(BOOTAPP_PROJECT_TEXT, "INTVECTOR(0x1000)", "",
+        path = self.mutated(BOOTAPP_PROJECT_TEXT, "INTVECTOR(0x5000)", "",
                             "p.uvproj")
         results = self.layout(bootapp_project=path)
         self.assertEqual(failed_ids(results), ["LAY-10"])
@@ -253,7 +253,7 @@ class LayoutConstantTests(unittest.TestCase):
     # ---- the partner repositories ----
 
     def test_fc_app_origin_drift_is_rejected(self):
-        results = self.layout(fc=self.fc_root(origin=0xFF5000))
+        results = self.layout(fc=self.fc_root(origin=0xFF2000))
         self.assertEqual(failed_ids(results), ["LAY-11"])
 
     def test_fc_max_image_length_drift_is_rejected(self):
@@ -279,7 +279,7 @@ class LayoutConstantTests(unittest.TestCase):
         self.assertIn("cannot read", results[14].detail)
 
     def test_uploader_image_origin_drift_is_rejected(self):
-        results = self.layout(uploader=self.uploader_root(origin=0xFF5000))
+        results = self.layout(uploader=self.uploader_root(origin=0xFF2000))
         self.assertEqual(failed_ids(results), ["LAY-15"])
 
     def test_uploader_max_image_length_drift_is_rejected(self):

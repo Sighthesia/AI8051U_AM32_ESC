@@ -1460,7 +1460,7 @@ static void build_image(uint8_t *data, uint8_t seed)
         data[index] = (uint8_t)(((uint16_t)index * 3u + seed) & 0xFFu);
     }
     data[0] = ESCUPDATE_RESET_OPCODE;
-    data[1] = 0x10u;
+    data[1] = 0x50u;
     data[2] = 0x03u;
     CHECK(escupdate_identity_encode(ESCUPDATE_APP_ORIGIN,
                                     ESCUPDATE_IMAGE_ABI,

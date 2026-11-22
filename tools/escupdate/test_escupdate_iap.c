@@ -492,7 +492,7 @@ static void test_erase_app_full(void)
            % IAP_MODEL_PAGE_BYTES) == 0ul);
     page_count = (ESCUPDATE_APP_LIMIT - ESCUPDATE_APP_ORIGIN)
                  / IAP_MODEL_PAGE_BYTES;
-    CHECK_U32(page_count, 115ul);
+    CHECK_U32(page_count, 83ul);
 
     iap_model_init(&model);
     seed_flash(ESCUPDATE_APP_ORIGIN, 0x00u,

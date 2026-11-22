@@ -9,8 +9,8 @@ layout or ABI, and a linker-map review is still required.  The optional
 
 The boot design splits the 64 KiB code flash as:
 
-    Bootloader  [0xFF0000, 0xFF1000)
-    BootApp     [0xFF1000, 0xFFF600)
+    Bootloader  [0xFF0000, 0xFF5000)
+    BootApp     [0xFF5000, 0xFFF600)
     Manifest    [0xFFF600, 0xFFF800)
     Settings    [0xFFF800, ...)
 
@@ -30,7 +30,7 @@ from pathlib import Path
 APP_BANK = 0x00FF0000
 """Upper 16 address bits carried by the accepted type-04 record."""
 
-APP_ORIGIN = APP_BANK + 0x1000
+APP_ORIGIN = APP_BANK + 0x5000
 """Reset-vector address of the BootApp."""
 
 APP_LIMIT = APP_BANK + 0xF600
@@ -43,8 +43,8 @@ _APP_WINDOW_BYTES = APP_LIMIT - APP_ORIGIN
 
 # One data byte in its own record needs 13 characters plus CRLF.  The 64-byte
 # allowance covers a type-04 base record (17), EOF (13), one redundant base
-# record (17), and 17 bytes of slack.  For the current 0xE600-byte window this
-# yields MAX_HEX_FILE_BYTES == 883264.
+# record (17), and 17 bytes of slack.  For the current 0xA600-byte window this
+# yields MAX_HEX_FILE_BYTES == 637504.
 _MAX_ONE_BYTE_DATA_RECORD_BYTES = 15
 MAX_HEX_FILE_BYTES = (
     _APP_WINDOW_BYTES * _MAX_ONE_BYTE_DATA_RECORD_BYTES + 64
@@ -137,7 +137,7 @@ def _parse_record(line, line_number):
     return offset, record_type, encoded[4:-1]
 
 
-def validate_bootapp_hex(path, *, expected_sha256=None):
+def validate_bootapp_hex(path, *, expected_sha256=None, required_explicit=None):
     """Validate a BootApp Intel HEX file and return an immutable image record.
 
     Structural checks are strict: every record length and checksum must be
@@ -156,6 +156,13 @@ def validate_bootapp_hex(path, *, expected_sha256=None):
     is checked before the file is opened and must equal the SHA-256 of the raw
     file bytes, not of the normalized ``image_bytes``.  It is an identity check
     only, not an authorization or signature.
+
+    ``required_explicit`` is an optional ``(absolute_address, length)`` region
+    that must lie inside the window and be carried explicitly by the HEX, byte
+    for byte.  It exists for records the loader reads out of flash and must
+    never synthesize -- the 16-byte identity record at
+    ``APP_ORIGIN + 0x200`` is the one caller today.  A hole there is a rejected
+    image, not a normalization candidate.
     """
     expected = _checked_expected_digest(expected_sha256)
     with Path(path).open("rb") as handle:
@@ -293,6 +300,38 @@ def validate_bootapp_hex(path, *, expected_sha256=None):
         raise ImageValidationError(
             "reset LJMP target 0x%06X is not explicitly populated" % target
         )
+
+    if required_explicit is not None:
+        try:
+            required_address, required_length = required_explicit
+        except (TypeError, ValueError) as error:
+            raise ImageValidationError(
+                "required_explicit must be an (address, length) pair"
+            ) from error
+        if (not isinstance(required_address, int)
+                or not isinstance(required_length, int)
+                or isinstance(required_address, bool)
+                or isinstance(required_length, bool)
+                or required_length <= 0):
+            raise ImageValidationError(
+                "required_explicit must be an (address, length) pair of "
+                "positive integers"
+            )
+        required_end = required_address + required_length
+        if required_address < APP_ORIGIN or required_end > APP_LIMIT:
+            raise ImageValidationError(
+                "required_explicit region [0x%06X, 0x%06X) is outside the "
+                "BootApp window [0x%06X, 0x%06X)"
+                % (required_address, required_end, APP_ORIGIN, APP_LIMIT)
+            )
+        absent = [address for address in range(required_address, required_end)
+                  if address not in explicit]
+        if absent:
+            raise ImageValidationError(
+                "required_explicit region [0x%06X, 0x%06X) is missing %d "
+                "byte(s) from the HEX file, first 0x%06X"
+                % (required_address, required_end, len(absent), absent[0])
+            )
 
     last_address = max(explicit)
     image = bytearray(b"\xFF" * (last_address - APP_ORIGIN + 1))
