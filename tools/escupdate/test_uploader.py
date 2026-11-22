@@ -48,7 +48,7 @@ def identity_record(origin=IMAGE_ORIGIN, image_abi=IMAGE_ABI, record_format=1,
 
 def image_bytes(length=IMAGE_LENGTH, record=None):
     data = bytearray(b"\xFF" * length)
-    data[0:3] = b"\x02\x10\x00"  # LJMP APP_ORIGIN
+    data[0:3] = b"\x02\x50\x00"  # LJMP APP_ORIGIN
     if length >= IDENTITY_OFFSET + uploader.IDENTITY_RECORD_LEN:
         data[IDENTITY_OFFSET:IDENTITY_OFFSET + uploader.IDENTITY_RECORD_LEN] = (
             identity_record() if record is None else record
@@ -80,10 +80,10 @@ def hex_image_text(record=None, extra=None):
     """A sparse BootApp HEX with an explicit reset LJMP and identity record."""
     lines = [
         hex_record(0x04, 0, b"\x00\xFF"),
-        hex_record(0x00, IMAGE_ORIGIN & 0xFFFF, b"\x02\x10\x00"),
+        hex_record(0x00, IMAGE_ORIGIN & 0xFFFF, b"\x02\x50\x00"),
     ]
     if record is not False:
-        lines.append(hex_record(0x00, 0x1200,
+        lines.append(hex_record(0x00, 0x5200,
                                 identity_record() if record is None else record))
     if extra is not None:
         lines.append(hex_record(0x00, extra[0], extra[1]))
@@ -403,12 +403,12 @@ class UploaderTests(unittest.TestCase):
         self.image.write_text(hex_image_text(), encoding="ascii")
         result = uploader.make_dry_run(self.image, self.registry, UID)
         self.assertFalse(result["transport_opened"])
-        self.assertEqual(result["image_origin"], 0xFF1000)
+        self.assertEqual(result["image_origin"], 0xFF5000)
         self.assertEqual(result["image_abi"], 1)
         self.assertEqual(result["boot_abi"], 1)
         erase = next(action for action in result["actions"]
                      if action["command"] == "MAINT_ERASE")
-        self.assertEqual(erase["image_origin"], 0xFF1000)
+        self.assertEqual(erase["image_origin"], 0xFF5000)
         self.assertEqual(erase["image_abi"], 1)
         self.assertEqual(erase["image_length"], IMAGE_LENGTH)
 
@@ -449,14 +449,14 @@ class WireContractTests(unittest.TestCase):
     def test_transfer_request_wire_lengths_and_fields(self):
         erase = uploader.TransferRequest(
             uploader.TRANSFER_ERASE, 3, UID_BYTES,
-            image_length=0xE600, image_crc32=0xCBF43926,
+            image_length=0xA600, image_crc32=0xCBF43926,
             image_origin=IMAGE_ORIGIN, image_abi=IMAGE_ABI,
         )
         self.assertEqual(
             erase.encode(),
             bytes.fromhex(
-                "E1 02 04 03 11 22 33 44 55 66 77 00 E6 26 39 F4 CB "
-                "00 10 FF 00 01 00"
+                "E1 02 04 03 11 22 33 44 55 66 77 00 A6 26 39 F4 CB "
+                "00 50 FF 00 01 00"
             ),
         )
         self.assertEqual(len(erase.encode()), 23)
@@ -500,9 +500,9 @@ class WireContractTests(unittest.TestCase):
             lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES,
                                              image_length=0x20F, **declaration),
             lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES,
-                                             image_length=0xE601, **declaration),
+                                             image_length=0xA601, **declaration),
             lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES,
-                                             image_length=0x210, image_origin=0xFF1001,
+                                             image_length=0x210, image_origin=0xFF1000,
                                              image_abi=IMAGE_ABI),
             lambda: uploader.TransferRequest(uploader.TRANSFER_ERASE, 1, UID_BYTES,
                                              image_length=0x210, image_origin=0xFF3800,
@@ -520,7 +520,7 @@ class WireContractTests(unittest.TestCase):
             lambda: uploader.TransferRequest(uploader.TRANSFER_DATA, 1, UID_BYTES,
                                              sequence=1, offset=0, chunk=b"x" * 23),
             lambda: uploader.TransferRequest(uploader.TRANSFER_DATA, 1, UID_BYTES,
-                                             sequence=1, offset=0xE5FF, chunk=b"xx"),
+                                             sequence=1, offset=0xA5FF, chunk=b"xx"),
             lambda: uploader.TransferRequest(uploader.TRANSFER_DATA, 1, UID_BYTES,
                                              sequence=1, offset=0, chunk=b"x",
                                              **declaration),
@@ -704,7 +704,7 @@ class WireContractTests(unittest.TestCase):
         payload = request.encode()
         self.assertEqual(payload[11:13], b"\x10\x02")
         self.assertEqual(payload[13:17], b"\x26\x39\xF4\xCB")
-        self.assertEqual(payload[17:21], b"\x00\x10\xFF\x00")
+        self.assertEqual(payload[17:21], b"\x00\x50\xFF\x00")
         self.assertEqual(payload[21:23], b"\x01\x00")
 
     def test_target_mapping_reused(self):
@@ -773,7 +773,7 @@ class ImageDeclarationTests(unittest.TestCase):
         # normalized image at 0x211, so only the explicit-presence check can
         # reject this fixture.
         path = self.write_hex(hex_image_text(record=False,
-                                             extra=(0x1210, b"\x00")))
+                                             extra=(0x5210, b"\x00")))
         with self.assertRaisesRegex(uploader.UpdatePlanError, "explicitly present"):
             uploader.validate_image(path)
 
@@ -781,7 +781,7 @@ class ImageDeclarationTests(unittest.TestCase):
         cases = {
             "format": identity_record(record_format=2),
             "reserved": identity_record(reserved=1),
-            "origin": identity_record(origin=0xFF1001),
+            "origin": identity_record(origin=0xFF1000),
             "abi": identity_record(image_abi=2),
             "crc": identity_record(crc=0),
         }
@@ -832,7 +832,7 @@ class UploaderFlowTests(unittest.TestCase):
         result = report.to_dict()
         self.assertEqual(result["result"],
                          "FC_REPORTED_RUN_COMPLETED_NOT_HARDWARE_VALIDATED")
-        self.assertEqual(result["image_origin"], 0xFF1000)
+        self.assertEqual(result["image_origin"], 0xFF5000)
         self.assertEqual(result["image_abi"], 1)
         self.assertEqual(result["boot_abi"], 1)
         self.assertFalse(result["hardware_validated"])

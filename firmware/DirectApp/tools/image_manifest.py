@@ -9,8 +9,8 @@ layout or ABI, and a linker-map review is still required.  The optional
 
 The boot design splits the 64 KiB code flash as:
 
-    Bootloader  [0xFF0000, 0xFF1000)
-    BootApp     [0xFF1000, 0xFFF600)
+    Bootloader  [0xFF0000, 0xFF5000)
+    BootApp     [0xFF5000, 0xFFF600)
     Manifest    [0xFFF600, 0xFFF800)
     Settings    [0xFFF800, ...)
 
@@ -30,7 +30,7 @@ from pathlib import Path
 APP_BANK = 0x00FF0000
 """Upper 16 address bits carried by the accepted type-04 record."""
 
-APP_ORIGIN = APP_BANK + 0x1000
+APP_ORIGIN = APP_BANK + 0x5000
 """Reset-vector address of the BootApp."""
 
 APP_LIMIT = APP_BANK + 0xF600
@@ -43,8 +43,8 @@ _APP_WINDOW_BYTES = APP_LIMIT - APP_ORIGIN
 
 # One data byte in its own record needs 13 characters plus CRLF.  The 64-byte
 # allowance covers a type-04 base record (17), EOF (13), one redundant base
-# record (17), and 17 bytes of slack.  For the current 0xE600-byte window this
-# yields MAX_HEX_FILE_BYTES == 883264.
+# record (17), and 17 bytes of slack.  For the current 0xA600-byte window this
+# yields MAX_HEX_FILE_BYTES == 637504.
 _MAX_ONE_BYTE_DATA_RECORD_BYTES = 15
 MAX_HEX_FILE_BYTES = (
     _APP_WINDOW_BYTES * _MAX_ONE_BYTE_DATA_RECORD_BYTES + 64

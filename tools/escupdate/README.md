@@ -102,13 +102,13 @@ the uploader requires a 16-byte image identity record at `origin + 0x200`:
 | 4 | 1 | record format | `1` |
 | 5 | 1 | reserved | `0` |
 | 6 | 2 | image ABI | `1` |
-| 8 | 4 | link origin | `0xFF1000` |
+| 8 | 4 | link origin | `0xFF5000` |
 | 12 | 4 | record CRC32/ISO-HDLC over bytes `0..11` | computed from the record |
 
 The bytes must be explicit Intel HEX data records.  A record supplied only by
 the validator's hole filling is rejected, and so is a file without it.  The
 image span must be at least `0x210` bytes (the record ends there) and at most
-`0xE600`.  The uploader reads `origin` and `image_abi` back from that validated
+`0xA600`.  The uploader reads `origin` and `image_abi` back from that validated
 record and passes those exact values in ERASE; a wrong magic, format, reserved
 byte, origin, image ABI or record CRC stops planning and live upload before any
 request is sent.
