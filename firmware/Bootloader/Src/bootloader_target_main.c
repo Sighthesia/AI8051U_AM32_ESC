@@ -200,5 +200,8 @@ void main(void)
         }
         now_us = bootloader_timer_advance(&bootloaderTargetTimer, raw);
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
+        if (bootloaderTargetRuntime.identify_active == 0u) {
+            bootloader_hw_led_set((uint8_t)((uint16_t)(now_us >> 16) & 0x08u));
+        }
     }
 }
