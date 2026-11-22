@@ -66,6 +66,14 @@
     (ESCBUS_HEADER_LEN + ESCBUS_MAINT_ACK_LEN + ESCBUS_CRC_LEN)
 
 /*
+ * Identification blink: 10 Hz, so the LED changes state every 50 ms, for the
+ * duration PROV_IDENTIFY asked for (one 100 ms unit each).  The caller supplies
+ * the microsecond clock; nothing here measures the pin.
+ */
+#define BOOTAPP_RUNTIME_MAINT_PROV_BLINK_HALF_US  50000ul
+#define BOOTAPP_RUNTIME_MAINT_PROV_UNIT_US        100000ul
+
+/*
  * Confirm that the drive outputs are zero, the motor is disarmed and
  * commutation is stopped.  Return nonzero only after forcing and reading that
  * state back.  A zero return keeps the node locked and refuses ENTER.
@@ -100,6 +108,18 @@ typedef struct bootapp_runtime_maint_ops {
     bootapp_runtime_maint_safe_fn confirm_safe_outputs;
     bootapp_runtime_maint_tx_fn tx_frame;
     bootapp_runtime_maint_enter_fn write_mailbox_and_reset;
+
+    /*
+     * PROV_ASSIGN: erase, program and read back the identity page
+     * (esc_node_config_save on the target).  Return 1 only when the record was
+     * read back byte for byte.  A null callback refuses every assignment with
+     * PROV_ERR_FLASH: without a durable write, PROV_OK would be a lie.
+     */
+    uint8_t (*save_node_id)(void *context, uint8_t node_id)
+        ESCUPDATE_C251_REENTRANT;
+
+    /* PROV_IDENTIFY: drive the identification LED (P4.1): 1 = on. */
+    void (*led_set)(void *context, uint8_t on) ESCUPDATE_C251_REENTRANT;
 } bootapp_runtime_maint_ops_t;
 
 typedef enum bootapp_runtime_maint_result {
@@ -117,6 +137,20 @@ typedef struct bootapp_runtime_maint {
     uint8_t locked;        /* maintenance owns the outputs until reset */
     uint8_t reply_seq;     /* this node's own frame sequence for its ACKs */
     uint8_t reply[BOOTAPP_RUNTIME_MAINT_FRAME_LEN];
+
+    /* Drive state, reported by the caller (bootapp_runtime_maint_set_state).
+     * PROV_IDENTIFY and PROV_ASSIGN are refused while either is set. */
+    uint8_t armed;
+    uint8_t running;
+
+    /* Node provisioning (document §6.5), same shape as the loader's. */
+    uint8_t announce_pending;
+    uint8_t identify_active;
+    uint8_t led_on;
+    uint8_t prov_seq;
+    uint32_t announce_due_us;
+    uint32_t identify_until_us;
+    uint32_t led_toggle_us;
 } bootapp_runtime_maint_t;
 
 /*
@@ -153,5 +187,40 @@ uint8_t bootapp_runtime_maint_normal_allowed(
  */
 bootapp_runtime_maint_result_t bootapp_runtime_maint_handle(
     bootapp_runtime_maint_t *maint, const escbus_frame_t *frame);
+
+/*
+ * Report whether the application is armed or running, once per main-loop pass
+ * and before any frame is applied.  PROV_IDENTIFY and PROV_ASSIGN are answered
+ * with PROV_ERR_STATE while either is true: identifying a node or rewriting its
+ * identity page is a maintenance action, never a flight action.
+ */
+void bootapp_runtime_maint_set_state(bootapp_runtime_maint_t *maint,
+                                     uint8_t armed, uint8_t running);
+
+/*
+ * Apply one pre-decoded PROV frame at `now_us` (document §6.5).  Returns
+ * ACK_SENT when a PROV_ACK frame was transmitted, ACK_FAILED when it could not
+ * be encoded or sent, and IGNORED for every frame this module does not answer
+ * (another node's UID, a non-broadcast, a malformed payload, an all-zero local
+ * UID).  PROV_DISCOVER transmits nothing: it schedules the announcement that
+ * bootapp_runtime_maint_tick() sends.
+ *
+ * `now_us` is free-running and modulo-2^32; only differences are compared.
+ */
+bootapp_runtime_maint_result_t bootapp_runtime_maint_handle_prov(
+    bootapp_runtime_maint_t *maint, const escbus_frame_t *frame,
+    uint32_t now_us);
+
+/*
+ * Scheduled half of provisioning: send the slot-delayed PROV_ANNOUNCE when it
+ * comes due and drive the 10 Hz identification blink.  Call once per main-loop
+ * pass, including passes with no received byte.
+ */
+void bootapp_runtime_maint_tick(bootapp_runtime_maint_t *maint,
+                                uint32_t now_us);
+
+/* 1 while the identification blink is running (diagnostics and tests). */
+uint8_t bootapp_runtime_maint_identifying(
+    const bootapp_runtime_maint_t *maint);
 
 #endif /* BOOTAPP_RUNTIME_MAINT_H */

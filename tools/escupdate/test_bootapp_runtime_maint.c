@@ -69,6 +69,12 @@ static struct {
     int tx_fail;
     int safe_calls;
     uint8_t safe_result;
+    int save_calls;
+    uint8_t save_result;
+    uint8_t save_node;
+    int led_calls;
+    uint8_t led_state;
+    uint8_t save_node_was_set;   /* 1 when a save was requested */
     int enter_count;
     uint8_t enter_node;
     uint8_t enter_uid[7];
@@ -86,6 +92,12 @@ static void fixture_reset(void)
     fixture.tx_fail = 0;
     fixture.safe_calls = 0;
     fixture.safe_result = 1u;
+    fixture.save_calls = 0;
+    fixture.save_result = 1u;
+    fixture.save_node = 0u;
+    fixture.save_node_was_set = 0u;
+    fixture.led_calls = 0;
+    fixture.led_state = 0u;
     fixture.enter_count = 0;
     fixture.enter_node = 0u;
     fixture.enter_nonce = 0u;
@@ -136,6 +148,24 @@ static void fixture_enter(void *context, uint8_t node, const uint8_t uid[7],
     }
 }
 
+/* PROV_ASSIGN: the identity page write.  One flag makes it fail so the
+ * PROV_ERR_FLASH path can be asserted. */
+static uint8_t fixture_save_node_id(void *context, uint8_t node_id)
+{
+    (void)context;
+    fixture.save_calls++;
+    fixture.save_node = node_id;
+    fixture.save_node_was_set = 1u;
+    return fixture.save_result;
+}
+
+static void fixture_led_set(void *context, uint8_t on)
+{
+    (void)context;
+    fixture.led_calls++;
+    fixture.led_state = on;
+}
+
 static bootapp_runtime_maint_ops_t make_ops(void)
 {
     bootapp_runtime_maint_ops_t ops;
@@ -144,6 +174,8 @@ static bootapp_runtime_maint_ops_t make_ops(void)
     ops.confirm_safe_outputs = fixture_safe_outputs;
     ops.tx_frame = fixture_tx_frame;
     ops.write_mailbox_and_reset = fixture_enter;
+    ops.save_node_id = fixture_save_node_id;
+    ops.led_set = fixture_led_set;
     return ops;
 }
 
@@ -265,6 +297,19 @@ static uint8_t payload_token(uint8_t *out, uint16_t token)
 /* ---- Receive side: real parser in, real parser out ---- */
 
 /*
+ * The address the receiver is registered with.  A node without an identity
+ * passes the sentinel, not 0: 0 is the flight controller's own address (see
+ * escbus_feed).
+ */
+static uint8_t receiver_address(const bootapp_runtime_maint_t *maint)
+{
+    if (maint->local_node == 0u) {
+        return (uint8_t)ESCBUS_SELF_UNASSIGNED;
+    }
+    return maint->local_node;
+}
+
+/*
  * Feed one encoded frame to the receive state machine and hand the completed
  * escbus_frame_t to the module.  Every byte before the last must report
  * IN_PROGRESS; the last one must complete a frame.
@@ -280,10 +325,12 @@ static bootapp_runtime_maint_result_t deliver(bootapp_runtime_maint_t *maint,
 
     escbus_rx_reset(&rx);
     for (index = 0u; index + 1u < length; index++) {
-        status = escbus_feed(&rx, bytes[index], &frame, LOCAL_NODE);
+        status = escbus_feed(&rx, bytes[index], &frame,
+                             receiver_address(maint));
         CHECK_U8((uint8_t)(status == ESCBUS_IN_PROGRESS ? 1u : 0u), 1u);
     }
-    status = escbus_feed(&rx, bytes[length - 1u], &frame, LOCAL_NODE);
+    status = escbus_feed(&rx, bytes[length - 1u], &frame,
+                         receiver_address(maint));
     if (status != ESCBUS_OK) {
         return BOOTAPP_RUNTIME_MAINT_IGNORED;
     }
@@ -940,6 +987,414 @@ static void test_missing_gate_is_locked(void)
              (uint8_t)BOOTAPP_RUNTIME_MAINT_IGNORED);
 }
 
+/* --------------------------------------------------------------------------
+ * Node provisioning (document §6.5)
+ *
+ * The requests are broadcast from the flight controller, so they are fed with
+ * the node's own address: a broadcast frame addressed to 0x0F is accepted by
+ * every node receiver.
+ * -------------------------------------------------------------------------- */
+
+static uint8_t payload_prov_discover(uint8_t *out, uint16_t seed,
+                                     uint8_t slot_count, uint8_t slot_ms)
+{
+    out[0] = (uint8_t)(seed & 0xFFu);
+    out[1] = (uint8_t)(seed >> 8);
+    out[2] = slot_count;
+    out[3] = slot_ms;
+    return (uint8_t)ESCBUS_PROV_DISCOVER_LEN;
+}
+
+static uint8_t payload_prov_uid(uint8_t *out, const uint8_t *uid, uint8_t tail)
+{
+    uint8_t index;
+
+    for (index = 0u; index < 7u; index++) {
+        out[index] = uid[index];
+    }
+    out[7] = tail;
+    out[8] = 0u;
+    return 9u;
+}
+
+/* Feed one broadcast PROV request through the real parser, then hand it to the
+ * module at `now_us`. */
+static bootapp_runtime_maint_result_t deliver_prov(
+    bootapp_runtime_maint_t *maint, const uint8_t *bytes, uint8_t length,
+    uint32_t now_us)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    escbus_status_t status;
+    uint8_t index;
+
+    escbus_rx_reset(&rx);
+    for (index = 0u; index + 1u < length; index++) {
+        status = escbus_feed(&rx, bytes[index], &frame,
+                             receiver_address(maint));
+        CHECK_U8((uint8_t)(status == ESCBUS_IN_PROGRESS ? 1u : 0u), 1u);
+    }
+    status = escbus_feed(&rx, bytes[length - 1u], &frame,
+                         receiver_address(maint));
+    if (status != ESCBUS_OK) {
+        return BOOTAPP_RUNTIME_MAINT_IGNORED;
+    }
+    return bootapp_runtime_maint_handle_prov(maint, &frame, now_us);
+}
+
+/* Parse the PROV frame the module transmitted, as the flight controller. */
+static uint8_t decode_sent_prov(escbus_prov_ack_t *ack,
+                                escbus_prov_announce_t *announce)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    uint8_t produced;
+    uint8_t index;
+
+    produced = 0u;
+    escbus_rx_reset(&rx);
+    for (index = 0u; index < fixture.length; index++) {
+        if (escbus_feed(&rx, fixture.bytes[index], &frame, ESCBUS_ADDR_FC)
+            == ESCBUS_OK) {
+            produced++;
+            if (frame.type == ESCBUS_TYPE_PROV_ACK) {
+                CHECK_U8(escbus_prov_decode_ack(frame.payload, frame.len, ack),
+                         1u);
+            } else if (frame.type == ESCBUS_TYPE_PROV_ANNOUNCE) {
+                CHECK_U8(escbus_prov_decode_announce(frame.payload, frame.len,
+                                                    announce), 1u);
+            } else {
+                CHECK(0);
+            }
+        }
+    }
+    CHECK_U8(produced, 1u);
+    return produced;
+}
+
+static void send_prov_identify(bootapp_runtime_maint_t *maint,
+                               const uint8_t *uid, uint8_t duration,
+                               uint8_t seq, uint32_t now_us)
+{
+    uint8_t frame[ESCBUS_MAX_FRAME];
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t length;
+
+    length = peer_build(frame, ESCBUS_ADDR_FC, ESCBUS_ADDR_BROADCAST,
+                        ESCBUS_TYPE_PROV_IDENTIFY, seq, payload,
+                        payload_prov_uid(payload, uid, duration));
+    (void)deliver_prov(maint, frame, length, now_us);
+}
+
+static void send_prov_assign(bootapp_runtime_maint_t *maint,
+                             const uint8_t *uid, uint8_t new_node, uint8_t seq,
+                             uint32_t now_us)
+{
+    uint8_t frame[ESCBUS_MAX_FRAME];
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t length;
+
+    length = peer_build(frame, ESCBUS_ADDR_FC, ESCBUS_ADDR_BROADCAST,
+                        ESCBUS_TYPE_PROV_ASSIGN, seq, payload,
+                        payload_prov_uid(payload, uid, new_node));
+    (void)deliver_prov(maint, frame, length, now_us);
+}
+
+static void test_prov_identify_blinks_and_acks(void)
+{
+    bootapp_runtime_maint_t maint;
+    bootapp_runtime_maint_ops_t ops;
+    escbus_prov_ack_t ack;
+    uint32_t now;
+
+    fixture_reset();
+    ops = make_ops();
+    bootapp_runtime_maint_init(&maint, LOCAL_NODE, local_uid, &ops);
+    bootapp_runtime_maint_set_state(&maint, 0u, 0u);
+
+    now = 1000ul;
+    send_prov_identify(&maint, local_uid, 3u, 0x40u, now);
+    CHECK_U8(fixture.tx_count, 1);
+    (void)decode_sent_prov(&ack, 0);
+    CHECK_U8(ack.request, ESCBUS_TYPE_PROV_IDENTIFY);
+    CHECK_U8(ack.status, ESCBUS_PROV_STATUS_OK);
+    CHECK_U8(ack.request_seq, 0x40u);
+    CHECK_U8(ack.assigned_node, LOCAL_NODE);
+    CHECK_U8(bootapp_runtime_maint_identifying(&maint), 1u);
+    CHECK_U8(fixture.led_state, 1u);
+
+    /* 10 Hz: the LED changes state every 50 ms while the window is open. */
+    bootapp_runtime_maint_tick(&maint, now + 60000ul);
+    CHECK_U8(fixture.led_state, 0u);
+    bootapp_runtime_maint_tick(&maint, now + 110000ul);
+    CHECK_U8(fixture.led_state, 1u);
+
+    /* 3 x 100 ms = 300 ms; one microsecond past it the blink is over and the
+     * LED is off. */
+    bootapp_runtime_maint_tick(&maint, now + 300000ul);
+    CHECK_U8(bootapp_runtime_maint_identifying(&maint), 1u);
+    bootapp_runtime_maint_tick(&maint, now + 300001ul);
+    CHECK_U8(bootapp_runtime_maint_identifying(&maint), 0u);
+    CHECK_U8(fixture.led_state, 0u);
+    CHECK_U8(fixture.save_calls, 0);
+
+    /* The blink runs on the injected clock only: polling again is idempotent. */
+    bootapp_runtime_maint_tick(&maint, now + 900000ul);
+    CHECK_U8(fixture.led_state, 0u);
+}
+
+static void test_prov_identify_refused_while_armed(void)
+{
+    bootapp_runtime_maint_t maint;
+    bootapp_runtime_maint_ops_t ops;
+    escbus_prov_ack_t ack;
+
+    fixture_reset();
+    ops = make_ops();
+    bootapp_runtime_maint_init(&maint, LOCAL_NODE, local_uid, &ops);
+    bootapp_runtime_maint_set_state(&maint, 1u, 0u);
+    send_prov_identify(&maint, local_uid, 3u, 0x41u, 0ul);
+    CHECK_U8(fixture.tx_count, 1);
+    (void)decode_sent_prov(&ack, 0);
+    CHECK_U8(ack.status, ESCBUS_PROV_ERR_STATE);
+    CHECK_U8(ack.assigned_node, 0u);
+    CHECK_U8(bootapp_runtime_maint_identifying(&maint), 0u);
+    CHECK_U8(fixture.led_calls, 0);
+
+    /* Running, disarmed, is the same refusal. */
+    fixture_reset();
+    bootapp_runtime_maint_set_state(&maint, 0u, 1u);
+    send_prov_identify(&maint, local_uid, 3u, 0x42u, 0ul);
+    CHECK_U8(fixture.tx_count, 1);
+    (void)decode_sent_prov(&ack, 0);
+    CHECK_U8(ack.status, ESCBUS_PROV_ERR_STATE);
+    CHECK_U8(fixture.led_calls, 0);
+}
+
+static void test_prov_identify_foreign_uid_is_silent(void)
+{
+    bootapp_runtime_maint_t maint;
+    bootapp_runtime_maint_ops_t ops;
+
+    fixture_reset();
+    ops = make_ops();
+    bootapp_runtime_maint_init(&maint, LOCAL_NODE, local_uid, &ops);
+    send_prov_identify(&maint, other_uid, 3u, 0x43u, 0ul);
+    CHECK_U8(fixture.tx_count, 0);
+    CHECK_U8(fixture.led_calls, 0);
+}
+
+static void test_prov_assign_writes_identity_then_acks(void)
+{
+    bootapp_runtime_maint_t maint;
+    bootapp_runtime_maint_ops_t ops;
+    escbus_prov_ack_t ack;
+    escbus_maint_ack_t lock_ack;
+    escbus_frame_t frame;
+
+    fixture_reset();
+    ops = make_ops();
+    bootapp_runtime_maint_init(&maint, LOCAL_NODE, local_uid, &ops);
+    bootapp_runtime_maint_set_state(&maint, 0u, 0u);
+
+    send_prov_assign(&maint, local_uid, OTHER_NODE, 0x44u, 0ul);
+    CHECK_U8(fixture.save_calls, 1);
+    CHECK_U8(fixture.save_node, OTHER_NODE);
+    CHECK_U8(fixture.safe_calls, 1);
+    CHECK_U8(fixture.tx_count, 1);
+    (void)decode_sent_prov(&ack, 0);
+    CHECK_U8(ack.request, ESCBUS_TYPE_PROV_ASSIGN);
+    CHECK_U8(ack.status, ESCBUS_PROV_STATUS_OK);
+    CHECK_U8(ack.assigned_node, OTHER_NODE);
+    /* The ACK's source is already the new address. */
+    CHECK_U8((uint8_t)(((fixture.bytes[3] >> 4) & 0x0Fu)), OTHER_NODE);
+    CHECK_U8(maint.local_node, OTHER_NODE);
+    CHECK_U8(maint.identity_ok, 1u);
+
+    /* The new address is live: a unicast LOCK for it is answered. */
+    fixture.tx_count = 0;
+    send_lock(&maint, OTHER_NODE, 0x45u);
+    CHECK_U8(fixture.tx_count, 1);
+    CHECK_U8(escbus_maint_decode_ack(fixture.bytes + ESCBUS_HEADER_LEN,
+                                     (uint8_t)(fixture.length
+                                               - ESCBUS_HEADER_LEN
+                                               - (uint8_t)ESCBUS_CRC_LEN),
+                                     &lock_ack), 1u);
+    CHECK_U8(lock_ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(lock_ack.node, OTHER_NODE);
+
+    /* The old address is dead: a LOCK for it is not answered. */
+    fixture.tx_count = 0;
+    frame.type = ESCBUS_TYPE_MAINT_LOCK;
+    frame.src = ESCBUS_ADDR_FC;
+    frame.dst = LOCAL_NODE;
+    frame.seq = 0x46u;
+    frame.len = ESCBUS_MAINT_LOCK_LEN;
+    frame.payload = &frame.len;
+    {
+        uint8_t payload[1];
+        escbus_maint_ack_t ignored;
+        payload[0] = LOCAL_NODE;
+        frame.payload = payload;
+        CHECK_U8(bootapp_runtime_maint_handle(&maint, &frame),
+                 BOOTAPP_RUNTIME_MAINT_IGNORED);
+        CHECK_U8(fixture.tx_count, 0);
+        (void)ignored;
+    }
+}
+
+static void test_prov_assign_refused_while_armed(void)
+{
+    bootapp_runtime_maint_t maint;
+    bootapp_runtime_maint_ops_t ops;
+    escbus_prov_ack_t ack;
+
+    fixture_reset();
+    ops = make_ops();
+    bootapp_runtime_maint_init(&maint, LOCAL_NODE, local_uid, &ops);
+    bootapp_runtime_maint_set_state(&maint, 0u, 1u);
+    send_prov_assign(&maint, local_uid, OTHER_NODE, 0x47u, 0ul);
+    CHECK_U8(fixture.save_calls, 0);
+    CHECK_U8(fixture.tx_count, 1);
+    (void)decode_sent_prov(&ack, 0);
+    CHECK_U8(ack.status, ESCBUS_PROV_ERR_STATE);
+    CHECK_U8(ack.assigned_node, 0u);
+    CHECK_U8(maint.local_node, LOCAL_NODE);
+}
+
+static void test_prov_assign_flash_failure_is_reported(void)
+{
+    bootapp_runtime_maint_t maint;
+    bootapp_runtime_maint_ops_t ops;
+    escbus_prov_ack_t ack;
+
+    fixture_reset();
+    ops = make_ops();
+    bootapp_runtime_maint_init(&maint, LOCAL_NODE, local_uid, &ops);
+    bootapp_runtime_maint_set_state(&maint, 0u, 0u);
+    fixture.save_result = 0u;
+    send_prov_assign(&maint, local_uid, OTHER_NODE, 0x48u, 0ul);
+    CHECK_U8(fixture.save_calls, 1);
+    CHECK_U8(fixture.tx_count, 1);
+    (void)decode_sent_prov(&ack, 0);
+    CHECK_U8(ack.status, ESCBUS_PROV_ERR_FLASH);
+    CHECK_U8(ack.assigned_node, 0u);
+    /* A failed write leaves the node where it was. */
+    CHECK_U8(maint.local_node, LOCAL_NODE);
+
+    /* No callback at all is the same refusal, not a reported success. */
+    fixture_reset();
+    ops.save_node_id = 0;
+    bootapp_runtime_maint_init(&maint, LOCAL_NODE, local_uid, &ops);
+    send_prov_assign(&maint, local_uid, OTHER_NODE, 0x49u, 0ul);
+    CHECK_U8(fixture.tx_count, 1);
+    (void)decode_sent_prov(&ack, 0);
+    CHECK_U8(ack.status, ESCBUS_PROV_ERR_FLASH);
+}
+
+static void test_prov_assign_requires_safe_outputs(void)
+{
+    bootapp_runtime_maint_t maint;
+    bootapp_runtime_maint_ops_t ops;
+    escbus_prov_ack_t ack;
+
+    fixture_reset();
+    ops = make_ops();
+    ops.confirm_safe_outputs = fail_safe_outputs;
+    bootapp_runtime_maint_init(&maint, LOCAL_NODE, local_uid, &ops);
+    bootapp_runtime_maint_set_state(&maint, 0u, 0u);
+    send_prov_assign(&maint, local_uid, OTHER_NODE, 0x4Au, 0ul);
+    CHECK_U8(fixture.save_calls, 0);
+    CHECK_U8(fixture.tx_count, 1);
+    (void)decode_sent_prov(&ack, 0);
+    CHECK_U8(ack.status, ESCBUS_PROV_ERR_STATE);
+    CHECK_U8(maint.local_node, LOCAL_NODE);
+}
+
+static void test_prov_discover_announces_in_its_slot(void)
+{
+    bootapp_runtime_maint_t maint;
+    bootapp_runtime_maint_ops_t ops;
+    escbus_prov_announce_t announce;
+    uint8_t frame[ESCBUS_MAX_FRAME];
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t length;
+    uint32_t now;
+    uint32_t delay;
+
+    fixture_reset();
+    ops = make_ops();
+    bootapp_runtime_maint_init(&maint, LOCAL_NODE, local_uid, &ops);
+    now = 500000ul;
+
+    length = peer_build(frame, ESCBUS_ADDR_FC, ESCBUS_ADDR_BROADCAST,
+                        ESCBUS_TYPE_PROV_DISCOVER, 0x4Bu, payload,
+                        payload_prov_discover(payload, 0x1234u, 6u, 3u));
+    (void)deliver_prov(&maint, frame, length, now);
+
+    /* Nothing is transmitted on receipt: the announcement is scheduled. */
+    CHECK_U8(fixture.tx_count, 0);
+
+    delay = escbus_prov_announce_delay_us(local_uid, 0x1234u, 6u, 3u);
+    bootapp_runtime_maint_tick(&maint, (uint32_t)(now + delay - 1ul));
+    CHECK_U8(fixture.tx_count, 0);
+    bootapp_runtime_maint_tick(&maint, (uint32_t)(now + delay));
+    CHECK_U8(fixture.tx_count, 1);
+    (void)decode_sent_prov(0, &announce);
+    CHECK_U8(announce.current_node, LOCAL_NODE);
+    CHECK_U8(announce.mode, ESCBUS_PROV_MODE_BOOTAPP);
+    CHECK_U8((uint8_t)(((fixture.bytes[3] >> 4) & 0x0Fu)), LOCAL_NODE);
+
+    /* One announcement per request. */
+    bootapp_runtime_maint_tick(&maint, now + delay + 100000ul);
+    CHECK_U8(fixture.tx_count, 1);
+}
+
+static void test_prov_unassigned_node_can_be_assigned(void)
+{
+    bootapp_runtime_maint_t maint;
+    bootapp_runtime_maint_ops_t ops;
+    escbus_prov_announce_t announce;
+    escbus_prov_ack_t ack;
+    uint8_t frame[ESCBUS_MAX_FRAME];
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t length;
+
+    fixture_reset();
+    ops = make_ops();
+    bootapp_runtime_maint_init(&maint, 0u, local_uid, &ops);
+    bootapp_runtime_maint_set_state(&maint, 0u, 0u);
+    CHECK_U8(maint.identity_ok, 0u);
+
+    /* It announces from 0x0E and says it has no address yet. */
+    length = peer_build(frame, ESCBUS_ADDR_FC, ESCBUS_ADDR_BROADCAST,
+                        ESCBUS_TYPE_PROV_DISCOVER, 0x4Cu, payload,
+                        payload_prov_discover(payload, 0x1234u, 6u, 3u));
+    (void)deliver_prov(&maint, frame, length, 0ul);
+    bootapp_runtime_maint_tick(&maint,
+                               escbus_prov_announce_delay_us(local_uid, 0x1234u,
+                                                            6u, 3u));
+    CHECK_U8(fixture.tx_count, 1);
+    (void)decode_sent_prov(0, &announce);
+    CHECK_U8(announce.current_node, 0u);
+    CHECK_U8(announce.mode, ESCBUS_PROV_MODE_BOOTAPP);
+    CHECK_U8((uint8_t)(((fixture.bytes[3] >> 4) & 0x0Fu)),
+             ESCBUS_ADDR_UNASSIGNED);
+
+    /* Assignment is the one thing an unassigned node must be able to do. */
+    fixture_reset();
+    send_prov_assign(&maint, local_uid, LOCAL_NODE, 0x4Du, 0ul);
+    CHECK_U8(fixture.save_calls, 1);
+    CHECK_U8(fixture.tx_count, 1);
+    (void)decode_sent_prov(&ack, 0);
+    CHECK_U8(ack.status, ESCBUS_PROV_STATUS_OK);
+    CHECK_U8(ack.assigned_node, LOCAL_NODE);
+    CHECK_U8(maint.local_node, LOCAL_NODE);
+    CHECK_U8(maint.identity_ok, 1u);
+}
+
+/* ---- Tests ---- */
+
 int main(void)
 {
     test_lock_accepts_and_latches();
@@ -961,6 +1416,16 @@ int main(void)
     test_transmit_failure_still_leaves_locked();
     test_ack_sequence_advances();
     test_missing_gate_is_locked();
+
+    test_prov_identify_blinks_and_acks();
+    test_prov_identify_refused_while_armed();
+    test_prov_identify_foreign_uid_is_silent();
+    test_prov_assign_writes_identity_then_acks();
+    test_prov_assign_refused_while_armed();
+    test_prov_assign_flash_failure_is_reported();
+    test_prov_assign_requires_safe_outputs();
+    test_prov_discover_announces_in_its_slot();
+    test_prov_unassigned_node_can_be_assigned();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

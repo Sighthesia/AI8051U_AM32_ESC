@@ -64,6 +64,28 @@
  *   BOOTLOADER_MAINT_TIMEOUT_US aborts the session through
  *   escupdate_maint_adapter_timeout() and the loader stays in loader mode.  The
  *   loader never decides to boot an application from a timeout.
+ *
+ * Node provisioning (document §6.5), and why the loader owns it:
+ *
+ *   With one universal image the node address is no longer a build constant; it
+ *   is a 16-byte record at 0x00FFFA00 that the caller reads before
+ *   bootloader_runtime_init().  `local_node` is therefore 0 (unassigned) or
+ *   1..6, and the two cases differ:
+ *
+ *     local_node == 0  ESC Bus frames are parsed with ESCBUS_SELF_UNASSIGNED,
+ *                      so only a broadcast from the flight controller reaches
+ *                      this engine; every unicast MAINT request is dropped by
+ *                      the address rule (and would be refused by the gate's own
+ *                      1..6 rule as well).  The engine never hands off to an
+ *                      application, whatever the manifest says: a node with no
+ *                      identity must not start driving.
+ *     local_node 1..6  unchanged behaviour.
+ *
+ *   Three PROV requests are answered (PROV_DISCOVER, PROV_IDENTIFY,
+ *   PROV_ASSIGN); the decisions live in the PROV section of
+ *   bootloader_runtime.c.  The two hardware actions they need are injected like
+ *   every other action: save_node_id writes and reads back the identity page,
+ *   led_set drives the identification LED.
  */
 
 #ifndef BOOTLOADER_RUNTIME_H
@@ -73,6 +95,7 @@
 #include "bootloader_handoff.h"
 #include "bootloader_iap.h"
 #include "escbus.h"
+#include "esc_node_config.h"
 #include "escupdate_maint.h"
 #include "escupdate_maint_adapter.h"
 
@@ -82,6 +105,17 @@
  * 2^31 microseconds so the unsigned elapsed comparison is unambiguous.
  */
 #define BOOTLOADER_MAINT_TIMEOUT_US     30000000ul
+
+/*
+ * Identification blink rate: 10 Hz, i.e. the LED changes state every 50 ms for
+ * the duration PROV_IDENTIFY asked for.  Nothing here measures the pin; the
+ * interval is a software deadline on the 1 us TMR0 clock like every other
+ * timing in this engine.
+ */
+#define BOOTLOADER_PROV_BLINK_HALF_US   50000ul
+
+/* One 100 ms unit of PROV_IDENTIFY.duration_100ms. */
+#define BOOTLOADER_PROV_UNIT_US         100000ul
 
 /*
  * Injected hardware boundary.  `context` is passed to confirm_outputs_safe,
@@ -103,6 +137,20 @@ typedef struct bootloader_runtime_io {
     uint8_t (*tx_frame)(void *context, const uint8_t *bytes, uint8_t length)
         ESCUPDATE_C251_REENTRANT;
     void (*handoff_app)(void *context) ESCUPDATE_C251_REENTRANT;
+
+    /*
+     * PROV_ASSIGN: erase, program and read back the identity page
+     * (esc_node_config_save on the target).  Return 1 only when the record was
+     * read back byte for byte.  A null callback refuses every assignment with
+     * PROV_ERR_FLASH, which is the fail-closed direction: without a way to make
+     * the identity durable, reporting PROV_OK would be a lie.
+     */
+    uint8_t (*save_node_id)(void *context, uint8_t node_id)
+        ESCUPDATE_C251_REENTRANT;
+
+    /* Drive the identification LED: 1 = on.  Null leaves PROV_IDENTIFY to
+     * acknowledge without a visible marker. */
+    void (*led_set)(void *context, uint8_t on) ESCUPDATE_C251_REENTRANT;
 } bootloader_runtime_io_t;
 
 typedef struct bootloader_runtime {
@@ -121,10 +169,19 @@ typedef struct bootloader_runtime {
     uint8_t warm_entry;    /* this cycle resumed a mailbox handshake */
     uint8_t reply_len;     /* encoded MAINT_ACK length, 0 when nothing pending */
 
+    /* Node provisioning (document §6.5). */
+    uint8_t announce_pending;  /* a slot-delayed PROV_ANNOUNCE is due */
+    uint8_t identify_active;   /* the identification blink is running */
+    uint8_t led_on;            /* last value handed to io->led_set */
+    uint8_t prov_seq;          /* this node's own ANNOUNCE frame sequence */
+
     uint16_t generation;   /* manifest generation of the pending update */
     uint32_t last_activity_us;
+    uint32_t announce_due_us;
+    uint32_t identify_until_us;
+    uint32_t led_toggle_us;
 
-    /* One encoded MAINT_ACK frame.  Held in the runtime rather than on the
+    /* One encoded MAINT_ACK/PROV frame.  Held in the runtime rather than on the
      * stack because the 8051 stack budget is small and this is one frame. */
     uint8_t reply[ESCBUS_MAX_FRAME];
 } bootloader_runtime_t;
@@ -168,6 +225,11 @@ uint8_t bootloader_runtime_feed_byte(bootloader_runtime_t *runtime,
  * io->handoff_app() exactly once.  An active maintenance session that has been
  * idle for BOOTLOADER_MAINT_TIMEOUT_US is aborted and the loader stays in
  * loader mode.
+ *
+ * This is also the only place PROV_ANNOUNCE and the identification blink are
+ * driven, because both are scheduled by time rather than by an arriving byte.
+ * An unassigned node (local_node 0) never hands off, whatever the window
+ * decided.
  */
 boot_window_state_t bootloader_runtime_poll(bootloader_runtime_t *runtime,
                                             uint32_t now_us);

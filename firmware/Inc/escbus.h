@@ -56,6 +56,29 @@
 #define ESCBUS_ADDR_BROADCAST   0x0Fu
 #define ESCBUS_ADDR_FIRST_NODE  0x01u
 #define ESCBUS_ADDR_LAST_NODE   0x06u
+/*
+ * Source address a node uses while it has no identity yet (local_node == 0,
+ * document §6.5).  It is not a node address: the flight controller never
+ * targets it, and a node that owns it accepts only the broadcast provisioning
+ * frames.
+ */
+#define ESCBUS_ADDR_UNASSIGNED  0x0Eu
+
+/*
+ * `self_addr` value for a receiver that has no unicast address (local_node 0).
+ *
+ * 0 cannot mean this: 0 is the flight controller's own address, and the FC-side
+ * receiver (self_addr == ESCBUS_ADDR_FC) must keep accepting frames addressed
+ * to it.  An unassigned node therefore calls escbus_feed() with this sentinel,
+ * which is never a valid 4-bit address:
+ *
+ *   - accept only a broadcast (dst == 0x0F) from the flight controller
+ *     (src == 0x00), which is how PROV_DISCOVER / _IDENTIFY / _ASSIGN arrive;
+ *   - drop a frame whose src is ESCBUS_ADDR_UNASSIGNED (0x0E): that is this
+ *     node's own ANNOUNCE or PROV_ACK coming back over the R30 loop;
+ *   - drop every unicast, whatever its source or destination.
+ */
+#define ESCBUS_SELF_UNASSIGNED  0xFFu
 
 /* ---- CTRL 载荷（文档 §4.2） ---- */
 #define ESCBUS_CTRL_SLOTS       6u
@@ -157,6 +180,13 @@ void escbus_rx_reset(escbus_rx_t *rx);
 /*
  * 喂一个字节。返回 ESCBUS_OK 表示刚好凑齐一帧且通过校验，此时 *frame
  * 指向 rx 内部的载荷缓冲。其它返回值表示这一字节没有产生有效帧。
+ *
+ * self_addr 是接收方自己的地址：
+ *   1..6                    一个已配发的节点
+ *   ESCBUS_ADDR_FC (0)      飞控侧接收（测试与协议验证用）：接收广播与
+ *                           dst=0，丢弃 src=0 的自身回环
+ *   ESCBUS_SELF_UNASSIGNED  还没有身份的节点（local_node 0）：只收飞控发的
+ *                           广播，丢弃 src=0x0E 回环与一切单播
  *
  * 注意：ESCBUS_OK 时 frame->payload 指向 rx->payload，下一次 escbus_feed()
  * 会覆盖它。调用方必须在同一个主环周期内用掉，不要缓存指针。
@@ -445,6 +475,139 @@ uint8_t escbus_maint_decode_ack(const uint8_t *payload, uint8_t len,
 /* 编码一条 ACK。capacity 必须 >= ESCBUS_MAINT_ACK_LEN。 */
 uint8_t escbus_maint_encode_ack(const escbus_maint_ack_t *ack,
                                 uint8_t *out, uint8_t capacity);
+
+/* --------------------------------------------------------------------------
+ * 节点配发通道（PROV，文档 §6.5）
+ *
+ * 这一组 TYPE 回答一个问题：**这块板上电时还不知道自己是几号节点**。
+ * 单镜像之后节点地址不再是编译期常量，而是存在 0xFFFA00 的 16 字节记录里
+ * （见 esc_node_config.h）。没有记录时 local_node = 0，节点用地址 0x0E 上线，
+ * 只能收广播的配发帧，不能收任何单播维护帧，也永远不启动应用。
+ *
+ * 线格式规则（逐条对应文档 §6.5）：
+ *   - 三条请求都是从飞控到广播（src=0x0、dst=0x0F）。没有单播配发帧：
+ *     节点此刻可能还没有地址，单播根本无处可发。
+ *   - ANNOUNCE 与 ACK 从节点发往飞控（src=节点地址或 0x0E、dst=0x0）。
+ *   - 一次发现可能有很多节点同时回答，所以 ANNOUNCE 必须错开：槽位由
+ *     UID 与 DISCOVER 的 seed 做 CRC-16 得出（escbus_prov_slot），延迟是
+ *     slot * slot_ms * 1000 + 1000 us。
+ *   - UID 全 0 非法：它不可能对应任何设备，只会是未初始化数据。
+ *   - 这些判据都是"结构是否成立"；谁该应答、应答什么状态属于节点侧策略。
+ * -------------------------------------------------------------------------- */
+#define ESCBUS_TYPE_PROV_DISCOVER   0x12u
+#define ESCBUS_TYPE_PROV_ANNOUNCE   0x13u
+#define ESCBUS_TYPE_PROV_IDENTIFY   0x14u
+#define ESCBUS_TYPE_PROV_ASSIGN     0x15u
+#define ESCBUS_TYPE_PROV_ACK        0x16u
+
+#define ESCBUS_PROV_FIRST_REQUEST   ESCBUS_TYPE_PROV_DISCOVER
+#define ESCBUS_PROV_LAST_REQUEST    ESCBUS_TYPE_PROV_ASSIGN
+
+/* 载荷长度。固定的，没有变长帧。 */
+#define ESCBUS_PROV_DISCOVER_LEN     4u   /* seed(2) slot_count(1) slot_ms(1) */
+#define ESCBUS_PROV_ANNOUNCE_LEN     10u  /* uid(7) current_node(1) mode(1) rsv(1) */
+#define ESCBUS_PROV_IDENTIFY_LEN     9u   /* uid(7) duration_100ms(1) rsv(1) */
+#define ESCBUS_PROV_ASSIGN_LEN       9u   /* uid(7) new_node(1) rsv(1) */
+#define ESCBUS_PROV_ACK_LEN          11u  /* request(1) status(1) seq(1) uid(7) assigned(1) */
+
+/* 范围。与生成器 tools/escbus/gen_vectors.py 同值，两侧都用向量断言。 */
+#define ESCBUS_PROV_SLOT_MIN         1u
+#define ESCBUS_PROV_SLOT_MAX         32u
+#define ESCBUS_PROV_SLOT_MS_MIN      1u
+#define ESCBUS_PROV_SLOT_MS_MAX      20u
+#define ESCBUS_PROV_DURATION_MIN     1u
+#define ESCBUS_PROV_DURATION_MAX     50u   /* 50 x 100 ms = 5 s */
+#define ESCBUS_PROV_UID_LEN          7u
+
+/* 节点当前跑的是哪一版（ANNOUNCE.mode）。 */
+#define ESCBUS_PROV_MODE_BOOTLOADER  1u
+#define ESCBUS_PROV_MODE_BOOTAPP     2u
+
+/* ACK.status。与维护通道的 0x10 失败位无关：这是独立的一组小整数。 */
+#define ESCBUS_PROV_STATUS_OK        0u
+#define ESCBUS_PROV_ERR_ARG          1u
+#define ESCBUS_PROV_ERR_STATE        2u
+#define ESCBUS_PROV_ERR_FLASH        3u
+
+/* 1 = PROV TYPE（DISCOVER..ACK）。 */
+uint8_t escbus_prov_is_type(uint8_t type);
+
+/* 1 = PROV 请求 TYPE（DISCOVER..ASSIGN，不含 ACK）。 */
+uint8_t escbus_prov_is_request(uint8_t type);
+
+/* 1 = 已知的 ACK.status。未知状态码整帧拒绝，不按大小猜。 */
+uint8_t escbus_prov_status_known(uint8_t status);
+
+/* DISCOVER 请求：seed + 槽位数 + 每槽毫秒数。 */
+typedef struct escbus_prov_discover {
+    uint16_t seed;
+    uint8_t  slot_count;   /* 1..ESCBUS_PROV_SLOT_MAX */
+    uint8_t  slot_ms;      /* 1..ESCBUS_PROV_SLOT_MS_MAX */
+} escbus_prov_discover_t;
+uint8_t escbus_prov_decode_discover(const uint8_t *payload, uint8_t len,
+                                    escbus_prov_discover_t *out);
+
+/* IDENTIFY 请求：目标 UID + 闪烁时长（100 ms 单位）。 */
+typedef struct escbus_prov_identify {
+    uint8_t uid[ESCBUS_PROV_UID_LEN];
+    uint8_t duration_100ms;   /* 1..ESCBUS_PROV_DURATION_MAX */
+} escbus_prov_identify_t;
+uint8_t escbus_prov_decode_identify(const uint8_t *payload, uint8_t len,
+                                    escbus_prov_identify_t *out);
+
+/* ASSIGN 请求：目标 UID + 新节点地址 1..6。 */
+typedef struct escbus_prov_assign {
+    uint8_t uid[ESCBUS_PROV_UID_LEN];
+    uint8_t new_node;   /* 1..6 */
+} escbus_prov_assign_t;
+uint8_t escbus_prov_decode_assign(const uint8_t *payload, uint8_t len,
+                                  escbus_prov_assign_t *out);
+
+/* ANNOUNCE：本机 UID、当前地址（0 或 1..6）、模式（1=Bootloader，2=BootApp）。 */
+typedef struct escbus_prov_announce {
+    uint8_t uid[ESCBUS_PROV_UID_LEN];
+    uint8_t current_node;   /* 0 或 1..6 */
+    uint8_t mode;           /* ESCBUS_PROV_MODE_* */
+} escbus_prov_announce_t;
+uint8_t escbus_prov_decode_announce(const uint8_t *payload, uint8_t len,
+                                    escbus_prov_announce_t *out);
+
+/* 编码 ANNOUNCE 载荷。capacity 必须 >= ESCBUS_PROV_ANNOUNCE_LEN。 */
+uint8_t escbus_prov_encode_announce(const escbus_prov_announce_t *announce,
+                                    uint8_t *out, uint8_t capacity);
+
+/* ACK：被应答的请求 TYPE、状态、请求 SEQ、UID、结果地址（0 或 1..6）。 */
+typedef struct escbus_prov_ack {
+    uint8_t request;         /* ESCBUS_TYPE_PROV_IDENTIFY 或 _ASSIGN */
+    uint8_t status;
+    uint8_t request_seq;
+    uint8_t uid[ESCBUS_PROV_UID_LEN];
+    uint8_t assigned_node;   /* 0 或 1..6 */
+} escbus_prov_ack_t;
+uint8_t escbus_prov_decode_ack(const uint8_t *payload, uint8_t len,
+                               escbus_prov_ack_t *out);
+
+/* 编码 ACK 载荷。capacity 必须 >= ESCBUS_PROV_ACK_LEN。 */
+uint8_t escbus_prov_encode_ack(const escbus_prov_ack_t *ack,
+                               uint8_t *out, uint8_t capacity);
+
+/*
+ * 槽位编号（文档 §6.5）：把 UID 与 seed 拼成 9 字节
+ * （uid[0..6]、seed 低字节、seed 高字节），取 CRC-16/CCITT-FALSE 后对
+ * slot_count 取模。同一个 seed 下同一批节点得到不同的槽位，且每个节点每次
+ * 算出的结果都一样，所以重发 DISCOVER 不会改变顺序。slot_count 为 0 时返回
+ * 0，调用方必须先用解码器拒掉这种请求。
+ */
+uint8_t escbus_prov_slot(const uint8_t uid[ESCBUS_PROV_UID_LEN], uint16_t seed,
+                         uint8_t slot_count);
+
+/*
+ * ANNOUNCE 的延迟（微秒）：slot * slot_ms * 1000 + 1000。
+ * 最大值 32*20*1000+1000 = 641000 us，在 uint32 内。
+ */
+uint32_t escbus_prov_announce_delay_us(const uint8_t uid[ESCBUS_PROV_UID_LEN],
+                                       uint16_t seed, uint8_t slot_count,
+                                       uint8_t slot_ms);
 
 /* ---- CRC ---- */
 

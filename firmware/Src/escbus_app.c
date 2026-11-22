@@ -44,6 +44,7 @@
 #if ESC_BUS_BOOTAPP_MAINT
 #include "bootapp_runtime_maint.h"
 #include "bootloader_handoff.h"
+#include "esc_node_config.h"
 #endif
 
 #if ESC_BUS_ENABLED
@@ -94,9 +95,34 @@ static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc
 /* 停止位之后的释放等待：按 40 MHz 下循环计数估的 ~30 us，只是软件上界，
  * 不是标定过的延时（本镜像没有 bootloader 的 1 us TMR0 时基）。 */
 #define ESCBUS_MAINT_STOP_WAIT_POLLS  128u
+/* P4.1 = STATUS_LED_PIN，LED1 经 R25 到地，与 bootloader 同一条引脚同一个节拍。 */
+#define ESCBUS_MAINT_LED_MASK         0x02u
+/* 1 us 时基：主环 20 kHz，一个 tick 就是 50 us。 */
+#define ESCBUS_MAINT_TICK_US          ((uint32_t)(1000000ul / LOOP_FREQUENCY_HZ))
 
 static bootapp_runtime_maint_t escbusMaint;
 static uint8_t escbusMaintUid[7];
+
+/*
+ * 动态节点地址（文档 §6.5）。上电从 0x00FFFA00 的 16 字节记录读出来，未配发
+ * 时为 ESC_NODE_UNASSIGNED（0），节点用地址 0x0E 上线。只有 PROV_ASSIGN
+ * 把记录写成功之后才会改变。
+ */
+static uint8_t  escbusMaintLocalNode;
+/* 20 kHz 主环累加的 1 us 时钟：配发帧的槽位延迟与 10 Hz 闪烁都以它为准。 */
+static uint32_t escbusMaintClockUs;
+
+/*
+ * 传给 escbus_feed() 的本机地址。未配发时必须传 ESCBUS_SELF_UNASSIGNED
+ * 这个哨兵：传 0 会让接收端以为自己是飞控，从而收下单播帧。
+ */
+static uint8_t escbusAppSelfAddress(void)
+{
+    if (escbusMaintLocalNode == ESC_NODE_UNASSIGNED) {
+        return (uint8_t)ESCBUS_SELF_UNASSIGNED;
+    }
+    return escbusMaintLocalNode;
+}
 
 /* 读 CHIPID0..6：在 0x7EFDxx 扩展区，必须先置 EAXFR。读前保存、读后恢复
  * P_SW2，避免给别处的寄存器访问留下副作用。 */
@@ -249,10 +275,17 @@ static void escbusMaintWriteMailboxAndReset(void *context, uint8_t node,
 
 #if !ESC_BUS_EXTERNAL_RX
 /* 把一帧已经解析好的数据交给维护入口（轮询接收路径的回调用）。返回 1 = 这帧
- * 是发给本机的维护请求，已处理（无论结果是否成功）；返回 0 = 与维护无关，
- * 调用方按原逻辑处理。前台解析路径不用它，因为那里要在回调前后单独关 ET4。 */
-static uint8_t escbusMaintDispatch(const escbus_frame_t *frame)
+ * 由维护层吃掉了（无论结果是否成功）；返回 0 = 与维护无关，调用方按原逻辑处理。
+ * 前台解析路径不用它，因为那里要在回调前后单独关 ET4。 */
+static uint8_t escbusMaintDispatch(const escbus_frame_t *frame,
+                                   uint32_t now_us)
 {
+    /* 配发帧永远与维护会话无关：它没有会话、没有 token、也不写应用区。
+     * 未配发的节点能收到单播以外的东西只有这一类，所以它必须排在最前面。 */
+    if (escbus_prov_is_type(frame->type) != 0u) {
+        (void)bootapp_runtime_maint_handle_prov(&escbusMaint, frame, now_us);
+        return 1u;
+    }
     if (escbus_maint_request_for_me(frame->type, frame->src, frame->dst,
                                     escbusAppAddress()) == 0u) {
         return 0u;
@@ -261,6 +294,51 @@ static uint8_t escbusMaintDispatch(const escbus_frame_t *frame)
     return 1u;
 }
 #endif
+
+/*
+ * PROV_IDENTIFY 的闪烁输出：P4.1 推挽。先把锁存拉低再切模式，否则从高阻输入
+ * 切到输出的瞬间会按随机的锁存值亮一下。
+ */
+static void escbusMaintLedMode(void)
+{
+    P4 &= (uint8_t)~ESCBUS_MAINT_LED_MASK;
+    gpio_mode_set(STATUS_LED_PORT, STATUS_LED_MODE_PIN, GPIO_Mode_Out_PP);
+    P4 &= (uint8_t)~ESCBUS_MAINT_LED_MASK;
+}
+
+static void escbusMaintLedSet(void *context, uint8_t on)
+{
+    (void)context;
+    if (on != 0u) {
+        P4 |= ESCBUS_MAINT_LED_MASK;
+    } else {
+        P4 &= (uint8_t)~ESCBUS_MAINT_LED_MASK;
+    }
+}
+
+/*
+ * PROV_ASSIGN 的落盘动作：写 0x00FFFA00 上的身份记录（esc_node_config_save）。
+ *
+ * 只有确认过输出安全、电机确实没有转、驱动器已经被关掉才允许改写身份页：
+ * bootapp_runtime_maint 已经先调过 confirm_safe_outputs，这里再核对一遍全局量，
+ * 因为这是全树唯一会写 0xFFFA00 的地方，而“写入成功”会直接变成一个可寻址的
+ * 节点地址。写失败就不改 local_node，节点继续以 0x0E 上线、继续拒收单播。
+ */
+static uint8_t escbusMaintSaveNodeId(void *context, uint8_t node_id)
+{
+    (void)context;
+    if (armed != 0 || running != 0 || inputSet != 0 || newinput != 0) {
+        return 0u;
+    }
+    if (DRV_ENABLE_PIN != 0) {
+        return 0u;
+    }
+    if (esc_node_config_save(node_id) == 0u) {
+        return 0u;
+    }
+    escbusMaintLocalNode = node_id;
+    return 1u;
+}
 #endif /* ESC_BUS_BOOTAPP_MAINT */
 #if ESC_BUS_EXTERNAL_RX
 static uint8_t escbusAppReady;
@@ -347,11 +425,19 @@ void escbusAppInit(void)
 
         /* 身份先于传输：没有 UID 就不该应答任何握手。 */
         escbusMaintReadUid();
+        /* 动态地址（文档 §6.5）：未配发的节点读到 0，它接下来会用 0x0E 上线
+         * 只等广播配发帧；已配发的节点直接从身份页拿到自己的地址。 */
+        escbusMaintLocalNode = esc_node_config_load();
+        escbusMaintClockUs = 0ul;
+        escbusMaintLedMode();
+
         maintOps.context = 0;
         maintOps.confirm_safe_outputs = escbusMaintConfirmSafe;
         maintOps.tx_frame = escbusMaintTxFrame;
         maintOps.write_mailbox_and_reset = escbusMaintWriteMailboxAndReset;
-        bootapp_runtime_maint_init(&escbusMaint, escbusAppAddress(),
+        maintOps.save_node_id = escbusMaintSaveNodeId;
+        maintOps.led_set = escbusMaintLedSet;
+        bootapp_runtime_maint_init(&escbusMaint, escbusMaintLocalNode,
                                    escbusMaintUid, &maintOps);
     }
 #endif
@@ -609,16 +695,38 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
  * -------------------------------------------------------------------------- */
 void escbusAppTick(void)
 {
+#if ESC_BUS_BOOTAPP_MAINT
+    /*
+     * 配发通道的时基与调度（文档 §6.5）：主环 20 kHz，一个 tick = 50 us，
+     * 所以累加出来就是一个 1 us 时钟。推迟的 PROV_ANNOUNCE 与 10 Hz 闪烁都在
+     * bootapp_runtime_maint_tick() 里，它必须是每个 tick 都跑一次，包括一个字节
+     * 也没收到的那一种。
+     */
+    escbusMaintClockUs += ESCBUS_MAINT_TICK_US;
+    bootapp_runtime_maint_set_state(&escbusMaint,
+                                    (uint8_t)(armed != 0 ? 1u : 0u),
+                                    (uint8_t)(running != 0 ? 1u : 0u));
+    bootapp_runtime_maint_tick(&escbusMaint, escbusMaintClockUs);
+#endif
 #if !ESC_BUS_EXTERNAL_RX
     escbus_frame_t frame;
     escbus_tel_t tel;
     uint8_t avail;
 #if ESC_BUS_BOOTAPP_MAINT
     uint8_t maint_locked;
+    uint8_t unassigned;
 
-    /* 锁定期间每 tick 把输出拉回安全态：别的路径（例如既有的解锁逻辑）再
-     * 改一次这些全局量，也不会让电机重新上电。 */
-    maint_locked = bootapp_runtime_maint_is_locked(&escbusMaint);
+    /*
+     * 未配发的节点必须完全静默：它没有单播地址，所以收不到可信的 CTRL；
+     * 也没有合法的发送方地址，所以不能发 TEL。这一条和“维护锁定”走同一条
+     * fail-closed 路径。锁定期间每 tick 把输出拉回安全态：别的路径（例如既
+     * 有的解锁逻辑）再改一次这些全局量，也不会让电机重新上电。
+     */
+    unassigned = (uint8_t)(escbusMaintLocalNode == ESC_NODE_UNASSIGNED ? 1u
+                                                                    : 0u);
+    maint_locked = (uint8_t)(unassigned != 0u
+                             || bootapp_runtime_maint_is_locked(&escbusMaint)
+                                    != 0u);
     if (maint_locked != 0u) {
         (void)escbusMaintConfirmSafe(0);
     }
@@ -631,7 +739,13 @@ void escbusAppTick(void)
      * 保证每 tick 的发送点固定在同一个位置，不给换相中断引入随机性。
      * 接收是纯内存操作，放在后面无所谓。
      */
+#if ESC_BUS_BOOTAPP_MAINT
+    if (maint_locked == 0u) {
+        (void)escbus_tx_tick(&escbusTx);
+    }
+#else
     (void)escbus_tx_tick(&escbusTx);
+#endif
 
     /* 每 tick 最多消费 8 字节。RI 是“收到一个字节”的标志，这里逐个取。 */
     for (avail = 0u; avail < ESCBUS_POLL_BUDGET; avail++) {
@@ -639,17 +753,24 @@ void escbusAppTick(void)
             break;
         }
         RI = 0;
-        if (escbus_feed(&escbusRx, SBUF, &frame, escbusAppAddress()) == ESCBUS_OK) {
 #if ESC_BUS_BOOTAPP_MAINT
-            if (escbusMaintDispatch(&frame) != 0u) {
-                maint_locked = bootapp_runtime_maint_is_locked(&escbusMaint);
+        /* 未配发的节点用 0x0E 这个哨兵注册接收端：传 0 会被当成飞控自己。 */
+        if (escbus_feed(&escbusRx, SBUF, &frame, escbusAppSelfAddress())
+            == ESCBUS_OK) {
+#else
+        if (escbus_feed(&escbusRx, SBUF, &frame, escbusAppAddress()) == ESCBUS_OK) {
+#endif
+#if ESC_BUS_BOOTAPP_MAINT
+            if (escbusMaintDispatch(&frame, escbusMaintClockUs) != 0u) {
+                maint_locked = (uint8_t)(unassigned != 0u
+                    || bootapp_runtime_maint_is_locked(&escbusMaint) != 0u);
                 if (maint_locked != 0u) {
                     (void)escbusMaintConfirmSafe(0);
                 }
                 continue;
             }
             if (maint_locked != 0u) {
-                /* 锁定期间 CTRL 不处理，也就没有 TEL 回传。 */
+                /* 锁定或未配发期间 CTRL 不处理，也就没有 TEL 回传。 */
                 continue;
             }
 #endif
@@ -756,15 +877,30 @@ void escbusAppProcess(void)
         }
 #else
 #if ESC_BUS_BOOTAPP_MAINT
-        status = escbus_feed(&escbusRx, byte, &frame, escbusAppAddress());
+        status = escbus_feed(&escbusRx, byte, &frame, escbusAppSelfAddress());
+        /*
+         * 配发帧先处理：它们没有会话、没有 token、也不写应用区，未配发的
+         * 节点唯一能收到的就是这一类。PROV_ASSIGN 会擦写 0xFFFA00，所以它
+         * 只能在前台跑（本函数），不能在 20 kHz 中断里跑。
+         */
+        if (status == ESCBUS_OK && escbus_prov_is_type(frame.type) != 0u) {
+            timer_enabled = ET4;
+            ET4 = 0;
+            (void)bootapp_runtime_maint_handle_prov(&escbusMaint, &frame,
+                                                    escbusMaintClockUs);
+            ET4 = timer_enabled;
+            continue;
+        }
         if (status == ESCBUS_OK && frame.type == ESCBUS_TYPE_CTRL) {
 #else
         if (escbus_feed(&escbusRx, byte, &frame, escbusAppAddress()) == ESCBUS_OK &&
             frame.type == ESCBUS_TYPE_CTRL) {
 #endif
 #if ESC_BUS_BOOTAPP_MAINT
-            /* 维护锁定期间不处理 CTRL；维护帧走下面的分支单独分发。 */
-            if (bootapp_runtime_maint_is_locked(&escbusMaint) != 0u) {
+            /* 锁定或未配发期间不处理 CTRL；维护帧走下面的分支单独分发。
+             * 未配发就没有单播地址，也就不存在可信的油门来源。 */
+            if (escbusMaintLocalNode == ESC_NODE_UNASSIGNED
+                || bootapp_runtime_maint_is_locked(&escbusMaint) != 0u) {
                 return;
             }
 #endif
@@ -803,7 +939,13 @@ void escbusAppProcess(void)
  * -------------------------------------------------------------------------- */
 uint8_t escbusAppAddress(void)
 {
+#if ESC_BUS_BOOTAPP_MAINT
+    /* 动态地址（文档 §6.5）：0 表示尚未配发。调用方拿到的 0 不匹配任何单播，
+     * 所以“未配发”在地址匹配这一层就已经是 fail-closed 的。 */
+    return escbusMaintLocalNode;
+#else
     return (uint8_t)ESC_BUS_NODE_ADDRESS;
+#endif
 }
 
 uint8_t escbusAppLinkAlive(void)

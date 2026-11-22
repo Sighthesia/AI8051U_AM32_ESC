@@ -62,6 +62,14 @@
 #define BOOTLOADER_HW_CN3_MASK          0xC0u
 #define BOOTLOADER_HW_TX_PIN_MASK       0x80u
 
+/*
+ * Identification LED: P4.1 (targets.h STATUS_LED_PIN, LED1 via R25 to GND).
+ * Push-pull, high = ON.  The pin is CMPO_2 in the reference design and only an
+ * ordinary GPIO once the comparator is off, which bootloader_hw_safe_outputs()
+ * already guarantees.
+ */
+#define BOOTLOADER_HW_LED_MASK          0x02u
+
 /* ---- UID ---- */
 
 #define BOOTLOADER_HW_UID_LEN           7u
@@ -130,6 +138,13 @@ uint8_t bootloader_hw_outputs_are_safe(void);
  * maintenance gate refuses an all-zero identity on its own.
  */
 void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN]);
+
+/*
+ * Drive the identification LED (P4.1) push-pull: 1 = on, 0 = off.  This pin is
+ * never part of the motor-side safe state, so it is not touched by
+ * bootloader_hw_safe_outputs().
+ */
+void bootloader_hw_led_set(uint8_t on);
 
 /*
  * Configure UART1 for 500 000 baud 8-O-1 on CN3, polled, with no interrupt

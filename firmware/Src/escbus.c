@@ -138,15 +138,33 @@ static escbus_status_t escbus_finish(escbus_rx_t *rx, escbus_frame_t *frame,
         return ESCBUS_ERR_VERSION;
     }
 
-    /* R30 回环：自己发的帧。静默丢弃，不计入任何错误统计。 */
-    if (src == self_addr) {
-        rx->frames_self++;
-        return ESCBUS_ERR_SELF;
-    }
+    if (self_addr == ESCBUS_SELF_UNASSIGNED) {
+        /*
+         * 没有身份的节点（文档 §6.5）。它还没有单播地址，所以只有一类帧
+         * 可能是给它的：飞控发的广播配发帧。
+         *
+         * 这里不能用 self_addr == 0 来表达这件事：0 是飞控自己的地址，
+         * 飞控侧接收必须继续收 dst=0 的帧。回环仍然要识别，只是地址
+         * 换成了节点侧发帧用的 0x0E。
+         */
+        if (src == ESCBUS_ADDR_UNASSIGNED) {
+            rx->frames_self++;
+            return ESCBUS_ERR_SELF;
+        }
+        if (src != ESCBUS_ADDR_FC || dst != ESCBUS_ADDR_BROADCAST) {
+            return ESCBUS_ERR_ADDRESS;
+        }
+    } else {
+        /* R30 回环：自己发的帧。静默丢弃，不计入任何错误统计。 */
+        if (src == self_addr) {
+            rx->frames_self++;
+            return ESCBUS_ERR_SELF;
+        }
 
-    /* 地址过滤：广播或本机。其它一律丢弃，且不得驱动 TX。 */
-    if (dst != ESCBUS_ADDR_BROADCAST && dst != self_addr) {
-        return ESCBUS_ERR_ADDRESS;
+        /* 地址过滤：广播或本机。其它一律丢弃，且不得驱动 TX。 */
+        if (dst != ESCBUS_ADDR_BROADCAST && dst != self_addr) {
+            return ESCBUS_ERR_ADDRESS;
+        }
     }
 
     frame->type = (uint8_t)(type & 0x3Fu);
@@ -749,6 +767,291 @@ uint8_t escbus_maint_encode_ack(const escbus_maint_ack_t *ack,
         out[7u + i] = ack->uid[i];
     }
     return 1u;
+}
+
+/* --------------------------------------------------------------------------
+ * 节点配发通道（PROV，文档 §6.5）
+ *
+ * 与维护层同样的分工：这里只判“结构是否成立”（长度、范围、UID 非零、
+ * 保留字节为 0、状态码已知）。谁该应答、在什么状态下应答，属于节点侧策略，
+ * 分别在 bootloader_runtime.c 与 bootapp_runtime_maint.c 里。
+ * -------------------------------------------------------------------------- */
+uint8_t escbus_prov_is_type(uint8_t type)
+{
+    return (uint8_t)(type >= ESCBUS_TYPE_PROV_DISCOVER &&
+                     type <= ESCBUS_TYPE_PROV_ACK);
+}
+
+uint8_t escbus_prov_is_request(uint8_t type)
+{
+    return (uint8_t)(type >= ESCBUS_PROV_FIRST_REQUEST &&
+                     type <= ESCBUS_PROV_LAST_REQUEST);
+}
+
+uint8_t escbus_prov_status_known(uint8_t status)
+{
+    return (uint8_t)(status <= ESCBUS_PROV_ERR_FLASH);
+}
+
+/* 1 = uid 全 0。全 0 不可能对应任何设备，只会是未初始化数据。 */
+static uint8_t escbus_prov_uid_valid(const uint8_t *uid)
+{
+    uint8_t i;
+    uint8_t any;
+
+    any = 0u;
+    for (i = 0u; i < ESCBUS_PROV_UID_LEN; i++) {
+        any = (uint8_t)(any | uid[i]);
+    }
+    return (uint8_t)(any != 0u ? 1u : 0u);
+}
+
+/* 0 或 1..6：ANNOUNCE 与 ACK 都要能表达“还没有地址”。 */
+static uint8_t escbus_prov_address_known(uint8_t node)
+{
+    if (node == 0u) {
+        return 1u;
+    }
+    return escbus_maint_node_valid(node);
+}
+
+uint8_t escbus_prov_decode_discover(const uint8_t *payload, uint8_t len,
+                                    escbus_prov_discover_t *out)
+{
+    if (payload == 0 || out == 0) {
+        return 0u;
+    }
+    if (len != ESCBUS_PROV_DISCOVER_LEN) {
+        return 0u;
+    }
+    if (payload[2] < ESCBUS_PROV_SLOT_MIN ||
+        payload[2] > ESCBUS_PROV_SLOT_MAX) {
+        return 0u;
+    }
+    if (payload[3] < ESCBUS_PROV_SLOT_MS_MIN ||
+        payload[3] > ESCBUS_PROV_SLOT_MS_MAX) {
+        return 0u;
+    }
+    out->seed = escbus_maint_le16(&payload[0]);
+    out->slot_count = payload[2];
+    out->slot_ms = payload[3];
+    return 1u;
+}
+
+uint8_t escbus_prov_decode_identify(const uint8_t *payload, uint8_t len,
+                                    escbus_prov_identify_t *out)
+{
+    uint8_t i;
+
+    if (payload == 0 || out == 0) {
+        return 0u;
+    }
+    if (len != ESCBUS_PROV_IDENTIFY_LEN) {
+        return 0u;
+    }
+    if (escbus_prov_uid_valid(payload) == 0u) {
+        return 0u;
+    }
+    if (payload[7] < ESCBUS_PROV_DURATION_MIN ||
+        payload[7] > ESCBUS_PROV_DURATION_MAX) {
+        return 0u;
+    }
+    if (payload[8] != 0u) {
+        return 0u;
+    }
+    for (i = 0u; i < ESCBUS_PROV_UID_LEN; i++) {
+        out->uid[i] = payload[i];
+    }
+    out->duration_100ms = payload[7];
+    return 1u;
+}
+
+uint8_t escbus_prov_decode_assign(const uint8_t *payload, uint8_t len,
+                                  escbus_prov_assign_t *out)
+{
+    uint8_t i;
+
+    if (payload == 0 || out == 0) {
+        return 0u;
+    }
+    if (len != ESCBUS_PROV_ASSIGN_LEN) {
+        return 0u;
+    }
+    if (escbus_prov_uid_valid(payload) == 0u) {
+        return 0u;
+    }
+    if (escbus_maint_node_valid(payload[7]) == 0u) {
+        return 0u;
+    }
+    if (payload[8] != 0u) {
+        return 0u;
+    }
+    for (i = 0u; i < ESCBUS_PROV_UID_LEN; i++) {
+        out->uid[i] = payload[i];
+    }
+    out->new_node = payload[7];
+    return 1u;
+}
+
+uint8_t escbus_prov_decode_announce(const uint8_t *payload, uint8_t len,
+                                    escbus_prov_announce_t *out)
+{
+    uint8_t i;
+
+    if (payload == 0 || out == 0) {
+        return 0u;
+    }
+    if (len != ESCBUS_PROV_ANNOUNCE_LEN) {
+        return 0u;
+    }
+    if (escbus_prov_uid_valid(payload) == 0u) {
+        return 0u;
+    }
+    if (escbus_prov_address_known(payload[7]) == 0u) {
+        return 0u;
+    }
+    if (payload[8] != ESCBUS_PROV_MODE_BOOTLOADER &&
+        payload[8] != ESCBUS_PROV_MODE_BOOTAPP) {
+        return 0u;
+    }
+    if (payload[9] != 0u) {
+        return 0u;
+    }
+    for (i = 0u; i < ESCBUS_PROV_UID_LEN; i++) {
+        out->uid[i] = payload[i];
+    }
+    out->current_node = payload[7];
+    out->mode = payload[8];
+    return 1u;
+}
+
+uint8_t escbus_prov_encode_announce(const escbus_prov_announce_t *announce,
+                                    uint8_t *out, uint8_t capacity)
+{
+    uint8_t i;
+
+    if (announce == 0 || out == 0) {
+        return 0u;
+    }
+    if (capacity < (uint8_t)ESCBUS_PROV_ANNOUNCE_LEN) {
+        return 0u;
+    }
+    if (escbus_prov_uid_valid(announce->uid) == 0u) {
+        return 0u;
+    }
+    if (escbus_prov_address_known(announce->current_node) == 0u) {
+        return 0u;
+    }
+    if (announce->mode != ESCBUS_PROV_MODE_BOOTLOADER &&
+        announce->mode != ESCBUS_PROV_MODE_BOOTAPP) {
+        return 0u;
+    }
+    for (i = 0u; i < ESCBUS_PROV_UID_LEN; i++) {
+        out[i] = announce->uid[i];
+    }
+    out[7] = announce->current_node;
+    out[8] = announce->mode;
+    out[9] = 0u;
+    return 1u;
+}
+
+uint8_t escbus_prov_decode_ack(const uint8_t *payload, uint8_t len,
+                               escbus_prov_ack_t *out)
+{
+    uint8_t i;
+
+    if (payload == 0 || out == 0) {
+        return 0u;
+    }
+    if (len != ESCBUS_PROV_ACK_LEN) {
+        return 0u;
+    }
+    /* 只有 IDENTIFY 与 ASSIGN 有应答：DISCOVER 的答案是 ANNOUNCE。 */
+    if (payload[0] != ESCBUS_TYPE_PROV_IDENTIFY &&
+        payload[0] != ESCBUS_TYPE_PROV_ASSIGN) {
+        return 0u;
+    }
+    if (escbus_prov_status_known(payload[1]) == 0u) {
+        return 0u;
+    }
+    if (escbus_prov_uid_valid(&payload[3]) == 0u) {
+        return 0u;
+    }
+    if (escbus_prov_address_known(payload[10]) == 0u) {
+        return 0u;
+    }
+    out->request = payload[0];
+    out->status = payload[1];
+    out->request_seq = payload[2];
+    for (i = 0u; i < ESCBUS_PROV_UID_LEN; i++) {
+        out->uid[i] = payload[3u + i];
+    }
+    out->assigned_node = payload[10];
+    return 1u;
+}
+
+uint8_t escbus_prov_encode_ack(const escbus_prov_ack_t *ack,
+                               uint8_t *out, uint8_t capacity)
+{
+    uint8_t i;
+
+    if (ack == 0 || out == 0) {
+        return 0u;
+    }
+    if (capacity < (uint8_t)ESCBUS_PROV_ACK_LEN) {
+        return 0u;
+    }
+    if (ack->request != ESCBUS_TYPE_PROV_IDENTIFY &&
+        ack->request != ESCBUS_TYPE_PROV_ASSIGN) {
+        return 0u;
+    }
+    if (escbus_prov_status_known(ack->status) == 0u) {
+        return 0u;
+    }
+    if (escbus_prov_uid_valid(ack->uid) == 0u) {
+        return 0u;
+    }
+    if (escbus_prov_address_known(ack->assigned_node) == 0u) {
+        return 0u;
+    }
+    out[0] = ack->request;
+    out[1] = ack->status;
+    out[2] = ack->request_seq;
+    for (i = 0u; i < ESCBUS_PROV_UID_LEN; i++) {
+        out[3u + i] = ack->uid[i];
+    }
+    out[10] = ack->assigned_node;
+    return 1u;
+}
+
+uint8_t escbus_prov_slot(const uint8_t uid[ESCBUS_PROV_UID_LEN], uint16_t seed,
+                         uint8_t slot_count)
+{
+    uint8_t buf[ESCBUS_PROV_UID_LEN + 2u];
+    uint8_t i;
+    uint16_t crc;
+
+    if (uid == 0 || slot_count == 0u) {
+        return 0u;
+    }
+    for (i = 0u; i < ESCBUS_PROV_UID_LEN; i++) {
+        buf[i] = uid[i];
+    }
+    /* seed 的字节序：低字节在前，与帧里其余多字节字段一致。 */
+    buf[ESCBUS_PROV_UID_LEN] = (uint8_t)(seed & 0xFFu);
+    buf[ESCBUS_PROV_UID_LEN + 1u] = (uint8_t)(seed >> 8);
+    crc = escbus_crc16(buf, (uint8_t)(ESCBUS_PROV_UID_LEN + 2u));
+    return (uint8_t)(crc % (uint16_t)slot_count);
+}
+
+uint32_t escbus_prov_announce_delay_us(const uint8_t uid[ESCBUS_PROV_UID_LEN],
+                                       uint16_t seed, uint8_t slot_count,
+                                       uint8_t slot_ms)
+{
+    uint32_t slot;
+
+    slot = (uint32_t)escbus_prov_slot(uid, seed, slot_count);
+    return (uint32_t)(slot * (uint32_t)slot_ms * 1000ul + 1000ul);
 }
 
 #endif /* ESC_BUS_ENABLED || ESCBUS_HOST_TEST */

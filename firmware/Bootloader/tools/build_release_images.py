@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Build and verify the release images: 6 loaders and 12 BootApps.
+"""Build and verify the release images: one loader and two BootApps.
 
 What it produces
 ----------------
-    firmware/Bootloader/release/bootloader_node{1..6}.hex   (+ .map)
-    firmware/BootApp/release/safe/bootapp_safe_node{1..6}.hex (+ .map)
-    firmware/BootApp/release/bench/bootapp_bench_node{1..6}.hex (+ .map)
+    firmware/Bootloader/release/bootloader.hex            (+ .map)
+    firmware/BootApp/release/safe/bootapp_safe.hex        (+ .map)
+    firmware/BootApp/release/bench/bootapp_bench.hex      (+ .map)
 
-Each directory also gets ``SHA256SUMS`` and ``provenance.json``.  The three
-profiles are the product shapes, not the validation profiles that live in the
-project files of this tree:
+Each directory also gets ``SHA256SUMS`` and ``provenance.json``.  These are
+**universal** images: one file per profile, flashed onto every node.  Nothing
+bakes a node address in at compile time.  The address lives in the 16-byte
+"ESCN" record at ``0x00FFFA00`` (``firmware/Src/esc_node_config.c``), which
+survives a full-chip ISP of the program area, so the same HEX turns into node
+1..6 through ``PROV_ASSIGN`` on the bench (``docs/ESC_BUS_PROTOCOL.md`` §6.5).
 
 * **loader** -- the complete C251 bootloader: the reset entry, the runtime, the
   hardware and IAP backends, the validation/boot-window policy, the hand-off
-  mailbox and stub, the R2 trampoline table, and the update stack
-  (``escupdate_protocol.c``, ``escupdate_maint.c``,
-  ``escupdate_maint_adapter.c``, ``escbus.c``).  ``BOOTLOADER_NODE_ID`` is the
-  only per-node difference.
+  mailbox and stub, the R2 trampoline table, the node-identity record and the
+  update stack (``escupdate_protocol.c``, ``escupdate_maint.c``,
+  ``escupdate_maint_adapter.c``, ``escbus.c``, ``esc_node_config.c``).
 * **safe BootApp** -- the full AM32 application relocated to
   ``ESCUPDATE_APP_ORIGIN`` with the ESC Bus parser, the CN3.2 receive route and
   the running-application maintenance entry, but with
@@ -46,7 +48,6 @@ Usage
 -----
     python3 firmware/Bootloader/tools/build_release_images.py
     python3 firmware/Bootloader/tools/build_release_images.py --only safe
-    python3 firmware/Bootloader/tools/build_release_images.py --nodes 1 3
 
 Host-only build script: no ISP, no serial port, no hardware and no flashing.
 """
@@ -93,7 +94,14 @@ IDENTITY_LEN = 16
 VECTOR_SLOTS = 32
 RESET_BYTES = 3
 
-NODE_IDS = (1, 2, 3, 4, 5, 6)
+# One image per profile.  The name is the file stem; nothing here is per-node.
+LOADER_BASE = "bootloader"
+SAFE_BASE = "bootapp_safe"
+BENCH_BASE = "bootapp_bench"
+# Files this script used to emit and no longer does.  Removed before a build so
+# a stale per-node image cannot be mistaken for this profile.
+OBSOLETE_IMAGE_PATTERNS = re.compile(r"^(bootloader|bootapp_(?:safe|bench))"
+                                     r"(?:_node[1-6])?\.(?:hex|map)$")
 
 # ---- source sets -----------------------------------------------------------
 
@@ -102,7 +110,10 @@ NODE_IDS = (1, 2, 3, 4, 5, 6)
 # data/token/empty) live inside that guard in firmware/Src/escbus.c, so without
 # it the adapter has unresolved externals.  The receive routes and the running
 # application's maintenance entry stay off: the loader owns UART1 itself.
-LOADER_DEFINES = "ESC_BUS_ENABLED=1,BOOTLOADER_NODE_ID=%d"
+#
+# There is deliberately no node define: this one image runs on node 1..6 and
+# reads its address from the identity page at 0x00FFFA00.
+LOADER_DEFINES = "ESC_BUS_ENABLED=1"
 
 # The complete loader.  Order matters only for readability: L251 sees one
 # object list.
@@ -121,6 +132,7 @@ LOADER_SOURCES = (
     ("escupdate_maint.c", "1", "..\\Src\\escupdate_maint.c"),
     ("escupdate_maint_adapter.c", "1", "..\\Src\\escupdate_maint_adapter.c"),
     ("escbus.c", "1", "..\\Src\\escbus.c"),
+    ("esc_node_config.c", "1", "..\\Src\\esc_node_config.c"),
 )
 
 LOADER_INCLUDES = "Inc;..\\Inc;..\\Mcu\\8051u\\Inc"
@@ -131,6 +143,7 @@ BOOTAPP_EXTRA_SOURCES = (
     ("bootapp_runtime_maint.c", "1", "..\\BootApp\\Src\\bootapp_runtime_maint.c"),
     ("bootloader_handoff_mailbox.c", "1",
      "..\\Bootloader\\Src\\bootloader_handoff_mailbox.c"),
+    ("esc_node_config.c", "1", "..\\Src\\esc_node_config.c"),
     ("START251.A51", "2", "..\\BootApp\\START251.A51"),
 )
 
@@ -261,8 +274,8 @@ def _first_target_only(text: str, next_target: str) -> str:
     return text[:start] + "  </Targets>\n\n</Project>\n"
 
 
-def loader_project_text(node: int) -> str:
-    """The complete-loader project for one node, generated from the profile."""
+def loader_project_text() -> str:
+    """The complete-loader project: one universal loader, no node define."""
     with open(LOADER_PROJECT, encoding="utf-8", errors="replace") as handle:
         text = handle.read()
     text = _replace_once(text, "<TargetName>BootloaderValidation</TargetName>",
@@ -288,23 +301,40 @@ def loader_project_text(node: int) -> str:
         "              <Define>%s</Define>\n"
         "              <Undefine></Undefine>\n"
         "              <IncludePath>%s</IncludePath>\n"
-        % (LOADER_DEFINES % node, LOADER_INCLUDES),
+        % (LOADER_DEFINES, LOADER_INCLUDES),
         "loader C251 controls")
     start = text.find("      <Groups>")
     end = text.rfind("      </Groups>") + len("      </Groups>\n")
     if start < 0 or end <= start:
         raise BuildError("cannot find the loader <Groups> block")
-    return text[:start] + _group_block(LOADER_SOURCES) + text[end:]
+    text = text[:start] + _group_block(LOADER_SOURCES) + text[end:]
+
+    # The loader window is 20,480 bytes and the complete loader (with the node
+    # identity page's own writer) crosses it without this: L251 can drop every
+    # segment nothing references.  The trampoline table and the hand-off stub
+    # are absolute CSEG segments with public labels and must survive --
+    # check_loader_artifacts() re-reads all 32 slots and the stub bytes from the
+    # linked HEX, so a removal that took them would fail the build.
+    return _replace_once(
+        text,
+        "            <OverlayString></OverlayString>\n"
+        "            <MiscControls></MiscControls>\n",
+        "            <OverlayString></OverlayString>\n"
+        "            <MiscControls>REMOVEUNUSED</MiscControls>\n",
+        "loader linker controls")
 
 
-def bootapp_project_text(node: int, bench: bool) -> str:
+def bootapp_project_text(bench: bool) -> str:
     """A product BootApp project: the DirectApp target relocated to 0xFF5000."""
     with open(DIRECTAPP_PROJECT, encoding="utf-8", errors="replace") as handle:
         text = handle.read()
     text = _first_target_only(text, "<TargetName>BenchRun</TargetName>")
 
     name = "BootAppBench" if bench else "BootAppSafe"
-    defines = list(BOOTAPP_ESC_DEFINES) + ["ESC_BUS_NODE_ADDRESS=%d" % node]
+    # No ESC_BUS_NODE_ADDRESS either: the BootApp reads the identity page at
+    # 0x00FFFA00 (esc_node_config_load) and every node address it puts on the
+    # wire comes from there.
+    defines = list(BOOTAPP_ESC_DEFINES)
     if bench:
         defines = BENCH_BASE_DEFINES + defines
 
@@ -513,6 +543,11 @@ def check_loader_artifacts(hex_path: str, map_path: str, label: str) -> dict:
         "highest_address": "0x%06X" % highest,
         "lowest_address": "0x%06X" % lowest,
         "data_bytes": len(explicit),
+        # Bytes still free between the last used byte and the application
+        # origin.  The loader window is what the 32 trampoline slots live in,
+        # so this number is the loader's growth margin.
+        "headroom_bytes": APP_ORIGIN - (highest + 1),
+        "loader_window_bytes": APP_ORIGIN - CODE_BANK,
         "reset_target": "0x%06X" % reset_target,
         "handoff_address": "0x%06X" % handoff_address,
     }
@@ -614,6 +649,12 @@ def write_provenance(directory: str, kind: str, entries: list) -> None:
                 "highest byte below 0x%06X" % APP_LIMIT,
             ],
         },
+        "universal_image": {
+            "per_node_builds": False,
+            "node_identity_page": "0x00FFFA00",
+            "note": ("one HEX per profile; the ESC Bus address comes from the "
+                     "ESCN record at 0x00FFFA00, written by PROV_ASSIGN"),
+        },
         "images": entries,
     }
     with open(os.path.join(directory, "provenance.json"), "w",
@@ -625,19 +666,18 @@ def write_provenance(directory: str, kind: str, entries: list) -> None:
 # --------------------------------------------------------------------------
 # one profile
 # --------------------------------------------------------------------------
-def build_profile(work: str, kind: str, node: int, out_dir: str,
-                  keep_work: bool) -> dict:
+def build_profile(work: str, kind: str, out_dir: str) -> dict:
     """Generate one project, build it, verify it and copy the artifacts out."""
     if kind == "loader":
-        project_text = loader_project_text(node)
+        project_text = loader_project_text()
         target = "Bootloader"
-        base = "bootloader_node%d" % node
+        base = LOADER_BASE
         output_name = "AI8051U_Bootloader"
     else:
         bench = kind == "bench"
-        project_text = bootapp_project_text(node, bench)
+        project_text = bootapp_project_text(bench)
         target = "BootAppBench" if bench else "BootAppSafe"
-        base = "bootapp_%s_node%d" % ("bench" if bench else "safe", node)
+        base = BENCH_BASE if bench else SAFE_BASE
         output_name = "AI8051U_" + target
 
     # One project directory per profile, one level below the mirrored
@@ -680,7 +720,6 @@ def build_profile(work: str, kind: str, node: int, out_dir: str,
     entry = {
         "hex": base + ".hex",
         "map": base + ".map",
-        "node": node,
         "target": target,
         "sha256": hex_digest,
         "map_sha256": map_digest,
@@ -699,7 +738,25 @@ def _defines_of(project_text: str) -> str:
     return match.group(1) if match else ""
 
 
-def build_all(nodes, only, keep_work: bool) -> int:
+def remove_obsolete_images(directory: str) -> list:
+    """Delete the per-node images this script used to emit.
+
+    A stale ``bootloader_node3.hex`` next to the universal ``bootloader.hex``
+    is worse than no file at all: it invites flashing a baked-in address onto
+    the wrong board.  Only the two names this script owns are touched.
+    """
+    removed = []
+    for name in sorted(os.listdir(directory)):
+        if not OBSOLETE_IMAGE_PATTERNS.match(name):
+            continue
+        if "_node" not in name:
+            continue   # the universal image is about to be written
+        os.remove(os.path.join(directory, name))
+        removed.append(name)
+    return removed
+
+
+def build_all(only, keep_work: bool) -> int:
     profiles = [kind for kind in ("loader", "safe", "bench")
                 if only is None or only == kind]
     work = tempfile.mkdtemp(prefix="esc_release_")
@@ -712,19 +769,19 @@ def build_all(nodes, only, keep_work: bool) -> int:
                        "bench": BENCH_RELEASE}[kind]
             if not os.path.isdir(out_dir):
                 os.makedirs(out_dir)
-            entries = []
-            for node in nodes:
-                label = "%s node %d" % (kind, node)
-                print("building %s ..." % label, end=" ", flush=True)
-                entry = build_profile(work, kind, node, out_dir, keep_work)
-                entries.append(entry)
-                print("ok  code=%d const=%d highest=%s"
-                      % (entry["code"], entry["const"],
-                         entry.get("highest_address", "?")))
+            for name in remove_obsolete_images(out_dir):
+                print("removed obsolete %s" % os.path.join(
+                    os.path.relpath(out_dir, REPO), name))
+            print("building %s ..." % kind, end=" ", flush=True)
+            entry = build_profile(work, kind, out_dir)
+            print("ok  code=%d const=%d highest=%s"
+                  % (entry["code"], entry["const"],
+                     entry.get("highest_address", "?")))
             write_sums(out_dir)
-            write_provenance(out_dir, kind, entries)
-            print("%s: %d image(s) in %s"
-                  % (kind, len(entries), os.path.relpath(out_dir, REPO)))
+            write_provenance(out_dir, kind, [entry])
+            print("%s: %s in %s"
+                  % (kind, entry["hex"],
+                     os.path.relpath(out_dir, REPO)))
     finally:
         if keep_work:
             print("kept work tree: %s" % work)
@@ -735,23 +792,18 @@ def build_all(nodes, only, keep_work: bool) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--nodes", nargs="+", type=int, default=list(NODE_IDS),
-                        help="ESC Bus node ids to build (default: 1..6)")
     parser.add_argument("--only", choices=("loader", "safe", "bench"),
                         help="build one profile instead of all three")
     parser.add_argument("--keep-work", action="store_true",
                         help="keep the temporary build tree")
     args = parser.parse_args(argv)
 
-    for node in args.nodes:
-        if node not in NODE_IDS:
-            parser.error("node id must be one of %s" % (NODE_IDS,))
     if not os.path.isfile(UV4):
         print("no UV4 at %s; the Keil C251 toolchain is not installed"
               % UV4, file=sys.stderr)
         return 2
     try:
-        return build_all(args.nodes, args.only, args.keep_work)
+        return build_all(args.only, args.keep_work)
     except BuildError as error:
         print("\nFAILED: %s" % error, file=sys.stderr)
         return 1

@@ -43,7 +43,11 @@ uint8_t escbusAppArmingToneTick(void);
 void escbusAppArmingToneCancel(void);
 #endif
 
-/* 本节点地址（1..6），来自 ESC_BUS_NODE_ADDRESS。 */
+/*
+ * 本节点地址（1..6）。编译期来自 ESC_BUS_NODE_ADDRESS，静态配发时代就是它；
+ * 打开 ESC_BUS_BOOTAPP_MAINT 之后改为 0x00FFFA00 上身份记录里的动态地址，
+ * 0 表示尚未配发（文档 §6.5）。
+ */
 uint8_t escbusAppAddress(void);
 
 /* 是否已与飞控建立链路（最近一次超时周期内收到过合法 CTRL）。 */

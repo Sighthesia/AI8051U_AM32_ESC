@@ -265,12 +265,86 @@ static escupdate_maint_io_result_t bootloader_runtime_confirm_run(
 
 /* ---- Acknowledgement encoding ---- */
 
+/*
+ * Source address this node puts on the wire: its own address, or 0x0E while it
+ * has none (document §6.5.1).
+ */
+static uint8_t bootloader_runtime_source(const bootloader_runtime_t *runtime)
+{
+    if (runtime->local_node == ESC_NODE_UNASSIGNED) {
+        return (uint8_t)ESCBUS_ADDR_UNASSIGNED;
+    }
+    return runtime->local_node;
+}
+
+/*
+ * `self_addr` for escbus_feed().  An unassigned node must not pass 0 here: 0 is
+ * the flight controller's address, and the flight-controller receiver accepts
+ * frames addressed to it.  ESCBUS_SELF_UNASSIGNED is the sentinel for "I have no
+ * address yet", which accepts only a flight-controller broadcast.
+ */
+static uint8_t bootloader_runtime_self_addr(const bootloader_runtime_t *runtime)
+{
+    if (runtime->local_node == ESC_NODE_UNASSIGNED) {
+        return (uint8_t)ESCBUS_SELF_UNASSIGNED;
+    }
+    return runtime->local_node;
+}
+
+/* 1 only for a node that owns a unicast address (1..6). */
+static uint8_t bootloader_runtime_assigned(const bootloader_runtime_t *runtime)
+{
+    return (uint8_t)(runtime->local_node != ESC_NODE_UNASSIGNED ? 1u : 0u);
+}
+
+/*
+ * Encode one outbound frame into runtime->reply: sync, TYPE with the version
+ * bits, the packed src/dst node byte, SEQ, LEN, payload, then CRC-16 over
+ * TYPE..payload.  Returns 0 for a payload that cannot be framed, and leaves
+ * reply_len at 0 so nothing malformed can be transmitted.
+ *
+ * `src` and `dst` are parameters rather than fields of a frame struct because
+ * the C251 stack budget is small and every caller already knows them.
+ */
+static uint8_t bootloader_runtime_encode_frame(bootloader_runtime_t *runtime,
+                                               uint8_t type, uint8_t src,
+                                               uint8_t dst, uint8_t seq,
+                                               const uint8_t *payload,
+                                               uint8_t length)
+{
+    uint16_t crc;
+    uint8_t index;
+
+    if (runtime == 0 || payload == 0) {
+        return 0u;
+    }
+    runtime->reply_len = 0u;
+    if (length > ESCBUS_MAX_PAYLOAD) {
+        return 0u;
+    }
+
+    runtime->reply[0] = ESCBUS_SYNC0;
+    runtime->reply[1] = ESCBUS_SYNC1;
+    runtime->reply[2] = (uint8_t)((ESCBUS_VERSION << ESCBUS_VERSION_SHIFT)
+                                  | (uint8_t)(type & 0x3Fu));
+    runtime->reply[3] = (uint8_t)(((src & 0x0Fu) << 4) | (dst & 0x0Fu));
+    runtime->reply[4] = seq;
+    runtime->reply[5] = length;
+    for (index = 0u; index < length; index++) {
+        runtime->reply[ESCBUS_HEADER_LEN + index] = payload[index];
+    }
+    crc = escbus_crc16(&runtime->reply[2], (uint8_t)(4u + length));
+    runtime->reply[ESCBUS_HEADER_LEN + length] = (uint8_t)(crc >> 8);
+    runtime->reply[(uint8_t)(ESCBUS_HEADER_LEN + length) + 1u] =
+        (uint8_t)(crc & 0xFFu);
+    runtime->reply_len = (uint8_t)(ESCBUS_HEADER_LEN + length + ESCBUS_CRC_LEN);
+    return 1u;
+}
+
 static uint8_t bootloader_runtime_encode_ack(bootloader_runtime_t *runtime,
                                             const escbus_maint_ack_t *ack)
 {
     uint8_t payload[ESCBUS_MAINT_ACK_LEN];
-    uint16_t crc;
-    uint8_t index;
 
     if (runtime == 0 || ack == 0) {
         return 0u;
@@ -280,27 +354,11 @@ static uint8_t bootloader_runtime_encode_ack(bootloader_runtime_t *runtime,
         == 0u) {
         return 0u;
     }
-
-    runtime->reply[0] = ESCBUS_SYNC0;
-    runtime->reply[1] = ESCBUS_SYNC1;
-    runtime->reply[2] = (uint8_t)((ESCBUS_VERSION << ESCBUS_VERSION_SHIFT)
-                                  | ESCBUS_TYPE_MAINT_ACK);
-    runtime->reply[3] = (uint8_t)(((runtime->local_node & 0x0Fu) << 4)
-                                  | (ESCBUS_ADDR_FC & 0x0Fu));
-    runtime->reply[4] = ack->request_seq;
-    runtime->reply[5] = (uint8_t)ESCBUS_MAINT_ACK_LEN;
-    for (index = 0u; index < ESCBUS_MAINT_ACK_LEN; index++) {
-        runtime->reply[ESCBUS_HEADER_LEN + index] = payload[index];
-    }
-    crc = escbus_crc16(&runtime->reply[2],
-                       (uint8_t)(4u + ESCBUS_MAINT_ACK_LEN));
-    runtime->reply[ESCBUS_HEADER_LEN + ESCBUS_MAINT_ACK_LEN] =
-        (uint8_t)(crc >> 8);
-    runtime->reply[ESCBUS_HEADER_LEN + ESCBUS_MAINT_ACK_LEN + 1u] =
-        (uint8_t)(crc & 0xFFu);
-    runtime->reply_len = (uint8_t)(ESCBUS_HEADER_LEN + ESCBUS_MAINT_ACK_LEN
-                                   + ESCBUS_CRC_LEN);
-    return 1u;
+    return bootloader_runtime_encode_frame(runtime, ESCBUS_TYPE_MAINT_ACK,
+                                          runtime->local_node,
+                                          ESCBUS_ADDR_FC, ack->request_seq,
+                                          payload,
+                                          (uint8_t)ESCBUS_MAINT_ACK_LEN);
 }
 
 /* Transmit whatever encode_ack produced.  Clears reply_len either way: a frame
@@ -484,6 +542,269 @@ static uint8_t bootloader_runtime_warm_enter(
     return bootloader_runtime_transmit(runtime);
 }
 
+/* ---- Node provisioning (document §6.5) ---- */
+
+/* 1 when `now_us` is at or past the absolute deadline, wrap-safe. */
+static uint8_t bootloader_runtime_due(uint32_t now_us, uint32_t deadline_us)
+{
+    return (uint8_t)((uint32_t)(now_us - deadline_us) < 0x80000000ul ? 1u
+                                                                    : 0u);
+}
+
+/*
+ * 1 only when `now_us` is strictly past the deadline, wrap-safe.  The
+ * identification window lasts `duration_100ms` whole 100 ms units, so the LED
+ * is still blinking on the last microsecond of the window; the delayed
+ * announcement uses the inclusive form above, because a delay of N us has
+ * elapsed at N us.
+ */
+static uint8_t bootloader_runtime_past(uint32_t now_us, uint32_t deadline_us)
+{
+    return (uint8_t)((uint32_t)((uint32_t)(now_us - deadline_us) - 1ul)
+                             < 0x80000000ul
+                         ? 1u
+                         : 0u);
+}
+
+static void bootloader_runtime_led(bootloader_runtime_t *runtime, uint8_t on)
+{
+    runtime->led_on = (uint8_t)(on != 0u ? 1u : 0u);
+    if (runtime->io != 0 && runtime->io->led_set != 0) {
+        runtime->io->led_set(runtime->io->context, runtime->led_on);
+    }
+}
+
+/*
+ * One PROV_ANNOUNCE out of the door: this node's UID, its current address (0
+ * while unassigned) and the mode that says which image is running.  Nothing is
+ * transmitted when the encoder refuses the field combination, which happens for
+ * an all-zero UID -- a part that cannot be identified must not announce.
+ */
+static uint8_t bootloader_runtime_send_announce(bootloader_runtime_t *runtime)
+{
+    escbus_prov_announce_t announce;
+    uint8_t payload[ESCBUS_PROV_ANNOUNCE_LEN];
+    uint8_t index;
+
+    for (index = 0u; index < ESCBUS_PROV_UID_LEN; index++) {
+        announce.uid[index] = runtime->local_uid[index];
+    }
+    announce.current_node = runtime->local_node;
+    announce.mode = (uint8_t)ESCBUS_PROV_MODE_BOOTLOADER;
+
+    if (escbus_prov_encode_announce(&announce, payload,
+                                    (uint8_t)ESCBUS_PROV_ANNOUNCE_LEN) == 0u) {
+        return 0u;
+    }
+    if (bootloader_runtime_encode_frame(runtime, ESCBUS_TYPE_PROV_ANNOUNCE,
+                                       bootloader_runtime_source(runtime),
+                                       ESCBUS_ADDR_FC, runtime->prov_seq,
+                                       payload,
+                                       (uint8_t)ESCBUS_PROV_ANNOUNCE_LEN)
+        == 0u) {
+        return 0u;
+    }
+    runtime->prov_seq++;
+    return bootloader_runtime_transmit(runtime);
+}
+
+/*
+ * One PROV_ACK out of the door.  `assigned_node` is the address the flight
+ * controller should use next: 0 for "unchanged/refused", the new address after
+ * a successful assignment.
+ */
+static uint8_t bootloader_runtime_send_prov_ack(bootloader_runtime_t *runtime,
+                                                uint8_t request, uint8_t status,
+                                                uint8_t request_seq,
+                                                uint8_t assigned_node)
+{
+    escbus_prov_ack_t ack;
+    uint8_t payload[ESCBUS_PROV_ACK_LEN];
+    uint8_t index;
+
+    ack.request = request;
+    ack.status = status;
+    ack.request_seq = request_seq;
+    for (index = 0u; index < ESCBUS_PROV_UID_LEN; index++) {
+        ack.uid[index] = runtime->local_uid[index];
+    }
+    ack.assigned_node = assigned_node;
+
+    if (escbus_prov_encode_ack(&ack, payload, (uint8_t)ESCBUS_PROV_ACK_LEN)
+        == 0u) {
+        return 0u;
+    }
+    if (bootloader_runtime_encode_frame(runtime, ESCBUS_TYPE_PROV_ACK,
+                                       bootloader_runtime_source(runtime),
+                                       ESCBUS_ADDR_FC, request_seq, payload,
+                                       (uint8_t)ESCBUS_PROV_ACK_LEN) == 0u) {
+        return 0u;
+    }
+    return bootloader_runtime_transmit(runtime);
+}
+
+/*
+ * Rebuild the two objects that cache the node address after a successful
+ * PROV_ASSIGN.
+ *
+ * The boot window is rebuilt only while it is still WAITING, and at its
+ * original start time, so its embedded session learns the new address without
+ * the assignment also extending the startup deadline.  A window that has
+ * already latched a decision is left alone: an assignment must not undo a boot
+ * decision that was made for the previous identity.
+ */
+static void bootloader_runtime_rebind_node(bootloader_runtime_t *runtime)
+{
+    escupdate_maint_adapter_init(runtime->local_node, runtime->local_uid,
+                                &runtime->ops);
+    if (runtime->window.state == BOOT_WINDOW_WAITING) {
+        boot_window_init(&runtime->window, runtime->local_uid,
+                         runtime->local_node, runtime->window.start_us,
+                         bootloader_runtime_window_read, runtime);
+    }
+}
+
+/*
+ * Answer one provisioning request.  Returns 1 only when a frame was transmitted
+ * (PROV_DISCOVER transmits nothing: it schedules the announcement).
+ *
+ * The request must be a flight-controller broadcast: an assigned node also
+ * receives node-to-node broadcasts, and those are not provisioning requests.
+ */
+static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
+                                             const escbus_frame_t *frame,
+                                             uint32_t now_us)
+{
+    escbus_prov_discover_t discover;
+    escbus_prov_identify_t identify;
+    escbus_prov_assign_t assign;
+
+    if (frame->src != ESCBUS_ADDR_FC || frame->dst != ESCBUS_ADDR_BROADCAST) {
+        return 0u;
+    }
+    /* A part whose CHIPID reads as all zero cannot be told apart from any other
+     * such part, so it must not announce, acknowledge or accept an identity. */
+    if (bootloader_runtime_uid_is_zero(runtime->local_uid) != 0u) {
+        return 0u;
+    }
+
+    switch (frame->type) {
+    case ESCBUS_TYPE_PROV_DISCOVER:
+        if (escbus_prov_decode_discover(frame->payload, frame->len, &discover)
+            == 0u) {
+            return 0u;
+        }
+        /* One slot-delayed announcement, driven from the scheduled poll: a
+         * sibling node may be transmitting, and nothing here blocks. */
+        runtime->announce_pending = 1u;
+        runtime->announce_due_us = (uint32_t)(
+            now_us + escbus_prov_announce_delay_us(runtime->local_uid,
+                                                   discover.seed,
+                                                   discover.slot_count,
+                                                   discover.slot_ms));
+        return 0u;
+
+    case ESCBUS_TYPE_PROV_IDENTIFY:
+        if (escbus_prov_decode_identify(frame->payload, frame->len, &identify)
+            == 0u) {
+            return 0u;
+        }
+        /* Another node's identity: silence, not an error answer.  Answering
+         * would tell the flight controller that a stranger is present. */
+        if (bootloader_runtime_uid_matches(identify.uid, runtime->local_uid)
+            == 0u) {
+            return 0u;
+        }
+        runtime->identify_active = 1u;
+        runtime->led_toggle_us = now_us;
+        runtime->identify_until_us = (uint32_t)(
+            now_us + (uint32_t)identify.duration_100ms
+                    * BOOTLOADER_PROV_UNIT_US);
+        bootloader_runtime_led(runtime, 1u);
+        return bootloader_runtime_send_prov_ack(runtime,
+                                               ESCBUS_TYPE_PROV_IDENTIFY,
+                                               ESCBUS_PROV_STATUS_OK,
+                                               frame->seq,
+                                               runtime->local_node);
+
+    case ESCBUS_TYPE_PROV_ASSIGN:
+        if (escbus_prov_decode_assign(frame->payload, frame->len, &assign)
+            == 0u) {
+            return 0u;
+        }
+        if (bootloader_runtime_uid_matches(assign.uid, runtime->local_uid)
+            == 0u) {
+            return 0u;
+        }
+        /* Order is the whole safety argument: the outputs are forced safe and
+         * confirmed first, then the identity page is written and read back,
+         * and only a durable record changes this node's address. */
+        if (bootloader_runtime_safe_outputs(runtime)
+            != ESCUPDATE_MAINT_IO_DURABLE) {
+            return bootloader_runtime_send_prov_ack(runtime,
+                                                   ESCBUS_TYPE_PROV_ASSIGN,
+                                                   ESCBUS_PROV_ERR_STATE,
+                                                   frame->seq, 0u);
+        }
+        if (runtime->io == 0 || runtime->io->save_node_id == 0) {
+            return bootloader_runtime_send_prov_ack(runtime,
+                                                   ESCBUS_TYPE_PROV_ASSIGN,
+                                                   ESCBUS_PROV_ERR_FLASH,
+                                                   frame->seq, 0u);
+        }
+        if (runtime->io->save_node_id(runtime->io->context, assign.new_node)
+            == 0u) {
+            return bootloader_runtime_send_prov_ack(runtime,
+                                                   ESCBUS_TYPE_PROV_ASSIGN,
+                                                   ESCBUS_PROV_ERR_FLASH,
+                                                   frame->seq, 0u);
+        }
+        runtime->local_node = assign.new_node;
+        bootloader_runtime_rebind_node(runtime);
+        /* Encoded after the rebind, so src and assigned_node already carry the
+         * new address: the flight controller learns where to send the next
+         * unicast from this same frame. */
+        return bootloader_runtime_send_prov_ack(runtime,
+                                               ESCBUS_TYPE_PROV_ASSIGN,
+                                               ESCBUS_PROV_STATUS_OK,
+                                               frame->seq,
+                                               runtime->local_node);
+
+    default:
+        return 0u;
+    }
+}
+
+/*
+ * Time-driven half of provisioning: the slot-delayed announcement and the
+ * identification blink.  Both are scheduled, not triggered by a byte, which is
+ * why this runs from the poll and not from the receive path.
+ */
+static void bootloader_runtime_service_prov(bootloader_runtime_t *runtime,
+                                            uint32_t now_us)
+{
+    if (runtime->announce_pending != 0u
+        && bootloader_runtime_due(now_us, runtime->announce_due_us) != 0u) {
+        runtime->announce_pending = 0u;   /* one announcement per request */
+        (void)bootloader_runtime_send_announce(runtime);
+    }
+
+    if (runtime->identify_active == 0u) {
+        return;
+    }
+    if (bootloader_runtime_past(now_us, runtime->identify_until_us) != 0u) {
+        runtime->identify_active = 0u;
+        bootloader_runtime_led(runtime, 0u);
+        return;
+    }
+    if ((uint32_t)(now_us - runtime->led_toggle_us)
+        >= (uint32_t)BOOTLOADER_PROV_BLINK_HALF_US) {
+        runtime->led_toggle_us = now_us;
+        bootloader_runtime_led(runtime,
+                               (uint8_t)(runtime->led_on == 0u ? 1u : 0u));
+    }
+}
+
 /* ---- Lifecycle ---- */
 
 void bootloader_runtime_init(bootloader_runtime_t *runtime, uint8_t local_node,
@@ -498,7 +819,17 @@ void bootloader_runtime_init(bootloader_runtime_t *runtime, uint8_t local_node,
     }
 
     runtime->io = io;
-    runtime->local_node = local_node;
+    /*
+     * Fail closed on an identity this engine cannot own: 0 (unassigned) and
+     * 1..6 are the only two cases document §6.5 defines, and anything else is
+     * treated as unassigned rather than trusted as a node address.
+     */
+    if (local_node != ESC_NODE_UNASSIGNED
+        && (local_node < ESC_NODE_FIRST || local_node > ESC_NODE_LAST)) {
+        runtime->local_node = (uint8_t)ESC_NODE_UNASSIGNED;
+    } else {
+        runtime->local_node = local_node;
+    }
     for (index = 0u; index < 7u; index++) {
         runtime->local_uid[index] = (uint8_t)(local_uid != 0
                                               ? local_uid[index] : 0u);
@@ -510,6 +841,13 @@ void bootloader_runtime_init(bootloader_runtime_t *runtime, uint8_t local_node,
     runtime->reply_len = 0u;
     runtime->generation = 1u;
     runtime->last_activity_us = now_us;
+    runtime->announce_pending = 0u;
+    runtime->identify_active = 0u;
+    runtime->led_on = 0u;
+    runtime->prov_seq = 0u;
+    runtime->announce_due_us = now_us;
+    runtime->identify_until_us = now_us;
+    runtime->led_toggle_us = now_us;
 
     bootloader_iap_init(&runtime->iap, io != 0 ? io->flash : 0);
     escbus_rx_reset(&runtime->rx);
@@ -524,9 +862,10 @@ void bootloader_runtime_init(bootloader_runtime_t *runtime, uint8_t local_node,
 
     /* One node per process: the typed adapter keeps its gate in file scope, so
      * this call is also the reset of the previous instance. */
-    escupdate_maint_adapter_init(local_node, runtime->local_uid, &runtime->ops);
-    boot_window_init(&runtime->window, runtime->local_uid, local_node, now_us,
-                     bootloader_runtime_window_read, runtime);
+    escupdate_maint_adapter_init(runtime->local_node, runtime->local_uid,
+                                &runtime->ops);
+    boot_window_init(&runtime->window, runtime->local_uid, runtime->local_node,
+                     now_us, bootloader_runtime_window_read, runtime);
 
     if (warm_entry == 0) {
         return;
@@ -556,17 +895,31 @@ uint8_t bootloader_runtime_feed_byte(bootloader_runtime_t *runtime,
     /* The deadline has precedence over input, exactly as
      * boot_window_accept_message() applies it.  A BOOT_APP decision is final:
      * no maintenance frame is parsed or answered after it.  BOOT_LOADER only
-     * means the loader stays, so the maintenance stream keeps being served. */
+     * means the loader stays, so the maintenance stream keeps being served.
+     *
+     * An unassigned node is the exception: it keeps parsing, because the only
+     * way it can ever get an address is a PROV frame, and a latched BOOT_APP
+     * decision must not silence the provisioning channel. */
     state = boot_window_poll(&runtime->window, now_us);
-    if (state == BOOT_WINDOW_BOOT_APP) {
+    if (state == BOOT_WINDOW_BOOT_APP
+        && bootloader_runtime_assigned(runtime) != 0u) {
         return 0u;
     }
 
     /* escbus_feed() already drops an R30 own-echo frame (src == self) and
-     * answers ESCBUS_ERR_SELF, so no reply is produced for it here. */
-    status = escbus_feed(&runtime->rx, byte, &frame, runtime->local_node);
+     * answers ESCBUS_ERR_SELF, so no reply is produced for it here.  An
+     * unassigned node passes ESCBUS_SELF_UNASSIGNED: it has no address, and 0
+     * is the flight controller's. */
+    status = escbus_feed(&runtime->rx, byte, &frame,
+                         bootloader_runtime_self_addr(runtime));
     if (status != ESCBUS_OK) {
         return 0u;
+    }
+
+    /* Provisioning frames are answered by this engine, never by the
+     * maintenance gate: they carry no session, no token and no flash request. */
+    if (escbus_prov_is_type(frame.type) != 0u) {
+        return bootloader_runtime_handle_prov(runtime, &frame, now_us);
     }
 
     result = escupdate_maint_adapter_handle(&frame, &ack);
@@ -619,10 +972,15 @@ boot_window_state_t bootloader_runtime_poll(bootloader_runtime_t *runtime,
         return BOOT_WINDOW_BOOT_LOADER;
     }
 
+    /* Scheduled provisioning first: the slot-delayed announcement and the
+     * identification blink are both deadlines, not reactions to a byte. */
+    bootloader_runtime_service_prov(runtime, now_us);
+
     state = boot_window_poll(&runtime->window, now_us);
 
     if (state == BOOT_WINDOW_BOOT_APP && runtime->maintenance == 0u
-        && runtime->run_pending == 0u && runtime->handoff_done == 0u) {
+        && runtime->run_pending == 0u && runtime->handoff_done == 0u
+        && bootloader_runtime_assigned(runtime) != 0u) {
         runtime->handoff_done = 1u;
         if (runtime->io != 0 && runtime->io->handoff_app != 0) {
             runtime->io->handoff_app(runtime->io->context);

@@ -91,6 +91,23 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
     uid[6] = CHIPID6;
 }
 
+/* ---- Identification LED ---- */
+
+void bootloader_hw_led_set(uint8_t on)
+{
+    EA = 0;
+    /* Latch low first so the pin never glows through the mode change (P4.1 is
+     * a high-impedance input until the mode bits below make it push-pull). */
+    P4 &= (uint8_t)~BOOTLOADER_HW_LED_MASK;
+    P4M1 &= (uint8_t)~BOOTLOADER_HW_LED_MASK;
+    P4M0 |= BOOTLOADER_HW_LED_MASK;
+    if (on != 0u) {
+        P4 |= BOOTLOADER_HW_LED_MASK;
+    } else {
+        P4 &= (uint8_t)~BOOTLOADER_HW_LED_MASK;
+    }
+}
+
 /* ---- UART1 on CN3, polled ---- */
 
 void bootloader_hw_uart_init(void)
@@ -222,6 +239,9 @@ uint8_t bootloader_hw_uart_send_frame(const uint8_t *bytes, uint8_t length,
 void bootloader_hw_quiesce_for_handoff(void)
 {
     EA = 0;
+    /* The identification LED is loader-owned: leave it off rather than hand an
+     * application a lit marker it did not ask for. */
+    bootloader_hw_led_set(0u);
     /* TMR0 first: the application reconfigures it for commutation timing, and
      * a running 1T counter would otherwise keep counting into its setup. */
     TR0 = 0;

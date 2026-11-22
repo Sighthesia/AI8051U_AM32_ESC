@@ -86,6 +86,7 @@ TEST_BOOTAPP_RUNTIME_MAINT_C = os.path.join(HERE,
 TEST_BOOTLOADER_IAP_C = os.path.join(HERE, "test_bootloader_iap.c")
 TEST_BOOTLOADER_RUNTIME_C = os.path.join(HERE,
                                         "test_bootloader_runtime.c")
+TEST_ESC_NODE_CONFIG_C = os.path.join(HERE, "test_esc_node_config.c")
 SRC_C = os.path.join(REPO, "firmware", "Src", "escupdate_protocol.c")
 MAINT_C = os.path.join(REPO, "firmware", "Src", "escupdate_maint.c")
 MAINT_ADAPTER_C = os.path.join(REPO, "firmware", "Src",
@@ -115,6 +116,9 @@ BOOTLOADER_HANDOFF_MAILBOX_C = os.path.join(
 BOOTLOADER_RUNTIME_C = os.path.join(
     REPO, "firmware", "Bootloader", "Src", "bootloader_runtime.c"
 )
+ESC_NODE_CONFIG_C = os.path.join(
+    REPO, "firmware", "Src", "esc_node_config.c"
+)
 BOOTLOADER_INC = os.path.join(REPO, "firmware", "Bootloader", "Inc")
 INC = os.path.join(REPO, "firmware", "Inc")
 BOOT_WINDOW_INC = os.path.join(REPO, "firmware", "Bootloader", "Inc")
@@ -135,6 +139,7 @@ BASE_FLAGS = [
     "-DESCUPDATE_HOST_TEST",
     "-DBOOTLOADER_HOST_TEST",
     "-DESCBUS_HOST_TEST",
+    "-DESC_NODE_CONFIG_HOST_TEST",
 ]
 
 _LAYOUT_PROBE = """
@@ -232,13 +237,14 @@ def main() -> int:
                  TEST_BOOTLOADER_C, TEST_MAINT_ADAPTER_C,
                  TEST_LOADER_TRANSACTION_C, TEST_BOOTAPP_MAINT_C,
                  TEST_BOOTAPP_RUNTIME_MAINT_C,
-                 TEST_BOOTLOADER_IAP_C, TEST_BOOTLOADER_RUNTIME_C, SRC_C,
+                 TEST_BOOTLOADER_IAP_C, TEST_BOOTLOADER_RUNTIME_C,
+                 TEST_ESC_NODE_CONFIG_C, SRC_C,
                  MAINT_C, MAINT_ADAPTER_C, ESCBUS_C, IAP_MODEL_C,
                  LOADER_TRANSACTION_C, BOOT_WINDOW_C, BOOTAPP_MAINT_C,
                  BOOTAPP_RUNTIME_MAINT_C,
                  BOOTLOADER_VALIDATION_C, BOOTLOADER_IAP_C,
                  BOOTLOADER_IAP_C251_C, BOOTLOADER_HANDOFF_MAILBOX_C,
-                 BOOTLOADER_RUNTIME_C, IMAGE_MANIFEST):
+                 BOOTLOADER_RUNTIME_C, ESC_NODE_CONFIG_C, IMAGE_MANIFEST):
         if not os.path.isfile(path):
             print("missing source: %s" % path)
             return 1
@@ -317,7 +323,14 @@ def main() -> int:
                 [BOOTLOADER_RUNTIME_C, BOOTLOADER_IAP_C,
                  BOOTLOADER_IAP_C251_C, BOOTLOADER_HANDOFF_MAILBOX_C,
                  BOOTLOADER_VALIDATION_C, BOOT_WINDOW_C, MAINT_ADAPTER_C,
-                 MAINT_C, SRC_C, ESCBUS_C],
+                 MAINT_C, SRC_C, ESCBUS_C, ESC_NODE_CONFIG_C],
+                args.keep, extra_includes=[BOOTLOADER_INC]):
+            return 1
+
+        if not _build_and_run(
+                args.cc, flags, workdir, "test_esc_node_config",
+                TEST_ESC_NODE_CONFIG_C,
+                [ESC_NODE_CONFIG_C, SRC_C, BOOTLOADER_IAP_C251_C],
                 args.keep, extra_includes=[BOOTLOADER_INC]):
             return 1
 

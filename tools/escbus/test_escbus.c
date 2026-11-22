@@ -1742,6 +1742,480 @@ static void test_maint_ack_context_rules(void)
            "ERR_TOKEN 零 token 可编码");
 }
 
+/* --------------------------------------------------------------------------
+ * 节点配发通道（PROV，文档 §6.5）
+ *
+ * 权威字节同样来自 gen_vectors.py。这一组测试覆盖三件事：
+ *   1. 未配发节点（ESCBUS_SELF_UNASSIGNED）的地址规则；
+ *   2. 五种载荷的解码/编码与生成器逐字节一致；
+ *   3. 槽位哈希与延迟公式。
+ * 节点侧的“谁应答、什么状态”不在这一层，见 bootloader_runtime.c /
+ * bootapp_runtime_maint.c 的宿主测试。
+ * -------------------------------------------------------------------------- */
+
+#define PV_DISCOVER     0
+#define PV_ANNOUNCE_0   1
+#define PV_ANNOUNCE_3   2
+#define PV_IDENTIFY     3
+#define PV_ASSIGN       4
+#define PV_ACK_IDENT    5
+#define PV_ACK_ASSIGN   6
+#define PV_ACK_REFUSED  7
+
+/* 一帧生成器语料的接收方：请求是广播（收方是一个未配发节点），
+ * ANNOUNCE/ACK 发给飞控（收方是 0）。 */
+static uint8_t prov_receiver(uint8_t index)
+{
+    if (escbus_gen_prov_dst[index] == ESCBUS_ADDR_BROADCAST) {
+        return (uint8_t)ESCBUS_SELF_UNASSIGNED;
+    }
+    return (uint8_t)ESCBUS_ADDR_FC;
+}
+
+static int feed_prov(uint8_t index, uint8_t self_addr, escbus_frame_t *out)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    int i;
+    int got = 0;
+
+    escbus_rx_reset(&rx);
+    for (i = 0; i < (int)escbus_gen_prov_len[index]; i++) {
+        if (escbus_feed(&rx, escbus_gen_prov[index][i], &frame, self_addr)
+            == ESCBUS_OK) {
+            *out = frame;
+            got++;
+        }
+    }
+    return got;
+}
+
+static void test_prov_corpus(void)
+{
+    escbus_frame_t frame;
+    uint8_t i;
+
+    eq_int(ESCBUS_GEN_PROV_COUNT, 8, "配发语料帧数");
+    for (i = 0u; i < (uint8_t)ESCBUS_GEN_PROV_COUNT; i++) {
+        eq_int(feed_prov(i, prov_receiver(i), &frame), 1, "配发语料恰好解出一帧");
+        eq_int(frame.type, escbus_gen_prov_type[i], "配发语料 TYPE");
+        eq_int(frame.src, escbus_gen_prov_src[i], "配发语料 src");
+        eq_int(frame.dst, escbus_gen_prov_dst[i], "配发语料 dst");
+        eq_int(frame.seq, escbus_gen_prov_seq[i], "配发语料 seq");
+        eq_int(frame.len, escbus_gen_prov_payload_len[i], "配发语料 LEN");
+        ok(memcmp(frame.payload, escbus_gen_prov_payload[i],
+                  (size_t)frame.len) == 0, "配发语料载荷逐字节一致");
+        eq_int(escbus_prov_is_type((uint8_t)frame.type), 1, "TYPE 落在配发区间");
+        ok(frame.len <= ESCBUS_MAX_PAYLOAD, "配发载荷不超过 32 字节");
+    }
+
+    /* TYPE 区间必须与维护区间分开：任何一边的 is_* 都不能覆盖另一边。 */
+    for (i = 0u; i < (uint8_t)ESCBUS_GEN_PROV_COUNT; i++) {
+        eq_int(escbus_maint_is_type(escbus_gen_prov_type[i]), 0,
+               "配发 TYPE 不属于维护区间");
+    }
+    eq_int(escbus_prov_is_type(ESCBUS_TYPE_MAINT_ACK), 0, "维护 ACK 不属于配发区间");
+    eq_int(escbus_prov_is_type(ESCBUS_TYPE_CTRL), 0, "CTRL 不属于配发区间");
+    eq_int(escbus_prov_is_request(ESCBUS_TYPE_PROV_ACK), 0, "ACK 不是请求");
+    eq_int(escbus_prov_is_request(ESCBUS_TYPE_PROV_DISCOVER), 1, "DISCOVER 是请求");
+    eq_int(escbus_prov_is_request(ESCBUS_TYPE_PROV_ASSIGN), 1, "ASSIGN 是请求");
+}
+
+/* 未配发节点的地址规则：只收飞控的广播，单播与 0x0E 回环一律丢弃。 */
+static void test_prov_unassigned_addressing(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t frame;
+    uint8_t unicast[ESCBUS_GEN_PROV_MAX_LEN];
+    uint8_t echo[ESCBUS_GEN_PROV_MAX_LEN];
+    uint8_t len;
+    escbus_status_t status;
+
+    /* 1. 飞控广播被接受 */
+    eq_int(feed_prov(PV_DISCOVER, (uint8_t)ESCBUS_SELF_UNASSIGNED, &frame), 1,
+           "未配发节点接受飞控的 PROV_DISCOVER 广播");
+
+    /* 2. 单播（哪怕是发给 0x0E）被丢弃，且不是被当成回环 */
+    len = escbus_gen_prov_len[PV_DISCOVER];
+    memcpy(unicast, escbus_gen_prov[PV_DISCOVER], (size_t)len);
+    frame_set_addressing(unicast, escbus_gen_prov_payload_len[PV_DISCOVER],
+                         ESCBUS_ADDR_FC, ESCBUS_ADDR_UNASSIGNED);
+    escbus_rx_reset(&rx);
+    status = ESCBUS_IN_PROGRESS;
+    {
+        int i;
+        for (i = 0; i < (int)len; i++) {
+            status = escbus_feed(&rx, unicast[i], &frame,
+                                 (uint8_t)ESCBUS_SELF_UNASSIGNED);
+        }
+    }
+    eq_int(status, ESCBUS_ERR_ADDRESS, "未配发节点丢弃单播");
+
+    /* 3. 单播给某个真实节点也被丢弃 */
+    memcpy(unicast, escbus_gen_prov[PV_DISCOVER], (size_t)len);
+    frame_set_addressing(unicast, escbus_gen_prov_payload_len[PV_DISCOVER],
+                         ESCBUS_ADDR_FC, 3u);
+    escbus_rx_reset(&rx);
+    for (frame.len = 0u, status = ESCBUS_IN_PROGRESS;
+         frame.len < len; frame.len++) {
+        status = escbus_feed(&rx, unicast[frame.len], &frame,
+                             (uint8_t)ESCBUS_SELF_UNASSIGNED);
+    }
+    eq_int(status, ESCBUS_ERR_ADDRESS, "未配发节点丢弃指向节点 3 的单播");
+
+    /* 4. src=0x0E 的自身回环：广播也一样丢弃，并计入 frames_self */
+    len = escbus_gen_prov_len[PV_ANNOUNCE_0];
+    memcpy(echo, escbus_gen_prov[PV_ANNOUNCE_0], (size_t)len);
+    frame_set_addressing(echo, escbus_gen_prov_payload_len[PV_ANNOUNCE_0],
+                         ESCBUS_ADDR_UNASSIGNED, ESCBUS_ADDR_BROADCAST);
+    escbus_rx_reset(&rx);
+    for (frame.len = 0u, status = ESCBUS_IN_PROGRESS;
+         frame.len < len; frame.len++) {
+        status = escbus_feed(&rx, echo[frame.len], &frame,
+                             (uint8_t)ESCBUS_SELF_UNASSIGNED);
+    }
+    eq_int(status, ESCBUS_ERR_SELF, "未配发节点把 src=0x0E 当自身回环");
+    eq_int(rx.frames_self, 1, "未配发节点的 frames_self 计数");
+
+    /* 5. 飞控侧接收（self=0）不受影响：dst=0 的单播照样接受 */
+    eq_int(feed_prov(PV_ACK_IDENT, (uint8_t)ESCBUS_ADDR_FC, &frame), 1,
+           "飞控侧接收仍然接受 dst=0 的 PROV_ACK");
+    eq_int(frame.type, ESCBUS_TYPE_PROV_ACK, "飞控侧收到的 TYPE 是 PROV_ACK");
+
+    /* 6. 已配发节点不接受广播的 DISCOVER 之外的地址：节点 3 收到
+     *    指向节点 4 的报警帧时丢弃。 */
+    len = escbus_gen_prov_len[PV_ASSIGN];
+    memcpy(unicast, escbus_gen_prov[PV_ASSIGN], (size_t)len);
+    frame_set_addressing(unicast, escbus_gen_prov_payload_len[PV_ASSIGN],
+                         ESCBUS_ADDR_FC, 4u);
+    escbus_rx_reset(&rx);
+    for (frame.len = 0u, status = ESCBUS_IN_PROGRESS;
+         frame.len < len; frame.len++) {
+        status = escbus_feed(&rx, unicast[frame.len], &frame, 3u);
+    }
+    eq_int(status, ESCBUS_ERR_ADDRESS, "节点 3 丢弃指向节点 4 的单播");
+}
+
+static void test_prov_decoders(void)
+{
+    escbus_prov_discover_t discover;
+    escbus_prov_identify_t identify;
+    escbus_prov_assign_t assign;
+    escbus_prov_ack_t ack;
+    escbus_prov_announce_t announce;
+    uint8_t i;
+
+    /* DISCOVER */
+    eq_int(escbus_prov_decode_discover(escbus_gen_prov_payload[PV_DISCOVER],
+                                       ESCBUS_GEN_PROV_DISCOVER_LEN, &discover),
+           1, "DISCOVER 解码");
+    eq_int(discover.seed, ESCBUS_GEN_PROV_SEED, "DISCOVER seed");
+    eq_int(discover.slot_count, ESCBUS_GEN_PROV_SLOT_COUNT, "DISCOVER slot_count");
+    eq_int(discover.slot_ms, ESCBUS_GEN_PROV_SLOT_MS, "DISCOVER slot_ms");
+
+    /* ANNOUNCE：未配发（current_node 0, mode 1）与已配发（3, mode 2）两态 */
+    eq_int(escbus_prov_decode_announce(escbus_gen_prov_payload[PV_ANNOUNCE_0],
+                                       ESCBUS_GEN_PROV_ANNOUNCE_LEN, &announce),
+           1, "ANNOUNCE 解码（未配发）");
+    eq_int(announce.current_node, 0, "ANNOUNCE current_node 0");
+    eq_int(announce.mode, ESCBUS_GEN_PROV_MODE_BOOTLOADER, "ANNOUNCE mode=1");
+    for (i = 0u; i < 7u; i++) {
+        eq_int(announce.uid[i], escbus_gen_prov_uid[i], "ANNOUNCE uid 逐字节");
+    }
+    eq_int(escbus_prov_decode_announce(escbus_gen_prov_payload[PV_ANNOUNCE_3],
+                                       ESCBUS_GEN_PROV_ANNOUNCE_LEN, &announce),
+           1, "ANNOUNCE 解码（已配发）");
+    eq_int(announce.current_node, ESCBUS_GEN_MAINT_NODE, "ANNOUNCE current_node 3");
+    eq_int(announce.mode, ESCBUS_GEN_PROV_MODE_BOOTAPP, "ANNOUNCE mode=2");
+
+    /* IDENTIFY */
+    eq_int(escbus_prov_decode_identify(escbus_gen_prov_payload[PV_IDENTIFY],
+                                       ESCBUS_GEN_PROV_IDENTIFY_LEN, &identify),
+           1, "IDENTIFY 解码");
+    eq_int(identify.duration_100ms, ESCBUS_GEN_PROV_DURATION, "IDENTIFY duration");
+    for (i = 0u; i < 7u; i++) {
+        eq_int(identify.uid[i], escbus_gen_prov_uid[i], "IDENTIFY uid 逐字节");
+    }
+
+    /* ASSIGN */
+    eq_int(escbus_prov_decode_assign(escbus_gen_prov_payload[PV_ASSIGN],
+                                     ESCBUS_GEN_PROV_ASSIGN_LEN, &assign),
+           1, "ASSIGN 解码");
+    eq_int(assign.new_node, ESCBUS_GEN_PROV_NEW_NODE, "ASSIGN new_node");
+    for (i = 0u; i < 7u; i++) {
+        eq_int(assign.uid[i], escbus_gen_prov_uid[i], "ASSIGN uid 逐字节");
+    }
+
+    /* ACK 三态：identify ok / assign ok / assign refused */
+    eq_int(escbus_prov_decode_ack(escbus_gen_prov_payload[PV_ACK_IDENT],
+                                  ESCBUS_GEN_PROV_ACK_LEN, &ack), 1,
+           "PROV_ACK identify 解码");
+    eq_int(ack.request, ESCBUS_TYPE_PROV_IDENTIFY, "ACK request=IDENTIFY");
+    eq_int(ack.status, ESCBUS_PROV_STATUS_OK, "ACK status=OK");
+    eq_int(ack.request_seq, 0x73, "ACK request_seq 回显");
+    eq_int(ack.assigned_node, 0, "ACK assigned_node 0");
+
+    eq_int(escbus_prov_decode_ack(escbus_gen_prov_payload[PV_ACK_ASSIGN],
+                                  ESCBUS_GEN_PROV_ACK_LEN, &ack), 1,
+           "PROV_ACK assign ok 解码");
+    eq_int(ack.request, ESCBUS_TYPE_PROV_ASSIGN, "ACK request=ASSIGN");
+    eq_int(ack.status, ESCBUS_PROV_STATUS_OK, "ACK assign status=OK");
+    eq_int(ack.assigned_node, ESCBUS_GEN_PROV_NEW_NODE, "ACK assigned_node 4");
+
+    eq_int(escbus_prov_decode_ack(escbus_gen_prov_payload[PV_ACK_REFUSED],
+                                  ESCBUS_GEN_PROV_ACK_LEN, &ack), 1,
+           "PROV_ACK assign refused 解码");
+    eq_int(ack.status, ESCBUS_PROV_ERR_STATE, "ACK refused status=ERR_STATE");
+    eq_int(ack.assigned_node, 0, "ACK refused assigned_node 0");
+
+    /* 状态码：0..3 已知，其余一律拒绝 */
+    eq_int(escbus_prov_status_known(ESCBUS_PROV_STATUS_OK), 1, "status 0 已知");
+    eq_int(escbus_prov_status_known(ESCBUS_PROV_ERR_ARG), 1, "status 1 已知");
+    eq_int(escbus_prov_status_known(ESCBUS_PROV_ERR_STATE), 1, "status 2 已知");
+    eq_int(escbus_prov_status_known(ESCBUS_PROV_ERR_FLASH), 1, "status 3 已知");
+    eq_int(escbus_prov_status_known(4u), 0, "status 4 未知");
+    eq_int(escbus_prov_status_known(0x10u), 0, "维护失败位不是配发状态");
+}
+
+static void test_prov_encoders(void)
+{
+    escbus_prov_announce_t announce;
+    escbus_prov_ack_t ack;
+    uint8_t out[ESCBUS_MAX_PAYLOAD];
+    uint8_t i;
+
+    for (i = 0u; i < 7u; i++) {
+        announce.uid[i] = escbus_gen_prov_uid[i];
+    }
+    announce.current_node = 0u;
+    announce.mode = (uint8_t)ESCBUS_GEN_PROV_MODE_BOOTLOADER;
+    eq_int(escbus_prov_encode_announce(&announce, out, ESCBUS_PROV_ANNOUNCE_LEN),
+           1, "ANNOUNCE 编码");
+    ok(memcmp(out, escbus_gen_prov_payload[PV_ANNOUNCE_0],
+              (size_t)ESCBUS_GEN_PROV_ANNOUNCE_LEN) == 0,
+       "ANNOUNCE 编码与生成器逐字节一致");
+    announce.current_node = ESCBUS_GEN_MAINT_NODE;
+    announce.mode = (uint8_t)ESCBUS_GEN_PROV_MODE_BOOTAPP;
+    eq_int(escbus_prov_encode_announce(&announce, out, ESCBUS_PROV_ANNOUNCE_LEN),
+           1, "ANNOUNCE 编码（已配发）");
+    ok(memcmp(out, escbus_gen_prov_payload[PV_ANNOUNCE_3],
+              (size_t)ESCBUS_GEN_PROV_ANNOUNCE_LEN) == 0,
+       "ANNOUNCE（已配发）与生成器逐字节一致");
+
+    for (i = 0u; i < 7u; i++) {
+        ack.uid[i] = escbus_gen_prov_uid[i];
+    }
+    ack.request = ESCBUS_TYPE_PROV_IDENTIFY;
+    ack.status = ESCBUS_PROV_STATUS_OK;
+    ack.request_seq = 0x73u;
+    ack.assigned_node = 0u;
+    eq_int(escbus_prov_encode_ack(&ack, out, ESCBUS_PROV_ACK_LEN), 1,
+           "PROV_ACK 编码（identify）");
+    ok(memcmp(out, escbus_gen_prov_payload[PV_ACK_IDENT],
+              (size_t)ESCBUS_GEN_PROV_ACK_LEN) == 0,
+       "PROV_ACK（identify）与生成器逐字节一致");
+
+    ack.request = ESCBUS_TYPE_PROV_ASSIGN;
+    ack.request_seq = 0x74u;
+    ack.assigned_node = (uint8_t)ESCBUS_GEN_PROV_NEW_NODE;
+    eq_int(escbus_prov_encode_ack(&ack, out, ESCBUS_PROV_ACK_LEN), 1,
+           "PROV_ACK 编码（assign ok）");
+    ok(memcmp(out, escbus_gen_prov_payload[PV_ACK_ASSIGN],
+              (size_t)ESCBUS_GEN_PROV_ACK_LEN) == 0,
+       "PROV_ACK（assign ok）与生成器逐字节一致");
+
+    ack.status = ESCBUS_PROV_ERR_STATE;
+    ack.assigned_node = 0u;
+    eq_int(escbus_prov_encode_ack(&ack, out, ESCBUS_PROV_ACK_LEN), 1,
+           "PROV_ACK 编码（refused）");
+    ok(memcmp(out, escbus_gen_prov_payload[PV_ACK_REFUSED],
+              (size_t)ESCBUS_GEN_PROV_ACK_LEN) == 0,
+       "PROV_ACK（refused）与生成器逐字节一致");
+}
+
+static void test_prov_reject_fields(void)
+{
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    escbus_prov_discover_t discover;
+    escbus_prov_identify_t identify;
+    escbus_prov_assign_t assign;
+    escbus_prov_announce_t announce;
+    escbus_prov_ack_t ack;
+    uint8_t out[ESCBUS_MAX_PAYLOAD];
+    uint8_t i;
+
+    /* DISCOVER：长度不对、范围越界、全 0 都是非法 */
+    memcpy(payload, escbus_gen_prov_payload[PV_DISCOVER],
+           (size_t)ESCBUS_GEN_PROV_DISCOVER_LEN);
+    eq_int(escbus_prov_decode_discover(payload,
+                                       ESCBUS_GEN_PROV_DISCOVER_LEN - 1u,
+                                       &discover), 0, "DISCOVER 长度少 1 被拒");
+    eq_int(escbus_prov_decode_discover(payload,
+                                       ESCBUS_GEN_PROV_DISCOVER_LEN + 1u,
+                                       &discover), 0, "DISCOVER 长度多 1 被拒");
+    payload[2] = 0u;
+    eq_int(escbus_prov_decode_discover(payload, ESCBUS_GEN_PROV_DISCOVER_LEN,
+                                       &discover), 0, "slot_count 0 被拒");
+    payload[2] = 33u;
+    eq_int(escbus_prov_decode_discover(payload, ESCBUS_GEN_PROV_DISCOVER_LEN,
+                                       &discover), 0, "slot_count 33 被拒");
+    payload[2] = (uint8_t)ESCBUS_PROV_SLOT_MAX;
+    eq_int(escbus_prov_decode_discover(payload, ESCBUS_GEN_PROV_DISCOVER_LEN,
+                                       &discover), 1, "slot_count 32 接受");
+    payload[3] = 0u;
+    eq_int(escbus_prov_decode_discover(payload, ESCBUS_GEN_PROV_DISCOVER_LEN,
+                                       &discover), 0, "slot_ms 0 被拒");
+    payload[3] = 21u;
+    eq_int(escbus_prov_decode_discover(payload, ESCBUS_GEN_PROV_DISCOVER_LEN,
+                                       &discover), 0, "slot_ms 21 被拒");
+
+    /* IDENTIFY：全 0 UID、时长越界、保留字节非 0 */
+    memcpy(payload, escbus_gen_prov_payload[PV_IDENTIFY],
+           (size_t)ESCBUS_GEN_PROV_IDENTIFY_LEN);
+    payload[0] = payload[1] = payload[2] = payload[3] = 0u;
+    payload[4] = payload[5] = payload[6] = 0u;
+    eq_int(escbus_prov_decode_identify(payload, ESCBUS_GEN_PROV_IDENTIFY_LEN,
+                                       &identify), 0, "IDENTIFY 全 0 UID 被拒");
+    memcpy(payload, escbus_gen_prov_payload[PV_IDENTIFY],
+           (size_t)ESCBUS_GEN_PROV_IDENTIFY_LEN);
+    payload[7] = 0u;
+    eq_int(escbus_prov_decode_identify(payload, ESCBUS_GEN_PROV_IDENTIFY_LEN,
+                                       &identify), 0, "IDENTIFY duration 0 被拒");
+    payload[7] = 51u;
+    eq_int(escbus_prov_decode_identify(payload, ESCBUS_GEN_PROV_IDENTIFY_LEN,
+                                       &identify), 0, "IDENTIFY duration 51 被拒");
+    payload[7] = (uint8_t)ESCBUS_PROV_DURATION_MAX;
+    eq_int(escbus_prov_decode_identify(payload, ESCBUS_GEN_PROV_IDENTIFY_LEN,
+                                       &identify), 1, "IDENTIFY duration 50 接受");
+    payload[8] = 1u;
+    eq_int(escbus_prov_decode_identify(payload, ESCBUS_GEN_PROV_IDENTIFY_LEN,
+                                       &identify), 0, "IDENTIFY 保留字节非 0 被拒");
+
+    /* ASSIGN：new_node 0 / 7、全 0 UID */
+    memcpy(payload, escbus_gen_prov_payload[PV_ASSIGN],
+           (size_t)ESCBUS_GEN_PROV_ASSIGN_LEN);
+    payload[7] = 0u;
+    eq_int(escbus_prov_decode_assign(payload, ESCBUS_GEN_PROV_ASSIGN_LEN,
+                                     &assign), 0, "ASSIGN new_node 0 被拒");
+    payload[7] = 7u;
+    eq_int(escbus_prov_decode_assign(payload, ESCBUS_GEN_PROV_ASSIGN_LEN,
+                                     &assign), 0, "ASSIGN new_node 7 被拒");
+    payload[7] = 6u;
+    eq_int(escbus_prov_decode_assign(payload, ESCBUS_GEN_PROV_ASSIGN_LEN,
+                                     &assign), 1, "ASSIGN new_node 6 接受");
+    payload[8] = 1u;
+    eq_int(escbus_prov_decode_assign(payload, ESCBUS_GEN_PROV_ASSIGN_LEN,
+                                     &assign), 0, "ASSIGN 保留字节非 0 被拒");
+
+    /* ANNOUNCE：mode 0/3、current_node 7、保留字节非 0 */
+    memcpy(payload, escbus_gen_prov_payload[PV_ANNOUNCE_3],
+           (size_t)ESCBUS_GEN_PROV_ANNOUNCE_LEN);
+    payload[8] = 0u;
+    eq_int(escbus_prov_decode_announce(payload, ESCBUS_GEN_PROV_ANNOUNCE_LEN,
+                                       &announce), 0, "ANNOUNCE mode 0 被拒");
+    payload[8] = 3u;
+    eq_int(escbus_prov_decode_announce(payload, ESCBUS_GEN_PROV_ANNOUNCE_LEN,
+                                       &announce), 0, "ANNOUNCE mode 3 被拒");
+    memcpy(payload, escbus_gen_prov_payload[PV_ANNOUNCE_3],
+           (size_t)ESCBUS_GEN_PROV_ANNOUNCE_LEN);
+    payload[7] = 7u;
+    eq_int(escbus_prov_decode_announce(payload, ESCBUS_GEN_PROV_ANNOUNCE_LEN,
+                                       &announce), 0, "ANNOUNCE current_node 7 被拒");
+    memcpy(payload, escbus_gen_prov_payload[PV_ANNOUNCE_3],
+           (size_t)ESCBUS_GEN_PROV_ANNOUNCE_LEN);
+    payload[9] = 1u;
+    eq_int(escbus_prov_decode_announce(payload, ESCBUS_GEN_PROV_ANNOUNCE_LEN,
+                                       &announce), 0, "ANNOUNCE 保留字节非 0 被拒");
+
+    /* ACK：DISCOVER 不可被应答、未知状态、assigned_node 越界 */
+    memcpy(payload, escbus_gen_prov_payload[PV_ACK_ASSIGN],
+           (size_t)ESCBUS_GEN_PROV_ACK_LEN);
+    payload[0] = ESCBUS_TYPE_PROV_DISCOVER;
+    eq_int(escbus_prov_decode_ack(payload, ESCBUS_GEN_PROV_ACK_LEN, &ack), 0,
+           "ACK request=DISCOVER 被拒");
+    payload[0] = ESCBUS_TYPE_PROV_ASSIGN;
+    payload[1] = 4u;
+    eq_int(escbus_prov_decode_ack(payload, ESCBUS_GEN_PROV_ACK_LEN, &ack), 0,
+           "ACK status 4 被拒");
+    payload[1] = ESCBUS_PROV_STATUS_OK;
+    payload[10] = 7u;
+    eq_int(escbus_prov_decode_ack(payload, ESCBUS_GEN_PROV_ACK_LEN, &ack), 0,
+           "ACK assigned_node 7 被拒");
+
+    /* 编码器同样守门：容量不足、非法组合一律不编码 */
+    for (i = 0u; i < 7u; i++) {
+        announce.uid[i] = escbus_gen_prov_uid[i];
+    }
+    announce.current_node = 0u;
+    announce.mode = (uint8_t)ESCBUS_PROV_MODE_BOOTLOADER;
+    eq_int(escbus_prov_encode_announce(&announce, out,
+                                       ESCBUS_PROV_ANNOUNCE_LEN - 1u), 0,
+           "ANNOUNCE 编码容量不足被拒");
+    announce.mode = 0u;
+    eq_int(escbus_prov_encode_announce(&announce, out, ESCBUS_PROV_ANNOUNCE_LEN),
+           0, "ANNOUNCE 编码拒绝 mode 0");
+    announce.mode = (uint8_t)ESCBUS_PROV_MODE_BOOTAPP;
+    announce.current_node = 7u;
+    eq_int(escbus_prov_encode_announce(&announce, out, ESCBUS_PROV_ANNOUNCE_LEN),
+           0, "ANNOUNCE 编码拒绝 current_node 7");
+
+    for (i = 0u; i < 7u; i++) {
+        ack.uid[i] = escbus_gen_prov_uid[i];
+    }
+    ack.request = ESCBUS_TYPE_PROV_ASSIGN;
+    ack.status = ESCBUS_PROV_STATUS_OK;
+    ack.request_seq = 0u;
+    ack.assigned_node = 0u;
+    eq_int(escbus_prov_encode_ack(&ack, out, ESCBUS_PROV_ACK_LEN - 1u), 0,
+           "PROV_ACK 编码容量不足被拒");
+    ack.request = ESCBUS_TYPE_PROV_DISCOVER;
+    eq_int(escbus_prov_encode_ack(&ack, out, ESCBUS_PROV_ACK_LEN), 0,
+           "PROV_ACK 编码拒绝 DISCOVER");
+    ack.request = ESCBUS_TYPE_PROV_ASSIGN;
+    ack.uid[0] = 0u;
+    for (i = 1u; i < 7u; i++) {
+        ack.uid[i] = 0u;
+    }
+    eq_int(escbus_prov_encode_ack(&ack, out, ESCBUS_PROV_ACK_LEN), 0,
+           "PROV_ACK 编码拒绝全 0 UID");
+}
+
+static void test_prov_slot(void)
+{
+    /* Two fixture identities that differ only in the last UID byte.  A hash
+     * that degenerated to a constant would give them the same slot. */
+    static const uint8_t uid_b[7] = {
+        0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u, 0x78u
+    };
+
+    eq_int(escbus_prov_slot(escbus_gen_prov_uid, ESCBUS_GEN_PROV_SEED,
+                            ESCBUS_GEN_PROV_SLOT_COUNT),
+           ESCBUS_GEN_PROV_SLOT, "槽位哈希与生成器一致");
+    eq_int(escbus_prov_slot(escbus_gen_prov_uid, ESCBUS_GEN_PROV_SEED, 32u),
+           ESCBUS_GEN_PROV_SLOT32, "32 槽的槽位与生成器一致");
+    eq_int(escbus_prov_slot(escbus_gen_prov_uid, ESCBUS_GEN_PROV_SEED, 1u), 0,
+           "1 槽只有 0 号");
+    eq_int(escbus_prov_slot(escbus_gen_prov_uid, ESCBUS_GEN_PROV_SEED, 0u), 0,
+           "0 槽返回 0");
+    eq_int(escbus_prov_slot(NULL, ESCBUS_GEN_PROV_SEED, 6u), 0,
+           "空 UID 指针返回 0");
+
+    eq_int(escbus_prov_announce_delay_us(escbus_gen_prov_uid,
+                                         ESCBUS_GEN_PROV_SEED,
+                                         ESCBUS_GEN_PROV_SLOT_COUNT,
+                                         ESCBUS_GEN_PROV_SLOT_MS),
+           (long)ESCBUS_GEN_PROV_DELAY_US, "ANNOUNCE 延迟与生成器一致");
+    eq_int(escbus_prov_announce_delay_us(escbus_gen_prov_uid,
+                                         ESCBUS_GEN_PROV_SEED, 1u, 20u),
+           1000, "0 号槽的延迟是 1000 us");
+
+    /* 槽位必须随 UID 变化：同一 seed 下不同 UID 不应落在同一个槽。
+     * 只断言“不是常量”，不断言具体分布（分布没有实测依据）。 */
+    ok(escbus_prov_slot(escbus_gen_prov_uid, ESCBUS_GEN_PROV_SEED, 32u)
+       != escbus_prov_slot(uid_b, ESCBUS_GEN_PROV_SEED, 32u),
+       "不同 UID 得到不同槽位");
+}
+
 int main(void)
 {
     test_crc();
@@ -1788,6 +2262,13 @@ int main(void)
     test_maint_addressing();
     test_maint_frame_reject();
     test_maint_compact_isolation();
+
+    test_prov_corpus();
+    test_prov_unassigned_addressing();
+    test_prov_decoders();
+    test_prov_encoders();
+    test_prov_reject_fields();
+    test_prov_slot();
 
     printf("\n%d checks, %d failure(s)\n", checks, failures);
     return failures ? 1 : 0;

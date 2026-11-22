@@ -9,6 +9,9 @@
  *      flash access.  Whatever the previous cycle left in the PWM/port
  *      registers, the six gate signals and DRV_ENABLE are non-driving before
  *      the loader does anything that could take time.
+ *   1b. bootloader_hw_led_set(0): the identification LED is loader-owned and
+ *      starts off, so a stale "on" from the previous cycle cannot be read as a
+ *      node that has been identified.
  *   2. bootloader_clock_init() + bootloader_timer_start(): the 1 us TMR0 tick.
  *      A failed trim or a failed timer start parks the loader with the outputs
  *      safe -- a loader without a time source cannot evaluate a deadline, so it
@@ -17,10 +20,15 @@
  *      before transport, so no frame is ever answered with a placeholder UID.
  *   4. bootloader_handoff_mailbox_take(): consume the warm-hand-off mailbox
  *      once.  This is a hint from the previous reset, never an authorisation.
- *   5. bootloader_runtime_init(): the engine, with the real C251 IAP backend
- *      and the real hardware callbacks.
- *   6. the main loop: TMR0 -> now_us, bootloader_runtime_poll() every pass
- *      (that scheduled call is what expires the startup window), then one
+ *   5. esc_node_config_load(): this node's address from the identity page at
+ *      0x00FFFA00.  There is no compile-time BOOTLOADER_NODE_ID any more: one
+ *      universal image serves every node, and a blank record means "unassigned",
+ *      which keeps the loader in loader mode until PROV_ASSIGN writes one.
+ *   6. bootloader_runtime_init(): the engine, with the real C251 IAP backend and
+ *      the real hardware callbacks.
+ *   7. the main loop: TMR0 -> now_us, bootloader_runtime_poll() every pass
+ *      (that scheduled call is what expires the startup window and drives the
+ *      slot-delayed PROV_ANNOUNCE and the identification blink), then one
  *      polled UART1 byte if there is one.
  *
  * What is deliberately NOT wired here yet:
@@ -36,28 +44,13 @@
  *     here.  It is placed by the linker at the fixed hardware slots and is only
  *     reachable once the application runs with interrupts enabled; the loader
  *     itself keeps EA clear and takes no interrupt.
- *   - No deployable image is built by this file.  Adding it to a Keil target is
- *     a separate, measurable step: the merged loader size is what decides the
- *     application origin, and that measurement does not exist yet.
  */
 
 #include "bootloader_handoff.h"
 #include "bootloader_hw_c251.h"
 #include "bootloader_iap_c251.h"
 #include "bootloader_runtime.h"
-
-/*
- * This node's ESC Bus unicast address, 1..6.  A build-time choice, not a
- * runtime probe: the flight controller addresses one node at a time and the
- * loader has no other way to learn which one it is.
- */
-#ifndef BOOTLOADER_NODE_ID
-#define BOOTLOADER_NODE_ID 1u
-#endif
-
-#if (BOOTLOADER_NODE_ID < 1) || (BOOTLOADER_NODE_ID > 6)
-#error "BOOTLOADER_NODE_ID must be the ESC Bus unicast address 1..6"
-#endif
+#include "esc_node_config.h"
 
 /* 1 us TMR0 accumulator, shared by the main loop and the frame transmitter. */
 static bootloader_timer_t bootloaderTargetTimer;
@@ -121,12 +114,30 @@ static void bootloader_target_handoff_app(void *context)
     bootloader_target_park();
 }
 
+/* PROV_ASSIGN: only esc_node_config_save() may touch [0xFFFA00, 0xFFFC00), and
+ * it erases, programs and reads the whole page back before reporting success. */
+static uint8_t bootloader_target_save_node_id(void *context, uint8_t node_id)
+    ESCUPDATE_C251_REENTRANT
+{
+    (void)context;
+    return esc_node_config_save(node_id);
+}
+
+/* PROV_IDENTIFY: the 10 Hz blink of P4.1. */
+static void bootloader_target_led_set(void *context, uint8_t on)
+    ESCUPDATE_C251_REENTRANT
+{
+    (void)context;
+    bootloader_hw_led_set(on);
+}
+
 void main(void)
 {
     bootloader_clock_status_t clock_status;
     bootloader_handoff_mailbox_t warm_entry;
     bootloader_runtime_io_t io;
     uint8_t uid[BOOTLOADER_HW_UID_LEN];
+    uint8_t local_node;
     uint8_t warm_ok;
     uint8_t byte;
     uint16_t raw;
@@ -137,6 +148,7 @@ void main(void)
     EA = 0;
 
     bootloader_hw_safe_outputs();
+    bootloader_hw_led_set(0u);
 
     clock_status = bootloader_clock_init();
     if (bootloader_timer_start(clock_status) == 0u) {
@@ -154,6 +166,11 @@ void main(void)
 
     bootloader_hw_uart_init();
 
+    /* One universal image: the node address is a flash record, not a build
+     * define.  A blank or invalid page yields 0 ("unassigned"), which keeps the
+     * loader in loader mode and answers only broadcast provisioning frames. */
+    local_node = esc_node_config_load();
+
     warm_ok = bootloader_handoff_mailbox_take(&warm_entry);
 
     io.context = 0;
@@ -161,9 +178,10 @@ void main(void)
     io.confirm_outputs_safe = bootloader_target_confirm_outputs_safe;
     io.tx_frame = bootloader_target_tx_frame;
     io.handoff_app = bootloader_target_handoff_app;
+    io.save_node_id = bootloader_target_save_node_id;
+    io.led_set = bootloader_target_led_set;
 
-    bootloader_runtime_init(&bootloaderTargetRuntime,
-                            (uint8_t)BOOTLOADER_NODE_ID, uid, 0ul, &io,
+    bootloader_runtime_init(&bootloaderTargetRuntime, local_node, uid, 0ul, &io,
                             (warm_ok != 0u) ? &warm_entry : 0);
 
     for (;;) {

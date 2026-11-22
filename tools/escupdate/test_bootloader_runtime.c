@@ -260,6 +260,7 @@ typedef struct io_fixture {
     uint32_t handoff_at_tx;   /* handoff_calls when the last frame was sent */
     uint8_t tx_fail;
     uint8_t tx_len;
+    uint8_t safe_result;      /* what confirm_outputs_safe reports */
     uint8_t tx_frame[ESCBUS_MAX_FRAME];
 } io_fixture_t;
 
@@ -268,11 +269,24 @@ static bootloader_runtime_t runtime;
 static bootloader_runtime_io_t runtime_io;
 static uint32_t clock_us;
 
+/*
+ * PROV fixtures.  The identification LED is a counter and a level (P4.1 on the
+ * target).  The identity page is its own 512-byte array rather than part of
+ * flash_mem: [0x00FFFA00, 0x00FFFC00) is written by esc_node_config alone, and
+ * range_allowed() below refuses it, so routing it through the loader's flash
+ * fixture would prove nothing.
+ */
+static uint8_t identity_page[ESC_NODE_CONFIG_PAGE_BYTES];
+static uint32_t identity_save_calls;
+static uint8_t identity_save_result;
+static uint32_t led_calls;
+static uint8_t led_state;
+
 static uint8_t fixture_confirm_outputs_safe(void *context)
 {
     (void)context;
     fixture.safe_calls++;
-    return 1u;
+    return fixture.safe_result;
 }
 
 static uint8_t fixture_tx_frame(void *context, const uint8_t *bytes,
@@ -301,6 +315,54 @@ static void fixture_handoff_app(void *context)
     fixture.handoff_calls++;
 }
 
+/*
+ * PROV_ASSIGN: what esc_node_config_save() does on the target, minus the IAP
+ * registers.  The record is encoded with the real codec, written at the
+ * contract address, and read back through the real decoder: a return value of
+ * 1 is therefore a claim about the 16 bytes at 0x00FFFA00, not about a flag.
+ */
+static uint8_t fixture_save_node_id(void *context, uint8_t node_id)
+{
+    uint8_t record[ESC_NODE_CONFIG_RECORD_LEN];
+    uint16_t page_index;
+    uint8_t index;
+    uint8_t readback;
+
+    (void)context;
+    identity_save_calls++;
+    if (identity_save_result == 0u) {
+        return 0u;
+    }
+    if (esc_node_config_page_range_ok(ESC_NODE_CONFIG_ADDRESS,
+                                      ESC_NODE_CONFIG_RECORD_LEN) == 0u) {
+        return 0u;
+    }
+    if (esc_node_config_encode(node_id, record, (uint8_t)sizeof(record)) == 0u) {
+        return 0u;
+    }
+    for (page_index = 0u; page_index < (uint16_t)ESC_NODE_CONFIG_PAGE_BYTES;
+         page_index++) {
+        identity_page[page_index] = 0xFFu;
+    }
+    for (index = 0u; index < (uint8_t)ESC_NODE_CONFIG_RECORD_LEN; index++) {
+        identity_page[index] = record[index];
+    }
+    readback = ESC_NODE_UNASSIGNED;
+    if (esc_node_config_decode(identity_page,
+                               (uint8_t)ESC_NODE_CONFIG_RECORD_LEN,
+                               &readback) == 0u) {
+        return 0u;
+    }
+    return (uint8_t)(readback == node_id ? 1u : 0u);
+}
+
+static void fixture_led_set(void *context, uint8_t on)
+{
+    (void)context;
+    led_calls++;
+    led_state = on;
+}
+
 /* ---- One decoded reply from the peer's point of view ---- */
 
 typedef struct peer_reply {
@@ -313,6 +375,19 @@ typedef struct peer_reply {
 
 static peer_reply_t reply;
 static uint8_t request_seq;
+
+/* One decoded PROV answer (ANNOUNCE or ACK) from the peer's point of view. */
+typedef struct peer_prov {
+    uint8_t count;      /* PROV frames seen */
+    uint8_t bad;        /* a frame decoded but was not a well-formed answer */
+    uint8_t type;
+    uint8_t src;
+    uint8_t dst;
+    escbus_prov_announce_t announce;
+    escbus_prov_ack_t ack;
+} peer_prov_t;
+
+static peer_prov_t prov;
 
 /* ---- Flash and image helpers ---- */
 
@@ -534,6 +609,31 @@ static uint8_t payload_token(uint8_t *out, uint16_t token)
     return (uint8_t)ESCBUS_MAINT_TOKEN_LEN;
 }
 
+/* PROV_DISCOVER: seed, slot count and per-slot milliseconds. */
+static uint8_t payload_prov_discover(uint8_t *out, uint16_t seed,
+                                     uint8_t slot_count, uint8_t slot_ms)
+{
+    out[0] = (uint8_t)(seed & 0xFFu);
+    out[1] = (uint8_t)(seed >> 8);
+    out[2] = slot_count;
+    out[3] = slot_ms;
+    return (uint8_t)ESCBUS_PROV_DISCOVER_LEN;
+}
+
+/* PROV_IDENTIFY / PROV_ASSIGN: target UID plus one trailing byte (the duration
+ * in 100 ms units, or the new node address) and the reserved zero. */
+static uint8_t payload_prov_uid(uint8_t *out, const uint8_t *uid, uint8_t tail)
+{
+    uint8_t index;
+
+    for (index = 0u; index < ESCBUS_PROV_UID_LEN; index++) {
+        out[index] = uid[index];
+    }
+    out[7] = tail;
+    out[8] = 0u;
+    return (uint8_t)ESCBUS_PROV_IDENTIFY_LEN;
+}
+
 /* ---- Runtime lifecycle ---- */
 
 static void fixture_reset(void)
@@ -546,6 +646,7 @@ static void fixture_reset(void)
     fixture.handoff_at_tx = 0ul;
     fixture.tx_fail = 0u;
     fixture.tx_len = 0u;
+    fixture.safe_result = 1u;
     for (index = 0u; index < ESCBUS_MAX_FRAME; index++) {
         fixture.tx_frame[index] = 0u;
     }
@@ -561,10 +662,18 @@ static void fixture_reset(void)
     for (index = 0u; index < 7u; index++) {
         reply.ack.uid[index] = 0u;
     }
+    prov.count = 0u;
+    prov.bad = 0u;
+    prov.type = 0u;
+    prov.src = 0u;
+    prov.dst = 0u;
 }
 
-static void runtime_start(const bootloader_handoff_mailbox_t *warm_entry)
+static void runtime_start_full(uint8_t local_node, const uint8_t uid[7],
+                               const bootloader_handoff_mailbox_t *warm_entry)
 {
+    uint16_t page_index;
+
     flash_ops.context = 0;
     flash_ops.erase_page = flash_erase_page;
     flash_ops.program = flash_program;
@@ -573,14 +682,39 @@ static void runtime_start(const bootloader_handoff_mailbox_t *warm_entry)
     fixture_reset();
     clock_us = 0ul;
 
+    /* The identity page starts blank, exactly as it does on an unprovisioned
+     * part: erase is 0xFF on this device, so a blank page decodes to
+     * "unassigned". */
+    for (page_index = 0u; page_index < (uint16_t)ESC_NODE_CONFIG_PAGE_BYTES;
+         page_index++) {
+        identity_page[page_index] = 0xFFu;
+    }
+    identity_save_calls = 0ul;
+    identity_save_result = 1u;
+    led_calls = 0ul;
+    led_state = 0u;
+
     runtime_io.context = 0;
     runtime_io.flash = &flash_ops;
     runtime_io.confirm_outputs_safe = fixture_confirm_outputs_safe;
     runtime_io.tx_frame = fixture_tx_frame;
     runtime_io.handoff_app = fixture_handoff_app;
+    runtime_io.save_node_id = fixture_save_node_id;
+    runtime_io.led_set = fixture_led_set;
 
-    bootloader_runtime_init(&runtime, LOCAL_NODE, local_uid, clock_us,
-                            &runtime_io, warm_entry);
+    bootloader_runtime_init(&runtime, local_node, uid, clock_us, &runtime_io,
+                            warm_entry);
+}
+
+static void runtime_start_node(uint8_t local_node,
+                              const bootloader_handoff_mailbox_t *warm_entry)
+{
+    runtime_start_full(local_node, local_uid, warm_entry);
+}
+
+static void runtime_start(const bootloader_handoff_mailbox_t *warm_entry)
+{
+    runtime_start_node(LOCAL_NODE, warm_entry);
 }
 
 /* Decode the frame the fixture captured with a second real parser. */
@@ -621,8 +755,60 @@ static void reply_decode(void)
     }
 }
 
-/* Feed one complete request and decode the single expected answer. */
-static void peer_send(const uint8_t *frame, uint8_t len)
+/*
+ * Decode the captured frame as the flight controller would: it is either a
+ * PROV_ANNOUNCE or a PROV_ACK, and either must parse with the shipped decoder.
+ */
+static void reply_decode_prov(void)
+{
+    escbus_rx_t rx;
+    escbus_frame_t parsed;
+    uint8_t index;
+
+    prov.count = 0u;
+    prov.bad = 0u;
+    prov.type = 0u;
+    prov.src = 0u;
+    prov.dst = 0u;
+    if (fixture.tx_len == 0u) {
+        return;
+    }
+    escbus_rx_reset(&rx);
+    for (index = 0u; index < fixture.tx_len; index++) {
+        if (escbus_feed(&rx, fixture.tx_frame[index], &parsed,
+                        ESCBUS_ADDR_FC) != ESCBUS_OK) {
+            continue;
+        }
+        prov.count++;
+        prov.type = parsed.type;
+        prov.src = parsed.src;
+        prov.dst = parsed.dst;
+        if (parsed.dst != ESCBUS_ADDR_FC) {
+            prov.bad = 1u;
+            return;
+        }
+        if (parsed.type == ESCBUS_TYPE_PROV_ANNOUNCE) {
+            if (escbus_prov_decode_announce(parsed.payload, parsed.len,
+                                            &prov.announce) == 0u) {
+                prov.bad = 1u;
+                return;
+            }
+        } else if (parsed.type == ESCBUS_TYPE_PROV_ACK) {
+            if (escbus_prov_decode_ack(parsed.payload, parsed.len, &prov.ack)
+                == 0u) {
+                prov.bad = 1u;
+                return;
+            }
+        } else {
+            prov.bad = 1u;
+            return;
+        }
+    }
+}
+
+/* Feed one complete frame through the receive path, without decoding the
+ * answer: the caller decides what a valid answer looks like. */
+static void peer_feed(const uint8_t *frame, uint8_t len)
 {
     uint8_t index;
 
@@ -633,11 +819,19 @@ static void peer_send(const uint8_t *frame, uint8_t len)
     fixture.tx_len = 0u;
     reply.count = 0u;
     reply.bad = 0u;
+    prov.count = 0u;
+    prov.bad = 0u;
     (void)bootloader_runtime_poll(&runtime, clock_us);
     for (index = 0u; index < len && index < (uint8_t)ESCBUS_MAX_FRAME;
          index++) {
         (void)bootloader_runtime_feed_byte(&runtime, frame[index], clock_us);
     }
+}
+
+/* Feed one complete request and decode the single expected MAINT_ACK. */
+static void peer_send(const uint8_t *frame, uint8_t len)
+{
+    peer_feed(frame, len);
     reply_decode();
 }
 
@@ -648,14 +842,20 @@ static uint8_t next_seq(void)
 }
 
 /* Build and send one request; returns the decoded ACK in `reply`. */
-static void peer_request(uint8_t type, const uint8_t *data, uint8_t len)
+static void peer_request_to(uint8_t dst, uint8_t type, const uint8_t *data,
+                            uint8_t len)
 {
     uint8_t frame[ESCBUS_MAX_FRAME];
     uint8_t frame_len;
 
-    frame_len = peer_build(frame, ESCBUS_ADDR_FC, LOCAL_NODE, type, next_seq(),
-                           data, len);
+    frame_len = peer_build(frame, ESCBUS_ADDR_FC, dst, type, next_seq(), data,
+                           len);
     peer_send(frame, frame_len);
+}
+
+static void peer_request(uint8_t type, const uint8_t *data, uint8_t len)
+{
+    peer_request_to(LOCAL_NODE, type, data, len);
 }
 
 /*
@@ -1373,6 +1573,387 @@ static void test_own_echo(void)
     }
 }
 
+/* ---- 10. Node provisioning ---- */
+
+/*
+ * Broadcast one PROV request from the flight controller at `now_us` and decode
+ * whatever came back.  PROV_DISCOVER transmits nothing on arrival: its
+ * ANNOUNCE is scheduled, and the caller drives it with bootloader_runtime_poll.
+ */
+static void prov_request(uint8_t type, const uint8_t *data, uint8_t len,
+                         uint32_t now_us)
+{
+    uint8_t frame[ESCBUS_MAX_FRAME];
+    uint8_t frame_len;
+
+    clock_us = now_us;
+    frame_len = peer_build(frame, ESCBUS_ADDR_FC, ESCBUS_ADDR_BROADCAST, type,
+                           next_seq(), data, len);
+    peer_feed(frame, frame_len);
+    reply_decode_prov();
+}
+
+static void test_prov_unassigned_stays_in_loader(void)
+{
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t length;
+
+    printf("-- provisioning: unassigned node stays in the loader\n");
+
+    /* A committed, verified image is present: everything an assigned node needs
+     * to hand off. */
+    flash_reset();
+    image_build(ESCUPDATE_APP_ORIGIN, 1u);
+    flash_image();
+    flash_manifest(IMAGE_LENGTH, image_crc(), 2u, 1u);
+    runtime_start_node(ESC_NODE_UNASSIGNED, 0);
+    CHECK_U8(runtime.local_node, ESC_NODE_UNASSIGNED);
+
+    /* No unicast maintenance frame can reach it: it has no address yet, so the
+     * receiver refuses every unicast and answers nothing. */
+    (void)payload_lock(payload, LOCAL_NODE);
+    peer_request(ESCBUS_TYPE_MAINT_LOCK, payload,
+                 (uint8_t)ESCBUS_MAINT_LOCK_LEN);
+    CHECK_U16(reply.count, 0u);
+    CHECK_U32(fixture.tx_calls, 0ul);
+    (void)payload_enter(payload, LOCAL_NODE, local_uid, SESSION_NONCE);
+    peer_request(ESCBUS_TYPE_MAINT_ENTER, payload,
+                 (uint8_t)ESCBUS_MAINT_ENTER_LEN);
+    CHECK_U16(reply.count, 0u);
+    CHECK_U32(fixture.tx_calls, 0ul);
+
+    /* The deadline expires over a verified image and it still does not boot:
+     * the decision is BOOT_APP, the hand-off is not. */
+    CHECK_U8(bootloader_runtime_poll(&runtime, AFTER_DEADLINE),
+             (uint8_t)BOOT_WINDOW_BOOT_APP);
+    CHECK_U32(fixture.handoff_calls, 0ul);
+
+    /* The latched decision does not silence provisioning: that channel is the
+     * only way this node can ever get an address. */
+    length = payload_prov_uid(payload, local_uid, OTHER_NODE);
+    prov_request(ESCBUS_TYPE_PROV_ASSIGN, payload, length, clock_us);
+    CHECK_U16(prov.count, 1u);
+    CHECK_U8(prov.bad, 0u);
+    CHECK_U8(prov.ack.status, ESCBUS_PROV_STATUS_OK);
+    CHECK_U8(prov.ack.assigned_node, OTHER_NODE);
+    CHECK_U8(runtime.local_node, OTHER_NODE);
+
+    /* The address was the only thing missing: the same latched BOOT_APP
+     * decision now transfers exactly once. */
+    (void)bootloader_runtime_poll(&runtime, AFTER_DEADLINE + 1000ul);
+    CHECK_U32(fixture.handoff_calls, 1ul);
+    (void)bootloader_runtime_poll(&runtime, AFTER_DEADLINE + 2000ul);
+    CHECK_U32(fixture.handoff_calls, 1ul);
+}
+
+static void test_prov_discover_announces_in_slot(void)
+{
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t length;
+    uint32_t delay;
+    uint8_t index;
+
+    printf("-- provisioning: DISCOVER schedules one ANNOUNCE\n");
+
+    /* Unassigned: it announces from 0x0E, reports no address, and says which
+     * image is answering (1 = Bootloader). */
+    flash_reset();
+    runtime_start_node(ESC_NODE_UNASSIGNED, 0);
+    delay = escbus_prov_announce_delay_us(local_uid, 0x1234u, 6u, 3u);
+    CHECK(delay >= 1000ul);
+    length = payload_prov_discover(payload, 0x1234u, 6u, 3u);
+
+    prov_request(ESCBUS_TYPE_PROV_DISCOVER, payload, length, 1000ul);
+    CHECK_U16(prov.count, 0u);   /* scheduled on its slot, not sent on arrival */
+    CHECK_U32(fixture.tx_calls, 0ul);
+    CHECK_U8(runtime.announce_pending, 1u);
+
+    (void)bootloader_runtime_poll(&runtime, (uint32_t)(1000ul + delay - 1ul));
+    CHECK_U32(fixture.tx_calls, 0ul);
+    (void)bootloader_runtime_poll(&runtime, (uint32_t)(1000ul + delay));
+    CHECK_U32(fixture.tx_calls, 1ul);
+    reply_decode_prov();
+    CHECK_U16(prov.count, 1u);
+    CHECK_U8(prov.bad, 0u);
+    CHECK_U8(prov.type, ESCBUS_TYPE_PROV_ANNOUNCE);
+    CHECK_U8(prov.src, ESCBUS_ADDR_UNASSIGNED);
+    CHECK_U8(prov.announce.current_node, ESC_NODE_UNASSIGNED);
+    CHECK_U8(prov.announce.mode, ESCBUS_PROV_MODE_BOOTLOADER);
+    for (index = 0u; index < (uint8_t)ESCBUS_PROV_UID_LEN; index++) {
+        CHECK_U8(prov.announce.uid[index], local_uid[index]);
+    }
+
+    /* One announcement per request, not a repeating beacon. */
+    (void)bootloader_runtime_poll(&runtime,
+                                 (uint32_t)(1000ul + delay + 100000ul));
+    CHECK_U32(fixture.tx_calls, 1ul);
+
+    /* An assigned node announces its own address.  The slot delay is a function
+     * of UID and seed only, so it does not change with the address. */
+    flash_reset();
+    runtime_start_node(LOCAL_NODE, 0);
+    prov_request(ESCBUS_TYPE_PROV_DISCOVER, payload, length, 5000ul);
+    (void)bootloader_runtime_poll(&runtime, (uint32_t)(5000ul + delay));
+    CHECK_U32(fixture.tx_calls, 1ul);
+    reply_decode_prov();
+    CHECK_U16(prov.count, 1u);
+    CHECK_U8(prov.bad, 0u);
+    CHECK_U8(prov.type, ESCBUS_TYPE_PROV_ANNOUNCE);
+    CHECK_U8(prov.src, LOCAL_NODE);
+    CHECK_U8(prov.announce.current_node, LOCAL_NODE);
+    CHECK_U8(prov.announce.mode, ESCBUS_PROV_MODE_BOOTLOADER);
+}
+
+static void test_prov_identify_blinks_and_acks(void)
+{
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t length;
+
+    printf("-- provisioning: IDENTIFY blinks P4.1 and answers\n");
+
+    flash_reset();
+    runtime_start(0);
+    length = payload_prov_uid(payload, local_uid, 3u);   /* 3 x 100 ms */
+    prov_request(ESCBUS_TYPE_PROV_IDENTIFY, payload, length, 5000ul);
+
+    CHECK_U16(prov.count, 1u);
+    CHECK_U8(prov.bad, 0u);
+    CHECK_U8(prov.type, ESCBUS_TYPE_PROV_ACK);
+    CHECK_U8(prov.src, LOCAL_NODE);
+    CHECK_U8(prov.ack.request, ESCBUS_TYPE_PROV_IDENTIFY);
+    CHECK_U8(prov.ack.status, ESCBUS_PROV_STATUS_OK);
+    CHECK_U8(prov.ack.assigned_node, LOCAL_NODE);
+    CHECK_U8(runtime.identify_active, 1u);
+    CHECK_U32(led_calls, 1ul);
+    CHECK_U8(led_state, 1u);
+
+    /* 10 Hz: one state change every 50 ms while the window is open. */
+    (void)bootloader_runtime_poll(&runtime, 65000ul);
+    CHECK_U8(led_state, 0u);
+    (void)bootloader_runtime_poll(&runtime, 115000ul);
+    CHECK_U8(led_state, 1u);
+
+    /* The window is 3 whole 100 ms units: still blinking on its last
+     * microsecond, over one microsecond later, and the pin is left low. */
+    (void)bootloader_runtime_poll(&runtime, 305000ul);
+    CHECK_U8(runtime.identify_active, 1u);
+    (void)bootloader_runtime_poll(&runtime, 305001ul);
+    CHECK_U8(runtime.identify_active, 0u);
+    CHECK_U8(led_state, 0u);
+
+    /* Identifying is not a flash action: the identity page was not touched. */
+    CHECK_U32(identity_save_calls, 0ul);
+    CHECK_U8(identity_page[0], 0xFFu);
+}
+
+static void test_prov_identify_foreign_uid_is_silent(void)
+{
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t length;
+
+    printf("-- provisioning: another node's UID is silence, not an error\n");
+
+    flash_reset();
+    runtime_start(0);
+    length = payload_prov_uid(payload, other_uid, 3u);
+    prov_request(ESCBUS_TYPE_PROV_IDENTIFY, payload, length, 5000ul);
+
+    CHECK_U16(prov.count, 0u);
+    CHECK_U32(fixture.tx_calls, 0ul);
+    CHECK_U8(runtime.identify_active, 0u);
+    CHECK_U32(led_calls, 0ul);
+}
+
+static void test_prov_assign_persists_and_enables_maintenance(void)
+{
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t record[ESC_NODE_CONFIG_RECORD_LEN];
+    uint8_t length;
+    uint16_t index;
+
+    printf("-- provisioning: ASSIGN writes 0x00FFFA00, then works\n");
+
+    /* Blank flash: no committed image, so the loader stays after the deadline
+     * and the assignment is the only thing that changes the node. */
+    flash_reset();
+    runtime_start_node(ESC_NODE_UNASSIGNED, 0);
+    length = payload_prov_uid(payload, local_uid, OTHER_NODE);
+    prov_request(ESCBUS_TYPE_PROV_ASSIGN, payload, length, 2000ul);
+
+    CHECK_U16(prov.count, 1u);
+    CHECK_U8(prov.bad, 0u);
+    CHECK_U8(prov.type, ESCBUS_TYPE_PROV_ACK);
+    /* Outputs confirmed safe first, then the identity page. */
+    CHECK_U32(fixture.safe_calls, 1ul);
+    CHECK_U32(identity_save_calls, 1ul);
+    CHECK_U8(prov.ack.request, ESCBUS_TYPE_PROV_ASSIGN);
+    CHECK_U8(prov.ack.status, ESCBUS_PROV_STATUS_OK);
+    CHECK_U8(prov.ack.assigned_node, OTHER_NODE);
+    /* The ACK's source is already the new address, so the flight controller
+     * learns where the next unicast goes from this same frame. */
+    CHECK_U8(prov.src, OTHER_NODE);
+    CHECK_U8(runtime.local_node, OTHER_NODE);
+
+    /* The 16 bytes at 0x00FFFA00 are the contract's record. */
+    CHECK_U8(esc_node_config_encode(OTHER_NODE, record,
+                                    (uint8_t)sizeof(record)), 1u);
+    for (index = 0u; index < (uint16_t)ESC_NODE_CONFIG_RECORD_LEN; index++) {
+        CHECK_U8(identity_page[index], record[index]);
+    }
+    /* Only those 16 bytes were programmed; the rest of the page stays erased. */
+    for (index = (uint16_t)ESC_NODE_CONFIG_RECORD_LEN;
+         index < (uint16_t)ESC_NODE_CONFIG_PAGE_BYTES; index++) {
+        CHECK_U8(identity_page[index], 0xFFu);
+    }
+
+    /* The identity page went through its own writer, never the loader's flash
+     * surface: no application-window erase or program was spent on it. */
+    CHECK_U32(illegal_write_calls, 0ul);
+    CHECK_U32(erase_calls, 0ul);
+    CHECK_U32(program_calls, 0ul);
+
+    /* Maintenance works immediately, in this same loader cycle: a unicast LOCK
+     * for the new address is answered by this runtime, with no reset. */
+    {
+        uint8_t lock_payload[ESCBUS_MAINT_LOCK_LEN];
+
+        (void)payload_lock(lock_payload, OTHER_NODE);
+        clock_us = 3000ul;
+        peer_request_to(OTHER_NODE, ESCBUS_TYPE_MAINT_LOCK, lock_payload,
+                        (uint8_t)ESCBUS_MAINT_LOCK_LEN);
+        CHECK_U16(reply.count, 1u);
+        CHECK_U8(reply.bad, 0u);
+        CHECK_U8(reply.ack.request, ESCBUS_TYPE_MAINT_LOCK);
+        CHECK_U8(reply.ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+        CHECK_U8(reply.ack.node, OTHER_NODE);
+    }
+
+    /* The address the node no longer has is not answered. */
+    {
+        uint8_t stale_payload[ESCBUS_MAINT_LOCK_LEN];
+        uint8_t frame[ESCBUS_MAX_FRAME];
+        uint8_t frame_len;
+
+        (void)payload_lock(stale_payload, LOCAL_NODE);
+        frame_len = peer_build(frame, ESCBUS_ADDR_FC, LOCAL_NODE,
+                               ESCBUS_TYPE_MAINT_LOCK, next_seq(),
+                               stale_payload,
+                               (uint8_t)ESCBUS_MAINT_LOCK_LEN);
+        peer_send(frame, frame_len);
+        CHECK_U16(reply.count, 0u);
+    }
+}
+
+static void test_prov_assign_requires_safe_outputs(void)
+{
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t length;
+
+    printf("-- provisioning: ASSIGN refuses an unconfirmed safe state\n");
+
+    flash_reset();
+    runtime_start_node(ESC_NODE_UNASSIGNED, 0);
+    fixture.safe_result = 0u;
+    length = payload_prov_uid(payload, local_uid, OTHER_NODE);
+    prov_request(ESCBUS_TYPE_PROV_ASSIGN, payload, length, 2000ul);
+
+    CHECK_U16(prov.count, 1u);
+    CHECK_U8(prov.ack.request, ESCBUS_TYPE_PROV_ASSIGN);
+    CHECK_U8(prov.ack.status, ESCBUS_PROV_ERR_STATE);
+    CHECK_U8(prov.ack.assigned_node, ESC_NODE_UNASSIGNED);
+    CHECK_U8(prov.src, ESCBUS_ADDR_UNASSIGNED);
+    /* No page write was attempted: an unconfirmed safe state is not a licence
+     * to rewrite the identity. */
+    CHECK_U32(fixture.safe_calls, 1ul);
+    CHECK_U32(identity_save_calls, 0ul);
+    CHECK_U8(runtime.local_node, ESC_NODE_UNASSIGNED);
+    CHECK_U8(identity_page[0], 0xFFu);
+}
+
+static void test_prov_assign_flash_failure_reports_error(void)
+{
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t length;
+
+    printf("-- provisioning: ASSIGN reports a failed page write\n");
+
+    flash_reset();
+    runtime_start_node(ESC_NODE_UNASSIGNED, 0);
+    identity_save_result = 0u;
+    length = payload_prov_uid(payload, local_uid, OTHER_NODE);
+    prov_request(ESCBUS_TYPE_PROV_ASSIGN, payload, length, 2000ul);
+
+    CHECK_U16(prov.count, 1u);
+    CHECK_U8(prov.ack.request, ESCBUS_TYPE_PROV_ASSIGN);
+    CHECK_U8(prov.ack.status, ESCBUS_PROV_ERR_FLASH);
+    CHECK_U8(prov.ack.assigned_node, ESC_NODE_UNASSIGNED);
+    /* No durable record, so the answer is not a new address and the node keeps
+     * running with the identity it had (none). */
+    CHECK_U8(prov.src, ESCBUS_ADDR_UNASSIGNED);
+    CHECK_U8(runtime.local_node, ESC_NODE_UNASSIGNED);
+    CHECK_U8(identity_page[0], 0xFFu);
+}
+
+static void test_prov_from_a_node_is_not_provisioning(void)
+{
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t frame[ESCBUS_MAX_FRAME];
+    uint8_t length;
+    uint8_t frame_len;
+
+    printf("-- provisioning: only the flight controller provisions\n");
+
+    flash_reset();
+    runtime_start(0);
+    length = payload_prov_uid(payload, local_uid, 2u);
+    clock_us = 1000ul;
+
+    /* A sibling node's broadcast is not a provisioning request: the sender is
+     * not the flight controller. */
+    frame_len = peer_build(frame, OTHER_NODE, ESCBUS_ADDR_BROADCAST,
+                           ESCBUS_TYPE_PROV_IDENTIFY, next_seq(), payload,
+                           length);
+    peer_feed(frame, frame_len);
+    reply_decode_prov();
+    CHECK_U16(prov.count, 0u);
+    CHECK_U32(fixture.tx_calls, 0ul);
+    CHECK_U32(led_calls, 0ul);
+
+    /* The same bytes from the flight controller are answered, so the check
+     * above is about the source and not about the payload. */
+    prov_request(ESCBUS_TYPE_PROV_IDENTIFY, payload, length, 1000ul);
+    CHECK_U16(prov.count, 1u);
+    CHECK_U8(prov.ack.status, ESCBUS_PROV_STATUS_OK);
+}
+
+static void test_prov_zero_uid_is_silent(void)
+{
+    static const uint8_t no_uid[7] = {0u, 0u, 0u, 0u, 0u, 0u, 0u};
+    uint8_t payload[ESCBUS_MAX_PAYLOAD];
+    uint8_t length;
+    uint32_t delay;
+
+    printf("-- provisioning: an all-zero CHIPID is silent\n");
+
+    /* A part whose CHIPID reads as all zero cannot be told apart from any other
+     * such part, so it must not announce, acknowledge or accept an identity. */
+    flash_reset();
+    runtime_start_full(ESC_NODE_UNASSIGNED, no_uid, 0);
+    length = payload_prov_discover(payload, 0x1234u, 6u, 3u);
+    prov_request(ESCBUS_TYPE_PROV_DISCOVER, payload, length, 1000ul);
+    CHECK_U8(runtime.announce_pending, 0u);
+    delay = escbus_prov_announce_delay_us(local_uid, 0x1234u, 6u, 3u);
+    (void)bootloader_runtime_poll(&runtime, (uint32_t)(1000ul + delay));
+    CHECK_U32(fixture.tx_calls, 0ul);
+    CHECK_U16(prov.count, 0u);
+
+    length = payload_prov_uid(payload, local_uid, OTHER_NODE);
+    prov_request(ESCBUS_TYPE_PROV_ASSIGN, payload, length, 5000ul);
+    CHECK_U16(prov.count, 0u);
+    CHECK_U32(identity_save_calls, 0ul);
+    CHECK_U8(runtime.local_node, ESC_NODE_UNASSIGNED);
+}
+
 int main(void)
 {
     printf("bootloader runtime host tests\n");
@@ -1386,6 +1967,15 @@ int main(void)
     test_post_commit_readback_failure();
     test_abort();
     test_own_echo();
+    test_prov_unassigned_stays_in_loader();
+    test_prov_discover_announces_in_slot();
+    test_prov_identify_blinks_and_acks();
+    test_prov_identify_foreign_uid_is_silent();
+    test_prov_assign_persists_and_enables_maintenance();
+    test_prov_assign_requires_safe_outputs();
+    test_prov_assign_flash_failure_reports_error();
+    test_prov_from_a_node_is_not_provisioning();
+    test_prov_zero_uid_is_silent();
 
     printf("\n%d checks, %d failure(s)\n", checks, failures);
     return failures != 0 ? 1 : 0;
