@@ -92,8 +92,6 @@ void bootloader_hw_led_set(uint8_t on)
 
 void bootloader_hw_uart_init(void)
 {
-    EA = 0;
-
     P_SW2 |= 0x80u;
     SCON = BOOTLOADER_HW_UART_SCON;
     AUXR |= (uint8_t)(BOOTLOADER_HW_UART_AUXR_SET
