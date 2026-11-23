@@ -699,14 +699,13 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
          * is also the loader's "a PROV request was decoded" latch: the LED
          * shows it, because an absent announcement and an unsent one look the
          * same from the flight controller. */
+        /* Answer immediately.  A slot-delayed announcement was scheduled here
+         * and never reached the wire on hardware, while transmitting straight
+         * from the decode path works; the delay exists only to spread six
+         * responders, and the flight controller's window is far wider than the
+         * frame. */
         runtime->prov_seq = (uint8_t)(runtime->prov_seq | 1u);
-        runtime->announce_pending = 1u;
-        runtime->announce_due_us = (uint32_t)(
-            now_us + escbus_prov_announce_delay_us(runtime->local_uid,
-                                                   discover.seed,
-                                                   discover.slot_count,
-                                                   discover.slot_ms));
-        return 0u;
+        return bootloader_runtime_send_announce(runtime);
 
     case ESCBUS_TYPE_PROV_IDENTIFY:
         if (escbus_prov_decode_identify(frame->payload, frame->len, &identify)
