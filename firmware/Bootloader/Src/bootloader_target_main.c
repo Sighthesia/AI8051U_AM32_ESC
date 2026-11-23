@@ -221,7 +221,10 @@ void main(void)
         polled_us = now_us;
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
         if (bootloaderTargetRuntime.identify_active == 0u) {
-            bootloader_hw_led_set((uint8_t)((uint16_t)(now_us >> 16) & 0x08u));
+            bootloader_hw_led_set(
+                (uint8_t)((uint16_t)(now_us >> 16)
+                          & (bootloaderTargetRuntime.prov_seq != 0u
+                             ? 0x01u : 0x08u)));
         }
     }
 }

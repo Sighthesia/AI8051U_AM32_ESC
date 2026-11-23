@@ -218,7 +218,6 @@ void bootloader_hw_quiesce_for_handoff(void)
     /* UART1 off: SCON mode 0 clears REN, so no start bit can be received, and
      * T2R stops the baud generator. */
     SCON = 0;
-    AUXR &= (uint8_t)~BOOTLOADER_HW_UART_AUXR_START;
     bootloader_hw_release_tx();
     /* DRV_ENABLE stays low across the jump. */
     bootloader_hw_safe_outputs();
