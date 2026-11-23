@@ -21,11 +21,6 @@
    "BH-09..BH-13 identity record at 0xFF5200",
    "validate_bootapp_hex(required_explicit=(0xFF5200, 16))",
    "highest byte below 0xFFF600"
-  ],
-  "diag": [
-   "0 ERROR(S) in the map, no WARNING L30, no *** OVERLAP ***",
-   "highest byte below 0xFF5000",
-   "reset vector is an LJMP inside the loader window"
   ]
  },
  "universal_image": {
@@ -39,7 +34,7 @@
    "map": "bootloader.map",
    "target": "Bootloader",
    "sha256": "5c741f7f24b63207bad8e70b6e27e6a2f2510a5d5b99eb880103bd9153bf2219",
-   "map_sha256": "204451e0cf9e9a5a4451db40414ab06cefb65d77a1682d4b39c8f5701b66f3d4",
+   "map_sha256": "fcda5889b9ccea2f569a47dfa90afaab5e16afc3c1a5e56e0d326009b5e6c7e4",
    "program_size": "Program Size: data=8.0 edata+hdata=538 xdata=18 const=26 code=20325",
    "code": 20325,
    "const": 26,
@@ -52,24 +47,6 @@
    "loader_window_bytes": 20480,
    "reset_target": "0xFF4D74",
    "handoff_address": "0xFF000E"
-  },
-  {
-   "hex": "bootloader_diag.hex",
-   "map": "bootloader_diag.map",
-   "target": "BootloaderDiag",
-   "sha256": "531dbf115e0ef7fb2e5cf15e446660aaf6a54e7a412d98eb2aa32e7bea4a6b5b",
-   "map_sha256": "275008310882bb272fb1228a94fcbf22b90f76d700a82f93ab70526fdef72b46",
-   "program_size": "Program Size: data=8.0 edata+hdata=317 xdata=0 const=0 code=6628",
-   "code": 6628,
-   "const": 0,
-   "warnings": 40,
-   "defines": "ESC_BUS_ENABLED=1",
-   "highest_address": "0xFF19E3",
-   "lowest_address": "0xFF0000",
-   "data_bytes": 6628,
-   "headroom_bytes": 13852,
-   "loader_window_bytes": 20480,
-   "reset_target": "0xFF1897"
   }
  ]
 }
