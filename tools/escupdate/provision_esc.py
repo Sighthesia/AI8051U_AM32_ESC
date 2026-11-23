@@ -693,10 +693,9 @@ class ProvisioningClient:
                 announcements.append(EscAnnouncement(
                     uid=result.uid, node=result.node, mode=result.sequence))
                 continue
-            if not seen_queued:
-                # No admission for this seed: a stale terminal, never an answer.
-                self._ignored_replies += 1
-                continue
+            # A terminal status correlated to this seed is authoritative even
+            # when the admission event was lost in flight.
+            _ = seen_queued
             if result.status != RESULT_COMPLETED:
                 raise ProvisioningError(
                     "PROV_DISCOVER(seed=%d) ended %s"
@@ -721,9 +720,12 @@ class ProvisioningClient:
             if result.status == RESULT_QUEUED:
                 seen_queued = True
                 continue
-            if not seen_queued:
-                self._ignored_replies += 1
-                continue
+            # QUEUED is informational.  A terminal status correlated to this
+            # request is authoritative even when the admission event was lost:
+            # the flight controller drops STATUSTEXT and SERIAL_CONTROL replies
+            # under load, and requiring QUEUED turned every such round into a
+            # false timeout while the device had in fact answered.
+            _ = seen_queued
             if result.status != RESULT_COMPLETED:
                 raise ProvisioningError(
                     "%s %s (%s)" % (label, result.status_name,
