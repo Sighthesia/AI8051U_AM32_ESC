@@ -60,12 +60,6 @@ void bootloader_hw_safe_outputs(void)
     P4M0 |= (uint8_t)BOOTLOADER_HW_LED_MASK;
 }
 
-uint8_t bootloader_hw_outputs_are_safe(void)
-{
-    return (uint8_t)(P35 == 0
-                     && (P0 & (uint8_t)BOOTLOADER_HW_MOSFET_MASK) == 0u);
-}
-
 /* ---- UID ---- */
 
 void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
@@ -78,11 +72,6 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
 }
 
 /* ---- Identification LED ---- */
-
-void bootloader_hw_led_set(uint8_t on)
-{
-    P41 = (on != 0u) ? 1 : 0;
-}
 
 /* ---- UART1 on CN3, polled ---- */
 
@@ -211,7 +200,7 @@ void bootloader_hw_quiesce_for_handoff(void)
     EA = 0;
     /* The identification LED is loader-owned: leave it off rather than hand an
      * application a lit marker it did not ask for. */
-    bootloader_hw_led_set(0u);
+    P41 = 0;
     /* TMR0 first: the application reconfigures it for commutation timing, and
      * a running 1T counter would otherwise keep counting into its setup. */
     TR0 = 0;

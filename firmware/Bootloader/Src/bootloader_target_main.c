@@ -46,6 +46,7 @@
  *     itself keeps EA clear and takes no interrupt.
  */
 
+#include "mcu.h"
 #include "bootloader_handoff.h"
 #include "bootloader_hw_c251.h"
 #include "bootloader_iap_c251.h"
@@ -90,7 +91,7 @@ static uint8_t bootloader_target_confirm_outputs_safe(void *context)
 {
     (void)context;
     bootloader_hw_safe_outputs();
-    return bootloader_hw_outputs_are_safe();
+    return (uint8_t)(P35 == 0 && (P0 & (uint8_t)BOOTLOADER_HW_MOSFET_MASK) == 0u);
 }
 
 static uint8_t bootloader_target_tx_frame(void *context, const uint8_t *bytes,
@@ -121,14 +122,6 @@ static uint8_t bootloader_target_save_node_id(void *context, uint8_t node_id)
 {
     (void)context;
     return esc_node_config_save(node_id);
-}
-
-/* PROV_IDENTIFY: the 10 Hz blink of P4.1. */
-static void bootloader_target_led_set(void *context, uint8_t on)
-    ESCUPDATE_C251_REENTRANT
-{
-    (void)context;
-    bootloader_hw_led_set(on);
 }
 
 void main(void)
@@ -184,7 +177,7 @@ void main(void)
     io.tx_frame = bootloader_target_tx_frame;
     io.handoff_app = bootloader_target_handoff_app;
     io.save_node_id = bootloader_target_save_node_id;
-    io.led_set = bootloader_target_led_set;
+    io.led_set = 0;
 
     bootloader_runtime_init(&bootloaderTargetRuntime, local_node, uid, 0ul, &io,
                             (warm_ok != 0u) ? &warm_entry : 0);
@@ -221,11 +214,9 @@ void main(void)
         }
         polled_us = now_us;
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
-        if (bootloaderTargetRuntime.identify_active == 0u) {
-            bootloader_hw_led_set(
-                (uint8_t)((uint16_t)(now_us >> 16)
-                          & (bootloaderTargetRuntime.prov_seq != 0u
-                             ? 0x01u : 0x08u)));
-        }
+        /* ~1 kHz PWM: duty = rx.state/8, so a scope reads the parser state
+         * directly (0 = idle, 1..5 = waiting for that part of a frame). */
+        P41 = (bit)(((uint16_t)(now_us & 0x3FFu))
+                    < ((uint16_t)bootloaderTargetRuntime.rx.state << 7));
     }
 }

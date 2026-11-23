@@ -125,12 +125,6 @@
  */
 void bootloader_hw_safe_outputs(void);
 
-/*
- * 1 only when DRV_ENABLE reads low and every one of the six gate signals reads
- * low.  This is a latch read-back, not a measurement of the pin voltage or of
- * the gate driver's state.
- */
-uint8_t bootloader_hw_outputs_are_safe(void);
 
 /*
  * Copy the seven factory CHIPID bytes into `uid`.  A null pointer is ignored.
@@ -144,7 +138,6 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN]);
  * never part of the motor-side safe state, so it is not touched by
  * bootloader_hw_safe_outputs().
  */
-void bootloader_hw_led_set(uint8_t on);
 
 /*
  * Configure UART1 for 500 000 baud 8-O-1 on CN3, polled, with no interrupt
