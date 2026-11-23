@@ -217,6 +217,11 @@ escbus_status_t escbus_feed(escbus_rx_t *rx, uint8_t byte,
             rx->state = 0u;           /* 不按 LEN 跳，直接重新找 SYNC */
             return ESCBUS_ERR_LENGTH;
         }
+        if ((uint8_t)(rx->header[0] & 0x3Fu) == ESCBUS_TYPE_PROV_DISCOVER
+            && ((rx->header[0] >> ESCBUS_VERSION_SHIFT) & 0x03u)
+               == ESCBUS_VERSION) {
+            rx->frames_prov_hdr++;
+        }
         rx->payload_len = 0u;
         rx->state = (rx->header[3] == 0u) ? 4u : 3u;
         return ESCBUS_IN_PROGRESS;

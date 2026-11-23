@@ -145,6 +145,11 @@ typedef struct escbus_rx {
     uint16_t frames_ok;
     uint16_t frames_bad_crc;
     uint16_t frames_bad_length;
+    /* Complete headers whose TYPE was PROV_DISCOVER, counted before the CRC and
+     * before any session decision.  It answers "did the request frame reach the
+     * node at all", which a CRC counter cannot when the frame is framed but the
+     * payload-length or CRC then rejects it. */
+    uint16_t frames_prov_hdr;
     uint16_t frames_self;
     uint16_t bytes_dropped;
 } escbus_rx_t;

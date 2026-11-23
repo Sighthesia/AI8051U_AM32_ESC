@@ -64,13 +64,8 @@ void bootloader_hw_safe_outputs(void)
 
 uint8_t bootloader_hw_outputs_are_safe(void)
 {
-    if (P35 != 0) {
-        return 0u;
-    }
-    if ((P0 & (uint8_t)BOOTLOADER_HW_MOSFET_MASK) != 0u) {
-        return 0u;
-    }
-    return 1u;
+    return (uint8_t)(P35 == 0
+                     && (P0 & (uint8_t)BOOTLOADER_HW_MOSFET_MASK) == 0u);
 }
 
 /* ---- UID ---- */
@@ -79,9 +74,6 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
 {
     uint8_t index;
 
-    if (uid == 0) {
-        return;
-    }
     /* CHIPID0..CHIPID6 live in the 0x7EFDxx extension area: EAXFR required. */
     P_SW2 |= 0x80u;
     for (index = 0u; index < BOOTLOADER_HW_UID_LEN; index++) {

@@ -139,7 +139,6 @@ void main(void)
     uint8_t uid[BOOTLOADER_HW_UID_LEN];
     uint8_t local_node;
     uint8_t warm_ok;
-    uint8_t rx_seen;
     uint32_t polled_us;
     uint8_t byte;
     uint16_t raw;
@@ -190,11 +189,9 @@ void main(void)
                             (warm_ok != 0u) ? &warm_entry : 0);
 
     now_us = 0ul;
-    rx_seen = 0u;
     polled_us = 0ul;
     for (;;) {
         if (bootloader_hw_uart_poll_rx(&byte) != 0u) {
-            rx_seen = 1u;
             (void)bootloader_runtime_feed_byte(&bootloaderTargetRuntime, byte,
                                               now_us);
             continue;
@@ -221,11 +218,11 @@ void main(void)
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
         if (bootloaderTargetRuntime.identify_active == 0u) {
             bootloader_hw_led_set(
-                (uint8_t)(bootloaderTargetRuntime.prov_seq != 0u
-                          ? ((uint16_t)(now_us >> 16) & 0x01u)
-                          : (bootloaderTargetRuntime.rx.frames_ok != 0u
-                             ? 1u
-                             : ((uint16_t)(now_us >> 16) & 0x08u))));
+                (uint8_t)((uint16_t)(now_us >> 16)
+                          & (bootloaderTargetRuntime.prov_seq != 0u
+                             ? 0x01u
+                             : (bootloaderTargetRuntime.rx.frames_prov_hdr != 0u
+                                ? 0x03u : 0x08u))));
         }
     }
 }
