@@ -141,6 +141,7 @@ void main(void)
     uint8_t warm_ok;
     uint32_t polled_us;
     uint8_t byte;
+    uint8_t uid_zero;
     uint16_t raw;
     uint32_t now_us;
 
@@ -167,6 +168,7 @@ void main(void)
      * firmware.  An unreadable UID becomes all-zero, which the maintenance
      * gate refuses for every operation. */
     bootloader_hw_read_uid(uid);
+    uid_zero = (uint8_t)((uint8_t)(uid[0] | uid[6]) == 0u);
 
     bootloader_hw_uart_init();
 
@@ -216,13 +218,12 @@ void main(void)
         }
         polled_us = now_us;
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
-        if (bootloaderTargetRuntime.identify_active == 0u) {
+        if (bootloaderTargetRuntime.identify_active == 0u && uid_zero == 0u) {
             bootloader_hw_led_set(
                 (uint8_t)((uint16_t)(now_us >> 16)
                           & (bootloaderTargetRuntime.prov_seq != 0u
                              ? 0x01u
-                             : (bootloaderTargetRuntime.rx.frames_prov_bad_crc != 0u
-                                ? 0x03u : 0x08u))));
+                             : 0x08u)));
         }
     }
 }
