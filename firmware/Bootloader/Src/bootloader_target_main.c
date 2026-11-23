@@ -140,8 +140,7 @@ void main(void)
     uint8_t local_node;
     uint8_t warm_ok;
     uint8_t rx_seen;
-    uint8_t uid_zero;
-    uint8_t index;
+    uint32_t polled_us;
     uint8_t byte;
     uint16_t raw;
     uint32_t now_us;
@@ -169,8 +168,6 @@ void main(void)
      * firmware.  An unreadable UID becomes all-zero, which the maintenance
      * gate refuses for every operation. */
     bootloader_hw_read_uid(uid);
-    uid_zero = (uint8_t)((uint8_t)(uid[0] | uid[1] | uid[2] | uid[3]
-                                   | uid[4] | uid[5] | uid[6]) == 0u);
 
     bootloader_hw_uart_init();
 
@@ -194,6 +191,7 @@ void main(void)
 
     now_us = 0ul;
     rx_seen = 0u;
+    polled_us = 0ul;
     for (;;) {
         if (bootloader_hw_uart_poll_rx(&byte) != 0u) {
             rx_seen = 1u;
@@ -212,8 +210,16 @@ void main(void)
             bootloader_target_park();
         }
         now_us = bootloader_timer_advance(&bootloaderTargetTimer, raw);
+        /* Policy and timing run at most every 100 us.  Without this bound the
+         * loop can sit inside the policy while a frame's first bytes arrive,
+         * and a lost start byte is never counted as a CRC error: the round just
+         * goes unanswered. */
+        if ((uint32_t)(now_us - polled_us) < 100ul) {
+            continue;
+        }
+        polled_us = now_us;
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
-        if (uid_zero == 0u && bootloaderTargetRuntime.identify_active == 0u) {
+        if (bootloaderTargetRuntime.identify_active == 0u) {
             bootloader_hw_led_set(
                 (uint8_t)(bootloaderTargetRuntime.prov_seq != 0u
                           ? ((uint16_t)(now_us >> 16) & 0x01u)
