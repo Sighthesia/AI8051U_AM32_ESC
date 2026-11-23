@@ -205,11 +205,12 @@ void main(void)
         now_us = bootloader_timer_advance(&bootloaderTargetTimer, raw);
         /* A frame in flight must be drained before anything else runs: SBUF
          * holds one byte and has no FIFO while consecutive bytes arrive every
-         * 22 us.  A frame that stops mid-way (the flight controller pauses its
-         * stream between rounds) would otherwise wedge the parser and swallow
-         * the next request, so an idle gap restarts it. */
+         * 22 us, so a 500 us gap while a frame is incomplete can only mean the
+         * sender stopped mid-frame (the flight controller pauses its stream
+         * between rounds).  Without this the parser stays wedged and swallows
+         * the next request as the tail of the truncated frame. */
         if (bootloaderTargetRuntime.rx.state != 0u) {
-            if ((uint32_t)(now_us - last_byte_us) > 3000ul) {
+            if ((uint32_t)(now_us - last_byte_us) > 500ul) {
                 escbus_rx_reset(&bootloaderTargetRuntime.rx);
                 last_byte_us = now_us;
             }
