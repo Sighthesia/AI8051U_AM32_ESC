@@ -32,8 +32,6 @@
 
 void bootloader_hw_safe_outputs(void)
 {
-    EA = 0;
-
     P35 = 0;
     P3M1 &= (uint8_t)~BOOTLOADER_HW_DRV_ENABLE_MASK;
     P3M0 |= (uint8_t)BOOTLOADER_HW_DRV_ENABLE_MASK;
@@ -92,7 +90,6 @@ void bootloader_hw_led_set(uint8_t on)
 
 void bootloader_hw_uart_init(void)
 {
-    P_SW2 |= 0x80u;
     SCON = BOOTLOADER_HW_UART_SCON;
     AUXR |= (uint8_t)(BOOTLOADER_HW_UART_AUXR_SET
                       | BOOTLOADER_HW_UART_AUXR_START);
@@ -101,7 +98,6 @@ void bootloader_hw_uart_init(void)
     USARTCR2 = BOOTLOADER_HW_UART_CR2;
 
     /* No UART interrupt: the loader polls RI, and EA stays clear. */
-    ES = 0;
     RI = 0;
     TI = 0;
 
@@ -226,8 +222,6 @@ void bootloader_hw_quiesce_for_handoff(void)
     SCON = 0;
     AUXR &= (uint8_t)~BOOTLOADER_HW_UART_AUXR_START;
     bootloader_hw_release_tx();
-    /* IAP disabled: no command may survive into the application. */
-    IAP_CONTR = 0;
     /* DRV_ENABLE stays low across the jump. */
     bootloader_hw_safe_outputs();
 }

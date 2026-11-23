@@ -219,8 +219,10 @@ void main(void)
         if (bootloaderTargetRuntime.identify_active == 0u) {
             bootloader_hw_led_set(
                 (uint8_t)((uint16_t)(now_us >> 16)
-                          & (bootloaderTargetRuntime.rx.frames_prov_bad_crc != 0u
-                             ? 0x03u : 0x08u)));
+                          & (bootloaderTargetRuntime.prov_seq != 0u
+                             ? 0x01u
+                             : (bootloaderTargetRuntime.rx.frames_prov_bad_crc != 0u
+                                ? 0x03u : 0x08u))));
         }
     }
 }
