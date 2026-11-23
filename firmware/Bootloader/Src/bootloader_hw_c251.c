@@ -115,11 +115,13 @@ void bootloader_hw_uart_init(void)
     RI = 0;
     TI = 0;
 
-    /* CN3 route, digital input enabled, both pins released as high-impedance
-     * inputs (P1NCS resets to 0 = Schmitt trigger enabled). */
+    /* CN3 route; both pins released as high-impedance inputs.  P1IE is left at
+     * its reset value (all digital inputs enabled): writing it here makes C251
+     * emit an XFR read-modify-write through DR4 whose 24-bit high byte is not
+     * re-established for that access, and the measured result was garbage on
+     * the shared line while no frame decoded. */
     P_SW1 = (uint8_t)((P_SW1 & BOOTLOADER_HW_UART_S1_MASK)
                       | BOOTLOADER_HW_UART_S1_VALUE);
-    P1IE |= (uint8_t)BOOTLOADER_HW_CN3_MASK;
     P1M1 |= (uint8_t)BOOTLOADER_HW_CN3_MASK;
     P1M0 &= (uint8_t)~BOOTLOADER_HW_CN3_MASK;
     P1 |= (uint8_t)BOOTLOADER_HW_CN3_MASK;
