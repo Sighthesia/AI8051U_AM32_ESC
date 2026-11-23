@@ -756,16 +756,18 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
                                                    frame->seq, 0u);
         }
         {
-            /* The callback returns 0 on success or a step tag on failure; the
-             * tag is echoed as assigned_node so a refused write says which step
-             * failed instead of only "flash error". */
-            const uint8_t step =(uint8_t)runtime->io->save_node_id(
+            /* The callback keeps its contract: zero is a failure, nonzero is a
+             * durable record.  A target that can name the failing step returns
+             * 0x80|step, which is echoed as assigned_node so a refused write
+             * says which step failed instead of only "flash error". */
+            const uint8_t wrote = (uint8_t)runtime->io->save_node_id(
                 runtime->io->context, assign.new_node);
-            if (step != 0u) {
+            if (wrote == 0u || (uint8_t)(wrote & 0x80u) != 0u) {
                 return bootloader_runtime_send_prov_ack(runtime,
                                                        ESCBUS_TYPE_PROV_ASSIGN,
                                                        ESCBUS_PROV_ERR_FLASH,
-                                                       frame->seq, step);
+                                                       frame->seq,
+                                                       (uint8_t)(wrote & 0x0Fu));
             }
         }
         runtime->local_node = assign.new_node;

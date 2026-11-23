@@ -126,7 +126,8 @@ static uint8_t bootloader_target_save_node_id(void *context, uint8_t node_id)
     }
     /* Tag the failure with the step that refused, so the ACK distinguishes an
      * erase from a program or a verify failure. */
-    return (uint8_t)(esc_node_config_last_step | 0x10u);
+    /* Failure: 0x80 marks "not durable", the low nibble names the step. */
+    return (uint8_t)(esc_node_config_last_step | 0x80u);
 }
 
 void main(void)
