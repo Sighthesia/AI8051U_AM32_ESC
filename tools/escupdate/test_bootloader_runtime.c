@@ -1653,7 +1653,7 @@ static void test_prov_discover_announces_in_slot(void)
     uint32_t delay;
     uint8_t index;
 
-    printf("-- provisioning: DISCOVER schedules one ANNOUNCE\n");
+    printf("-- provisioning: DISCOVER is answered on arrival\n");
 
     /* Unassigned: it announces from 0x0E, reports no address, and says which
      * image is answering (1 = Bootloader). */
@@ -1663,13 +1663,12 @@ static void test_prov_discover_announces_in_slot(void)
     CHECK(delay >= 1000ul);
     length = payload_prov_discover(payload, 0x1234u, 6u, 3u);
 
+    /* Answered from the decode path: a slot-delayed announcement never reached
+     * the wire on hardware, so the reply is transmitted immediately and the
+     * slot helper only remains available for callers that want it. */
     prov_request(ESCBUS_TYPE_PROV_DISCOVER, payload, length, 1000ul);
-    CHECK_U16(prov.count, 0u);   /* scheduled on its slot, not sent on arrival */
-    CHECK_U32(fixture.tx_calls, 0ul);
-    CHECK_U8(runtime.announce_pending, 1u);
-
-    (void)bootloader_runtime_poll(&runtime, (uint32_t)(1000ul + delay - 1ul));
-    CHECK_U32(fixture.tx_calls, 0ul);
+    CHECK_U32(fixture.tx_calls, 1ul);
+    CHECK_U8(runtime.announce_pending, 0u);
     (void)bootloader_runtime_poll(&runtime, (uint32_t)(1000ul + delay));
     CHECK_U32(fixture.tx_calls, 1ul);
     reply_decode_prov();
