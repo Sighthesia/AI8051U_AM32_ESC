@@ -127,6 +127,9 @@ static escbus_status_t escbus_finish(escbus_rx_t *rx, escbus_frame_t *frame,
 
     if (want != got) {
         rx->frames_bad_crc++;
+        if ((uint8_t)(type & 0x3Fu) == ESCBUS_TYPE_PROV_DISCOVER) {
+            rx->frames_prov_bad_crc++;
+        }
         return ESCBUS_ERR_CRC;
     }
 
@@ -216,11 +219,6 @@ escbus_status_t escbus_feed(escbus_rx_t *rx, uint8_t byte,
             rx->frames_bad_length++;
             rx->state = 0u;           /* 不按 LEN 跳，直接重新找 SYNC */
             return ESCBUS_ERR_LENGTH;
-        }
-        if ((uint8_t)(rx->header[0] & 0x3Fu) == ESCBUS_TYPE_PROV_DISCOVER
-            && ((rx->header[0] >> ESCBUS_VERSION_SHIFT) & 0x03u)
-               == ESCBUS_VERSION) {
-            rx->frames_prov_hdr++;
         }
         rx->payload_len = 0u;
         rx->state = (rx->header[3] == 0u) ? 4u : 3u;

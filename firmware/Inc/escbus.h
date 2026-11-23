@@ -150,6 +150,8 @@ typedef struct escbus_rx {
      * node at all", which a CRC counter cannot when the frame is framed but the
      * payload-length or CRC then rejects it. */
     uint16_t frames_prov_hdr;
+    /* PROV_DISCOVER frames whose 24-bit CRC did not match. */
+    uint16_t frames_prov_bad_crc;
     uint16_t frames_self;
     uint16_t bytes_dropped;
 } escbus_rx_t;

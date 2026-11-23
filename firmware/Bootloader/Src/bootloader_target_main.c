@@ -221,7 +221,7 @@ void main(void)
                 (uint8_t)((uint16_t)(now_us >> 16)
                           & (bootloaderTargetRuntime.prov_seq != 0u
                              ? 0x01u
-                             : (bootloaderTargetRuntime.rx.frames_prov_hdr != 0u
+                             : (bootloaderTargetRuntime.rx.frames_prov_bad_crc != 0u
                                 ? 0x03u : 0x08u))));
         }
     }

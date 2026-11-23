@@ -123,9 +123,6 @@ uint8_t bootloader_hw_uart_poll_rx(uint8_t *byte)
 {
     uint8_t value;
 
-    if (byte == 0) {
-        return 0u;
-    }
     if (RI == 0) {
         return 0u;
     }
