@@ -158,12 +158,12 @@ static uint8_t bootloader_hw_wait_us(uint16_t microseconds)
 {
     uint16_t start;
     uint16_t current;
-    uint32_t polls;
+    uint16_t polls;
 
     if (bootloader_timer_read_raw(&start) == 0u) {
         return 0u;
     }
-    polls = 0ul;
+    polls = 0u;
     for (;;) {
         if (bootloader_timer_read_raw(&current) == 0u) {
             return 0u;
@@ -185,10 +185,8 @@ uint8_t bootloader_hw_uart_send_frame(const uint8_t *bytes, uint8_t length,
     uint8_t index;
     uint16_t polls;
 
-    if (timer == 0 || bytes == 0 || length == 0u) {
-        return 0u;
-    }
-    if (length > (uint8_t)BOOTLOADER_HW_TX_MAX_BYTES) {
+    if (timer == 0 || bytes == 0 || length == 0u
+        || length > (uint8_t)BOOTLOADER_HW_TX_MAX_BYTES) {
         return 0u;
     }
 
