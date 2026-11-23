@@ -157,6 +157,7 @@ void main(void)
     uint8_t value;
     uint8_t uid[BOOTLOADER_HW_UID_LEN];
     uint8_t uid_zero;
+    uint32_t last_byte_us;
     uint16_t raw;
     uint16_t duty_counts;
 
@@ -202,6 +203,7 @@ void main(void)
     bootloader_hw_uart_init();
 
     now_us = 0ul;
+    last_byte_us = 0ul;
     slot_started_us = 0ul;
     slot = 0u;
     /*
@@ -244,9 +246,19 @@ void main(void)
         P41 = (bit)(((uint16_t)(now_us & BOOTLOADER_DIAG_PWM_MASK))
                     < duty_counts);
 
+        /* Same half-frame resync as the release loader: the flight controller
+         * stops mid-stream between rounds, and a wedged parser would swallow
+         * the request that follows. */
+        if (bootloaderDiagRx.state != 0u
+            && (uint32_t)(now_us - last_byte_us) > 500ul) {
+            escbus_rx_reset(&bootloaderDiagRx);
+            last_byte_us = now_us;
+        }
+
         /* Polled receive: one byte per pass, no interrupt.  A byte every
          * 22 us at 500 kbaud is this loop's budget. */
         if (bootloader_hw_uart_poll_rx(&byte) != 0u) {
+            last_byte_us = now_us;
             if (escbus_feed(&bootloaderDiagRx, byte, &frame,
                             ESCBUS_SELF_UNASSIGNED) == ESCBUS_OK
                 && frame.type == ESCBUS_TYPE_PROV_DISCOVER) {
