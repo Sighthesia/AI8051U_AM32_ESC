@@ -111,6 +111,8 @@ void main(void)
     uint8_t slot;
     uint8_t byte;
     uint8_t value;
+    uint8_t uid[BOOTLOADER_HW_UID_LEN];
+    uint8_t uid_zero;
     uint16_t raw;
     uint16_t duty_counts;
 
@@ -147,6 +149,12 @@ void main(void)
      * before the first byte can arrive. */
     escbus_rx_reset(&bootloaderDiagRx);
 
+    /* UID check: an all-zero CHIPID makes handle_prov() return before it can
+     * answer, so this is reported as a dark LED rather than as a count. */
+    bootloader_hw_read_uid(uid);
+    uid_zero = (uint8_t)((uint8_t)(uid[0] | uid[1] | uid[2] | uid[3]
+                                   | uid[4] | uid[5] | uid[6]) == 0u);
+
     bootloader_hw_uart_init();
 
     now_us = 0ul;
@@ -182,6 +190,11 @@ void main(void)
         (void)slot;
         value = (uint8_t)(bootloaderDiagRx.frames_ok
                           & BOOTLOADER_DIAG_COUNTER_MASK);
+        if (uid_zero != 0u) {
+            value = 0u;                 /* dark: UID unreadable */
+            P41 = 0;
+            continue;
+        }
 
         duty_counts = BOOTLOADER_DIAG_LEVEL_TO_COUNTS(value);
         P41 = (bit)(((uint16_t)(now_us & BOOTLOADER_DIAG_PWM_MASK))
