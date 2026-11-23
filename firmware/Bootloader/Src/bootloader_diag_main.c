@@ -102,6 +102,50 @@ static void bootloader_diag_park(void)
     }
 }
 
+/*
+ * Send one PROV_ANNOUNCE: sync, type 0x53 with version 1, src = unassigned,
+ * dst = flight controller, seq 1, payload from escbus_prov_encode_announce(),
+ * then CRC-16/CCITT-FALSE over TYPE..payload.
+ */
+static void bootloader_diag_announce(bootloader_timer_t *timer,
+                                     const uint8_t uid[BOOTLOADER_HW_UID_LEN])
+{
+    escbus_prov_announce_t announce;
+    uint8_t payload[ESCBUS_PROV_ANNOUNCE_LEN];
+    uint8_t bytes[ESCBUS_HEADER_LEN + ESCBUS_PROV_ANNOUNCE_LEN + ESCBUS_CRC_LEN];
+    uint8_t index;
+    uint16_t crc;
+
+    for (index = 0u; index < ESCBUS_PROV_UID_LEN; index++) {
+        announce.uid[index] = uid[index];
+    }
+    announce.current_node = 0u;
+    announce.mode = (uint8_t)ESCBUS_PROV_MODE_BOOTLOADER;
+    if (escbus_prov_encode_announce(&announce, payload,
+                                    (uint8_t)ESCBUS_PROV_ANNOUNCE_LEN) == 0u) {
+        return;
+    }
+    bytes[0] = ESCBUS_SYNC0;
+    bytes[1] = ESCBUS_SYNC1;
+    bytes[2] = (uint8_t)((ESCBUS_VERSION << ESCBUS_VERSION_SHIFT)
+                         | (uint8_t)ESCBUS_TYPE_PROV_ANNOUNCE);
+    bytes[3] = (uint8_t)(((uint8_t)ESCBUS_ADDR_UNASSIGNED << 4)
+                         | (uint8_t)ESCBUS_ADDR_FC);
+    bytes[4] = 0x01u;
+    bytes[5] = (uint8_t)ESCBUS_PROV_ANNOUNCE_LEN;
+    for (index = 0u; index < (uint8_t)ESCBUS_PROV_ANNOUNCE_LEN; index++) {
+        bytes[ESCBUS_HEADER_LEN + index] = payload[index];
+    }
+    crc = escbus_crc16(&bytes[2],
+                       (uint8_t)(4u + (uint8_t)ESCBUS_PROV_ANNOUNCE_LEN));
+    bytes[ESCBUS_HEADER_LEN + (uint8_t)ESCBUS_PROV_ANNOUNCE_LEN] =
+        (uint8_t)(crc >> 8);
+    bytes[ESCBUS_HEADER_LEN + (uint8_t)ESCBUS_PROV_ANNOUNCE_LEN + 1u] =
+        (uint8_t)(crc & 0xFFu);
+    (void)bootloader_hw_uart_send_frame(bytes,
+        (uint8_t)sizeof(bytes), timer);
+}
+
 void main(void)
 {
     bootloader_clock_status_t clock_status;
@@ -200,11 +244,18 @@ void main(void)
         P41 = (bit)(((uint16_t)(now_us & BOOTLOADER_DIAG_PWM_MASK))
                     < duty_counts);
 
-        /* Polled receive: one byte per pass, no interrupt, no transmit.  A
-         * byte every 22 us at 500 kbaud is this loop's budget. */
+        /* Polled receive: one byte per pass, no interrupt.  A byte every
+         * 22 us at 500 kbaud is this loop's budget. */
         if (bootloader_hw_uart_poll_rx(&byte) != 0u) {
-            (void)escbus_feed(&bootloaderDiagRx, byte, &frame,
-                              ESCBUS_SELF_UNASSIGNED);
+            if (escbus_feed(&bootloaderDiagRx, byte, &frame,
+                            ESCBUS_SELF_UNASSIGNED) == ESCBUS_OK
+                && frame.type == ESCBUS_TYPE_PROV_DISCOVER) {
+                /* Minimal responder: answer every decoded PROV_DISCOVER with a
+                 * PROV_ANNOUNCE built straight from escbus, bypassing the
+                 * runtime and its session logic.  Its only purpose is to prove
+                 * whether the transmit path works at all. */
+                bootloader_diag_announce(&bootloaderDiagTimer, uid);
+            }
         }
     }
 }
