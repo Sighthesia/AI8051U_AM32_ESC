@@ -338,12 +338,20 @@ uint8_t esc_node_config_load(void)
     return node_id;
 }
 
+/* Which step the last save stopped at: 0 none/success, 1 encode, 2 erase,
+ * 3 program, 4 verify.  A diagnostic read-out only; the boolean contract of
+ * esc_node_config_save() is unchanged. */
+uint8_t esc_node_config_last_step;
+
 uint8_t esc_node_config_save(uint8_t node_id)
 {
     uint8_t record[ESC_NODE_CONFIG_RECORD_LEN];
 
+    esc_node_config_last_step = 0u;
+
     if (esc_node_config_encode(node_id, record,
                                (uint8_t)ESC_NODE_CONFIG_RECORD_LEN) == 0u) {
+        esc_node_config_last_step = 1u;
         return 0u;
     }
 
@@ -353,12 +361,15 @@ uint8_t esc_node_config_save(uint8_t node_id)
     EA = 0;
 
     if (esc_node_config_erase_page() == 0u) {
+        esc_node_config_last_step = 2u;
         return 0u;
     }
     if (esc_node_config_program_record(record) == 0u) {
+        esc_node_config_last_step = 3u;
         return 0u;
     }
     if (esc_node_config_verify_page(record) == 0u) {
+        esc_node_config_last_step = 4u;
         return 0u;
     }
     return 1u;

@@ -121,7 +121,12 @@ static uint8_t bootloader_target_save_node_id(void *context, uint8_t node_id)
     ESCUPDATE_C251_REENTRANT
 {
     (void)context;
-    return esc_node_config_save(node_id);
+    if (esc_node_config_save(node_id) != 0u) {
+        return 0u;
+    }
+    /* Tag the failure with the step that refused, so the ACK distinguishes an
+     * erase from a program or a verify failure. */
+    return (uint8_t)(esc_node_config_last_step | 0x10u);
 }
 
 void main(void)

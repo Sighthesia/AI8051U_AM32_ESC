@@ -121,6 +121,10 @@ uint8_t esc_node_config_load(void);
  * report a durable assignment.
  */
 uint8_t esc_node_config_save(uint8_t node_id);
+
+/* Diagnostic: step of the last save (0 none/success, 1 encode, 2 erase,
+ * 3 program, 4 verify).  Not part of the durable contract. */
+extern uint8_t esc_node_config_last_step;
 #endif
 
 #endif /* ESC_NODE_CONFIG_H */

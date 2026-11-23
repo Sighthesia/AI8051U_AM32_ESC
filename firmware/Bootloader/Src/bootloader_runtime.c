@@ -755,12 +755,18 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
                                                    ESCBUS_PROV_ERR_FLASH,
                                                    frame->seq, 0u);
         }
-        if (runtime->io->save_node_id(runtime->io->context, assign.new_node)
-            == 0u) {
-            return bootloader_runtime_send_prov_ack(runtime,
-                                                   ESCBUS_TYPE_PROV_ASSIGN,
-                                                   ESCBUS_PROV_ERR_FLASH,
-                                                   frame->seq, 0u);
+        {
+            /* The callback returns 0 on success or a step tag on failure; the
+             * tag is echoed as assigned_node so a refused write says which step
+             * failed instead of only "flash error". */
+            const uint8_t step =(uint8_t)runtime->io->save_node_id(
+                runtime->io->context, assign.new_node);
+            if (step != 0u) {
+                return bootloader_runtime_send_prov_ack(runtime,
+                                                       ESCBUS_TYPE_PROV_ASSIGN,
+                                                       ESCBUS_PROV_ERR_FLASH,
+                                                       frame->seq, step);
+            }
         }
         runtime->local_node = assign.new_node;
         bootloader_runtime_rebind_node(runtime);
