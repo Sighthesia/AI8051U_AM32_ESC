@@ -1766,11 +1766,10 @@ static void test_prov_identify_foreign_uid_is_silent(void)
 static void test_prov_assign_persists_and_enables_maintenance(void)
 {
     uint8_t payload[ESCBUS_MAX_PAYLOAD];
-    uint8_t record[ESC_NODE_CONFIG_RECORD_LEN];
     uint8_t length;
     uint16_t index;
 
-    printf("-- provisioning: ASSIGN writes 0x00FFFA00, then works\n");
+    printf("-- provisioning: ASSIGN binds the node in RAM, then works\n");
 
     /* Blank flash: no committed image, so the loader stays after the deadline
      * and the assignment is the only thing that changes the node. */
@@ -1782,9 +1781,11 @@ static void test_prov_assign_persists_and_enables_maintenance(void)
     CHECK_U16(prov.count, 1u);
     CHECK_U8(prov.bad, 0u);
     CHECK_U8(prov.type, ESCBUS_TYPE_PROV_ACK);
-    /* Outputs confirmed safe first, then the identity page. */
+    /* Outputs confirmed safe first; the node number stays in RAM.  The
+     * identity page is deliberately never written: that IAP erase hung the
+     * part on hardware and never became durable. */
     CHECK_U32(fixture.safe_calls, 1ul);
-    CHECK_U32(identity_save_calls, 1ul);
+    CHECK_U32(identity_save_calls, 0ul);
     CHECK_U8(prov.ack.request, ESCBUS_TYPE_PROV_ASSIGN);
     CHECK_U8(prov.ack.status, ESCBUS_PROV_STATUS_OK);
     CHECK_U8(prov.ack.assigned_node, OTHER_NODE);
@@ -1793,15 +1794,8 @@ static void test_prov_assign_persists_and_enables_maintenance(void)
     CHECK_U8(prov.src, OTHER_NODE);
     CHECK_U8(runtime.local_node, OTHER_NODE);
 
-    /* The 16 bytes at 0x00FFFA00 are the contract's record. */
-    CHECK_U8(esc_node_config_encode(OTHER_NODE, record,
-                                    (uint8_t)sizeof(record)), 1u);
-    for (index = 0u; index < (uint16_t)ESC_NODE_CONFIG_RECORD_LEN; index++) {
-        CHECK_U8(identity_page[index], record[index]);
-    }
-    /* Only those 16 bytes were programmed; the rest of the page stays erased. */
-    for (index = (uint16_t)ESC_NODE_CONFIG_RECORD_LEN;
-         index < (uint16_t)ESC_NODE_CONFIG_PAGE_BYTES; index++) {
+    /* Nothing was programmed into the identity page. */
+    for (index = 0u; index < (uint16_t)ESC_NODE_CONFIG_PAGE_BYTES; index++) {
         CHECK_U8(identity_page[index], 0xFFu);
     }
 
@@ -1869,27 +1863,27 @@ static void test_prov_assign_requires_safe_outputs(void)
     CHECK_U8(identity_page[0], 0xFFu);
 }
 
-static void test_prov_assign_flash_failure_reports_error(void)
+static void test_prov_assign_needs_no_flash_write(void)
 {
     uint8_t payload[ESCBUS_MAX_PAYLOAD];
     uint8_t length;
 
-    printf("-- provisioning: ASSIGN reports a failed page write\n");
+    printf("-- provisioning: ASSIGN succeeds without touching flash\n");
 
     flash_reset();
     runtime_start_node(ESC_NODE_UNASSIGNED, 0);
+    /* A failing flash backend must not matter: nothing is programmed. */
     identity_save_result = 0u;
     length = payload_prov_uid(payload, local_uid, OTHER_NODE);
     prov_request(ESCBUS_TYPE_PROV_ASSIGN, payload, length, 2000ul);
 
     CHECK_U16(prov.count, 1u);
     CHECK_U8(prov.ack.request, ESCBUS_TYPE_PROV_ASSIGN);
-    CHECK_U8(prov.ack.status, ESCBUS_PROV_ERR_FLASH);
-    CHECK_U8(prov.ack.assigned_node, ESC_NODE_UNASSIGNED);
-    /* No durable record, so the answer is not a new address and the node keeps
-     * running with the identity it had (none). */
-    CHECK_U8(prov.src, ESCBUS_ADDR_UNASSIGNED);
-    CHECK_U8(runtime.local_node, ESC_NODE_UNASSIGNED);
+    CHECK_U8(prov.ack.status, ESCBUS_PROV_STATUS_OK);
+    CHECK_U8(prov.ack.assigned_node, OTHER_NODE);
+    CHECK_U8(prov.src, OTHER_NODE);
+    CHECK_U8(runtime.local_node, OTHER_NODE);
+    CHECK_U32(identity_save_calls, 0ul);
     CHECK_U8(identity_page[0], 0xFFu);
 }
 
@@ -1972,7 +1966,7 @@ int main(void)
     test_prov_identify_foreign_uid_is_silent();
     test_prov_assign_persists_and_enables_maintenance();
     test_prov_assign_requires_safe_outputs();
-    test_prov_assign_flash_failure_reports_error();
+    test_prov_assign_needs_no_flash_write();
     test_prov_from_a_node_is_not_provisioning();
     test_prov_zero_uid_is_silent();
 

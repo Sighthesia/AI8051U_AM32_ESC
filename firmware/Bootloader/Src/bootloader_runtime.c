@@ -739,36 +739,19 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
             == 0u) {
             return 0u;
         }
-        /* Order is the whole safety argument: the outputs are forced safe and
-         * confirmed first, then the identity page is written and read back,
-         * and only a durable record changes this node's address. */
+        /* Session-scoped binding only.  The node identity page at 0xFFFA00 was
+         * written here and hung this part: the IAP erase either refused or left
+         * the core stopped until a power cycle, and the record never became
+         * durable either way.  The node number therefore lives in RAM for this
+         * session and the flight controller holds the authoritative UID -> node
+         * map.  The safety argument is unchanged: outputs are forced safe and
+         * confirmed before the address is adopted. */
         if (bootloader_runtime_safe_outputs(runtime)
             != ESCUPDATE_MAINT_IO_DURABLE) {
             return bootloader_runtime_send_prov_ack(runtime,
                                                    ESCBUS_TYPE_PROV_ASSIGN,
                                                    ESCBUS_PROV_ERR_STATE,
                                                    frame->seq, 0u);
-        }
-        if (runtime->io == 0 || runtime->io->save_node_id == 0) {
-            return bootloader_runtime_send_prov_ack(runtime,
-                                                   ESCBUS_TYPE_PROV_ASSIGN,
-                                                   ESCBUS_PROV_ERR_FLASH,
-                                                   frame->seq, 0u);
-        }
-        {
-            /* The callback keeps its contract: zero is a failure, nonzero is a
-             * durable record.  A target that can name the failing step returns
-             * 0x80|step, which is echoed as assigned_node so a refused write
-             * says which step failed instead of only "flash error". */
-            const uint8_t wrote = (uint8_t)runtime->io->save_node_id(
-                runtime->io->context, assign.new_node);
-            if (wrote == 0u || (uint8_t)(wrote & 0x80u) != 0u) {
-                return bootloader_runtime_send_prov_ack(runtime,
-                                                       ESCBUS_TYPE_PROV_ASSIGN,
-                                                       ESCBUS_PROV_ERR_FLASH,
-                                                       frame->seq,
-                                                       (uint8_t)(wrote & 0x0Fu));
-            }
         }
         runtime->local_node = assign.new_node;
         bootloader_runtime_rebind_node(runtime);
