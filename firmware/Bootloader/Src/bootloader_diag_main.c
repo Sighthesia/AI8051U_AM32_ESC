@@ -175,25 +175,13 @@ void main(void)
             }
         }
 
-        switch (slot) {
-        case 1u:
-            value = (uint8_t)(bootloaderDiagRx.frames_ok
-                              & BOOTLOADER_DIAG_COUNTER_MASK);
-            break;
-        case 2u:
-            value = (uint8_t)(bootloaderDiagRx.frames_bad_crc
-                              & BOOTLOADER_DIAG_COUNTER_MASK);
-            break;
-        case 3u:
-            value = (uint8_t)(bootloaderDiagRx.bytes_dropped
-                              & BOOTLOADER_DIAG_COUNTER_MASK);
-            break;
-        default:
-            /* state is 0..5 by escbus_feed()'s own transition table, so this
-             * value is 1..6 and the duty stays at or below 75 %. */
-            value = bootloaderDiagRx.state;
-            break;
-        }
+        /* Single value on purpose: with no ESC-to-FC return path available,
+         * a multiplexed report cannot be aligned readably.  frames_ok & 7
+         * cycling while the flight controller streams 1 kHz proves the
+         * receive path; a constant 12.5 % proves it hears nothing. */
+        (void)slot;
+        value = (uint8_t)(bootloaderDiagRx.frames_ok
+                          & BOOTLOADER_DIAG_COUNTER_MASK);
 
         duty_counts = BOOTLOADER_DIAG_LEVEL_TO_COUNTS(value);
         P41 = (bit)(((uint16_t)(now_us & BOOTLOADER_DIAG_PWM_MASK))

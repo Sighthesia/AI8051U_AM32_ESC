@@ -57,19 +57,19 @@
    "hex": "bootloader_diag.hex",
    "map": "bootloader_diag.map",
    "target": "BootloaderDiag",
-   "sha256": "35872da5eb6017437e329feb014f642c9e672d678227af5aa1a461cfe800945c",
-   "map_sha256": "c4a7634c91307fcba99466384a66d92df596aff6c5d0d4e453b9bf5230491c40",
-   "program_size": "Program Size: data=8.0 edata+hdata=317 xdata=0 const=0 code=6661",
-   "code": 6661,
+   "sha256": "531dbf115e0ef7fb2e5cf15e446660aaf6a54e7a412d98eb2aa32e7bea4a6b5b",
+   "map_sha256": "275008310882bb272fb1228a94fcbf22b90f76d700a82f93ab70526fdef72b46",
+   "program_size": "Program Size: data=8.0 edata+hdata=317 xdata=0 const=0 code=6628",
+   "code": 6628,
    "const": 0,
-   "warnings": 39,
+   "warnings": 40,
    "defines": "ESC_BUS_ENABLED=1",
-   "highest_address": "0xFF1A04",
+   "highest_address": "0xFF19E3",
    "lowest_address": "0xFF0000",
-   "data_bytes": 6661,
-   "headroom_bytes": 13819,
+   "data_bytes": 6628,
+   "headroom_bytes": 13852,
    "loader_window_bytes": 20480,
-   "reset_target": "0xFF18B8"
+   "reset_target": "0xFF1897"
   }
  ]
 }
