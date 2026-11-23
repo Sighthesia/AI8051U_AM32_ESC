@@ -695,7 +695,11 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
             return 0u;
         }
         /* One slot-delayed announcement, driven from the scheduled poll: a
-         * sibling node may be transmitting, and nothing here blocks. */
+         * sibling node may be transmitting, and nothing here blocks.  prov_seq
+         * is also the loader's "a PROV request was decoded" latch: the LED
+         * shows it, because an absent announcement and an unsent one look the
+         * same from the flight controller. */
+        runtime->prov_seq = (uint8_t)(runtime->prov_seq | 1u);
         runtime->announce_pending = 1u;
         runtime->announce_due_us = (uint32_t)(
             now_us + escbus_prov_announce_delay_us(runtime->local_uid,
