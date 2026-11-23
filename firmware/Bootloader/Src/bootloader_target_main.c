@@ -217,6 +217,6 @@ void main(void)
         /* ~1 kHz PWM: duty = rx.state/8, so a scope reads the parser state
          * directly (0 = idle, 1..5 = waiting for that part of a frame). */
         P41 = (bit)(((uint16_t)(now_us & 0x3FFu))
-                    < ((uint16_t)bootloaderTargetRuntime.rx.state << 7));
+                    < (((uint16_t)bootloaderTargetRuntime.rx.state + 1u) << 7));
     }
 }
