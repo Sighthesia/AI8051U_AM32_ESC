@@ -197,6 +197,13 @@ void main(void)
                                               now_us);
             continue;
         }
+        /* A frame in flight must be drained before anything else runs: SBUF
+         * holds one byte and has no FIFO, while consecutive bytes arrive every
+         * 22 us at 500 kbaud.  Reaching the timer/policy code here loses the
+         * rest of the frame. */
+        if (bootloaderTargetRuntime.rx.state != 0u) {
+            continue;
+        }
         if (bootloader_timer_read_raw(&raw) == 0u) {
             bootloader_target_park();
         }
