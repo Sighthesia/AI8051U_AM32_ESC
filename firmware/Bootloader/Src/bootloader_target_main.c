@@ -140,6 +140,7 @@ void main(void)
     uint8_t local_node;
     uint8_t warm_ok;
     uint32_t polled_us;
+    uint32_t last_byte_us;
     uint8_t byte;
     uint16_t raw;
     uint32_t now_us;
@@ -190,39 +191,37 @@ void main(void)
 
     now_us = 0ul;
     polled_us = 0ul;
+    last_byte_us = 0ul;
     for (;;) {
         if (bootloader_hw_uart_poll_rx(&byte) != 0u) {
+            last_byte_us = now_us;
             (void)bootloader_runtime_feed_byte(&bootloaderTargetRuntime, byte,
                                               now_us);
-            continue;
-        }
-        /* A frame in flight must be drained before anything else runs: SBUF
-         * holds one byte and has no FIFO, while consecutive bytes arrive every
-         * 22 us at 500 kbaud.  Reaching the timer/policy code here loses the
-         * rest of the frame. */
-        if (bootloaderTargetRuntime.rx.state != 0u) {
             continue;
         }
         if (bootloader_timer_read_raw(&raw) == 0u) {
             bootloader_target_park();
         }
         now_us = bootloader_timer_advance(&bootloaderTargetTimer, raw);
-        /* Policy and timing run at most every 100 us.  Without this bound the
-         * loop can sit inside the policy while a frame's first bytes arrive,
-         * and a lost start byte is never counted as a CRC error: the round just
-         * goes unanswered. */
+        /* A frame in flight must be drained before anything else runs: SBUF
+         * holds one byte and has no FIFO while consecutive bytes arrive every
+         * 22 us.  A frame that stops mid-way (the flight controller pauses its
+         * stream between rounds) would otherwise wedge the parser and swallow
+         * the next request, so an idle gap restarts it. */
+        if (bootloaderTargetRuntime.rx.state != 0u) {
+            if ((uint32_t)(now_us - last_byte_us) > 3000ul) {
+                escbus_rx_reset(&bootloaderTargetRuntime.rx);
+                last_byte_us = now_us;
+            }
+            continue;
+        }
         if ((uint32_t)(now_us - polled_us) < 100ul) {
             continue;
         }
         polled_us = now_us;
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
         if (bootloaderTargetRuntime.identify_active == 0u) {
-            bootloader_hw_led_set(
-                (uint8_t)((uint16_t)(now_us >> 16)
-                          & (bootloaderTargetRuntime.prov_seq != 0u
-                             ? 0x01u
-                             : (bootloaderTargetRuntime.rx.frames_prov_bad_crc != 0u
-                                ? 0x03u : 0x08u))));
+            bootloader_hw_led_set((uint8_t)((uint16_t)(now_us >> 16) & 0x08u));
         }
     }
 }

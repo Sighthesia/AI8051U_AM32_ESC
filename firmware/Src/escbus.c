@@ -240,15 +240,7 @@ escbus_status_t escbus_feed(escbus_rx_t *rx, uint8_t byte,
     case 5u:
         rx->crc_lo = byte;
         rx->state = 0u;               /* 无论成败都重新找 SYNC */
-        {
-            const escbus_status_t status = escbus_finish(rx, frame, self_addr);
-            if (status != ESCBUS_OK
-                && (uint8_t)(rx->header[0] & 0x3Fu)
-                   == ESCBUS_TYPE_PROV_DISCOVER) {
-                rx->frames_prov_bad_crc++;
-            }
-            return status;
-        }
+        return escbus_finish(rx, frame, self_addr);
 
     default:
         rx->state = 0u;

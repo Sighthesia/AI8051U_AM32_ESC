@@ -72,8 +72,6 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
 {
     uint8_t index;
 
-    /* CHIPID0..CHIPID6 live in the 0x7EFDxx extension area: EAXFR required. */
-    P_SW2 |= 0x80u;
     for (index = 0u; index < BOOTLOADER_HW_UID_LEN; index++) {
         uid[index] = CHIPID[index];
     }
