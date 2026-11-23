@@ -77,6 +77,9 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
 
 void bootloader_hw_uart_init(void)
 {
+    /* EAXFR must be set for the USARTCR2 write below; do not rely on a caller
+     * having left it set, an XFR write silently goes nowhere otherwise. */
+    P_SW2 |= 0x80u;
     SCON = BOOTLOADER_HW_UART_SCON;
     AUXR |= (uint8_t)(BOOTLOADER_HW_UART_AUXR_SET
                       | BOOTLOADER_HW_UART_AUXR_START);
