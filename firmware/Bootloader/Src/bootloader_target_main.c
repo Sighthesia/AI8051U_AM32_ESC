@@ -134,6 +134,7 @@ void main(void)
     uint8_t warm_ok;
     uint32_t polled_us;
     uint32_t last_byte_us;
+    uint8_t spin;
     uint8_t byte;
     uint16_t raw;
     uint32_t now_us;
@@ -185,13 +186,26 @@ void main(void)
     now_us = 0ul;
     polled_us = 0ul;
     last_byte_us = 0ul;
+    spin = 0u;
     for (;;) {
-        if (bootloader_hw_uart_poll_rx(&byte) != 0u) {
+        /* Poll the receive flag first, every pass, with no function call in
+         * front of it: SBUF holds one byte and has no FIFO while consecutive
+         * bytes arrive every 22 us at 500 kbaud. */
+        if (RI != 0u) {
+            byte = SBUF;
+            RI = 0u;
             last_byte_us = now_us;
             (void)bootloader_runtime_feed_byte(&bootloaderTargetRuntime, byte,
                                               now_us);
             continue;
         }
+        /* Everything below costs microseconds, so run it only every eighth
+         * pass; the policy only needs a ~1 ms cadence. */
+        spin++;
+        if (spin < 8u) {
+            continue;
+        }
+        spin = 0u;
         if (bootloader_timer_read_raw(&raw) == 0u) {
             bootloader_target_park();
         }
@@ -214,9 +228,8 @@ void main(void)
         }
         polled_us = now_us;
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
-        /* ~1 kHz PWM: duty = rx.state/8, so a scope reads the parser state
-         * directly (0 = idle, 1..5 = waiting for that part of a frame). */
-        P41 = (bit)(((uint16_t)(now_us & 0x3FFu))
-                    < (((uint16_t)bootloaderTargetRuntime.rx.state + 1u) << 7));
+        /* ~1 Hz heartbeat: the loader is alive.  Parser-state reporting lives
+         * in the diagnostic image, not in the release build. */
+        P41 = (bit)(((uint16_t)(now_us >> 19)) & 1u);
     }
 }
