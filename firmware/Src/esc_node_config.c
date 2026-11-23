@@ -246,14 +246,15 @@ static uint8_t esc_node_config_erase_page(void)
     }
 
     EA = 0;
+    /* Same enable span as the product's proven settings writer: the block
+     * stays enabled across the erase and the program that follows. */
     IAP_CONTR = ESC_NODE_CONFIG_IAP_ENABLE;
+    CMD_FAIL = 0;
     IAP_CMD = ESC_NODE_CONFIG_IAP_CMD_ERASE;
     esc_node_config_iap_set_address(ESC_NODE_CONFIG_ADDRESS);
     if (esc_node_config_iap_single_shot() == 0u) {
-        esc_node_config_iap_disable();
         return 0u;
     }
-    esc_node_config_iap_disable();
     return 1u;
 }
 
@@ -272,18 +273,15 @@ static uint8_t esc_node_config_program_record(const uint8_t *record)
     }
 
     EA = 0;
-    IAP_CONTR = ESC_NODE_CONFIG_IAP_ENABLE;
     IAP_CMD = ESC_NODE_CONFIG_IAP_CMD_PROG;
     for (index = 0u; index < (uint16_t)ESC_NODE_CONFIG_RECORD_LEN; index++) {
         address = ESC_NODE_CONFIG_ADDRESS + (uint32_t)index;
         esc_node_config_iap_set_address(address);
         IAP_DATA = record[index];
         if (esc_node_config_iap_single_shot() == 0u) {
-            esc_node_config_iap_disable();
             return 0u;
         }
     }
-    esc_node_config_iap_disable();
     return 1u;
 }
 
@@ -362,12 +360,15 @@ uint8_t esc_node_config_save(uint8_t node_id)
 
     if (esc_node_config_erase_page() == 0u) {
         esc_node_config_last_step = 2u;
+        esc_node_config_iap_disable();
         return 0u;
     }
     if (esc_node_config_program_record(record) == 0u) {
         esc_node_config_last_step = 3u;
+        esc_node_config_iap_disable();
         return 0u;
     }
+    esc_node_config_iap_disable();
     if (esc_node_config_verify_page(record) == 0u) {
         esc_node_config_last_step = 4u;
         return 0u;
