@@ -1130,12 +1130,15 @@ def open_mavlink_link(connect: str, *, source_system: int = 255,
                 raise UploadTransportError(
                     "no matching FC heartbeat within %.1fs" % heartbeat_timeout_s
                 )
+            # The console behind this link is sparse (about one frame per
+            # second, and the first seconds after the port opens often carry
+            # nothing at all), so a single bounded recv that comes back empty is
+            # not evidence that no flight controller is there.  Keep asking until
+            # the caller's own deadline expires.
             candidate = connection.recv_match(type="HEARTBEAT", blocking=True,
-                                              timeout=remaining)
+                                              timeout=min(remaining, 2.0))
             if candidate is None:
-                raise UploadTransportError(
-                    "no matching FC heartbeat within %.1fs" % heartbeat_timeout_s
-                )
+                continue
             if target_system is not None and candidate.get_srcSystem() != target_system:
                 continue
             if target_component is not None and candidate.get_srcComponent() != target_component:
