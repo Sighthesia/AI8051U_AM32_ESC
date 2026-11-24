@@ -33,18 +33,18 @@
    "hex": "bootapp_safe.hex",
    "map": "bootapp_safe.map",
    "target": "BootAppSafe",
-   "sha256": "ce052211bf50c4235e9e9de1ac8513f8c914a834b671dd99898dc4bd6f46caf0",
-   "map_sha256": "f8eeac013b04ab49c32b01afa7c047dbfd7f90aa6719ca263cf1aeae8b4da06d",
-   "program_size": "Program Size: data=26.5 edata+hdata=1238 xdata=497 const=2704 code=26038",
-   "code": 26038,
+   "sha256": "0f07cc96f74d87a236a7515cb59ff607f52e76a169c0e6831248bd050c0925c0",
+   "map_sha256": "35eda352892904b3b983930b4512cf98712fd2bad611231148a277e9786a2f77",
+   "program_size": "Program Size: data=26.5 edata+hdata=1243 xdata=497 const=2704 code=26077",
+   "code": 26077,
    "const": 2704,
    "warnings": 177,
    "defines": "ESC_BUS_ENABLED=1,ESC_BUS_P16_RX=1,ESC_BUS_BOOTAPP_MAINT=1",
-   "highest_address": "0xFFC045",
+   "highest_address": "0xFFC06C",
    "entry_address": "0xFF8EF7",
-   "image_bytes": 28742,
+   "image_bytes": 28781,
    "identity_record": "41424952010001000050FF00BDD85298",
-   "sha256_of_hex": "ce052211bf50c4235e9e9de1ac8513f8c914a834b671dd99898dc4bd6f46caf0"
+   "sha256_of_hex": "0f07cc96f74d87a236a7515cb59ff607f52e76a169c0e6831248bd050c0925c0"
   }
  ]
 }

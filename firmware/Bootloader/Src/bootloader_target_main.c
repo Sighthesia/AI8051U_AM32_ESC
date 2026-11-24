@@ -9,6 +9,10 @@
  *      flash access.  Whatever the previous cycle left in the PWM/port
  *      registers, the six gate signals and DRV_ENABLE are non-driving before
  *      the loader does anything that could take time.
+ *   1a. bootloader_hw_watchdog_feed(): the application may have left the
+ *      watchdog running with a ~315 ms budget and reset into this loader with
+ *      almost none of it left.  One maintenance session outlives that budget,
+ *      and a reset inside one drops the mailbox-backed handshake.
  *   1b. bootloader_hw_led_set(0): the identification LED is loader-owned and
  *      starts off, so a stale "on" from the previous cycle cannot be read as a
  *      node that has been identified.
@@ -29,7 +33,9 @@
  *   7. the main loop: TMR0 -> now_us, bootloader_runtime_poll() every pass
  *      (that scheduled call is what expires the startup window and drives the
  *      slot-delayed PROV_ANNOUNCE and the identification blink), then one
- *      polled UART1 byte if there is one.
+ *      polled UART1 byte if there is one.  Every pass feeds the watchdog, and
+ *      so does every injected flash call, because one application erase is one
+ *      flash command per 512-byte page and one session is hundreds of them.
  *
  * What is deliberately NOT wired here yet:
  *
@@ -130,6 +136,50 @@ static uint8_t bootloader_target_save_node_id(void *context, uint8_t node_id)
     return (uint8_t)(esc_node_config_last_step | 0x80u);
 }
 
+/* ---- Flash with a fed watchdog ---- */
+
+/*
+ * The loader's flash operations are the only calls that run for longer than the
+ * application's watchdog budget: one erase command per 512-byte page plus a
+ * full-page readback, and one program command per byte.  Feeding the counter at
+ * the hardware boundary covers them all, including a session whose data phase
+ * spans hundreds of pages, without teaching bootloader_iap.c about WDT_CONTR.
+ */
+static const bootloader_iap_flash_t *bootloaderTargetFlashBackend;
+
+static uint8_t bootloader_target_flash_erase_page(void *context,
+                                                  uint32_t page_address)
+    ESCUPDATE_C251_REENTRANT
+{
+    bootloader_hw_watchdog_feed();
+    return bootloaderTargetFlashBackend->erase_page(context, page_address);
+}
+
+static uint8_t bootloader_target_flash_program(void *context, uint32_t address,
+                                               const uint8_t *bytes,
+                                               uint16_t length)
+    ESCUPDATE_C251_REENTRANT
+{
+    bootloader_hw_watchdog_feed();
+    return bootloaderTargetFlashBackend->program(context, address, bytes,
+                                                 length);
+}
+
+static uint8_t bootloader_target_flash_read(void *context, uint32_t address,
+                                            uint8_t *bytes, uint16_t length)
+    ESCUPDATE_C251_REENTRANT
+{
+    bootloader_hw_watchdog_feed();
+    return bootloaderTargetFlashBackend->read(context, address, bytes, length);
+}
+
+static const bootloader_iap_flash_t bootloaderTargetFlashOps = {
+    0,
+    bootloader_target_flash_erase_page,
+    bootloader_target_flash_program,
+    bootloader_target_flash_read
+};
+
 void main(void)
 {
     bootloader_clock_status_t clock_status;
@@ -144,6 +194,15 @@ void main(void)
     uint8_t byte;
     uint16_t raw;
     uint32_t now_us;
+
+    /* The application that reset into this loader may have left the watchdog
+     * running with a ~315 ms budget, and the reset is issued from inside its
+     * own ENTER handler, so this loader can inherit as little as no budget at
+     * all.  A maintenance session is far longer than that, and a reset in the
+     * middle of one drops the mailbox-backed handshake: the node then answers
+     * the flight controller's next request with ERR_STATE.  Feed first, then
+     * feed on every loop pass and around every flash command. */
+    bootloader_hw_watchdog_feed();
 
     /* No interrupt is ever enabled: EA is cleared here and again by every
      * module that must not be preempted.  Clear flash/XDATA wait states
@@ -178,8 +237,9 @@ void main(void)
 
     warm_ok = bootloader_handoff_mailbox_take(&warm_entry);
 
+    bootloaderTargetFlashBackend = bootloader_iap_c251_flash_ops();
     io.context = 0;
-    io.flash = bootloader_iap_c251_flash_ops();
+    io.flash = &bootloaderTargetFlashOps;
     io.confirm_outputs_safe = bootloader_target_confirm_outputs_safe;
     io.tx_frame = bootloader_target_tx_frame;
     io.handoff_app = bootloader_target_handoff_app;
@@ -212,6 +272,11 @@ void main(void)
             continue;
         }
         spin = 0u;
+        /* The application's watchdog is not this loader's to time out: while a
+         * maintenance session is open the loader must not reset, and this block
+         * is reached every eighth pass between received bytes, so the counter
+         * also survives the ground-station delay between two requests. */
+        bootloader_hw_watchdog_feed();
         if (bootloader_timer_read_raw(&raw) == 0u) {
             bootloader_target_park();
         }

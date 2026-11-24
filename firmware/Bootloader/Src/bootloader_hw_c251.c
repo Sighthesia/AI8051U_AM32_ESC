@@ -73,6 +73,16 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
 
 /* ---- Identification LED ---- */
 
+/* ---- Watchdog ---- */
+
+void bootloader_hw_watchdog_feed(void)
+{
+    /* CLR_WDT is self-clearing.  Writing it while EN_WDT is clear is harmless,
+     * so this needs no branch on whether the previous image enabled the
+     * counter; the loader never changes EN_WDT itself. */
+    CLR_WDT = 1;
+}
+
 /* ---- UART1 on CN3, polled ---- */
 
 void bootloader_hw_uart_init(void)

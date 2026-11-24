@@ -140,6 +140,24 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN]);
  */
 
 /*
+ * Clear the watchdog counter.
+ *
+ * The application starts the watchdog with a ~315 ms budget at 40 MHz
+ * (direct_app.c IWDG_Init, DirectApp README 5.6).  The loader is entered by a
+ * software reset from that application and cannot assume the counter stopped:
+ * one maintenance session outlives the budget several times over (the
+ * application erase alone is one flash command per 512-byte page, and the
+ * flight controller's next request waits for a ground-station round trip).
+ * A reset in the middle of a session destroys the mailbox-backed handshake and
+ * the node then answers the next request with ERR_STATE.
+ *
+ * Only the loader's own loops feed the counter; nothing else in
+ * firmware/Bootloader/ writes WDT_CONTR.  A parked loader deliberately stops
+ * feeding, so a watchdog that is running still recovers a parked boot.
+ */
+void bootloader_hw_watchdog_feed(void);
+
+/*
  * Configure UART1 for 500 000 baud 8-O-1 on CN3, polled, with no interrupt
  * enabled, and release both CN3 pins as high-impedance inputs.
  */
