@@ -13,89 +13,11 @@ static uint8_t escupdateMaintAdapterNode;
 static uint8_t escupdateMaintAdapterUid[7];
 static uint16_t escupdateMaintAdapterTokenCounter;
 static uint8_t escupdateMaintAdapterReady;
-
-/* ---- Default callback boundary: every durable operation fails ---- */
-
-static escupdate_maint_io_result_t escupdateMaintAdapterStubSafe(void *context)
-    ESCUPDATE_C251_REENTRANT
-{
-    (void)context;
-    return ESCUPDATE_MAINT_IO_FAILED;
-}
-
-static escupdate_maint_io_result_t escupdateMaintAdapterStubErase(
-    void *context, uint16_t image_length, uint32_t image_crc32,
-    uint32_t target_origin, uint16_t image_abi) ESCUPDATE_C251_REENTRANT
-{
-    (void)context;
-    (void)image_length;
-    (void)image_crc32;
-    (void)target_origin;
-    (void)image_abi;
-    return ESCUPDATE_MAINT_IO_FAILED;
-}
-
-static escupdate_maint_io_result_t escupdateMaintAdapterStubWrite(
-    void *context, uint32_t address, const uint8_t *bytes, uint16_t length)
-    ESCUPDATE_C251_REENTRANT
-{
-    (void)context;
-    (void)address;
-    (void)bytes;
-    (void)length;
-    return ESCUPDATE_MAINT_IO_FAILED;
-}
-
-static escupdate_maint_io_result_t escupdateMaintAdapterStubVerify(
-    void *context, uint16_t image_length, uint32_t *actual_crc32)
-    ESCUPDATE_C251_REENTRANT
-{
-    (void)context;
-    (void)image_length;
-    (void)actual_crc32;
-    return ESCUPDATE_MAINT_IO_FAILED;
-}
-
-static escupdate_maint_io_result_t escupdateMaintAdapterStubCommit(
-    void *context, uint16_t image_length, uint32_t image_crc32,
-    uint32_t target_origin, uint16_t image_abi) ESCUPDATE_C251_REENTRANT
-{
-    (void)context;
-    (void)image_length;
-    (void)image_crc32;
-    (void)target_origin;
-    (void)image_abi;
-    return ESCUPDATE_MAINT_IO_FAILED;
-}
-
-static escupdate_maint_io_result_t escupdateMaintAdapterStubRun(void *context)
-    ESCUPDATE_C251_REENTRANT
-{
-    (void)context;
-    return ESCUPDATE_MAINT_IO_FAILED;
-}
-
-static const escupdate_maint_ops_t escupdateMaintAdapterStubOps = {
-    0,
-    escupdateMaintAdapterStubSafe,
-    escupdateMaintAdapterStubErase,
-    escupdateMaintAdapterStubWrite,
-    escupdateMaintAdapterStubVerify,
-    escupdateMaintAdapterStubCommit,
-    escupdateMaintAdapterStubRun
-};
+/* Request SEQ of the ERASE whose staged erase is still running, so every
+ * progress ACK answers that same request. */
+static uint8_t escupdateMaintAdapterEraseSeq;
 
 /* ---- Small helpers ---- */
-
-static void escupdateMaintAdapterCopyUid(uint8_t *destination,
-                                         const uint8_t *source)
-{
-    uint8_t index;
-
-    for (index = 0u; index < 7u; index++) {
-        destination[index] = source[index];
-    }
-}
 
 static void escupdateMaintAdapterClearAck(escbus_maint_ack_t *ack)
 {
@@ -112,7 +34,7 @@ static void escupdateMaintAdapterClearAck(escbus_maint_ack_t *ack)
     }
 }
 
-static void escupdateMaintAdapterClearMessage(escupdate_message_t *msg)
+void escupdate_maint_adapter_clear_message(escupdate_message_t *msg)
 {
     uint8_t index;
 
@@ -235,13 +157,16 @@ void escupdate_maint_adapter_init(uint8_t local_node,
             escupdateMaintAdapterUid[index] = 0u;
         }
     } else {
-        escupdateMaintAdapterCopyUid(escupdateMaintAdapterUid, local_uid);
+        escupdate_uid_copy(escupdateMaintAdapterUid, local_uid);
     }
     escupdateMaintAdapterTokenCounter = 0u;
+    /* A null ops is the fail-closed default: the gate clears every callback and
+     * refuses LOCK, ERASE, DATA, VERIFY, RUN and EXIT itself, so no stub set of
+     * our own is needed to say the same thing twice. */
     escupdate_maint_init(&escupdateMaintAdapterGate,
                          escupdateMaintAdapterUid,
                          escupdateMaintAdapterNode,
-                         ops != 0 ? ops : &escupdateMaintAdapterStubOps);
+                         ops);
     escupdateMaintAdapterReady = 1u;
 }
 
@@ -315,7 +240,7 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
             ack->status = ESCBUS_MAINT_ERR_NODE;
             return ESCUPDATE_MAINT_ADAPTER_ACK;
         }
-        escupdateMaintAdapterClearMessage(&msg);
+        escupdate_maint_adapter_clear_message(&msg);
         msg.kind = ESCUPDATE_KIND_LOCK;
         msg.node = node;
         result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg,
@@ -335,7 +260,7 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
                                        hello.uid);
         ack->status = escupdateMaintAdapterStatus(result, request);
         if (result == ESCUPDATE_MAINT_OK) {
-            escupdateMaintAdapterCopyUid(ack->uid, escupdateMaintAdapterUid);
+            escupdate_uid_copy(ack->uid, escupdateMaintAdapterUid);
         }
         return ESCUPDATE_MAINT_ADAPTER_ACK;
 
@@ -347,10 +272,10 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
             ack->status = ESCBUS_MAINT_ERR_NODE;
             return ESCUPDATE_MAINT_ADAPTER_ACK;
         }
-        escupdateMaintAdapterClearMessage(&msg);
+        escupdate_maint_adapter_clear_message(&msg);
         msg.kind = ESCUPDATE_KIND_ENTER;
         msg.node = enter.node;
-        escupdateMaintAdapterCopyUid(msg.uid, enter.uid);
+        escupdate_uid_copy(msg.uid, enter.uid);
         msg.nonce = enter.nonce;
         issued_token = escupdateMaintAdapterNextToken(enter.nonce);
         result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg, 0,
@@ -362,7 +287,7 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
                 ack->status = ESCBUS_MAINT_ERR_TOKEN;
             } else {
                 ack->token = session->token;
-                escupdateMaintAdapterCopyUid(ack->uid,
+                escupdate_uid_copy(ack->uid,
                                              escupdateMaintAdapterUid);
             }
         }
@@ -372,7 +297,7 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
         if (escbus_maint_decode_erase(frame->payload, frame->len, &erase) == 0u) {
             return ESCUPDATE_MAINT_ADAPTER_IGNORED;
         }
-        escupdateMaintAdapterClearMessage(&msg);
+        escupdate_maint_adapter_clear_message(&msg);
         msg.kind = ESCUPDATE_KIND_ERASE_APP;
         msg.node = frame->dst;
         msg.token = erase.token;
@@ -384,13 +309,18 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
                                         0u, 0u);
         ack->status = escupdateMaintAdapterStatus(result, request);
         escupdateMaintAdapterEchoToken(ack, ack->status);
+        /* A staged erase answers this request again from the poll loop, so the
+         * SEQ to echo is kept whether or not there are pages left.  `series`
+         * stays 0 here: only the caller that drives bootloader_iap knows the
+         * page count. */
+        escupdateMaintAdapterEraseSeq = frame->seq;
         return ESCUPDATE_MAINT_ADAPTER_ACK;
 
     case ESCBUS_TYPE_MAINT_DATA:
         if (escbus_maint_decode_data(frame->payload, frame->len, &block) == 0u) {
             return ESCUPDATE_MAINT_ADAPTER_IGNORED;
         }
-        escupdateMaintAdapterClearMessage(&msg);
+        escupdate_maint_adapter_clear_message(&msg);
         msg.kind = ESCUPDATE_KIND_DATA;
         msg.node = frame->dst;
         msg.token = block.token;
@@ -417,7 +347,7 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
                                       &issued_token) == 0u) {
             return ESCUPDATE_MAINT_ADAPTER_IGNORED;
         }
-        escupdateMaintAdapterClearMessage(&msg);
+        escupdate_maint_adapter_clear_message(&msg);
         msg.kind = (request == ESCBUS_TYPE_MAINT_VERIFY)
             ? ESCUPDATE_KIND_VERIFY : ESCUPDATE_KIND_RUN;
         msg.node = frame->dst;
@@ -432,7 +362,7 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
         if (escbus_maint_decode_empty(frame->payload, frame->len) == 0u) {
             return ESCUPDATE_MAINT_ADAPTER_IGNORED;
         }
-        escupdateMaintAdapterClearMessage(&msg);
+        escupdate_maint_adapter_clear_message(&msg);
         msg.kind = ESCUPDATE_KIND_ABORT;
         msg.node = frame->dst;
         result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg, 0,
@@ -451,4 +381,33 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
     default:
         return ESCUPDATE_MAINT_ADAPTER_IGNORED;
     }
+}
+
+/* ---- Staged ERASE ---- */
+
+uint8_t escupdate_maint_adapter_erasing(void)
+{
+    return escupdate_maint_erasing(&escupdateMaintAdapterGate);
+}
+
+escupdate_maint_adapter_result_t escupdate_maint_adapter_erase_step(
+    escbus_maint_ack_t *ack)
+{
+    escupdate_maint_result_t result;
+
+    if (escupdateMaintAdapterReady == 0u || ack == 0) {
+        return ESCUPDATE_MAINT_ADAPTER_IGNORED;
+    }
+    if (escupdate_maint_erasing(&escupdateMaintAdapterGate) == 0u) {
+        return ESCUPDATE_MAINT_ADAPTER_IGNORED;
+    }
+    result = escupdate_maint_erase_step(&escupdateMaintAdapterGate, 0);
+
+    escupdateMaintAdapterClearAck(ack);
+    ack->request = ESCBUS_TYPE_MAINT_ERASE;
+    ack->node = escupdateMaintAdapterNode;
+    ack->request_seq = escupdateMaintAdapterEraseSeq;
+    ack->status = escupdateMaintAdapterStatus(result, ESCBUS_TYPE_MAINT_ERASE);
+    escupdateMaintAdapterEchoToken(ack, ack->status);
+    return ESCUPDATE_MAINT_ADAPTER_ACK;
 }

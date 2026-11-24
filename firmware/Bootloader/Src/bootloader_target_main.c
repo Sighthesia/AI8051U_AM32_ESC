@@ -37,15 +37,24 @@
  *      so does every injected flash call, because one application erase is one
  *      flash command per 512-byte page and one session is hundreds of them.
  *
+ * Where the mailbox is written (the half that is not in this image):
+ *
+ *   The loader only consumes the warm-hand-off mailbox.  The writer runs in the
+ *   BootApp image: firmware/Src/escbus_app.c calls
+ *   bootloader_handoff_mailbox_write() after an accepted ENTER and then
+ *   bootloader_soft_reset(), under ESC_BUS_BOOTAPP_MAINT (the profile
+ *   build_release_images.py builds).  That is why step 4 above can find an
+ *   entry at all: the BootApp answered ENTER, armed the mailbox and reset into
+ *   this loader, and the replay here re-sends the ENTER acknowledgement the
+ *   flight controller is still waiting for.  Neither half is optional -- a
+ *   loader that ignored the record would turn every BootApp->loader reset into
+ *   a lost handshake.
+ *
  * What is deliberately NOT wired here yet:
  *
- *   - Nothing calls bootloader_handoff_mailbox_write() in the target.  The
- *     writer exists and is host-tested, but no target path has been approved
- *     to arm a warm hand-off yet, so the mailbox is consumed and never filled
- *     on the device.  A mailbox that is never written is a cold boot every
- *     cycle, which is the fail-closed direction.
- *   - Nothing calls bootloader_soft_reset().  The loader either transfers to a
- *     verified application or stays in the loader; it does not reset itself.
+ *   - Nothing in THIS image calls bootloader_handoff_mailbox_write() or
+ *     bootloader_soft_reset().  The loader either transfers to a verified
+ *     application or stays in the loader; it does not reset itself.
  *   - The R2 trampoline table (bootloader_vectors.a51) is not referenced from
  *     here.  It is placed by the linker at the fixed hardware slots and is only
  *     reachable once the application runs with interrupts enabled; the loader
@@ -119,21 +128,6 @@ static void bootloader_target_handoff_app(void *context)
      * has already been started once. */
     bootloader_handoff_jump();
     bootloader_target_park();
-}
-
-/* PROV_ASSIGN: only esc_node_config_save() may touch [0xFFFA00, 0xFFFC00), and
- * it erases, programs and reads the whole page back before reporting success. */
-static uint8_t bootloader_target_save_node_id(void *context, uint8_t node_id)
-    ESCUPDATE_C251_REENTRANT
-{
-    (void)context;
-    if (esc_node_config_save(node_id) != 0u) {
-        return 0u;
-    }
-    /* Tag the failure with the step that refused, so the ACK distinguishes an
-     * erase from a program or a verify failure. */
-    /* Failure: 0x80 marks "not durable", the low nibble names the step. */
-    return (uint8_t)(esc_node_config_last_step | 0x80u);
 }
 
 /* ---- Flash with a fed watchdog ---- */
@@ -243,7 +237,13 @@ void main(void)
     io.confirm_outputs_safe = bootloader_target_confirm_outputs_safe;
     io.tx_frame = bootloader_target_tx_frame;
     io.handoff_app = bootloader_target_handoff_app;
-    io.save_node_id = bootloader_target_save_node_id;
+    /* PROV_ASSIGN binds the address for this session only; nothing here writes
+     * the identity page.  The node id used to be written through
+     * esc_node_config_save(), which hung this part (see the ASSIGN comment in
+     * bootloader_runtime.c) and was left wired here while the runtime stopped
+     * calling it.  The field stays null so the 675-byte identity-page writer is
+     * not linked into a 20 480-byte window that cannot hold it. */
+    io.save_node_id = 0;
     io.led_set = 0;
 
     bootloader_runtime_init(&bootloaderTargetRuntime, local_node, uid, 0ul, &io,

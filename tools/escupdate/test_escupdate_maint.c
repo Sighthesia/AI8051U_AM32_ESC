@@ -166,16 +166,24 @@ static escupdate_maint_io_result_t fixture_safe_outputs(void *context)
         ? ESCUPDATE_MAINT_IO_DURABLE : ESCUPDATE_MAINT_IO_FAILED);
 }
 
+/* The gate's erase callback erases one page per call.  This fixture keeps the
+ * blocking shape (whole window, *done = 1) so the gate tests below still see a
+ * single completed ERASE; the staged page-by-page path is the loader runtime's
+ * and is covered in test_bootloader_runtime.c. */
 static escupdate_maint_io_result_t fixture_erase_app(void *context,
                                                      uint16_t image_length,
                                                      uint32_t image_crc32,
                                                      uint32_t target_origin,
-                                                     uint16_t image_abi)
+                                                     uint16_t image_abi,
+                                                     uint8_t *done)
 {
     maint_fixture_t *state;
 
     state = (maint_fixture_t *)context;
     state->erase_calls++;
+    if (done != 0) {
+        *done = 0u;
+    }
     state->last_image_length = image_length;
     state->last_image_crc32 = image_crc32;
     fixture_order(ORDER_ERASE);
@@ -194,6 +202,9 @@ static escupdate_maint_io_result_t fixture_erase_app(void *context,
     }
     if (iap_erase_app(&state->model) != IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
+    }
+    if (done != 0) {
+        *done = 1u;
     }
     return ESCUPDATE_MAINT_IO_DURABLE;
 }

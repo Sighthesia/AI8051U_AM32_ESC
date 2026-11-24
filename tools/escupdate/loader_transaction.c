@@ -79,18 +79,23 @@ static escupdate_maint_io_result_t loader_transaction_safe_outputs(
  * second update cannot reuse the previous generation.  DURABLE is returned
  * only when the invalidation readback and the whole app erase succeeded.
  */
+/* The gate's erase callback erases one page per call; this composition keeps
+ * the blocking shape (whole window, *done = 1) because its tests assert one
+ * finished ERASE.  The staged page-by-page path is covered by the loader
+ * runtime suite in test_bootloader_runtime.c. */
 static escupdate_maint_io_result_t loader_transaction_erase_app(
     void *context, uint16_t image_length, uint32_t image_crc32,
-    uint32_t target_origin, uint16_t image_abi)
+    uint32_t target_origin, uint16_t image_abi, uint8_t *done)
 {
     loader_transaction_t *transaction;
     escupdate_manifest_t current;
     escupdate_manifest_t pending;
 
     transaction = (loader_transaction_t *)context;
-    if (transaction == 0) {
+    if (transaction == 0 || done == 0) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
+    *done = 0u;
 
     /* The old image is about to be destroyed: any earlier RUN permission is
      * no longer a statement about what is on flash. */
@@ -116,6 +121,7 @@ static escupdate_maint_io_result_t loader_transaction_erase_app(
     if (iap_erase_app(&transaction->model) != IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
+    *done = 1u;
     return ESCUPDATE_MAINT_IO_DURABLE;
 }
 

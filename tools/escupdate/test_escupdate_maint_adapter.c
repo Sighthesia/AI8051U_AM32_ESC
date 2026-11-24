@@ -138,13 +138,18 @@ static escupdate_maint_io_result_t fixture_erase_app(void *context,
                                                      uint16_t image_length,
                                                      uint32_t image_crc32,
                                                      uint32_t target_origin,
-                                                     uint16_t image_abi)
+                                                     uint16_t image_abi,
+                                                     uint8_t *done)
 {
     adapter_fixture_t *state;
 
     iap_result_t result;
 
     state = (adapter_fixture_t *)context;
+    if (done == 0) {
+        return ESCUPDATE_MAINT_IO_FAILED;
+    }
+    *done = 0u;
     state->erase_calls++;
     state->last_image_length = image_length;
     state->last_image_crc32 = image_crc32;
@@ -173,6 +178,7 @@ static escupdate_maint_io_result_t fixture_erase_app(void *context,
     if (result != IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
+    *done = 1u;
     return ESCUPDATE_MAINT_IO_DURABLE;
 }
 

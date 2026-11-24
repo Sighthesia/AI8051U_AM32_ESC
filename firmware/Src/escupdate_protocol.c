@@ -9,8 +9,7 @@
 
 #include "escupdate_protocol.h"
 
-static uint8_t escupdate_uid_matches(const uint8_t *left,
-                                     const uint8_t *right)
+uint8_t escupdate_uid_matches(const uint8_t *left, const uint8_t *right)
 {
     uint8_t index;
 
@@ -20,6 +19,27 @@ static uint8_t escupdate_uid_matches(const uint8_t *left,
         }
     }
     return 1u;
+}
+
+void escupdate_uid_copy(uint8_t *destination, const uint8_t *source)
+{
+    uint8_t index;
+
+    for (index = 0u; index < 7u; index++) {
+        destination[index] = source[index];
+    }
+}
+
+uint8_t escupdate_uid_is_zero(const uint8_t uid[7])
+{
+    uint8_t combined;
+    uint8_t index;
+
+    combined = 0u;
+    for (index = 0u; index < 7u; index++) {
+        combined = (uint8_t)(combined | uid[index]);
+    }
+    return (uint8_t)(combined == 0u ? 1u : 0u);
 }
 
 static uint16_t escupdate_read_le16(const uint8_t *raw)

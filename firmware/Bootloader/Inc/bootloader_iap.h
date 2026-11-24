@@ -109,6 +109,34 @@
  * 8051 data/edata budget, large enough to keep the call count bounded. */
 #define BOOTLOADER_IAP_READ_BLOCK_BYTES     32u
 
+/*
+ * ERASE progress on the wire, and why it shares the ACK's series byte.
+ *
+ * A whole-window erase is 83 page commands, so the loader runs it one page per
+ * poll and answers after each page instead of going silent until the last one.
+ * The maintenance ACK's existing `series` byte carries that progress; no new
+ * TYPE and no new status code exists for it.  The two meanings never collide
+ * because they are separated by `status`:
+ *
+ *   status ACCEPTED, series 1..BOOTLOADER_IAP_APP_PAGES
+ *       pages erased so far since this ERASE began; the window is not yet
+ *       fully erased and the next poll erases the next page.
+ *   status ACCEPTED, series 0
+ *       terminal: every page of the window was erased and read back.
+ *   status MAINT_ERR_IO, series BOOTLOADER_IAP_STEP_*
+ *       terminal: the page named by the step code failed; the session is
+ *       locked down and no further page is erased.
+ *
+ * Counting pages (rather than naming the next page) keeps "0" free for the
+ * terminal ACK, which is what the flight controller's ERASE matcher keys on.
+ * The counter is 8 bits because the window is 83 pages; the value is written
+ * through BOOTLOADER_IAP_ERASE_SERIES().
+ */
+#define BOOTLOADER_IAP_APP_PAGES             \
+    ((uint16_t)((ESCUPDATE_APP_LIMIT - ESCUPDATE_APP_ORIGIN) \
+                / BOOTLOADER_IAP_PAGE_BYTES))
+#define BOOTLOADER_IAP_ERASE_SERIES(pages_done)  ((uint8_t)((pages_done) & 0xFFu))
+
 typedef enum bootloader_iap_result {
     BOOTLOADER_IAP_OK = 0,
     BOOTLOADER_IAP_ERR_ARGUMENT,   /* null pointer or missing backend callback */
@@ -156,6 +184,11 @@ typedef struct bootloader_iap {
     /* Set only by a successful manifest invalidation readback; cleared by
      * init, by every invalidation attempt and by every commit attempt. */
     uint8_t armed;
+    /* Staged whole-window erase: the next application page to erase and
+     * whether one is in progress.  Both are cleared by any failure, so a
+     * half-erased window is never resumed by a later request. */
+    uint8_t erasing;
+    uint32_t erase_page;
 } bootloader_iap_t;
 
 /* ---- Pure address policy (no backend access) ---- */
@@ -200,9 +233,10 @@ void bootloader_iap_init(bootloader_iap_t *iap,
 uint8_t bootloader_iap_armed(const bootloader_iap_t *iap);
 
 /* Last BOOTLOADER_IAP_STEP_* failure code.  Written only by the sequencing
- * module and read by the loader runtime for the ERASE ACK's series byte.
- * The loader window is full, so this is one shared byte instead of an
- * accessor call. */
+ * module and read by the loader runtime for the ERASE ACK's series byte: it is
+ * what a refused (status MAINT_ERR_IO) ERASE answer carries, while an ACCEPTED
+ * answer carries the progress count above.  The loader window is full, so this
+ * is one shared byte instead of an accessor call. */
 extern uint8_t bootloader_iap_last_flash_error;
 
 /*
@@ -221,8 +255,31 @@ bootloader_iap_result_t bootloader_iap_manifest_invalidate(
  * erased window must not be written until a new invalidation is confirmed.
  * A request refused by the address policy did not reach the flash and leaves
  * the latch unchanged.
+ *
+ * This is the blocking form, kept for callers that do not need progress; it is
+ * exactly begin() followed by step() until *more is 0.
  */
 bootloader_iap_result_t bootloader_iap_erase_app(bootloader_iap_t *iap);
+
+/*
+ * Staged form of the same erase.  begin() only sets the cursor to the first
+ * application page and touches no flash, so the caller can report progress
+ * between pages; it requires the invalidation latch and clears the cursor of
+ * any earlier attempt (a stale cursor must never be resumed).
+ *
+ * step() erases the single page under the cursor, reads it back and requires
+ * 0xFF, then advances.  *more is 1 while at least one page is still to be
+ * erased.  A failed erase or readback clears `erasing` and revokes the latch
+ * exactly like the blocking form, so no further page is erased.
+ */
+bootloader_iap_result_t bootloader_iap_erase_app_begin(bootloader_iap_t *iap);
+bootloader_iap_result_t bootloader_iap_erase_app_step(bootloader_iap_t *iap,
+                                                      uint8_t *more);
+
+/* Pages already erased by the staged erase in progress: 0 before the first
+ * page and BOOTLOADER_IAP_APP_PAGES once the window is complete.  This is the
+ * value the ERASE ACK's series byte carries (see above). */
+uint16_t bootloader_iap_erase_pages_done(const bootloader_iap_t *iap);
 
 /*
  * Program exactly `length` application bytes and read them back.  Requires the

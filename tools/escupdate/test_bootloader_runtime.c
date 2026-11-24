@@ -129,6 +129,10 @@ static uint32_t program_calls;
 static uint32_t read_calls;
 static uint32_t erase_fail_next;
 static uint32_t erase_readback_fail_next;
+/* Fail the Nth application page erase, counting from 1: the staged erase has to
+ * be provable at a page inside the window, not only on its first page. */
+static uint32_t erase_fail_at_page;
+static uint32_t erase_app_page_calls;
 static uint32_t program_fail_next;
 static uint32_t read_fail_next;
 static uint32_t read_fail_after_commit_marker;
@@ -180,10 +184,16 @@ static uint8_t flash_erase_page(void *context, uint32_t page_address)
         illegal_write_calls++;
         return BOOTLOADER_IAP_STEP_GUARD;
     }
-    if (page_address != BOOTLOADER_IAP_MANIFEST_ADDRESS
-        && erase_fail_next != 0ul) {
-        erase_fail_next--;
-        return BOOTLOADER_IAP_STEP_ERASE_REJECTED;
+    if (page_address != BOOTLOADER_IAP_MANIFEST_ADDRESS) {
+        erase_app_page_calls++;
+        if (erase_fail_at_page != 0ul
+            && erase_app_page_calls == erase_fail_at_page) {
+            return BOOTLOADER_IAP_STEP_ERASE_REJECTED;
+        }
+        if (erase_fail_next != 0ul) {
+            erase_fail_next--;
+            return BOOTLOADER_IAP_STEP_ERASE_REJECTED;
+        }
     }
     for (index = 0ul; index < BOOTLOADER_IAP_PAGE_BYTES; index++) {
         flash_at(page_address)[index] = 0xFFu;
@@ -410,6 +420,8 @@ static void flash_reset(void)
     read_calls = 0ul;
     erase_fail_next = 0ul;
     erase_readback_fail_next = 0ul;
+    erase_fail_at_page = 0ul;
+    erase_app_page_calls = 0ul;
     program_fail_next = 0ul;
     read_fail_after_commit_marker = 0ul;
     illegal_write_calls = 0ul;
@@ -893,7 +905,58 @@ static uint16_t peer_handshake(uint16_t nonce)
     return token;
 }
 
-/* Send ERASE with a full declaration. */
+/*
+ * Drive the staged erase the way the loader's poll loop does: one page and one
+ * ACK per poll, until the terminal answer (ACCEPTED with series 0) arrives.
+ *
+ * Returns the number of progress answers seen after the ERASE answer itself,
+ * and leaves the last decoded answer in `reply`.  A refused page stops the loop
+ * with the MAINT_ERR_IO answer already decoded, so the caller can assert its
+ * step code.
+ */
+static uint16_t peer_erase_drain(void)
+{
+    uint16_t progress;
+    uint8_t guard;
+
+    progress = 0u;
+    guard = 0u;
+    while (guard < 200u) {
+        guard++;
+        fixture.tx_len = 0u;
+        reply.count = 0u;
+        reply.bad = 0u;
+        (void)bootloader_runtime_poll(&runtime, clock_us);
+        if (fixture.tx_len == 0u) {
+            return progress;    /* the window is fully erased */
+        }
+        reply_decode();
+        if (reply.count != 1u || reply.bad != 0u) {
+            failures++;
+            printf("FAIL line %d: a progress poll sent %u answer(s)\n",
+                   __LINE__, (unsigned int)reply.count);
+            return progress;
+        }
+        if (reply.ack.request != ESCBUS_TYPE_MAINT_ERASE) {
+            failures++;
+            printf("FAIL line %d: a progress answer is not an ERASE ACK\n",
+                   __LINE__);
+            return progress;
+        }
+        if (reply.ack.status != ESCBUS_MAINT_STATUS_ACCEPTED) {
+            return progress;    /* a refused page: the caller checks `reply` */
+        }
+        if (reply.ack.series == 0u) {
+            return progress;    /* terminal answer */
+        }
+        progress++;
+    }
+    failures++;
+    printf("FAIL line %d: the staged erase did not terminate\n", __LINE__);
+    return progress;
+}
+
+/* Send ERASE with a full declaration and run the staged erase to completion. */
 static void peer_erase(uint16_t token, uint16_t length, uint32_t crc32,
                        uint32_t origin, uint16_t abi)
 {
@@ -902,6 +965,10 @@ static void peer_erase(uint16_t token, uint16_t length, uint32_t crc32,
     (void)payload_erase(payload, token, length, crc32, origin, abi);
     peer_request(ESCBUS_TYPE_MAINT_ERASE, payload,
                  (uint8_t)ESCBUS_MAINT_ERASE_LEN);
+    if (reply.count == 1u && reply.ack.status == ESCBUS_MAINT_STATUS_ACCEPTED
+        && reply.ack.series != 0u) {
+        (void)peer_erase_drain();
+    }
 }
 
 /* Send every DATA chunk of the test image.  Bounded by CHUNK_COUNT. */
@@ -1990,6 +2057,122 @@ static void test_erase_failure_step_code(void)
     CHECK_U8(reply.ack.series, BOOTLOADER_IAP_STEP_ERASE_READBACK);
 }
 
+/* ---- The staged application erase ----
+
+ * The window is 83 pages.  A whole-window erase must be observable as one
+ * answer per poll with `series` counting the pages already erased, and a page
+ * that fails must stop the erase, keep its step code in `series`, and leave the
+ * gate locked so every later request is answered ERR_STATE.
+ */
+static void test_erase_progress(void)
+{
+    uint8_t payload[ESCBUS_MAINT_ERASE_LEN];
+    uint16_t token;
+    uint16_t progress;
+
+    printf("-- staged erase progress and failure\n");
+
+    /* ---- every page: one ACK per poll, series 1..N then 0 ---- */
+    flash_reset();
+    image_build(ESCUPDATE_APP_ORIGIN, 1u);
+    runtime_start(0);
+    token = peer_handshake(SESSION_NONCE);
+
+    (void)payload_erase(payload, token, IMAGE_LENGTH, image_crc(),
+                        ESCUPDATE_APP_ORIGIN, ESCUPDATE_IMAGE_ABI);
+    peer_request(ESCBUS_TYPE_MAINT_ERASE, payload,
+                 (uint8_t)ESCBUS_MAINT_ERASE_LEN);
+    CHECK_U8(reply.count, 1u);
+    CHECK_U8(reply.ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+    /* One page is erased by the request itself, and it answers that page
+     * instead of disappearing until the whole window is done. */
+    CHECK_U8(reply.ack.series, 1u);
+    CHECK_U16((uint16_t)erase_app_page_calls, 1u);
+    CHECK_U32(erase_calls, 2ul);      /* manifest page + application page 1 */
+
+    progress = peer_erase_drain();
+    /* Pages 2..82 answer with their count; the page that completes the window
+     * answers series 0, so it is the terminal answer and not a progress one. */
+    CHECK_U16(progress, (uint16_t)(BOOTLOADER_IAP_APP_PAGES - 2u));
+    CHECK_U8(reply.ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(reply.ack.series, 0u);   /* terminal answer */
+    CHECK_U16((uint16_t)erase_app_page_calls,
+              (uint16_t)BOOTLOADER_IAP_APP_PAGES);
+    CHECK_U32(illegal_write_calls, 0ul);
+
+    /* The whole window really is erased and the session moved on to RECEIVING,
+     * so the first DATA block is accepted. */
+    {
+        uint8_t data[ESCBUS_MAINT_DATA_MAX_LEN];
+        uint8_t chunk_len;
+
+        chunk_len = (uint8_t)(IMAGE_LENGTH > 22u ? 22u : IMAGE_LENGTH);
+        (void)payload_data(data, token, 1u, 0ul, &image[0], chunk_len);
+        peer_request(ESCBUS_TYPE_MAINT_DATA, data,
+                     (uint8_t)(ESCBUS_MAINT_DATA_HEADER_LEN + chunk_len));
+        CHECK_U8(reply.ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+        CHECK_U8(reply.ack.series, 1u);   /* the DATA block sequence, unchanged */
+    }
+
+    /* ---- page 6 of 83 fails ---- */
+    flash_reset();
+    image_build(ESCUPDATE_APP_ORIGIN, 1u);
+    runtime_start(0);
+    token = peer_handshake(SESSION_NONCE);
+    erase_fail_at_page = 6ul;
+
+    (void)payload_erase(payload, token, IMAGE_LENGTH, image_crc(),
+                        ESCUPDATE_APP_ORIGIN, ESCUPDATE_IMAGE_ABI);
+    peer_request(ESCBUS_TYPE_MAINT_ERASE, payload,
+                 (uint8_t)ESCBUS_MAINT_ERASE_LEN);
+    CHECK_U8(reply.ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(reply.ack.series, 1u);
+
+    progress = peer_erase_drain();
+    /* Pages 2..5 answered with their count, page 6 refused. */
+    CHECK_U16(progress, 4u);
+    CHECK_U8(reply.ack.request, ESCBUS_TYPE_MAINT_ERASE);
+    CHECK_U8(reply.ack.status, ESCBUS_MAINT_ERR_IO);
+    CHECK_U8(reply.ack.series, BOOTLOADER_IAP_STEP_ERASE_REJECTED);
+    CHECK_U16((uint16_t)erase_app_page_calls, 6u);
+
+    /* Nothing more is erased and no further page is attempted. */
+    {
+        uint32_t calls_after = erase_app_page_calls;
+
+        fixture.tx_len = 0u;
+        (void)bootloader_runtime_poll(&runtime, clock_us);
+        CHECK_U8(fixture.tx_len, 0u);
+        CHECK_U32(erase_app_page_calls, calls_after);
+    }
+
+    /* Fail-closed: the session is locked, so DATA and a fresh ERASE are both
+     * refused with the state error and cost no flash call. */
+    {
+        uint8_t data[ESCBUS_MAINT_DATA_MAX_LEN];
+        uint32_t erase_before = erase_app_page_calls;
+        uint8_t chunk_len;
+
+        chunk_len = (uint8_t)(IMAGE_LENGTH > 22u ? 22u : IMAGE_LENGTH);
+        (void)payload_data(data, token, 1u, 0ul, &image[0], chunk_len);
+        peer_request(ESCBUS_TYPE_MAINT_DATA, data,
+                     (uint8_t)(ESCBUS_MAINT_DATA_HEADER_LEN + chunk_len));
+        CHECK_U8(reply.ack.status, ESCBUS_MAINT_ERR_STATE);
+
+        (void)payload_erase(payload, token, IMAGE_LENGTH, image_crc(),
+                            ESCUPDATE_APP_ORIGIN, ESCUPDATE_IMAGE_ABI);
+        peer_request(ESCBUS_TYPE_MAINT_ERASE, payload,
+                     (uint8_t)ESCBUS_MAINT_ERASE_LEN);
+        CHECK_U8(reply.ack.status, ESCBUS_MAINT_ERR_STATE);
+        CHECK_U32(erase_app_page_calls, erase_before);
+    }
+
+    /* And the loader never hands off, whatever the deadline says: the manifest
+     * was invalidated and the session holds the window. */
+    (void)bootloader_runtime_poll(&runtime, AFTER_DEADLINE);
+    CHECK_U32(fixture.handoff_calls, 0ul);
+}
+
 int main(void)
 {
     printf("bootloader runtime host tests\n");
@@ -1999,6 +2182,7 @@ int main(void)
     test_boot_decision();
     test_full_transfer();
     test_erase_failure_step_code();
+    test_erase_progress();
     test_warm_entry();
     test_pre_erase_refusal();
     test_post_commit_readback_failure();

@@ -84,15 +84,22 @@ typedef escupdate_maint_io_result_t (*escupdate_maint_safe_fn)(void *context)
     ESCUPDATE_C251_REENTRANT;
 
 /*
- * Invalidate the manifest, erase the application window and confirm the
- * erase.  image_crc32 is the expected full-image CRC carried by ERASE;
+ * Invalidate the manifest and start erasing the application window.
+ * image_crc32 is the expected full-image CRC carried by ERASE;
  * target_origin and image_abi are the already-checked declaration that the
- * pending manifest must record.  Return DURABLE only after the erase is
- * complete and readable back.
+ * pending manifest must record.
+ *
+ * The erase is staged: one call erases at most one page, so the caller can
+ * answer the flight controller between pages instead of going silent for the
+ * whole window.  Return DURABLE only when the page erased and read back, and
+ * set *done to 1 only when **no page is left**; *done == 0 means the window is
+ * still being erased and the gate is still in ESCUPDATE_STATE_ERASING.  The
+ * caller then advances it with escupdate_maint_erase_step().
  */
 typedef escupdate_maint_io_result_t (*escupdate_maint_erase_fn)(
     void *context, uint16_t image_length, uint32_t image_crc32,
-    uint32_t target_origin, uint16_t image_abi) ESCUPDATE_C251_REENTRANT;
+    uint32_t target_origin, uint16_t image_abi, uint8_t *done)
+    ESCUPDATE_C251_REENTRANT;
 
 /*
  * Program exactly `length` bytes at the absolute application address and read
@@ -252,6 +259,26 @@ escupdate_maint_result_t escupdate_maint_accept(
     const uint8_t *chunk,
     uint8_t chunk_len,
     uint16_t issued_token);
+
+/*
+ * 1 while an accepted ERASE has pages left to erase.  This is exactly the
+ * session state ESCUPDATE_STATE_ERASING: the first page moves the session there
+ * and only the page that completes the window moves it to RECEIVING, so a
+ * separate flag would be a second spelling of the same fact.  The caller must
+ * keep calling escupdate_maint_erase_step() until *done reports 1; DATA and
+ * every other update request are refused with ERR_STATE in the meantime.
+ */
+uint8_t escupdate_maint_erasing(const escupdate_maint_t *gate);
+
+/*
+ * Advance a staged erase by one page.  *done is set to 1 when the last page
+ * completed, which is also the moment the session moves to RECEIVING.  A
+ * failed page locks the gate down (session aborted to LOCKED, handshake
+ * cleared) and returns ERR_OPERATION; no further page is erased afterwards.
+ * With no erase in progress this returns ERR_STATE and touches nothing.
+ */
+escupdate_maint_result_t escupdate_maint_erase_step(escupdate_maint_t *gate,
+                                                    uint8_t *done);
 
 /*
  * Explicit maintenance exit.  Legal only in LOCKED with a fresh accepted

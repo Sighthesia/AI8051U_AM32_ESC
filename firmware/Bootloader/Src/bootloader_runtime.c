@@ -16,59 +16,6 @@
 
 /* ---- Small helpers ---- */
 
-static void bootloader_runtime_copy_uid(uint8_t *destination,
-                                        const uint8_t *source)
-{
-    uint8_t index;
-
-    for (index = 0u; index < 7u; index++) {
-        destination[index] = source[index];
-    }
-}
-
-static uint8_t bootloader_runtime_uid_is_zero(const uint8_t uid[7])
-{
-    uint8_t combined;
-    uint8_t index;
-
-    combined = 0u;
-    for (index = 0u; index < 7u; index++) {
-        combined = (uint8_t)(combined | uid[index]);
-    }
-    return (uint8_t)(combined == 0u ? 1u : 0u);
-}
-
-static uint8_t bootloader_runtime_uid_matches(const uint8_t *left,
-                                              const uint8_t *right)
-{
-    uint8_t index;
-
-    for (index = 0u; index < 7u; index++) {
-        if (left[index] != right[index]) {
-            return 0u;
-        }
-    }
-    return 1u;
-}
-
-static void bootloader_runtime_clear_message(escupdate_message_t *msg)
-{
-    uint8_t index;
-
-    msg->kind = ESCUPDATE_KIND_NONE;
-    msg->node = 0u;
-    for (index = 0u; index < 7u; index++) {
-        msg->uid[index] = 0u;
-    }
-    msg->nonce = 0u;
-    msg->token = 0u;
-    msg->sequence = 0u;
-    msg->offset = 0ul;
-    msg->length = 0u;
-    msg->target_origin = ESCUPDATE_APP_ORIGIN;
-    msg->image_abi = ESCUPDATE_IMAGE_ABI;
-}
-
 /*
  * Fill the constants of a synthetic request.  Only four parameters: C251 passes
  * non-reentrant arguments in registers and rejects a longer list with C62, and
@@ -136,50 +83,72 @@ static escupdate_maint_io_result_t bootloader_runtime_safe_outputs(
     return ESCUPDATE_MAINT_IO_DURABLE;
 }
 
+/*
+ * One slice of the application erase: the first call invalidates the manifest
+ * and erases page 1, every later call erases exactly one more page.  *done is 1
+ * only when the window is completely erased, so the caller can answer the
+ * flight controller between pages instead of going silent for the whole window.
+ */
 static escupdate_maint_io_result_t bootloader_runtime_erase_app(
     void *context, uint16_t image_length, uint32_t image_crc32,
-    uint32_t target_origin, uint16_t image_abi) ESCUPDATE_C251_REENTRANT
+    uint32_t target_origin, uint16_t image_abi, uint8_t *done)
+    ESCUPDATE_C251_REENTRANT
 {
     bootloader_runtime_t *runtime;
     escupdate_manifest_t current;
     escupdate_manifest_t pending;
+    uint8_t more;
 
     runtime = (bootloader_runtime_t *)context;
     bootloader_iap_last_flash_error = BOOTLOADER_IAP_STEP_GUARD;
-    if (runtime == 0) {
+    if (runtime == 0 || done == 0) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
+    *done = 0u;
 
     /* The old image is about to be destroyed, so any earlier RUN permission
      * no longer describes what is on flash. */
     runtime->run_pending = 0u;
 
-    /* A second update must not reuse the previous generation.  Only a record
-     * that decodes as committed carries one; anything else starts at 1. */
-    if (bootloader_iap_manifest_valid(&runtime->iap, &current)
-        == BOOTLOADER_IAP_OK) {
-        runtime->generation = (uint16_t)(current.generation + 1u);
-    } else {
-        runtime->generation = 1u;
-    }
-
-    pending.magic = ESCUPDATE_MANIFEST_MAGIC;
-    pending.abi = ESCUPDATE_MANIFEST_ABI;
-    pending.image_length = image_length;
-    pending.crc32 = image_crc32;
-    pending.generation = runtime->generation;
-    pending.target_origin = target_origin;
-    pending.image_abi = image_abi;
-
     /* Invalidate first, then erase: a durable prefix of an erase must never be
-     * reachable while a committed record still describes the old image. */
-    if (bootloader_iap_manifest_invalidate(&runtime->iap, &pending)
+     * reachable while a committed record still describes the old image.  Only
+     * the first slice does this; the cursor it leaves behind is what the later
+     * slices resume, and a failure clears it rather than resuming a half-erased
+     * window.
+     *
+     * A second update must not reuse the previous generation.  Only a record
+     * that decodes as committed carries one; anything else starts at 1. */
+    if (runtime->iap.erasing == 0u) {
+        if (bootloader_iap_manifest_valid(&runtime->iap, &current)
+            == BOOTLOADER_IAP_OK) {
+            runtime->generation = (uint16_t)(current.generation + 1u);
+        } else {
+            runtime->generation = 1u;
+        }
+
+        pending.magic = ESCUPDATE_MANIFEST_MAGIC;
+        pending.abi = ESCUPDATE_MANIFEST_ABI;
+        pending.image_length = image_length;
+        pending.crc32 = image_crc32;
+        pending.generation = runtime->generation;
+        pending.target_origin = target_origin;
+        pending.image_abi = image_abi;
+
+        if (bootloader_iap_manifest_invalidate(&runtime->iap, &pending)
+            != BOOTLOADER_IAP_OK) {
+            return ESCUPDATE_MAINT_IO_FAILED;
+        }
+        if (bootloader_iap_erase_app_begin(&runtime->iap)
+            != BOOTLOADER_IAP_OK) {
+            return ESCUPDATE_MAINT_IO_FAILED;
+        }
+    }
+    more = 0u;
+    if (bootloader_iap_erase_app_step(&runtime->iap, &more)
         != BOOTLOADER_IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
-    if (bootloader_iap_erase_app(&runtime->iap) != BOOTLOADER_IAP_OK) {
-        return ESCUPDATE_MAINT_IO_FAILED;
-    }
+    *done = (uint8_t)(more == 0u ? 1u : 0u);
     return ESCUPDATE_MAINT_IO_DURABLE;
 }
 
@@ -397,12 +366,12 @@ static void bootloader_runtime_hold_window(bootloader_runtime_t *runtime,
 {
     escupdate_message_t msg;
 
-    bootloader_runtime_clear_message(&msg);
+    escupdate_maint_adapter_clear_message(&msg);
     msg.kind = (kind == ESCBUS_TYPE_MAINT_LOCK) ? ESCUPDATE_KIND_LOCK
                                                 : ESCUPDATE_KIND_ENTER;
     msg.node = runtime->local_node;
     if (kind == ESCBUS_TYPE_MAINT_ENTER) {
-        bootloader_runtime_copy_uid(msg.uid, uid);
+        escupdate_uid_copy(msg.uid, uid);
         msg.nonce = nonce;
     }
     (void)boot_window_accept_message(&runtime->window, &msg, token, now_us);
@@ -488,7 +457,7 @@ static uint8_t bootloader_runtime_warm_enter(
     escbus_maint_ack_t ack;
     uint8_t index;
 
-    if (bootloader_runtime_uid_is_zero(runtime->local_uid) != 0u) {
+    if (escupdate_uid_is_zero(runtime->local_uid) != 0u) {
         return 0u;
     }
     if (entry->node != runtime->local_node) {
@@ -497,7 +466,7 @@ static uint8_t bootloader_runtime_warm_enter(
     if (entry->nonce == 0u) {
         return 0u;
     }
-    if (bootloader_runtime_uid_matches(entry->uid, runtime->local_uid) == 0u) {
+    if (escupdate_uid_matches(entry->uid, runtime->local_uid) == 0u) {
         return 0u;
     }
 
@@ -691,7 +660,7 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
     }
     /* A part whose CHIPID reads as all zero cannot be told apart from any other
      * such part, so it must not announce, acknowledge or accept an identity. */
-    if (bootloader_runtime_uid_is_zero(runtime->local_uid) != 0u) {
+    if (escupdate_uid_is_zero(runtime->local_uid) != 0u) {
         return 0u;
     }
 
@@ -721,7 +690,7 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
         }
         /* Another node's identity: silence, not an error answer.  Answering
          * would tell the flight controller that a stranger is present. */
-        if (bootloader_runtime_uid_matches(identify.uid, runtime->local_uid)
+        if (escupdate_uid_matches(identify.uid, runtime->local_uid)
             == 0u) {
             return 0u;
         }
@@ -742,7 +711,7 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
             == 0u) {
             return 0u;
         }
-        if (bootloader_runtime_uid_matches(assign.uid, runtime->local_uid)
+        if (escupdate_uid_matches(assign.uid, runtime->local_uid)
             == 0u) {
             return 0u;
         }
@@ -927,6 +896,16 @@ uint8_t bootloader_runtime_feed_byte(bootloader_runtime_t *runtime,
     if (result != ESCUPDATE_MAINT_ADAPTER_ACK) {
         return 0u;
     }
+    /* The ERASE answer is a progress answer when the window still has pages:
+     * ACCEPTED with the count of erased pages in `series`.  A refused erase
+     * keeps its BOOTLOADER_IAP_STEP_* code there instead (see bootloader_iap.h).
+     */
+    if (frame.type == ESCBUS_TYPE_MAINT_ERASE
+        && ack.status == ESCBUS_MAINT_STATUS_ACCEPTED
+        && escupdate_maint_adapter_erasing() != 0u) {
+        ack.series = BOOTLOADER_IAP_ERASE_SERIES(
+            bootloader_iap_erase_pages_done(&runtime->iap));
+    }
 
     if (runtime->window.state == BOOT_WINDOW_WAITING) {
         if (bootloader_runtime_apply_hold(runtime, &frame, &ack, now_us)
@@ -962,6 +941,43 @@ uint8_t bootloader_runtime_feed_byte(bootloader_runtime_t *runtime,
     return sent;
 }
 
+/*
+ * One erased page and one ACK per poll, so the flight controller hears from the
+ * node between pages instead of after the whole window.  A failed page answers
+ * MAINT_ERR_IO with the step code and the gate is already locked down, so
+ * nothing more is erased and every later request is refused with ERR_STATE.
+ */
+static uint8_t bootloader_runtime_service_erase(bootloader_runtime_t *runtime,
+                                                uint32_t now_us)
+{
+    escbus_maint_ack_t ack;
+
+    /* The adapter itself reports IGNORED when no erase is in flight, so this
+     * does not need a second query of the same fact. */
+    if (escupdate_maint_adapter_erase_step(&ack)
+        != ESCUPDATE_MAINT_ADAPTER_ACK) {
+        return 0u;
+    }
+    /* Pages still to erase: ACCEPTED with the count so far.  The page that
+     * finished the window leaves the gate out of ERASING, and that answer
+     * carries series 0 -- the terminal one.  A refused page needs nothing here:
+     * bootloader_runtime_encode_ack() puts the failure step code in the same
+     * byte for every ERASE answer whose status is MAINT_ERR_IO. */
+    if (ack.status == ESCBUS_MAINT_STATUS_ACCEPTED) {
+        ack.series = (escupdate_maint_adapter_erasing() != 0u)
+            ? BOOTLOADER_IAP_ERASE_SERIES(
+                  bootloader_iap_erase_pages_done(&runtime->iap))
+            : 0u;
+    }
+    if (bootloader_runtime_encode_ack(runtime, &ack) == 0u) {
+        /* Never put a malformed acknowledgement on the wire; lock down. */
+        escupdate_maint_adapter_link_lost();
+        return 0u;
+    }
+    runtime->last_activity_us = now_us;
+    return bootloader_runtime_transmit(runtime);
+}
+
 /* ---- Scheduled poll ---- */
 
 boot_window_state_t bootloader_runtime_poll(bootloader_runtime_t *runtime,
@@ -976,6 +992,9 @@ boot_window_state_t bootloader_runtime_poll(bootloader_runtime_t *runtime,
     /* Scheduled provisioning first: the slot-delayed announcement and the
      * identification blink are both deadlines, not reactions to a byte. */
     bootloader_runtime_service_prov(runtime, now_us);
+
+    /* Then one page of an erase in progress, if any. */
+    (void)bootloader_runtime_service_erase(runtime, now_us);
 
     state = boot_window_poll(&runtime->window, now_us);
 

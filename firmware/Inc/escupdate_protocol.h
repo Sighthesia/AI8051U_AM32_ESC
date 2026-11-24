@@ -251,6 +251,19 @@ void escupdate_session_init(escupdate_session_t *state,
                             uint8_t local_node);
 
 /*
+ * 1 only when all seven UID bytes are equal, with the same early exit every
+ * caller used.  One spelling of the comparison: the gate, the protocol session
+ * and the loader engine all need it, and three identical loops cost 120 bytes
+ * of a 20 480-byte window for nothing.
+ */
+uint8_t escupdate_uid_matches(const uint8_t *left, const uint8_t *right);
+
+/* Copy all seven UID bytes; 1 only when all seven are zero.  Same reason as
+ * above: four byte-identical copies of each loop were linked into the loader. */
+void escupdate_uid_copy(uint8_t *destination, const uint8_t *source);
+uint8_t escupdate_uid_is_zero(const uint8_t uid[7]);
+
+/*
  * Apply one semantic message.  The returned result is OK only when the
  * requested transition was accepted; *action then names the operation the
  * caller should perform.  A rejected message leaves the session unchanged.

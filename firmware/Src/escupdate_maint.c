@@ -21,19 +21,6 @@ static uint8_t escupdate_maint_uid_valid(const uint8_t uid[7])
     return (uint8_t)(any != 0u ? 1u : 0u);
 }
 
-static uint8_t escupdate_maint_uid_matches(const uint8_t *left,
-                                           const uint8_t *right)
-{
-    uint8_t index;
-
-    for (index = 0u; index < 7u; index++) {
-        if (left[index] != right[index]) {
-            return 0u;
-        }
-    }
-    return 1u;
-}
-
 static uint8_t escupdate_maint_node_valid(uint8_t node)
 {
     return (uint8_t)(node >= 1u && node <= 6u);
@@ -224,7 +211,7 @@ escupdate_maint_result_t escupdate_maint_hello(escupdate_maint_t *gate,
     if (escupdate_maint_uid_valid(uid) == 0u) {
         return ESCUPDATE_MAINT_ERR_UID;
     }
-    if (escupdate_maint_uid_matches(uid, gate->session.local_uid) == 0u) {
+    if (escupdate_uid_matches(uid, gate->session.local_uid) == 0u) {
         return ESCUPDATE_MAINT_ERR_UID;
     }
     return ESCUPDATE_MAINT_OK;
@@ -267,11 +254,55 @@ static escupdate_maint_result_t escupdate_maint_accept_lock(
     return ESCUPDATE_MAINT_OK;
 }
 
+/*
+ * One page of the application erase, shared by the ERASE request itself and by
+ * every later poll.  A failed page locks the gate down, so no further page is
+ * erased and every later request is refused with ERR_STATE.  *done is set to 1
+ * only by the page that completes the window.
+ */
+static escupdate_maint_result_t escupdate_maint_erase_slice(
+    escupdate_maint_t *gate, uint8_t *done)
+{
+    escupdate_result_t result;
+    uint8_t finished;
+
+    if (done != 0) {
+        *done = 0u;
+    }
+    if (gate->ops.erase_app == 0) {
+        escupdate_maint_lock_down(gate);
+        return ESCUPDATE_MAINT_ERR_OPERATION;
+    }
+    finished = 0u;
+    if (gate->ops.erase_app(gate->ops.context,
+                            gate->session.image_length,
+                            gate->session.image_crc32,
+                            gate->session.target_origin,
+                            gate->session.image_abi, &finished)
+        != ESCUPDATE_MAINT_IO_DURABLE) {
+        escupdate_maint_lock_down(gate);
+        return ESCUPDATE_MAINT_ERR_OPERATION;
+    }
+    if (finished == 0u) {
+        return ESCUPDATE_MAINT_OK;
+    }
+    result = escupdate_session_mark_erased(&gate->session);
+    if (result != ESCUPDATE_OK) {
+        escupdate_maint_lock_down(gate);
+        return ESCUPDATE_MAINT_ERR_STATE;
+    }
+    if (done != 0) {
+        *done = 1u;
+    }
+    return ESCUPDATE_MAINT_OK;
+}
+
 static escupdate_maint_result_t escupdate_maint_accept_erase(
     escupdate_maint_t *gate, const escupdate_message_t *msg)
 {
     escupdate_action_t action;
     escupdate_result_t result;
+    uint8_t done;
 
     /*
      * The declaration is checked before the session accepts ERASE.  That call
@@ -293,26 +324,30 @@ static escupdate_maint_result_t escupdate_maint_accept_erase(
         escupdate_maint_lock_down(gate);
         return ESCUPDATE_MAINT_ERR_STATE;
     }
-    if (gate->ops.erase_app == 0) {
-        escupdate_maint_lock_down(gate);
-        return ESCUPDATE_MAINT_ERR_OPERATION;
+    /* One page per call: the answer to this ERASE reports the first page and
+     * the session stays in ERASING until escupdate_maint_erase_step() has
+     * erased the rest, so no DATA is authorized against a half-erased window. */
+    return escupdate_maint_erase_slice(gate, &done);
+}
+
+uint8_t escupdate_maint_erasing(const escupdate_maint_t *gate)
+{
+    if (gate == 0) {
+        return 0u;
     }
-    /* msg->offset carried the expected image CRC32, not an address. */
-    if (gate->ops.erase_app(gate->ops.context,
-                            gate->session.image_length,
-                            gate->session.image_crc32,
-                            gate->session.target_origin,
-                            gate->session.image_abi)
-        != ESCUPDATE_MAINT_IO_DURABLE) {
-        escupdate_maint_lock_down(gate);
-        return ESCUPDATE_MAINT_ERR_OPERATION;
+    return (uint8_t)(gate->session.state == ESCUPDATE_STATE_ERASING ? 1u : 0u);
+}
+
+escupdate_maint_result_t escupdate_maint_erase_step(escupdate_maint_t *gate,
+                                                    uint8_t *done)
+{
+    if (done != 0) {
+        *done = 0u;
     }
-    result = escupdate_session_mark_erased(&gate->session);
-    if (result != ESCUPDATE_OK) {
-        escupdate_maint_lock_down(gate);
+    if (gate == 0 || gate->session.state != ESCUPDATE_STATE_ERASING) {
         return ESCUPDATE_MAINT_ERR_STATE;
     }
-    return ESCUPDATE_MAINT_OK;
+    return escupdate_maint_erase_slice(gate, done);
 }
 
 static escupdate_maint_result_t escupdate_maint_accept_data(

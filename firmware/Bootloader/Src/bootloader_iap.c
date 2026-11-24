@@ -181,6 +181,8 @@ void bootloader_iap_init(bootloader_iap_t *iap,
     }
     iap->flash = flash;
     iap->armed = 0u;
+    iap->erasing = 0u;
+    iap->erase_page = ESCUPDATE_APP_ORIGIN;
 }
 
 uint8_t bootloader_iap_armed(const bootloader_iap_t *iap)
@@ -271,64 +273,118 @@ bootloader_iap_result_t bootloader_iap_manifest_invalidate(
 
 /* ---- Application erase and program ---- */
 
-/* Body of one erase attempt.  A failure is turned into a revoked latch by the
- * caller: a partially erased window must never be written on the strength of
- * the previous invalidation. */
-static bootloader_iap_result_t bootloader_iap_erase_app_body(
-    bootloader_iap_t *iap)
+/* Start a staged erase: no flash access, just a cursor at the first page.  It
+ * requires the invalidation latch, so a window with no confirmed invalidation
+ * can never be erased through the staged path either. */
+bootloader_iap_result_t bootloader_iap_erase_app_begin(bootloader_iap_t *iap)
 {
-    uint8_t block[BOOTLOADER_IAP_READ_BLOCK_BYTES];
-    uint32_t page;
-    uint32_t offset;
-
-    page = ESCUPDATE_APP_ORIGIN;
-    while (page < ESCUPDATE_APP_LIMIT) {
-        if (bootloader_iap_app_erase_page_ok(page) == 0u) {
-            return BOOTLOADER_IAP_ERR_PROTECTED;
-        }
-        bootloader_iap_last_flash_error =
-            iap->flash->erase_page(iap->flash->context, page);
-        if (bootloader_iap_last_flash_error != BOOTLOADER_IAP_STEP_OK) {
-            return BOOTLOADER_IAP_ERR_IO;
-        }
-        /* Read the whole page back before moving on: an erase that did not
-         * complete must not be reported as durable. */
-        offset = 0ul;
-        while (offset < BOOTLOADER_IAP_PAGE_BYTES) {
-            if (bootloader_iap_read_raw(
-                    iap, page + offset, block,
-                    (uint16_t)BOOTLOADER_IAP_READ_BLOCK_BYTES)
-                != BOOTLOADER_IAP_OK) {
-                bootloader_iap_record_error(BOOTLOADER_IAP_STEP_ERASE_READBACK);
-                return BOOTLOADER_IAP_ERR_READBACK;
-            }
-            if (bootloader_iap_bytes_erased(
-                    block, (uint16_t)BOOTLOADER_IAP_READ_BLOCK_BYTES) == 0u) {
-                bootloader_iap_record_error(BOOTLOADER_IAP_STEP_ERASE_READBACK);
-                return BOOTLOADER_IAP_ERR_READBACK;
-            }
-            offset += BOOTLOADER_IAP_READ_BLOCK_BYTES;
-        }
-        page += BOOTLOADER_IAP_PAGE_BYTES;
-    }
-    return BOOTLOADER_IAP_OK;
-}
-
-bootloader_iap_result_t bootloader_iap_erase_app(bootloader_iap_t *iap)
-{
-    bootloader_iap_result_t result;
-
     if (bootloader_iap_backend_ready(iap) == 0u) {
         return BOOTLOADER_IAP_ERR_ARGUMENT;
     }
     if (iap->armed == 0u) {
         return BOOTLOADER_IAP_ERR_NOT_ARMED;
     }
-    result = bootloader_iap_erase_app_body(iap);
-    if (bootloader_iap_failure_is_durable(result) != 0u) {
-        iap->armed = 0u;
+    iap->erasing = 1u;
+    iap->erase_page = ESCUPDATE_APP_ORIGIN;
+    return BOOTLOADER_IAP_OK;
+}
+
+/* One page of the staged whole-window erase.  A failure ends the erase and
+ * revokes the latch here, so a partially erased window is never resumed. */
+bootloader_iap_result_t bootloader_iap_erase_app_step(bootloader_iap_t *iap,
+                                                      uint8_t *more)
+{
+    bootloader_iap_result_t result;
+    uint8_t block[BOOTLOADER_IAP_READ_BLOCK_BYTES];
+    uint32_t page;
+    uint32_t offset;
+
+    if (more != 0) {
+        *more = 0u;
     }
-    return result;
+    if (bootloader_iap_backend_ready(iap) == 0u) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    if (iap->erasing == 0u || iap->erase_page >= ESCUPDATE_APP_LIMIT) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    page = iap->erase_page;
+    if (bootloader_iap_app_erase_page_ok(page) == 0u) {
+        result = BOOTLOADER_IAP_ERR_PROTECTED;
+    } else {
+        bootloader_iap_last_flash_error =
+            iap->flash->erase_page(iap->flash->context, page);
+        result = BOOTLOADER_IAP_OK;
+        if (bootloader_iap_last_flash_error != BOOTLOADER_IAP_STEP_OK) {
+            result = BOOTLOADER_IAP_ERR_IO;
+        }
+        /* Read the whole page back before moving on: an erase that did not
+         * complete must not be reported as durable. */
+        offset = 0ul;
+        while (result == BOOTLOADER_IAP_OK
+               && offset < BOOTLOADER_IAP_PAGE_BYTES) {
+            if (bootloader_iap_read_raw(
+                    iap, page + offset, block,
+                    (uint16_t)BOOTLOADER_IAP_READ_BLOCK_BYTES)
+                != BOOTLOADER_IAP_OK) {
+                bootloader_iap_record_error(BOOTLOADER_IAP_STEP_ERASE_READBACK);
+                result = BOOTLOADER_IAP_ERR_READBACK;
+            } else if (bootloader_iap_bytes_erased(
+                           block, (uint16_t)BOOTLOADER_IAP_READ_BLOCK_BYTES)
+                       == 0u) {
+                bootloader_iap_record_error(BOOTLOADER_IAP_STEP_ERASE_READBACK);
+                result = BOOTLOADER_IAP_ERR_READBACK;
+            } else {
+                offset += BOOTLOADER_IAP_READ_BLOCK_BYTES;
+            }
+        }
+    }
+    if (result != BOOTLOADER_IAP_OK) {
+        iap->erasing = 0u;
+        if (bootloader_iap_failure_is_durable(result) != 0u) {
+            iap->armed = 0u;
+        }
+        return result;
+    }
+    iap->erase_page = page + BOOTLOADER_IAP_PAGE_BYTES;
+    if (iap->erase_page < ESCUPDATE_APP_LIMIT) {
+        if (more != 0) {
+            *more = 1u;
+        }
+    } else {
+        iap->erasing = 0u;
+    }
+    return BOOTLOADER_IAP_OK;
+}
+
+/* The blocking form: the staging state is set up here and consumed by step(),
+ * so the two share one cursor and one set of checks. */
+bootloader_iap_result_t bootloader_iap_erase_app(bootloader_iap_t *iap)
+{
+    bootloader_iap_result_t result;
+    uint8_t more;
+
+    result = bootloader_iap_erase_app_begin(iap);
+    if (result != BOOTLOADER_IAP_OK) {
+        return result;
+    }
+    more = 1u;
+    while (more != 0u) {
+        result = bootloader_iap_erase_app_step(iap, &more);
+        if (result != BOOTLOADER_IAP_OK) {
+            return result;
+        }
+    }
+    return BOOTLOADER_IAP_OK;
+}
+
+uint16_t bootloader_iap_erase_pages_done(const bootloader_iap_t *iap)
+{
+    if (iap == 0 || iap->erase_page <= (uint32_t)ESCUPDATE_APP_ORIGIN) {
+        return 0u;
+    }
+    /* 512-byte pages, so the shift is exact and no library divide is needed. */
+    return (uint16_t)((iap->erase_page - (uint32_t)ESCUPDATE_APP_ORIGIN) >> 9);
 }
 
 /* Body of one program attempt.  A failed command, a durable prefix or a

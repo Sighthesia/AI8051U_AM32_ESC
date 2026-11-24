@@ -83,9 +83,10 @@
  *
  *   Three PROV requests are answered (PROV_DISCOVER, PROV_IDENTIFY,
  *   PROV_ASSIGN); the decisions live in the PROV section of
- *   bootloader_runtime.c.  The two hardware actions they need are injected like
- *   every other action: save_node_id writes and reads back the identity page,
- *   led_set drives the identification LED.
+ *   bootloader_runtime.c.  PROV_ASSIGN binds the address for this session only
+ *   and never touches the identity page -- writing it through the IAP hung this
+ *   part -- so the engine reads none of the io callbacks in the PROV section
+ *   except led_set, which drives the identification LED.
  */
 
 #ifndef BOOTLOADER_RUNTIME_H
@@ -139,11 +140,11 @@ typedef struct bootloader_runtime_io {
     void (*handoff_app)(void *context) ESCUPDATE_C251_REENTRANT;
 
     /*
-     * PROV_ASSIGN: erase, program and read back the identity page
-     * (esc_node_config_save on the target).  Return 1 only when the record was
-     * read back byte for byte.  A null callback refuses every assignment with
-     * PROV_ERR_FLASH, which is the fail-closed direction: without a way to make
-     * the identity durable, reporting PROV_OK would be a lie.
+     * Unused by this engine: no loader path calls it.  PROV_ASSIGN is
+     * session-scoped (see the PROV section of bootloader_runtime.c), so the
+     * field is left for a caller that wants a durable identity and the C251
+     * target leaves it null -- the only writer of that page, esc_node_config's
+     * save path, is then not linked into a window that cannot hold it.
      */
     uint8_t (*save_node_id)(void *context, uint8_t node_id)
         ESCUPDATE_C251_REENTRANT;

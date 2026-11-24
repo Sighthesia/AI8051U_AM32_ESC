@@ -89,6 +89,28 @@ uint8_t escupdate_maint_adapter_normal_allowed(void);
 /* 1 only in NORMAL: the caller may build/send TEL. */
 uint8_t escupdate_maint_adapter_telemetry_allowed(void);
 
+/*
+ * Staged ERASE, driven from the caller's poll loop.
+ *
+ * escupdate_maint_erasing() is 1 while an accepted ERASE still has pages to
+ * erase.  The caller then calls escupdate_maint_adapter_erase_step() once per
+ * poll and transmits the returned ACK: the same request TYPE and request SEQ as
+ * the ERASE it is answering, status ACCEPTED (or MAINT_ERR_IO on a failed
+ * page), the session token and no UID.  The `series` byte is left at 0 for the
+ * caller, which is the only layer that knows the page count or the failure
+ * step; see BOOTLOADER_IAP_ERASE_SERIES in bootloader_iap.h for the two
+ * meanings.
+ */
+/* Clear a typed message to its defaults.  Exported because the loader engine
+ * builds the same escupdate_message_t values and two byte-identical copies of
+ * this initialiser were being linked into a window that has no room for one. */
+void escupdate_maint_adapter_clear_message(escupdate_message_t *msg);
+
+uint8_t escupdate_maint_adapter_erasing(void);
+
+escupdate_maint_adapter_result_t escupdate_maint_adapter_erase_step(
+    escbus_maint_ack_t *ack);
+
 /* 1 while LOCKED: the caller must drive zero/disarmed outputs. */
 uint8_t escupdate_maint_adapter_force_zero(void);
 
