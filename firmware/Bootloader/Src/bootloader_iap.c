@@ -53,6 +53,13 @@ static uint8_t bootloader_iap_failure_is_durable(
     return 0u;
 }
 
+/* Record the step code a failed backend command or readback reported.  The
+ * byte is diagnostic only: it never changes a result code. */
+uint8_t bootloader_iap_last_flash_error;
+
+#define bootloader_iap_record_error(step) \
+    (bootloader_iap_last_flash_error = (uint8_t)(step))
+
 static uint8_t bootloader_iap_backend_ready(const bootloader_iap_t *iap)
 {
     if (iap == 0 || iap->flash == 0) {
@@ -219,7 +226,8 @@ bootloader_iap_result_t bootloader_iap_manifest_invalidate(
     }
 
     if (iap->flash->erase_page(iap->flash->context,
-                               BOOTLOADER_IAP_MANIFEST_ADDRESS) == 0u) {
+                               BOOTLOADER_IAP_MANIFEST_ADDRESS)
+        != BOOTLOADER_IAP_STEP_OK) {
         return BOOTLOADER_IAP_ERR_IO;
     }
     if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
@@ -235,16 +243,19 @@ bootloader_iap_result_t bootloader_iap_manifest_invalidate(
 
     if (iap->flash->program(iap->flash->context,
                             BOOTLOADER_IAP_MANIFEST_ADDRESS,
-                            pending_bytes, ESCUPDATE_MANIFEST_LEN) == 0u) {
+                            pending_bytes, ESCUPDATE_MANIFEST_LEN)
+        != BOOTLOADER_IAP_STEP_OK) {
         return BOOTLOADER_IAP_ERR_IO;
     }
     if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
                                 readback, ESCUPDATE_MANIFEST_LEN)
         != BOOTLOADER_IAP_OK) {
+        bootloader_iap_record_error(BOOTLOADER_IAP_STEP_PROGRAM_READBACK);
         return BOOTLOADER_IAP_ERR_READBACK;
     }
     if (bootloader_iap_bytes_equal(readback, pending_bytes,
                                    ESCUPDATE_MANIFEST_LEN) == 0u) {
+        bootloader_iap_record_error(BOOTLOADER_IAP_STEP_PROGRAM_READBACK);
         return BOOTLOADER_IAP_ERR_READBACK;
     }
     /* A pending record must never decode as committed.  If it does, the
@@ -275,7 +286,9 @@ static bootloader_iap_result_t bootloader_iap_erase_app_body(
         if (bootloader_iap_app_erase_page_ok(page) == 0u) {
             return BOOTLOADER_IAP_ERR_PROTECTED;
         }
-        if (iap->flash->erase_page(iap->flash->context, page) == 0u) {
+        bootloader_iap_last_flash_error =
+            iap->flash->erase_page(iap->flash->context, page);
+        if (bootloader_iap_last_flash_error != BOOTLOADER_IAP_STEP_OK) {
             return BOOTLOADER_IAP_ERR_IO;
         }
         /* Read the whole page back before moving on: an erase that did not
@@ -286,10 +299,12 @@ static bootloader_iap_result_t bootloader_iap_erase_app_body(
                     iap, page + offset, block,
                     (uint16_t)BOOTLOADER_IAP_READ_BLOCK_BYTES)
                 != BOOTLOADER_IAP_OK) {
+                bootloader_iap_record_error(BOOTLOADER_IAP_STEP_ERASE_READBACK);
                 return BOOTLOADER_IAP_ERR_READBACK;
             }
             if (bootloader_iap_bytes_erased(
                     block, (uint16_t)BOOTLOADER_IAP_READ_BLOCK_BYTES) == 0u) {
+                bootloader_iap_record_error(BOOTLOADER_IAP_STEP_ERASE_READBACK);
                 return BOOTLOADER_IAP_ERR_READBACK;
             }
             offset += BOOTLOADER_IAP_READ_BLOCK_BYTES;
@@ -328,7 +343,7 @@ static bootloader_iap_result_t bootloader_iap_write_chunk_body(
         return BOOTLOADER_IAP_ERR_RANGE;
     }
     if (iap->flash->program(iap->flash->context, address, bytes, length)
-        == 0u) {
+        != BOOTLOADER_IAP_STEP_OK) {
         return BOOTLOADER_IAP_ERR_IO;
     }
     if (bootloader_iap_read_raw(iap, address, readback, length)
@@ -517,7 +532,8 @@ bootloader_iap_result_t bootloader_iap_manifest_commit(
                             BOOTLOADER_IAP_MANIFEST_ADDRESS
                             + BOOTLOADER_IAP_COMMIT_OFFSET,
                             &committed_bytes[BOOTLOADER_IAP_COMMIT_OFFSET],
-                            BOOTLOADER_IAP_COMMIT_BYTES) == 0u) {
+                            BOOTLOADER_IAP_COMMIT_BYTES)
+        != BOOTLOADER_IAP_STEP_OK) {
         return BOOTLOADER_IAP_ERR_IO;
     }
 

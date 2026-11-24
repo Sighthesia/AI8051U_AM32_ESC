@@ -128,6 +128,7 @@ static uint32_t erase_calls;
 static uint32_t program_calls;
 static uint32_t read_calls;
 static uint32_t erase_fail_next;
+static uint32_t erase_readback_fail_next;
 static uint32_t program_fail_next;
 static uint32_t read_fail_next;
 static uint32_t read_fail_after_commit_marker;
@@ -177,16 +178,22 @@ static uint8_t flash_erase_page(void *context, uint32_t page_address)
     erase_calls++;
     if (range_allowed(page_address, BOOTLOADER_IAP_PAGE_BYTES, 1u) == 0u) {
         illegal_write_calls++;
-        return 0u;
+        return BOOTLOADER_IAP_STEP_GUARD;
     }
-    if (erase_fail_next != 0ul) {
+    if (page_address != BOOTLOADER_IAP_MANIFEST_ADDRESS
+        && erase_fail_next != 0ul) {
         erase_fail_next--;
-        return 0u;
+        return BOOTLOADER_IAP_STEP_ERASE_REJECTED;
     }
     for (index = 0ul; index < BOOTLOADER_IAP_PAGE_BYTES; index++) {
         flash_at(page_address)[index] = 0xFFu;
     }
-    return 1u;
+    if (page_address != BOOTLOADER_IAP_MANIFEST_ADDRESS
+        && erase_readback_fail_next != 0ul) {
+        erase_readback_fail_next--;
+        return BOOTLOADER_IAP_STEP_ERASE_READBACK;
+    }
+    return BOOTLOADER_IAP_STEP_OK;
 }
 
 static uint8_t flash_program(void *context, uint32_t address,
@@ -198,15 +205,15 @@ static uint8_t flash_program(void *context, uint32_t address,
     program_calls++;
     if (bytes == 0 || length == 0u) {
         illegal_write_calls++;
-        return 0u;
+        return BOOTLOADER_IAP_STEP_GUARD;
     }
     if (range_allowed(address, (uint32_t)length, 0u) == 0u) {
         illegal_write_calls++;
-        return 0u;
+        return BOOTLOADER_IAP_STEP_GUARD;
     }
     if (program_fail_next != 0ul) {
         program_fail_next--;
-        return 0u;
+        return BOOTLOADER_IAP_STEP_PROGRAM_FAILED;
     }
     for (index = 0u; index < length; index++) {
         flash_at(address)[index] = bytes[index];
@@ -224,7 +231,7 @@ static uint8_t flash_program(void *context, uint32_t address,
         read_fail_after_commit_marker = 0ul;
         read_fail_next = 1ul;
     }
-    return 1u;
+    return BOOTLOADER_IAP_STEP_OK;
 }
 
 static uint8_t flash_read(void *context, uint32_t address, uint8_t *bytes,
@@ -402,6 +409,7 @@ static void flash_reset(void)
     program_calls = 0ul;
     read_calls = 0ul;
     erase_fail_next = 0ul;
+    erase_readback_fail_next = 0ul;
     program_fail_next = 0ul;
     read_fail_after_commit_marker = 0ul;
     illegal_write_calls = 0ul;
@@ -1947,6 +1955,41 @@ static void test_prov_zero_uid_is_silent(void)
     CHECK_U8(runtime.local_node, ESC_NODE_UNASSIGNED);
 }
 
+/* ---- ERASE failure step code ---- */
+
+static void test_erase_failure_step_code(void)
+{
+    uint16_t token;
+
+    printf("-- erase failure step code\n");
+
+    /* A rejected erase command reports step 2 in the ACK series byte. */
+    flash_reset();
+    image_build(ESCUPDATE_APP_ORIGIN, 1u);
+    runtime_start(0);
+    token = peer_handshake(SESSION_NONCE);
+    erase_fail_next = 1ul;
+    peer_erase(token, IMAGE_LENGTH, image_crc(), ESCUPDATE_APP_ORIGIN,
+               ESCUPDATE_IMAGE_ABI);
+    CHECK_U8(reply.count, 1u);
+    CHECK_U8(reply.ack.request, ESCBUS_TYPE_MAINT_ERASE);
+    CHECK_U8(reply.ack.status, ESCBUS_MAINT_ERR_IO);
+    CHECK_U8(reply.ack.series, BOOTLOADER_IAP_STEP_ERASE_REJECTED);
+
+    /* A command that completed but did not verify reports step 4. */
+    flash_reset();
+    image_build(ESCUPDATE_APP_ORIGIN, 1u);
+    runtime_start(0);
+    token = peer_handshake(SESSION_NONCE);
+    erase_readback_fail_next = 1ul;
+    peer_erase(token, IMAGE_LENGTH, image_crc(), ESCUPDATE_APP_ORIGIN,
+               ESCUPDATE_IMAGE_ABI);
+    CHECK_U8(reply.count, 1u);
+    CHECK_U8(reply.ack.request, ESCBUS_TYPE_MAINT_ERASE);
+    CHECK_U8(reply.ack.status, ESCBUS_MAINT_ERR_IO);
+    CHECK_U8(reply.ack.series, BOOTLOADER_IAP_STEP_ERASE_READBACK);
+}
+
 int main(void)
 {
     printf("bootloader runtime host tests\n");
@@ -1955,6 +1998,7 @@ int main(void)
     test_mailbox_codec();
     test_boot_decision();
     test_full_transfer();
+    test_erase_failure_step_code();
     test_warm_entry();
     test_pre_erase_refusal();
     test_post_commit_readback_failure();

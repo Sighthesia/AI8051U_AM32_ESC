@@ -85,6 +85,7 @@ typedef enum iap_result {
     IAP_ERR_MANIFEST,   /* committed record present, or record bytes mismatch */
     IAP_ERR_PROGRAM,    /* target bytes were not erased; nothing changed */
     IAP_ERR_READ,       /* injected read failure; output is not valid */
+    IAP_ERR_READBACK,   /* erase command completed but readback did not verify */
     IAP_ERR_CRC,        /* full declared image readback CRC does not match */
     IAP_ERR_FAULT       /* injected erase/write cut; durable prefix may remain */
 } iap_result_t;
@@ -100,6 +101,7 @@ typedef struct iap_model {
     uint32_t programmed_bytes;
     uint32_t read_calls_ok;
     uint32_t erase_pages_before_failure;
+    uint32_t erase_readback_fail_after;
     uint32_t write_bytes_before_failure;
     uint32_t read_calls_before_failure;
     /*
@@ -136,6 +138,10 @@ void iap_model_faults_clear(iap_model_t *model);
 void iap_model_fail_reads_after(iap_model_t *model, uint32_t successful_reads);
 /* The next pages page erases succeed; the following one changes nothing. */
 void iap_model_cut_erases_after(iap_model_t *model, uint32_t pages);
+/* The next pages page erases complete, but their readback reports a mismatch.
+ * This models a command that returned success and a verification that did
+ * not confirm the erased value. */
+void iap_model_fail_erase_readback_after(iap_model_t *model, uint32_t pages);
 /* The next program calls may write this many bytes in total; a longer
  * call writes the prefix and then fails. */
 void iap_model_cut_writes_after(iap_model_t *model, uint32_t bytes);

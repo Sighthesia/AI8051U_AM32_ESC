@@ -89,6 +89,22 @@
 /* Largest single program request.  Matches the maintenance DATA chunk limit. */
 #define BOOTLOADER_IAP_MAX_CHUNK_BYTES      ESCUPDATE_MAX_CHUNK_BYTES
 
+/*
+ * Step code carried by a failed flash command.  The backend's erase_page and
+ * program callbacks return one of these values: 0 means the command
+ * completed, any other value is the failure reason.  The read callback keeps
+ * its 1/0 completion convention.  bootloader_iap_last_flash_error carries
+ * the code of the most recent failure to the maintenance ACK's series byte.
+ */
+#define BOOTLOADER_IAP_STEP_OK              0u
+#define BOOTLOADER_IAP_STEP_GUARD           1u  /* local address/range guard */
+#define BOOTLOADER_IAP_STEP_ERASE_REJECTED  2u  /* CMD_FAIL set after trigger */
+#define BOOTLOADER_IAP_STEP_ERASE_TIMEOUT   3u  /* bounded wait expired */
+#define BOOTLOADER_IAP_STEP_ERASE_READBACK  4u  /* erased page did not read 0xFF */
+#define BOOTLOADER_IAP_STEP_PROGRAM_FAILED  5u  /* program command failed */
+#define BOOTLOADER_IAP_STEP_PROGRAM_READBACK 6u /* programmed bytes differed */
+#define BOOTLOADER_IAP_STEP_OTHER           7u  /* any other failure */
+
 /* Readback block used for CRC and erase verification.  Small enough for the
  * 8051 data/edata budget, large enough to keep the call count bounded. */
 #define BOOTLOADER_IAP_READ_BLOCK_BYTES     32u
@@ -109,12 +125,15 @@ typedef enum bootloader_iap_result {
 /*
  * Physical flash backend.
  *
- * Every callback returns 1 only when the command completed.  A program
- * callback that stops early must return 0; the caller treats that as a failed
- * command and still reads back, so a durable prefix cannot be mistaken for a
- * complete write.  The callbacks perform no address policy of their own: the
- * sequencing module checks every request first, and the backend is expected to
- * refuse anything outside the flash.
+ * erase_page and program return BOOTLOADER_IAP_STEP_OK (0) only when the
+ * command completed; every other value is the failure step code above.  A
+ * program callback that stops early must return a nonzero step code; the
+ * caller treats that as a failed command and still reads back, so a durable
+ * prefix cannot be mistaken for a complete write.  read keeps the original
+ * 1/0 completion convention because it has no step code.  The callbacks
+ * perform no address policy of their own: the sequencing module checks every
+ * request first, and the backend is expected to refuse anything outside the
+ * flash.
  *
  * Every member is declared with ESCUPDATE_C251_REENTRANT because this module
  * calls it indirectly with arguments that do not fit in the C251 argument
@@ -179,6 +198,12 @@ void bootloader_iap_init(bootloader_iap_t *iap,
 
 /* 1 only after a confirmed invalidation readback. */
 uint8_t bootloader_iap_armed(const bootloader_iap_t *iap);
+
+/* Last BOOTLOADER_IAP_STEP_* failure code.  Written only by the sequencing
+ * module and read by the loader runtime for the ERASE ACK's series byte.
+ * The loader window is full, so this is one shared byte instead of an
+ * accessor call. */
+extern uint8_t bootloader_iap_last_flash_error;
 
 /*
  * Invalidate: erase the manifest page, program the pending record, read it

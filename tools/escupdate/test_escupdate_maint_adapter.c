@@ -13,6 +13,7 @@
 #include <stdio.h>
 
 #include "escupdate_maint_adapter.h"
+#include "bootloader_iap.h"
 #include "iap_model.h"
 
 #define LOCAL_NODE          3u
@@ -40,6 +41,7 @@ typedef struct adapter_fixture {
     uint16_t generation;
     uint8_t safe_ok;
     uint8_t erase_ok;
+    uint8_t erase_fault_mode;  /* 1 command rejected, 2 post-erase readback */
     uint8_t write_ok;
     uint8_t verify_ok;
     uint8_t commit_ok;
@@ -99,6 +101,7 @@ static void fixture_init(void)
     fixture.generation = 1u;
     fixture.safe_ok = 1u;
     fixture.erase_ok = 1u;
+    fixture.erase_fault_mode = 0u;
     fixture.write_ok = 1u;
     fixture.verify_ok = 1u;
     fixture.commit_ok = 1u;
@@ -139,6 +142,8 @@ static escupdate_maint_io_result_t fixture_erase_app(void *context,
 {
     adapter_fixture_t *state;
 
+    iap_result_t result;
+
     state = (adapter_fixture_t *)context;
     state->erase_calls++;
     state->last_image_length = image_length;
@@ -153,7 +158,19 @@ static escupdate_maint_io_result_t fixture_erase_app(void *context,
     if (iap_manifest_invalidate(&state->model, &state->pending) != IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
-    if (iap_erase_app(&state->model) != IAP_OK) {
+    if (state->erase_fault_mode == 1u) {
+        iap_model_cut_erases_after(&state->model, 0ul);
+    } else if (state->erase_fault_mode == 2u) {
+        iap_model_fail_erase_readback_after(&state->model, 0ul);
+    }
+    result = iap_erase_app(&state->model);
+    if (result == IAP_ERR_FAULT) {
+        return ESCUPDATE_MAINT_IO_FAILED;
+    }
+    if (result == IAP_ERR_READBACK) {
+        return ESCUPDATE_MAINT_IO_FAILED;
+    }
+    if (result != IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
     return ESCUPDATE_MAINT_IO_DURABLE;
@@ -1130,6 +1147,54 @@ static void test_zero_uid_identity_fails_closed(void)
     expect_uid_zero(&ack);
 }
 
+/* The adapter only reports the binary durable/failed result.  The step code
+ * itself is added by the loader runtime, which has the flash byte; these two
+ * model faults prove the fixture reaches both failure modes. */
+static void test_erase_failure_step_code(void)
+{
+    static const uint8_t modes[2] = { 1u, 2u };
+    escbus_frame_t frame;
+    escbus_maint_ack_t ack;
+    uint8_t payload[ESCBUS_MAINT_DATA_MAX_LEN];
+    uint32_t crc;
+    uint16_t token;
+    uint8_t seq;
+    uint8_t index;
+
+    crc = escupdate_crc32(test_image, IMAGE_LENGTH);
+    for (index = 0u; index < 2u; index++) {
+        init_fixture(1);
+        seq = 0x70u;
+
+        frame_init(&frame, ESCBUS_TYPE_MAINT_LOCK, LOCAL_NODE, seq,
+                   payload, build_lock(payload, LOCAL_NODE));
+        CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+                 ESCUPDATE_MAINT_ADAPTER_ACK);
+        CHECK_U8(ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+
+        seq++;
+        frame_init(&frame, ESCBUS_TYPE_MAINT_ENTER, LOCAL_NODE, seq,
+                   payload, build_enter(payload, LOCAL_NODE, local_uid,
+                                        SESSION_NONCE));
+        CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+                 ESCUPDATE_MAINT_ADAPTER_ACK);
+        CHECK_U8(ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+        token = ack.token;
+        CHECK(token != 0u);
+
+        fixture.erase_fault_mode = modes[index];
+        seq++;
+        frame_init(&frame, ESCBUS_TYPE_MAINT_ERASE, LOCAL_NODE, seq,
+                   payload, build_erase(payload, token, IMAGE_LENGTH, crc));
+        CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
+                 ESCUPDATE_MAINT_ADAPTER_ACK);
+        expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_ERASE, seq);
+        CHECK_U8(ack.status, ESCBUS_MAINT_ERR_IO);
+        CHECK_U8(ack.series, 0u);
+        CHECK_U16(fixture.erase_calls, 1u);
+    }
+}
+
 int main(void)
 {
     uint16_t index;
@@ -1148,6 +1213,7 @@ int main(void)
     test_reset_link_loss_and_timeout_stay_locked();
     test_ack_encoder_roundtrip();
     test_zero_uid_identity_fails_closed();
+    test_erase_failure_step_code();
 
     printf("%d checks, %d failure(s)\n", checks, failures);
     printf("host-only adapter: no BootApp runtime, IAP, reset or jump integration\n");

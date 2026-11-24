@@ -130,6 +130,12 @@ static iap_result_t iap_erase_page_raw(iap_model_t *model,
         model->flash[offset + index] = 0xFFu;
     }
     model->erase_pages_ok++;
+    if (model->erase_readback_fail_after == 0ul) {
+        return IAP_ERR_READBACK;
+    }
+    if (model->erase_readback_fail_after != IAP_MODEL_NO_LIMIT) {
+        model->erase_readback_fail_after--;
+    }
     return IAP_OK;
 }
 
@@ -194,6 +200,7 @@ void iap_model_init(iap_model_t *model)
 void iap_model_faults_clear(iap_model_t *model)
 {
     model->erase_pages_before_failure = IAP_MODEL_NO_LIMIT;
+    model->erase_readback_fail_after = IAP_MODEL_NO_LIMIT;
     model->write_bytes_before_failure = IAP_MODEL_NO_LIMIT;
     model->read_calls_before_failure = IAP_MODEL_NO_LIMIT;
 }
@@ -206,6 +213,11 @@ void iap_model_fail_reads_after(iap_model_t *model, uint32_t successful_reads)
 void iap_model_cut_erases_after(iap_model_t *model, uint32_t pages)
 {
     model->erase_pages_before_failure = pages;
+}
+
+void iap_model_fail_erase_readback_after(iap_model_t *model, uint32_t pages)
+{
+    model->erase_readback_fail_after = pages;
 }
 
 void iap_model_cut_writes_after(iap_model_t *model, uint32_t bytes)

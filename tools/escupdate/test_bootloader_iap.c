@@ -172,13 +172,13 @@ static uint8_t fixture_erase(void *context, uint32_t page_address)
         || (BOOTLOADER_IAP_FLASH_END - page_address)
            < BOOTLOADER_IAP_PAGE_BYTES) {
         out_of_flash_calls++;
-        return 0u;
+        return BOOTLOADER_IAP_STEP_GUARD;
     }
     if (page_address >= TEST_PROTECTED) {
         protected_touched++;
     }
     if (erase_fail_after == 0ul) {
-        return 0u;
+        return BOOTLOADER_IAP_STEP_ERASE_REJECTED;
     }
     if (erase_fail_after != TEST_UNLIMITED) {
         erase_fail_after--;
@@ -187,7 +187,7 @@ static uint8_t fixture_erase(void *context, uint32_t page_address)
     for (index = 0ul; index < BOOTLOADER_IAP_PAGE_BYTES; index++) {
         flash_mem[offset + index] = 0xFFu;
     }
-    return 1u;
+    return BOOTLOADER_IAP_STEP_OK;
 }
 
 static uint8_t fixture_program(void *context, uint32_t address,
@@ -202,7 +202,7 @@ static uint8_t fixture_program(void *context, uint32_t address,
         || address >= BOOTLOADER_IAP_FLASH_END || length == 0u
         || (uint32_t)length > BOOTLOADER_IAP_FLASH_END - address) {
         out_of_flash_calls++;
-        return 0u;
+        return BOOTLOADER_IAP_STEP_GUARD;
     }
     if (address >= TEST_PROTECTED) {
         protected_touched++;
@@ -217,7 +217,7 @@ static uint8_t fixture_program(void *context, uint32_t address,
     for (index = 0u; index < length; index++) {
         if (program_fail_after == 0ul) {
             /* Cut: the prefix already written stays durable. */
-            return 0u;
+            return BOOTLOADER_IAP_STEP_PROGRAM_FAILED;
         }
         if (program_corrupt != 0ul) {
             flash_mem[offset + index] = (uint8_t)(~bytes[index]);
@@ -228,7 +228,7 @@ static uint8_t fixture_program(void *context, uint32_t address,
             program_fail_after--;
         }
     }
-    return 1u;
+    return BOOTLOADER_IAP_STEP_OK;
 }
 
 static uint8_t fixture_read(void *context, uint32_t address,

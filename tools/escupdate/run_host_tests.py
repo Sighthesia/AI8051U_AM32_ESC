@@ -287,7 +287,8 @@ def main() -> int:
                               TEST_MAINT_ADAPTER_C,
                               [MAINT_ADAPTER_C, MAINT_C, SRC_C, ESCBUS_C,
                                IAP_MODEL_C],
-                              args.keep):
+                              args.keep,
+                              extra_includes=[BOOTLOADER_INC]):
             return 1
         if not _build_and_run(args.cc, flags, workdir,
                               "test_loader_transaction",

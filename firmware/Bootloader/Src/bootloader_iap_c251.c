@@ -106,12 +106,12 @@ static uint8_t bootloader_iap_c251_erase_page(void *context,
 
     EA = 0;
     if ((page_address & (BOOTLOADER_IAP_C251_PAGE_BYTES - 1ul)) != 0ul) {
-        return 0u;
+        return BOOTLOADER_IAP_STEP_GUARD;
     }
     if (bootloader_iap_c251_write_range_ok(page_address,
                                           BOOTLOADER_IAP_C251_PAGE_BYTES)
         == 0u) {
-        return 0u;
+        return BOOTLOADER_IAP_STEP_GUARD;
     }
 
     /* Order copied from the product's proven save_flash_nolib(): enable, set
@@ -121,9 +121,18 @@ static uint8_t bootloader_iap_c251_erase_page(void *context,
     bootloader_iap_c251_set_address(page_address);
     CMD_FAIL = 0;
     bootloader_iap_c251_trigger();
+    /* CMD_FAIL set after the trigger is the controller rejecting the command;
+     * a flag that never clears inside the bound means it did not finish. */
+    if (CMD_FAIL != 0) {
+        bootloader_iap_c251_disable();
+        return BOOTLOADER_IAP_STEP_ERASE_REJECTED;
+    }
     completed = bootloader_iap_c251_wait_command();
     bootloader_iap_c251_disable();
-    return completed;
+    if (completed == 0u) {
+        return BOOTLOADER_IAP_STEP_ERASE_TIMEOUT;
+    }
+    return BOOTLOADER_IAP_STEP_OK;
 }
 
 static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
@@ -139,10 +148,10 @@ static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
 
     EA = 0;
     if (bytes == 0 || length == 0u) {
-        return 0u;
+        return BOOTLOADER_IAP_STEP_GUARD;
     }
     if (bootloader_iap_c251_write_range_ok(address, (uint32_t)length) == 0u) {
-        return 0u;
+        return BOOTLOADER_IAP_STEP_GUARD;
     }
 
     IAP_CONTR = BOOTLOADER_IAP_C251_ENABLE;
@@ -159,11 +168,11 @@ static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
              * stop here and fail, so bootloader_iap.c's readback disagrees
              * with the request instead of trusting a partial program. */
             bootloader_iap_c251_disable();
-            return 0u;
+            return BOOTLOADER_IAP_STEP_PROGRAM_FAILED;
         }
     }
     bootloader_iap_c251_disable();
-    return 1u;
+    return BOOTLOADER_IAP_STEP_OK;
 }
 
 static uint8_t bootloader_iap_c251_read(void *context, uint32_t address,

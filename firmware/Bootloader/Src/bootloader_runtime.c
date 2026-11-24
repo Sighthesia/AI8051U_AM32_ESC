@@ -145,6 +145,7 @@ static escupdate_maint_io_result_t bootloader_runtime_erase_app(
     escupdate_manifest_t pending;
 
     runtime = (bootloader_runtime_t *)context;
+    bootloader_iap_last_flash_error = BOOTLOADER_IAP_STEP_GUARD;
     if (runtime == 0) {
         return ESCUPDATE_MAINT_IO_FAILED;
     }
@@ -353,6 +354,12 @@ static uint8_t bootloader_runtime_encode_ack(bootloader_runtime_t *runtime,
     if (escbus_maint_encode_ack(ack, payload, (uint8_t)ESCBUS_MAINT_ACK_LEN)
         == 0u) {
         return 0u;
+    }
+    /* A failed ERASE carries the flash step code in series, the only field
+     * the wire contract leaves free for it.  All other ACKs keep it zero. */
+    if (ack->request == ESCBUS_TYPE_MAINT_ERASE
+        && ack->status == ESCBUS_MAINT_ERR_IO) {
+        payload[4] = bootloader_iap_last_flash_error;
     }
     return bootloader_runtime_encode_frame(runtime, ESCBUS_TYPE_MAINT_ACK,
                                           runtime->local_node,
