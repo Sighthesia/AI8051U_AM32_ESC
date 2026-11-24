@@ -109,7 +109,12 @@ UPDATE_MAX_CHUNK = 22
 
 UPDATE_RESULT_WORD = 0x02E2
 UPDATE_RESULT_MAGIC = 0xE2
-UPDATE_RESULT_LEN = 20
+# The v2 body ends at esc_status; the current FC appends the MAINT_ACK series
+# byte after it.  Both lengths are accepted: a body-only reply carries no
+# series, and the older client's exact-length check rejects the longer reply
+# instead of misreading it.
+UPDATE_RESULT_BODY_LEN = 20
+UPDATE_RESULT_LEN = 21
 RESULT_QUEUED = 0
 RESULT_COMPLETED = 1
 RESULT_REJECTED = 2
@@ -396,7 +401,7 @@ def result_shape_for_request(request: SessionRequest | TransferRequest) -> tuple
 
 @dataclass(frozen=True)
 class UpdateResult:
-    """A decoded 20-byte 0x01E2 FC result."""
+    """A decoded 0x02E2 FC result: the 20-byte v2 body plus esc_series."""
 
     command: int
     node: int
@@ -406,6 +411,7 @@ class UpdateResult:
     offset: int
     length: int
     esc_status: int
+    esc_series: int
 
     @property
     def status_name(self) -> str:
@@ -434,6 +440,7 @@ class UpdateResult:
             "offset": self.offset,
             "length": self.length,
             "esc_status": "0x%02X" % self.esc_status,
+            "esc_series": self.esc_series,
         }
 
 
@@ -466,7 +473,7 @@ class SerialControlTransport(Protocol):
 
 def parse_result_reply(message: SerialControlMessage, device: int,
                        expected_source: tuple[int, int] | None = None) -> UpdateResult | None:
-    """Accept only a v2 reply-flagged, echoed-device, exact 20-byte result."""
+    """Accept only a v2 reply-flagged, echoed-device, exact-length result."""
     data = result_envelope_body(message, device, expected_source)
     if data is None or (data[0] | (data[1] << 8)) != UPDATE_RESULT_WORD:
         return None
@@ -487,19 +494,20 @@ def parse_result_reply(message: SerialControlMessage, device: int,
         offset=int.from_bytes(data[14:17], "little"),
         length=int.from_bytes(data[17:19], "little"),
         esc_status=data[19],
+        esc_series=data[UPDATE_RESULT_BODY_LEN] if len(data) > UPDATE_RESULT_BODY_LEN else 0,
     )
 
 
 def result_envelope_body(message: SerialControlMessage, device: int,
                           expected_source: tuple[int, int] | None = None) -> bytes | None:
-    """Return the 20-byte result body for a matching reply envelope."""
+    """Return the result body for a matching reply envelope."""
     if not isinstance(message, SerialControlMessage):
         return None
     if message.device != device or message.flags != SERIAL_CONTROL_FLAG_REPLY:
         return None
     if message.baudrate != 0 or message.timeout != 0:
         return None
-    if message.count != UPDATE_RESULT_LEN:
+    if message.count not in (UPDATE_RESULT_BODY_LEN, UPDATE_RESULT_LEN):
         return None
     if expected_source is not None:
         if message.source_system is None or message.source_component is None:
@@ -507,7 +515,8 @@ def result_envelope_body(message: SerialControlMessage, device: int,
         if (message.source_system, message.source_component) != expected_source:
             return None
     data = bytes(message.data)
-    if len(data) != UPDATE_RESULT_LEN or data[0] != UPDATE_RESULT_MAGIC:
+    if (len(data) not in (UPDATE_RESULT_BODY_LEN, UPDATE_RESULT_LEN) or
+            data[0] != UPDATE_RESULT_MAGIC):
         return None
     return data
 

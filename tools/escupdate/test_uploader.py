@@ -636,6 +636,34 @@ class WireContractTests(unittest.TestCase):
             self.assertIsNotNone(result)
             self.assertFalse(result.matches(request))
 
+    def test_result_carries_appended_esc_series(self):
+        # The FC appends the MAINT_ACK series byte after the 20-byte v2 body.
+        # It is the ESC's flash-failure step code on a refused ERASE and must
+        # reach the JSON report without changing any other field.
+        request = uploader.TransferRequest(
+            uploader.TRANSFER_ERASE, 3, UID_BYTES, image_length=0x400,
+            image_crc32=0x11223344, image_origin=uploader.IMAGE_ORIGIN,
+            image_abi=uploader.IMAGE_ABI,
+        )
+        body = make_result(request, uploader.RESULT_FAILED, esc_status=0x1D)
+        extended = replace(body, count=21, data=body.data + b"\x06")
+        result = uploader.parse_result_reply(extended, FC_DEVICE, FC_SOURCE)
+        self.assertIsNotNone(result)
+        self.assertEqual(result.esc_series, 6)
+        self.assertEqual(result.esc_status, 0x1D)
+        self.assertEqual(result.to_dict()["esc_series"], 6)
+        self.assertEqual(result.to_dict()["esc_status"], "0x1D")
+
+        # A reply that stops at the body still parses and reports no series.
+        self.assertEqual(
+            uploader.parse_result_reply(body, FC_DEVICE, FC_SOURCE).esc_series, 0)
+
+        # Any other length is still rejected outright.
+        for count in (19, 22):
+            with self.subTest(count=count):
+                self.assertIsNone(uploader.parse_result_reply(
+                    replace(body, count=count), FC_DEVICE, FC_SOURCE))
+
     def test_result_parser_rejects_foreign_and_malformed_messages(self):
         request = uploader.SessionRequest(uploader.SESSION_BEGIN, 1, UID_BYTES)
         good = make_result(request, uploader.RESULT_COMPLETED)
