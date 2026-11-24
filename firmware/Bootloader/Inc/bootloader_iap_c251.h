@@ -20,10 +20,17 @@
  *     A command is started by the 0x5A/0xA5 trigger handshake; the CPU does
  *     not return from the trigger until the operation finished.
  *   - IAP_CONTR.CMD_FAIL is a sticky, software-cleared failure flag.  It is
- *     cleared before the trigger and inspected once afterwards.  Waiting on
- *     it (`while (CMD_FAIL);`) spins forever on a rejected command, because
+ *     cleared immediately before the trigger and polled afterwards under the
+ *     bounded wait of BOOTLOADER_IAP_C251_FAIL_POLLS.  An unbounded wait
+ *     (`while (CMD_FAIL);`) spins forever on a rejected command, because
  *     nothing but software clears it -- the same defect the product's
- *     eeprom.c documents for its own bounded wait.
+ *     eeprom.c documents for its own bounded wait, and the reason this driver
+ *     returns a failure the gate turns into ESCBUS_MAINT_ERR_IO instead of
+ *     holding the erase callback open.
+ *   - The enable span and the per-command write order follow the product's
+ *     proven save_flash_nolib(): IAP_CONTR, IAP_CMD and the address first,
+ *     CMD_FAIL cleared last, then the 0x5A/0xA5 handshake, then the bounded
+ *     poll.
  *   - Interrupts stay off.  The loader runs with EA clear from reset to the
  *     hand-off, and this driver clears it again rather than restoring a
  *     caller's state, so a command can never be interleaved with an
@@ -46,6 +53,12 @@
 
 /* IAP_CONTR value for "IAP enabled, no reset request, no failure flag". */
 #define BOOTLOADER_IAP_C251_ENABLE       0x80u
+
+/* Upper bound on one command's CMD_FAIL poll, matching the bound in the
+ * product's proven settings writer (eeprom.c: iap_wait_command()).  A command
+ * the controller never completes inside it is reported as a failure, never
+ * waited on further. */
+#define BOOTLOADER_IAP_C251_FAIL_POLLS   0xFFFFu
 
 /* The manual's trigger handshake.  Both writes are required, in this order,
  * and the operation completes during the sequence. */

@@ -68,6 +68,26 @@ static void bootloader_iap_c251_trigger(void)
     _nop_();
 }
 
+/* Poll CMD_FAIL after a trigger, the way the product's proven settings
+ * writer does (eeprom.c: iap_wait_command()), but with the bound the manual
+ * requires: CMD_FAIL is sticky and only software clears it, so an unbounded
+ * wait never terminates on a rejected command.  A nonzero return means the
+ * controller did not clear the flag inside BOOTLOADER_IAP_C251_FAIL_POLLS and
+ * the command is reported as failed. */
+static uint8_t bootloader_iap_c251_wait_command(void)
+{
+    uint16_t polls;
+
+    polls = 0u;
+    while (CMD_FAIL != 0) {
+        polls++;
+        if (polls >= (uint16_t)BOOTLOADER_IAP_C251_FAIL_POLLS) {
+            return 0u;
+        }
+    }
+    return 1u;
+}
+
 static void bootloader_iap_c251_set_address(uint32_t address)
 {
     IAP_ADDRE = (uint8_t)(address >> 16);
@@ -79,7 +99,7 @@ static uint8_t bootloader_iap_c251_erase_page(void *context,
                                              uint32_t page_address)
     ESCUPDATE_C251_REENTRANT
 {
-    uint8_t failed;
+    uint8_t completed;
 
     /* C251 reports the standard unused-parameter cast as C138. */
     (void)context;
@@ -94,16 +114,16 @@ static uint8_t bootloader_iap_c251_erase_page(void *context,
         return 0u;
     }
 
-    CMD_FAIL = 0;
+    /* Order copied from the product's proven save_flash_nolib(): enable, set
+     * the command and the address, clear the sticky flag last, then trigger. */
     IAP_CONTR = BOOTLOADER_IAP_C251_ENABLE;
     IAP_CMD = BOOTLOADER_IAP_C251_CMD_ERASE;
     bootloader_iap_c251_set_address(page_address);
+    CMD_FAIL = 0;
     bootloader_iap_c251_trigger();
-    /* Single shot: CMD_FAIL is sticky and only software clears it, so a wait
-     * loop would never terminate on a refused command. */
-    failed = (uint8_t)CMD_FAIL;
+    completed = bootloader_iap_c251_wait_command();
     bootloader_iap_c251_disable();
-    return (uint8_t)(failed != 0u ? 0u : 1u);
+    return completed;
 }
 
 static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
@@ -112,7 +132,7 @@ static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
     ESCUPDATE_C251_REENTRANT
 {
     uint16_t index;
-    uint8_t failed;
+    uint8_t completed;
     uint32_t current;
 
     (void)context;
@@ -129,12 +149,12 @@ static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
     IAP_CMD = BOOTLOADER_IAP_C251_CMD_PROGRAM;
     for (index = 0u; index < length; index++) {
         current = address + (uint32_t)index;
-        CMD_FAIL = 0;
         bootloader_iap_c251_set_address(current);
         IAP_DATA = bytes[index];
+        CMD_FAIL = 0;
         bootloader_iap_c251_trigger();
-        failed = (uint8_t)CMD_FAIL;
-        if (failed != 0u) {
+        completed = bootloader_iap_c251_wait_command();
+        if (completed == 0u) {
             /* A durable prefix must never be reported as a completed write:
              * stop here and fail, so bootloader_iap.c's readback disagrees
              * with the request instead of trusting a partial program. */
