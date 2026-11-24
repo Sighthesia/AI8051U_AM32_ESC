@@ -114,12 +114,14 @@ static uint8_t bootloader_iap_c251_erase_page(void *context,
         return BOOTLOADER_IAP_STEP_GUARD;
     }
 
-    /* Order copied from the product's proven save_flash_nolib(): enable, set
-     * the command and the address, clear the sticky flag last, then trigger. */
+    /* Byte-for-byte the order of the product's proven save_flash_nolib():
+     * IAP_ENABLE() -> CMD_FAIL = 0 -> IAP_ERASE() -> address -> trigger.  The
+     * sticky flag is cleared *before* the command register is written, exactly
+     * as eeprom.c does; any other order is a guess. */
     IAP_CONTR = BOOTLOADER_IAP_C251_ENABLE;
+    CMD_FAIL = 0;
     IAP_CMD = BOOTLOADER_IAP_C251_CMD_ERASE;
     bootloader_iap_c251_set_address(page_address);
-    CMD_FAIL = 0;
     bootloader_iap_c251_trigger();
     /* CMD_FAIL set after the trigger is the controller rejecting the command;
      * a flag that never clears inside the bound means it did not finish. */
@@ -158,9 +160,9 @@ static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
     IAP_CMD = BOOTLOADER_IAP_C251_CMD_PROGRAM;
     for (index = 0u; index < length; index++) {
         current = address + (uint32_t)index;
+        CMD_FAIL = 0;
         bootloader_iap_c251_set_address(current);
         IAP_DATA = bytes[index];
-        CMD_FAIL = 0;
         bootloader_iap_c251_trigger();
         completed = bootloader_iap_c251_wait_command();
         if (completed == 0u) {
