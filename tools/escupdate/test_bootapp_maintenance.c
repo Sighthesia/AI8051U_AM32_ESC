@@ -279,8 +279,9 @@ static void test_lock_without_safe_outputs_is_refused(void)
 
     CHECK_U8(result, BOOTAPP_MAINTENANCE_ACK);
     CHECK_U8(ack.request, ESCBUS_TYPE_MAINT_LOCK);
-    /* ERR_OPERATION has no wire code; it must surface as ERR_STATE. */
-    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_STATE);
+    /* No safe-output callback exists in the BootApp profile, so LOCK is
+     * refused as a durable-callback failure, not as a state violation. */
+    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_IO);
     CHECK_U8(escbus_maint_status_is_failure(ack.status), 1u);
     check_locked_policy();
 }
@@ -306,7 +307,7 @@ static void test_enter_after_refused_lock_stays_fail_closed(void)
                      payload, payload_lock(payload, LOCAL_NODE));
     feed_frame(frame, len, &ack, &result);
     CHECK_U8(result, BOOTAPP_MAINTENANCE_ACK);
-    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_STATE);
+    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_IO);
     CHECK_U8(escbus_maint_status_is_failure(ack.status), 1u);
 
     len = peer_build(frame, ESCBUS_ADDR_FC, LOCAL_NODE,

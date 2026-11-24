@@ -346,6 +346,7 @@ uint8_t escbus_compact_for_node(escbus_compact_ctrl_t *ctrl, uint8_t addr);
 #define ESCBUS_MAINT_ERR_CRC       0x1Au  /* VERIFY 时镜像 CRC 不符 */
 #define ESCBUS_MAINT_ERR_MANIFEST  0x1Bu  /* manifest 非法或回读不符 */
 #define ESCBUS_MAINT_ERR_DECLARATION 0x1Cu /* ERASE 的 origin/image ABI 与本地不符 */
+#define ESCBUS_MAINT_ERR_IO        0x1Du  /* 持久化回调失败/缺失，与状态无关 */
 
 #define ESCBUS_MAINT_STATUS_FAILURE_FLAG 0x10u
 

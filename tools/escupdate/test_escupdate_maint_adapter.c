@@ -516,7 +516,9 @@ static void test_default_stubs_fail_closed(void)
     CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
              ESCUPDATE_MAINT_ADAPTER_ACK);
     expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_LOCK, 0x31u);
-    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_STATE);
+    /* A missing safe-output callback is a durable-callback failure, not a
+     * state violation: the gate is LOCKED but cannot confirm the outputs. */
+    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_IO);
     CHECK_U16(ack.token, 0u);
     expect_uid_zero(&ack);
     CHECK_U8(escupdate_maint_adapter_normal_allowed(), 0u);
@@ -557,7 +559,8 @@ static void test_default_stubs_fail_closed(void)
     CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
              ESCUPDATE_MAINT_ADAPTER_ACK);
     expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_ERASE, 0x34u);
-    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_STATE);
+    /* No erase callback exists, so the refusal is ERR_IO, not a state error. */
+    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_IO);
     CHECK_U16(ack.token, 0u);
     CHECK_U8(escupdate_maint_adapter_force_zero(), 1u);
 
@@ -602,7 +605,9 @@ static void test_missing_iap_callbacks_refuse_update(void)
     CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
              ESCUPDATE_MAINT_ADAPTER_ACK);
     expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_ERASE, 0x43u);
-    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_STATE);
+    /* A missing durable erase callback is not a state violation: the gate is
+     * LOCKED and the handshake stands, so the wire says ERR_IO, not 0x13. */
+    CHECK_U8(ack.status, ESCBUS_MAINT_ERR_IO);
     CHECK_U16(ack.token, 0u);
     CHECK_U16(fixture.erase_calls, 0u);
 
@@ -611,6 +616,8 @@ static void test_missing_iap_callbacks_refuse_update(void)
                                    FIRST_CHUNK));
     CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
              ESCUPDATE_MAINT_ADAPTER_ACK);
+    /* That failure did lock the gate down, so the next request is a real state
+     * refusal. */
     CHECK_U8(ack.status, ESCBUS_MAINT_ERR_STATE);
     CHECK_U16(ack.token, 0u);
     CHECK_U8(escupdate_maint_adapter_force_zero(), 1u);

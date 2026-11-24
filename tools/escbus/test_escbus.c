@@ -1351,9 +1351,12 @@ static void test_maint_ack(void)
     buf[1] = ESCBUS_MAINT_ERR_DECLARATION;
     eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 1,
            "ACK status 0x1C 是已知错误");
-    buf[1] = 0x1Du;
+    buf[1] = ESCBUS_MAINT_ERR_IO;
+    eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 1,
+           "ACK status 0x1D 是已知错误");
+    buf[1] = 0x1Eu;
     eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
-           "ACK 未知 status 0x1D 拒绝");
+           "ACK 未知 status 0x1E 拒绝");
     buf[1] = 0xFFu;
     eq_int(escbus_maint_decode_ack(buf, ESCBUS_MAINT_ACK_LEN, &ack), 0,
            "ACK status 0xFF 拒绝");
@@ -1405,11 +1408,14 @@ static void test_maint_status_rule(void)
     eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_MANIFEST), 1, "ERR_MANIFEST 是失败");
     eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_DECLARATION), 1,
            "ERR_DECLARATION 是失败");
+    eq_int(escbus_maint_status_is_failure(ESCBUS_MAINT_ERR_IO), 1,
+           "ERR_IO 是失败");
 
     eq_int(escbus_maint_status_known(0x04u), 0, "未知 status 0x04 不认识");
     eq_int(escbus_maint_status_known(0x0Fu), 0, "未知 status 0x0F 不认识");
     eq_int(escbus_maint_status_known(0x1Cu), 1, "status 0x1C 是已知错误");
-    eq_int(escbus_maint_status_known(0x1Du), 0, "未知 status 0x1D 不认识");
+    eq_int(escbus_maint_status_known(0x1Du), 1, "status 0x1D 是已知错误");
+    eq_int(escbus_maint_status_known(0x1Eu), 0, "未知 status 0x1E 不认识");
 
     /* 只有 VERIFIED/COMMITTED 才越过“已提交”这条线；ACCEPTED 与 CRC_MATCHED 不越过。 */
     ok(ESCBUS_MAINT_STATUS_ACCEPTED < ESCBUS_MAINT_STATUS_VERIFIED,

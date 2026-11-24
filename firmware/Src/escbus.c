@@ -522,7 +522,7 @@ uint8_t escbus_maint_status_known(uint8_t status)
         return 1u;
     }
     return (uint8_t)(status >= ESCBUS_MAINT_ERR_KIND &&
-                     status <= ESCBUS_MAINT_ERR_DECLARATION);
+                     status <= ESCBUS_MAINT_ERR_IO);
 }
 
 uint8_t escbus_maint_request_for_me(uint8_t type, uint8_t src, uint8_t dst,

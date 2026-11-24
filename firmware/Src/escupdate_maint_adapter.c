@@ -195,8 +195,10 @@ static uint8_t escupdateMaintAdapterStatus(escupdate_maint_result_t result,
     case ESCUPDATE_MAINT_ERR_DECLARATION:
         return ESCBUS_MAINT_ERR_DECLARATION;
     case ESCUPDATE_MAINT_ERR_OPERATION:
-        /* No dedicated wire code exists; never report it as success. */
-        return ESCBUS_MAINT_ERR_STATE;
+        /* A durable callback was absent or failed.  That is not a state
+         * violation, so it gets its own code: reporting it as ERR_STATE made
+         * every refused ERASE look like a broken handshake. */
+        return ESCBUS_MAINT_ERR_IO;
     }
     return ESCBUS_MAINT_ERR_STATE;
 }

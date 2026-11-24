@@ -162,8 +162,8 @@ typedef enum escupdate_maint_mode {
  *   OK for RUN                              -> COMMITTED
  *   ERR_*                                   -> the matching MAINT_ERR_*;
  *   ERR_DECLARATION                         -> MAINT_ERR_DECLARATION (0x1C);
- *   ERR_OPERATION has no dedicated wire code and must be reported as
- *   MAINT_ERR_STATE, never as a success.
+ *   ERR_OPERATION                           -> MAINT_ERR_IO (0x1D), because a
+ *   missing/failed durable callback is not a state violation; never a success.
  */
 typedef enum escupdate_maint_result {
     ESCUPDATE_MAINT_OK = 0,

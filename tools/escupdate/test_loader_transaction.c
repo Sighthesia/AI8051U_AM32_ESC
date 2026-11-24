@@ -1232,7 +1232,8 @@ static void test_durable_ack(void)
     iap_model_cut_erases_after(&transaction.model, 0ul);
     status = peer_erase(token, (uint16_t)IMAGE_LENGTH, crc32, now_us(), &reply);
     CHECK(status != ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(status, ESCBUS_MAINT_ERR_STATE);
+    /* A torn erase is a failed durable operation, not a state violation. */
+    CHECK_U8(status, ESCBUS_MAINT_ERR_IO);
     CHECK_U32(transaction.model.erase_pages_ok, 0ul);
     CHECK_U8(loader_transaction_force_zero(&transaction), 1u);
     CHECK_U8(loader_transaction_normal_allowed(&transaction), 0u);
@@ -1251,7 +1252,8 @@ static void test_durable_ack(void)
     iap_model_cut_writes_after(&transaction.model, 3ul);
     status = peer_data(token, 1u, 0ul, image_a, FIRST_CHUNK, now_us(), &reply);
     CHECK(status != ESCBUS_MAINT_STATUS_ACCEPTED);
-    CHECK_U8(status, ESCBUS_MAINT_ERR_STATE);
+    /* A torn chunk write is a failed durable operation, not a state error. */
+    CHECK_U8(status, ESCBUS_MAINT_ERR_IO);
     CHECK_U32(transaction.model.programmed_bytes, written + 3ul);
     CHECK_U8(loader_transaction_force_zero(&transaction), 1u);
     CHECK_U8(peer_data(token, 1u, 0ul, image_a, FIRST_CHUNK, now_us(), &reply),
@@ -1358,7 +1360,7 @@ static void test_torn_manifest(void)
     CHECK(token != 0u);
     iap_model_cut_erases_after(&transaction.model, 0ul);
     CHECK_U8(peer_erase(token, (uint16_t)IMAGE_LENGTH, crc32_b, now_us(),
-                        &reply), ESCBUS_MAINT_ERR_STATE);
+                        &reply), ESCBUS_MAINT_ERR_IO);
     iap_model_faults_clear(&transaction.model);
     loader_transaction_power_cycle(&transaction, now_us());
     CHECK_U8(loader_transaction_poll(&transaction, now_us() + BOOT_DEADLINE),
@@ -1380,7 +1382,7 @@ static void test_torn_manifest(void)
     CHECK(token != 0u);
     iap_model_cut_erases_after(&transaction.model, 1ul);
     CHECK_U8(peer_erase(token, (uint16_t)IMAGE_LENGTH, crc32_b, now_us(),
-                        &reply), ESCBUS_MAINT_ERR_STATE);
+                        &reply), ESCBUS_MAINT_ERR_IO);
     iap_model_faults_clear(&transaction.model);
     loader_transaction_power_cycle(&transaction, now_us());
     CHECK_U8(loader_transaction_poll(&transaction, now_us() + BOOT_DEADLINE),
