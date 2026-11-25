@@ -319,3 +319,15 @@ Two consequences for testing:
 - `ASSIGN` uses the provisioning path and keeps working while maintenance is
   latched, so "assign works, begin times out" is the signature of a latched
   gate rather than a broken node address.
+
+## Bench harness: SWD reads halt the flight controller
+
+Every `pyocd ... --connect attach` (and the helper scripts under
+`Tools/scripts/` on the FC side) halts the CM7 core. While it is halted the FC
+stops transmitting, so the console looks dead and the ESC appears to have
+"stopped announcing". Three separate conclusions in one session were wrong for
+this reason.
+
+Treat any measurement taken through SWD as a snapshot and **reset the FC
+afterwards** (`pyocd cmd -c "core 1" -c "reset" -c "go"`) before drawing a
+conclusion from serial traffic.
