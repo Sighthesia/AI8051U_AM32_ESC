@@ -66,6 +66,7 @@
 #include "bootloader_hw_c251.h"
 #include "bootloader_iap_c251.h"
 #include "bootloader_runtime.h"
+#include "escupdate_maint.h"
 #include "esc_node_config.h"
 
 /* 1 us TMR0 accumulator, shared by the main loop and the frame transmitter. */
@@ -299,8 +300,17 @@ void main(void)
         }
         polled_us = now_us;
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
-        /* ~1 Hz heartbeat: the loader is alive.  Parser-state reporting lives
-         * in the diagnostic image, not in the release build. */
-        P41 = (bit)(((uint16_t)(now_us >> 19)) & 1u);
+        /* A refused or ignored maintenance frame is reported as a counted
+         * blink: with the bus itself under test there is no other channel that
+         * does not need the flight controller to relay it. */
+        if (escupdate_maint_last_reject != 0u) {
+            bootloader_hw_blink(escupdate_maint_last_reject);
+            escupdate_maint_last_reject = 0u;
+        }
+        /* ~1 Hz heartbeat: the loader is alive.  A diagnostic blink takes the
+         * pin over while it runs. */
+        if (bootloader_hw_blink_poll(now_us) == 0u) {
+            P41 = (bit)(((uint16_t)(now_us >> 19)) & 1u);
+        }
     }
 }

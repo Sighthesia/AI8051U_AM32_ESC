@@ -58,6 +58,10 @@
 #define BOOTLOADER_HW_DRV_ENABLE_MASK   0x20u
 /* The six low-side/high-side gate signals are P0.0..P0.5. */
 #define BOOTLOADER_HW_MOSFET_MASK       0x3Fu
+
+/* Counted diagnostic blink on P4.1; the loader owns the pin. */
+void bootloader_hw_blink(uint8_t toggles);
+uint8_t bootloader_hw_blink_poll(uint32_t now_us);
 /* CN3 uses P1.6 (RX) and P1.7 (TX) together. */
 #define BOOTLOADER_HW_CN3_MASK          0xC0u
 #define BOOTLOADER_HW_TX_PIN_MASK       0x80u

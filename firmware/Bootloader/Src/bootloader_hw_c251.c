@@ -206,6 +206,35 @@ uint8_t bootloader_hw_uart_send_frame(const uint8_t *bytes, uint8_t length,
     return 1u;
 }
 
+/* ---- Diagnostic blink ----
+ *
+ * P4.1 is owned by the loader and forced low by safe_outputs(), so a counted
+ * blink is the only way to report a reason while the bus is the thing under
+ * test.  Fifty milliseconds per toggle keeps 11..13 blinks readable.
+ */
+static uint8_t blink_left;
+static uint32_t blink_next_us;
+
+void bootloader_hw_blink(uint8_t toggles)
+{
+    blink_left = toggles;
+    blink_next_us = 0ul;
+}
+
+uint8_t bootloader_hw_blink_poll(uint32_t now_us)
+{
+    if (blink_left == 0u) {
+        return 0u;
+    }
+    if ((uint32_t)(now_us - blink_next_us) < 50000ul) {
+        return;
+    }
+    blink_next_us = now_us;
+    blink_left--;
+    P41 = (uint8_t)(blink_left & 1u);
+    return 1u;
+}
+
 /* ---- Hand-off quiesce ---- */
 
 void bootloader_hw_quiesce_for_handoff(void)
