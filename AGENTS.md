@@ -303,3 +303,19 @@ Consequences measured on hardware, after a long detour:
 
 Erasing the whole window and reading `series` back is the only trustworthy
 check; an ACK of "ACCEPTED, series 0" does not prove that pages were erased.
+
+## Maintenance sessions latch: one refused request needs a power cycle
+
+`escupdate_maint_lock_down()` runs on every refusal, so after a single rejected
+request the gate stops answering `LOCK`. On the wire this shows up as `BEGIN`
+timing out (FC status 4) and every later `ERASE` coming back `REJECTED`, which
+looks like a protocol bug but is the fail-closed design working as written.
+Only a power cycle clears it, because the latch is RAM.
+
+Two consequences for testing:
+
+- Judge a session by the FIRST round after power-up; a failure in round N
+  invalidates every measurement in round N+1 on the same power cycle.
+- `ASSIGN` uses the provisioning path and keeps working while maintenance is
+  latched, so "assign works, begin times out" is the signature of a latched
+  gate rather than a broken node address.
