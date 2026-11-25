@@ -7,6 +7,7 @@
  */
 
 #include "escupdate_maint_adapter.h"
+#include "escupdate_maint.h"
 
 static escupdate_maint_t escupdateMaintAdapterGate;
 static uint8_t escupdateMaintAdapterNode;
@@ -218,11 +219,17 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
     escbus_maint_data_t block;
 
     if (escupdateMaintAdapterReady == 0u || frame == 0 || ack == 0) {
+        escupdate_maint_last_reject = 11u;   /* adapter not initialised */
         return ESCUPDATE_MAINT_ADAPTER_IGNORED;
     }
     request = frame->type;
     if (escbus_maint_request_for_me(request, frame->src, frame->dst,
                                     escupdateMaintAdapterNode) == 0u) {
+        /* 12 = not addressed to this node (or not from the flight controller),
+         * 13 = addressed to us but rejected by the type/session gate.  A silent
+         * ignore here is what makes BEGIN look like a dead UART. */
+        escupdate_maint_last_reject =
+            (uint8_t)(frame->dst == escupdateMaintAdapterNode ? 13u : 12u);
         return ESCUPDATE_MAINT_ADAPTER_IGNORED;
     }
 

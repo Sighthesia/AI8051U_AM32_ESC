@@ -573,8 +573,11 @@ static uint8_t bootloader_runtime_send_announce(bootloader_runtime_t *runtime)
         announce.uid[index] = runtime->local_uid[index];
     }
     announce.current_node = runtime->local_node;
+    /* mode bit 7 means "the last maintenance frame was refused"; the low bits
+     * carry the reason so one DISCOVER explains a silent BEGIN. */
     announce.mode = (uint8_t)(ESCBUS_PROV_MODE_BOOTLOADER
-                               | (uint8_t)(runtime->prov_diag != 0u ? 0x80u : 0u));
+                              | (uint8_t)(escupdate_maint_last_reject != 0u ? 0x80u : 0u)
+                              | (uint8_t)(escupdate_maint_last_reject & 0x7Fu));
 
     if (escbus_prov_encode_announce(&announce, payload,
                                     (uint8_t)ESCBUS_PROV_ANNOUNCE_LEN) == 0u) {
