@@ -304,7 +304,13 @@ void main(void)
          * blink: with the bus itself under test there is no other channel that
          * does not need the flight controller to relay it. */
         if (escupdate_maint_last_reject != 0u) {
-            bootloader_hw_blink(escupdate_maint_last_reject);
+            /* 11..13 (a frame was ignored) become 1..3, 101..104 (an ERASE was
+             * refused) become 5..8.  A count that can be read by eye beats a
+             * code that needs the flight controller to relay it. */
+            const uint8_t reason = escupdate_maint_last_reject;
+            const uint8_t count = (uint8_t)(reason >= 100u ? reason - 96u
+                                                           : reason - 10u);
+            bootloader_hw_blink(count);
             escupdate_maint_last_reject = 0u;
         }
         /* ~1 Hz heartbeat: the loader is alive.  A diagnostic blink takes the

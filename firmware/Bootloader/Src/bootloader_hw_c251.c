@@ -210,7 +210,7 @@ uint8_t bootloader_hw_uart_send_frame(const uint8_t *bytes, uint8_t length,
  *
  * P4.1 is owned by the loader and forced low by safe_outputs(), so a counted
  * blink is the only way to report a reason while the bus is the thing under
- * test.  Fifty milliseconds per toggle keeps 11..13 blinks readable.
+ * test.  A quarter of a second per toggle makes 1..8 blinks countable.
  */
 static uint8_t blink_left;
 static uint32_t blink_next_us;
@@ -226,7 +226,7 @@ uint8_t bootloader_hw_blink_poll(uint32_t now_us)
     if (blink_left == 0u) {
         return 0u;
     }
-    if ((uint32_t)(now_us - blink_next_us) < 50000ul) {
+    if ((uint32_t)(now_us - blink_next_us) < 250000ul) {
         return;
     }
     blink_next_us = now_us;
