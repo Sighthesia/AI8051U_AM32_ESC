@@ -95,7 +95,7 @@ typedef uint32_t boot_window_us_t;
  * Initial startup window.  This is a host-testable policy constant, not a
  * hardware timing validation.  It is distinct from any active-session timeout.
  */
-#define BOOT_WINDOW_TIMEOUT_US      2000000ul
+#define BOOT_WINDOW_TIMEOUT_US      30000000ul
 
 /* Manifest page origin from the approved memory map (Task 2 app limit). */
 #define BOOT_WINDOW_MANIFEST_ADDRESS ESCUPDATE_APP_LIMIT
