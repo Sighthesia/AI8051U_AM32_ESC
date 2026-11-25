@@ -175,6 +175,8 @@ typedef struct bootloader_runtime {
     uint8_t identify_active;   /* the identification blink is running */
     uint8_t led_on;            /* last value handed to io->led_set */
     uint8_t prov_seq;          /* this node's own ANNOUNCE frame sequence */
+    uint8_t prov_diag;         /* bit7 of the announced mode: last ASSIGN was
+                                * refused because the outputs did not read safe */
 
     uint16_t generation;   /* manifest generation of the pending update */
     uint32_t last_activity_us;

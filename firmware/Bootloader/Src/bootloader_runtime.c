@@ -134,16 +134,36 @@ static escupdate_maint_io_result_t bootloader_runtime_erase_app(
         pending.target_origin = target_origin;
         pending.image_abi = image_abi;
 
-        if (bootloader_iap_manifest_invalidate(&runtime->iap, &pending)
-            != BOOTLOADER_IAP_OK) {
-            return ESCUPDATE_MAINT_IO_FAILED;
+        {
+            /* series 20 + result names the exact reason the pending manifest
+             * could not be written: 21 argument, 22 range, 23 align,
+             * 24 protected, 25 not armed, 26 manifest, 27 io, 28 readback. */
+            bootloader_iap_result_t invalidated;
+            bootloader_iap_last_flash_error =
+                BOOTLOADER_IAP_STEP_ERASE_DECLARATION;
+            invalidated = bootloader_iap_manifest_invalidate(&runtime->iap,
+                                                             &pending);
+            if (invalidated != BOOTLOADER_IAP_OK) {
+                /* A failed flash command already left a finer step code (the
+                 * erase rejected/timeout/readback ladder); only replace the
+                 * pre-set sentinel, otherwise the cause is lost. */
+                if (bootloader_iap_last_flash_error
+                    == BOOTLOADER_IAP_STEP_ERASE_DECLARATION) {
+                    bootloader_iap_last_flash_error =
+                        (uint8_t)(BOOTLOADER_IAP_STEP_ERASE_INVALIDATE_BASE
+                                  + (uint8_t)invalidated);
+                }
+                return ESCUPDATE_MAINT_IO_FAILED;
+            }
         }
+        bootloader_iap_last_flash_error = BOOTLOADER_IAP_STEP_ERASE_WINDOW;
         if (bootloader_iap_erase_app_begin(&runtime->iap)
             != BOOTLOADER_IAP_OK) {
             return ESCUPDATE_MAINT_IO_FAILED;
         }
     }
     more = 0u;
+    bootloader_iap_last_flash_error = BOOTLOADER_IAP_STEP_ERASE_SLICE;
     if (bootloader_iap_erase_app_step(&runtime->iap, &more)
         != BOOTLOADER_IAP_OK) {
         return ESCUPDATE_MAINT_IO_FAILED;
@@ -566,7 +586,8 @@ static uint8_t bootloader_runtime_send_announce(bootloader_runtime_t *runtime)
         announce.uid[index] = runtime->local_uid[index];
     }
     announce.current_node = runtime->local_node;
-    announce.mode = (uint8_t)ESCBUS_PROV_MODE_BOOTLOADER;
+    announce.mode = (uint8_t)(ESCBUS_PROV_MODE_BOOTLOADER
+                               | (uint8_t)(runtime->prov_diag != 0u ? 0x80u : 0u));
 
     if (escbus_prov_encode_announce(&announce, payload,
                                     (uint8_t)ESCBUS_PROV_ANNOUNCE_LEN) == 0u) {
@@ -724,11 +745,16 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
          * confirmed before the address is adopted. */
         if (bootloader_runtime_safe_outputs(runtime)
             != ESCUPDATE_MAINT_IO_DURABLE) {
+            /* Surface the refusal in the next announcement: the acknowledge
+             * may be lost, and a silent refusal is indistinguishable from a
+             * frame that never arrived. */
+            runtime->prov_diag = 1u;
             return bootloader_runtime_send_prov_ack(runtime,
                                                    ESCBUS_TYPE_PROV_ASSIGN,
                                                    ESCBUS_PROV_ERR_STATE,
                                                    frame->seq, 0u);
         }
+        runtime->prov_diag = 0u;
         runtime->local_node = assign.new_node;
         bootloader_runtime_rebind_node(runtime);
         /* Encoded after the rebind, so src and assigned_node already carry the

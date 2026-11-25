@@ -19,9 +19,10 @@ uint8_t bootloader_iap_c251_write_range_ok(uint32_t address, uint32_t length)
     if (length == 0ul) {
         return 0u;
     }
-    /* Below the application origin is the loader itself; it is reachable
-     * only through a full-chip ISP, never through this driver. */
-    if (address < ESCUPDATE_APP_ORIGIN) {
+    /* Only the EEPROM data area is erasable or programmable, and it is the
+     * top BOOTLOADER_IAP_C251_EEPROM_BYTES of flash.  Below it is the loader
+     * itself, reachable only through a full-chip ISP. */
+    if (address < BOOTLOADER_IAP_C251_EEPROM_BASE) {
         return 0u;
     }
     /* 32-bit addition: a request that wraps must be refused, not truncated
@@ -33,7 +34,7 @@ uint8_t bootloader_iap_c251_write_range_ok(uint32_t address, uint32_t length)
     /* Upper end is exclusive.  This single comparison also refuses every
      * address at or above 0x01000000, because such a range always ends above
      * the protected start. */
-    if (end > BOOTLOADER_IAP_PROTECTED_START) {
+    if (end > 0x01000000ul) {
         return 0u;
     }
     return 1u;
@@ -88,11 +89,14 @@ static uint8_t bootloader_iap_c251_wait_command(void)
     return 1u;
 }
 
+/* The IAP registers take the offset inside the EEPROM data area; manual 18.3.
+ * ADDRE stays zero because that area is at most 64 K. */
 static void bootloader_iap_c251_set_address(uint32_t address)
 {
-    IAP_ADDRE = (uint8_t)(address >> 16);
-    IAP_ADDRH = (uint8_t)(address >> 8);
-    IAP_ADDRL = (uint8_t)address;
+    const uint32_t offset = address - BOOTLOADER_IAP_C251_EEPROM_BASE;
+    IAP_ADDRE = 0u;
+    IAP_ADDRH = (uint8_t)(offset >> 8);
+    IAP_ADDRL = (uint8_t)offset;
 }
 
 static uint8_t bootloader_iap_c251_erase_page(void *context,

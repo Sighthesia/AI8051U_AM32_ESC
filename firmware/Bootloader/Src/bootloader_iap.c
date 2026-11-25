@@ -227,9 +227,13 @@ bootloader_iap_result_t bootloader_iap_manifest_invalidate(
         return BOOTLOADER_IAP_ERR_PROTECTED;
     }
 
-    if (iap->flash->erase_page(iap->flash->context,
-                               BOOTLOADER_IAP_MANIFEST_ADDRESS)
-        != BOOTLOADER_IAP_STEP_OK) {
+    /* Call the backend directly, but keep its step code: the manifest page is
+     * the first page of the protected tail, and "refused" reads very
+     * differently from "erased but not 0xFF" when this fails on hardware. */
+    bootloader_iap_last_flash_error =
+        iap->flash->erase_page(iap->flash->context,
+                               BOOTLOADER_IAP_MANIFEST_ADDRESS);
+    if (bootloader_iap_last_flash_error != BOOTLOADER_IAP_STEP_OK) {
         return BOOTLOADER_IAP_ERR_IO;
     }
     if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
@@ -243,10 +247,11 @@ bootloader_iap_result_t bootloader_iap_manifest_invalidate(
         return BOOTLOADER_IAP_ERR_READBACK;
     }
 
-    if (iap->flash->program(iap->flash->context,
+    bootloader_iap_last_flash_error =
+        iap->flash->program(iap->flash->context,
                             BOOTLOADER_IAP_MANIFEST_ADDRESS,
-                            pending_bytes, ESCUPDATE_MANIFEST_LEN)
-        != BOOTLOADER_IAP_STEP_OK) {
+                            pending_bytes, ESCUPDATE_MANIFEST_LEN);
+    if (bootloader_iap_last_flash_error != BOOTLOADER_IAP_STEP_OK) {
         return BOOTLOADER_IAP_ERR_IO;
     }
     if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,

@@ -104,6 +104,17 @@
 #define BOOTLOADER_IAP_STEP_PROGRAM_FAILED  5u  /* program command failed */
 #define BOOTLOADER_IAP_STEP_PROGRAM_READBACK 6u /* programmed bytes differed */
 #define BOOTLOADER_IAP_STEP_OTHER           7u  /* any other failure */
+/* Diagnostic sub-steps for the application erase, reported in the same
+ * series byte.  GUARD alone cannot tell an early return in the runtime from a
+ * refused page in the driver, and the erase path has three such places. */
+#define BOOTLOADER_IAP_STEP_ERASE_DECLARATION 8u  /* manifest invalidate */
+#define BOOTLOADER_IAP_STEP_ERASE_WINDOW      9u  /* erase window refused */
+#define BOOTLOADER_IAP_STEP_ERASE_SLICE      10u  /* one page slice failed */
+/* Base of the diagnostic codes for a refused pending-manifest write; the
+ * IAP result code is added to it. */
+#define BOOTLOADER_IAP_STEP_ERASE_INVALIDATE_BASE 20u
+/* Bench probe: 40 + page_index * 4 + step. */
+#define BOOTLOADER_IAP_STEP_ERASE_PROBE_BASE 40u
 
 /* Readback block used for CRC and erase verification.  Small enough for the
  * 8051 data/edata budget, large enough to keep the call count bounded. */

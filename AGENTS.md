@@ -273,3 +273,33 @@ python3 tools/flash/stcgal_flash.py --image <名字> --run [--baud 57600]
 `AI8051U_AM32_ESC_DirectAPP` 是同一硬件的另一条路线（AM32 2.21 原版 + 自研
 `AM32Port/` 适配层）。它**能起转但闭环换相抖动未解决**，本工程**实测可正常运行**。
 差异已系统对照并记录在 `docs/DIRECTAPP_PORT_LESSONS.md`。
+
+## STC32/AI8051U IAP: addresses are EEPROM offsets, not code addresses
+
+Reference manual 18.3: "使用 IAP 方式时，地址数据为 EEPROM 的目标地址，地址从 0000
+开始" — `IAP_ADDRE/H/L` carry the **offset inside the EEPROM data area**, which
+starts at 0. `MOV` reads use `FE:0000 + offset`; `IAP_ADDRE` is therefore always
+0 for a data area of at most 64 K.
+
+The data area is the **top** `EEPROM大小` bytes of flash (ISP download option):
+
+```
+code address A  <->  EEPROM offset A - (0x1000000 - EEPROM大小)
+```
+
+Consequences measured on hardware, after a long detour:
+
+- Writing code-space addresses into the IAP registers makes every erase/program
+  land at the wrong offset: `0xFF5000` becomes offset `0x5000`, which is only
+  valid while the data area is at least 20 K. This looked like "the chip refuses
+  to erase" and produced weeks of contradictory masks.
+- An offset beyond the data area is not merely refused: writing one hung the
+  core until power cycle (the old `0xFFFA00` identity-page hazard).
+- `write_range_ok()` must therefore validate against the data area
+  (`[0x1000000 - size, 0x1000000)`), not against `APP_ORIGIN`.
+- The ISP option must match `BOOTLOADER_IAP_C251_EEPROM_BYTES`. 44 K puts the
+  base exactly at `0xFF5000`, so the existing layout needs no change; other
+  sizes move `APP_ORIGIN` and force a BootApp relink.
+
+Erasing the whole window and reading `series` back is the only trustworthy
+check; an ACK of "ACCEPTED, series 0" does not prove that pages were erased.

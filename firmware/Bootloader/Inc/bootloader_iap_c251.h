@@ -51,6 +51,17 @@
 #define BOOTLOADER_IAP_C251_CMD_PROGRAM  0x02u
 #define BOOTLOADER_IAP_C251_CMD_ERASE    0x03u
 
+/* Size of the EEPROM data area reserved by the ISP download option, and the
+ * code-space address it starts at.
+ *
+ * STC32G/AI8051U reference manual 18.3: "使用 IAP 方式时，地址数据为 EEPROM 的
+ * 目标地址，地址从 0000 开始" -- the IAP address registers carry the offset
+ * INSIDE the data area, not the code-space address.  The data area itself sits
+ * at the top of flash, so code address A maps to A - (0x1000000 - SIZE).  Only
+ * that area is erasable or programmable at all. */
+#define BOOTLOADER_IAP_C251_EEPROM_BYTES  0xB000ul                    /* 44 K */
+#define BOOTLOADER_IAP_C251_EEPROM_BASE   (0x01000000ul - BOOTLOADER_IAP_C251_EEPROM_BYTES)
+
 /* IAP_CONTR value for "IAP enabled, no reset request, no failure flag". */
 #define BOOTLOADER_IAP_C251_ENABLE       0x80u
 
