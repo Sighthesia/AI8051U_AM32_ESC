@@ -79,6 +79,11 @@ static void escupdate_maint_lock_down(escupdate_maint_t *gate)
     gate->mode = ESCUPDATE_MAINT_LOCKED;
 }
 
+/* Bench diagnostic: which guard refused the last maintenance request.  The
+ * wire only carries a coarse ERR_STATE, and "the gate is latched" and "the
+ * declaration is wrong" need completely different follow-up. */
+unsigned char escupdate_maint_last_reject;
+
 static uint8_t escupdate_maint_update_allowed(const escupdate_maint_t *gate)
 {
     if (gate->mode != ESCUPDATE_MAINT_LOCKED) {
@@ -313,17 +318,21 @@ static escupdate_maint_result_t escupdate_maint_accept_erase(
     result = escupdate_declaration_check(msg->length, msg->target_origin,
                                          msg->image_abi);
     if (result != ESCUPDATE_OK) {
+        escupdate_maint_last_reject = 2u;
         return escupdate_maint_map_result(result);
     }
 
     result = escupdate_session_accept(&gate->session, msg, 0u, &action);
     if (result != ESCUPDATE_OK) {
+        escupdate_maint_last_reject = 3u;
         return escupdate_maint_map_result(result);
     }
     if (action != ESCUPDATE_ACTION_ERASE_APP) {
+        escupdate_maint_last_reject = 4u;
         escupdate_maint_lock_down(gate);
         return ESCUPDATE_MAINT_ERR_STATE;
     }
+    escupdate_maint_last_reject = 0u;
     /* One page per call: the answer to this ERASE reports the first page and
      * the session stays in ERASING until escupdate_maint_erase_step() has
      * erased the rest, so no DATA is authorized against a half-erased window. */
@@ -434,6 +443,7 @@ escupdate_maint_result_t escupdate_maint_accept(
 
     case ESCUPDATE_KIND_ERASE_APP:
         if (escupdate_maint_update_allowed(gate) == 0u) {
+            escupdate_maint_last_reject = 1u;
             return ESCUPDATE_MAINT_ERR_STATE;
         }
         if (chunk_len != 0u) {

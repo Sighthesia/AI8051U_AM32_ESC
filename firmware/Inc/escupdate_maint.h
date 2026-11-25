@@ -297,4 +297,9 @@ escupdate_maint_result_t escupdate_maint_exit(escupdate_maint_t *gate,
  */
 escupdate_maint_result_t escupdate_maint_link_lost(escupdate_maint_t *gate);
 
+/* Bench diagnostic: 0 none, 1 gate latched (mode/handshake), 2 declaration,
+ * 3 session refused, 4 action mismatch.  Set by the ERASE admission path and
+ * cleared once it has been reported on the wire. */
+extern unsigned char escupdate_maint_last_reject;
+
 #endif /* ESCUPDATE_MAINT_H */

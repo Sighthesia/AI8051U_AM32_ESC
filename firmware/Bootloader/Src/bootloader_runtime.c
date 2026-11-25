@@ -11,6 +11,7 @@
  */
 
 #include "bootloader_runtime.h"
+#include "escupdate_maint.h"
 
 #include "bootloader_validation.h"
 
@@ -554,21 +555,7 @@ static uint8_t bootloader_runtime_due(uint32_t now_us, uint32_t deadline_us)
  * announcement uses the inclusive form above, because a delay of N us has
  * elapsed at N us.
  */
-static uint8_t bootloader_runtime_past(uint32_t now_us, uint32_t deadline_us)
-{
-    return (uint8_t)((uint32_t)((uint32_t)(now_us - deadline_us) - 1ul)
-                             < 0x80000000ul
-                         ? 1u
-                         : 0u);
-}
 
-static void bootloader_runtime_led(bootloader_runtime_t *runtime, uint8_t on)
-{
-    runtime->led_on = (uint8_t)(on != 0u ? 1u : 0u);
-    if (runtime->io != 0 && runtime->io->led_set != 0) {
-        runtime->io->led_set(runtime->io->context, runtime->led_on);
-    }
-}
 
 /*
  * One PROV_ANNOUNCE out of the door: this node's UID, its current address (0
@@ -673,7 +660,6 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
                                              uint32_t now_us)
 {
     escbus_prov_discover_t discover;
-    escbus_prov_identify_t identify;
     escbus_prov_assign_t assign;
 
     if (frame->src != ESCBUS_ADDR_FC || frame->dst != ESCBUS_ADDR_BROADCAST) {
@@ -704,50 +690,19 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
         runtime->prov_seq = (uint8_t)(runtime->prov_seq | 1u);
         return bootloader_runtime_send_announce(runtime);
 
-    case ESCBUS_TYPE_PROV_IDENTIFY:
-        if (escbus_prov_decode_identify(frame->payload, frame->len, &identify)
-            == 0u) {
-            return 0u;
-        }
-        /* Another node's identity: silence, not an error answer.  Answering
-         * would tell the flight controller that a stranger is present. */
-        if (escupdate_uid_matches(identify.uid, runtime->local_uid)
-            == 0u) {
-            return 0u;
-        }
-        runtime->identify_active = 1u;
-        runtime->led_toggle_us = now_us;
-        runtime->identify_until_us = (uint32_t)(
-            now_us + (uint32_t)identify.duration_100ms
-                    * BOOTLOADER_PROV_UNIT_US);
-        bootloader_runtime_led(runtime, 1u);
-        return bootloader_runtime_send_prov_ack(runtime,
-                                               ESCBUS_TYPE_PROV_IDENTIFY,
-                                               ESCBUS_PROV_STATUS_OK,
-                                               frame->seq,
-                                               runtime->local_node);
-
     case ESCBUS_TYPE_PROV_ASSIGN:
         if (escbus_prov_decode_assign(frame->payload, frame->len, &assign)
             == 0u) {
             return 0u;
         }
-        if (escupdate_uid_matches(assign.uid, runtime->local_uid)
-            == 0u) {
+        /* Another node's identity: silence, not an error answer. */
+        if (escupdate_uid_matches(assign.uid, runtime->local_uid) == 0u) {
             return 0u;
         }
-        /* Session-scoped binding only.  The node identity page at 0xFFFA00 was
-         * written here and hung this part: the IAP erase either refused or left
-         * the core stopped until a power cycle, and the record never became
-         * durable either way.  The node number therefore lives in RAM for this
-         * session and the flight controller holds the authoritative UID -> node
-         * map.  The safety argument is unchanged: outputs are forced safe and
-         * confirmed before the address is adopted. */
+        /* Session-scoped binding only: the node identity page hung this part,
+         * so the flight controller holds the authoritative UID -> node map. */
         if (bootloader_runtime_safe_outputs(runtime)
             != ESCUPDATE_MAINT_IO_DURABLE) {
-            /* Surface the refusal in the next announcement: the acknowledge
-             * may be lost, and a silent refusal is indistinguishable from a
-             * frame that never arrived. */
             runtime->prov_diag = 1u;
             return bootloader_runtime_send_prov_ack(runtime,
                                                    ESCBUS_TYPE_PROV_ASSIGN,
@@ -757,9 +712,6 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
         runtime->prov_diag = 0u;
         runtime->local_node = assign.new_node;
         bootloader_runtime_rebind_node(runtime);
-        /* Encoded after the rebind, so src and assigned_node already carry the
-         * new address: the flight controller learns where to send the next
-         * unicast from this same frame. */
         return bootloader_runtime_send_prov_ack(runtime,
                                                ESCBUS_TYPE_PROV_ASSIGN,
                                                ESCBUS_PROV_STATUS_OK,
@@ -767,6 +719,7 @@ static uint8_t bootloader_runtime_handle_prov(bootloader_runtime_t *runtime,
                                                runtime->local_node);
 
     default:
+        (void)now_us;
         return 0u;
     }
 }
@@ -783,21 +736,6 @@ static void bootloader_runtime_service_prov(bootloader_runtime_t *runtime,
         && bootloader_runtime_due(now_us, runtime->announce_due_us) != 0u) {
         runtime->announce_pending = 0u;   /* one announcement per request */
         (void)bootloader_runtime_send_announce(runtime);
-    }
-
-    if (runtime->identify_active == 0u) {
-        return;
-    }
-    if (bootloader_runtime_past(now_us, runtime->identify_until_us) != 0u) {
-        runtime->identify_active = 0u;
-        bootloader_runtime_led(runtime, 0u);
-        return;
-    }
-    if ((uint32_t)(now_us - runtime->led_toggle_us)
-        >= (uint32_t)BOOTLOADER_PROV_BLINK_HALF_US) {
-        runtime->led_toggle_us = now_us;
-        bootloader_runtime_led(runtime,
-                               (uint8_t)(runtime->led_on == 0u ? 1u : 0u));
     }
 }
 
@@ -927,6 +865,14 @@ uint8_t bootloader_runtime_feed_byte(bootloader_runtime_t *runtime,
      * keeps its BOOTLOADER_IAP_STEP_* code there instead (see bootloader_iap.h).
      */
     if (frame.type == ESCBUS_TYPE_MAINT_ERASE
+        && ack.status != ESCBUS_MAINT_STATUS_ACCEPTED
+        && escupdate_maint_last_reject != 0u) {
+        /* 100 + reason: the coarse wire status cannot tell a latched gate (1)
+         * from a bad declaration (2), a refused session (3) or a state
+         * mismatch (4), and each needs a different fix. */
+        ack.series = (uint8_t)(100u + escupdate_maint_last_reject);
+        escupdate_maint_last_reject = 0u;
+    } else if (frame.type == ESCBUS_TYPE_MAINT_ERASE
         && ack.status == ESCBUS_MAINT_STATUS_ACCEPTED
         && escupdate_maint_adapter_erasing() != 0u) {
         ack.series = BOOTLOADER_IAP_ERASE_SERIES(

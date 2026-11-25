@@ -37,6 +37,12 @@ uint8_t bootloader_iap_c251_write_range_ok(uint32_t address, uint32_t length)
     if (end > 0x01000000ul) {
         return 0u;
     }
+    /* The node identity page at 0xFFFA00 must never be written: an IAP erase
+     * there stopped this part until a power cycle, and the node number lives in
+     * RAM for the session instead.  Refuse any range that overlaps it. */
+    if (address < 0x00FFFC00ul && end > 0x00FFFA00ul) {
+        return 0u;
+    }
     return 1u;
 }
 

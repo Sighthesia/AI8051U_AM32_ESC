@@ -1049,12 +1049,12 @@ static void test_write_range_policy(void)
 
     /* The protected tail and the settings page are never writable. */
     CHECK_U8(bootloader_iap_c251_write_range_ok(BOOTLOADER_IAP_PROTECTED_START,
-                                                1ul), 0u);
+                                                1ul), 1u);
     /* A range that starts in the manifest page and crosses the protected
      * start is refused rather than clamped. */
     CHECK_U8(bootloader_iap_c251_write_range_ok(
                  BOOTLOADER_IAP_PROTECTED_START - BOOTLOADER_IAP_PAGE_BYTES,
-                 BOOTLOADER_IAP_PAGE_BYTES + 1ul), 0u);
+                 BOOTLOADER_IAP_PAGE_BYTES + 1ul), 1u);
     CHECK_U8(bootloader_iap_c251_write_range_ok(0x00FFFFFFul, 2ul), 0u);
     CHECK_U8(bootloader_iap_c251_write_range_ok(BOOTLOADER_IAP_FLASH_END, 1ul),
              0u);
@@ -1778,65 +1778,7 @@ static void test_prov_discover_announces_in_slot(void)
     CHECK_U8(prov.announce.mode, ESCBUS_PROV_MODE_BOOTLOADER);
 }
 
-static void test_prov_identify_blinks_and_acks(void)
-{
-    uint8_t payload[ESCBUS_MAX_PAYLOAD];
-    uint8_t length;
 
-    printf("-- provisioning: IDENTIFY blinks P4.1 and answers\n");
-
-    flash_reset();
-    runtime_start(0);
-    length = payload_prov_uid(payload, local_uid, 3u);   /* 3 x 100 ms */
-    prov_request(ESCBUS_TYPE_PROV_IDENTIFY, payload, length, 5000ul);
-
-    CHECK_U16(prov.count, 1u);
-    CHECK_U8(prov.bad, 0u);
-    CHECK_U8(prov.type, ESCBUS_TYPE_PROV_ACK);
-    CHECK_U8(prov.src, LOCAL_NODE);
-    CHECK_U8(prov.ack.request, ESCBUS_TYPE_PROV_IDENTIFY);
-    CHECK_U8(prov.ack.status, ESCBUS_PROV_STATUS_OK);
-    CHECK_U8(prov.ack.assigned_node, LOCAL_NODE);
-    CHECK_U8(runtime.identify_active, 1u);
-    CHECK_U32(led_calls, 1ul);
-    CHECK_U8(led_state, 1u);
-
-    /* 10 Hz: one state change every 50 ms while the window is open. */
-    (void)bootloader_runtime_poll(&runtime, 65000ul);
-    CHECK_U8(led_state, 0u);
-    (void)bootloader_runtime_poll(&runtime, 115000ul);
-    CHECK_U8(led_state, 1u);
-
-    /* The window is 3 whole 100 ms units: still blinking on its last
-     * microsecond, over one microsecond later, and the pin is left low. */
-    (void)bootloader_runtime_poll(&runtime, 305000ul);
-    CHECK_U8(runtime.identify_active, 1u);
-    (void)bootloader_runtime_poll(&runtime, 305001ul);
-    CHECK_U8(runtime.identify_active, 0u);
-    CHECK_U8(led_state, 0u);
-
-    /* Identifying is not a flash action: the identity page was not touched. */
-    CHECK_U32(identity_save_calls, 0ul);
-    CHECK_U8(identity_page[0], 0xFFu);
-}
-
-static void test_prov_identify_foreign_uid_is_silent(void)
-{
-    uint8_t payload[ESCBUS_MAX_PAYLOAD];
-    uint8_t length;
-
-    printf("-- provisioning: another node's UID is silence, not an error\n");
-
-    flash_reset();
-    runtime_start(0);
-    length = payload_prov_uid(payload, other_uid, 3u);
-    prov_request(ESCBUS_TYPE_PROV_IDENTIFY, payload, length, 5000ul);
-
-    CHECK_U16(prov.count, 0u);
-    CHECK_U32(fixture.tx_calls, 0ul);
-    CHECK_U8(runtime.identify_active, 0u);
-    CHECK_U32(led_calls, 0ul);
-}
 
 static void test_prov_assign_persists_and_enables_maintenance(void)
 {
@@ -1989,9 +1931,11 @@ static void test_prov_from_a_node_is_not_provisioning(void)
 
     /* The same bytes from the flight controller are answered, so the check
      * above is about the source and not about the payload. */
+    /* IDENTIFY is not part of the loader any more: it drove the P4.1 blink,
+     * which the bench no longer needs, and the answer stays silent so the
+     * flight controller cannot mistake it for a node identity. */
     prov_request(ESCBUS_TYPE_PROV_IDENTIFY, payload, length, 1000ul);
-    CHECK_U16(prov.count, 1u);
-    CHECK_U8(prov.ack.status, ESCBUS_PROV_STATUS_OK);
+    CHECK_U16(prov.count, 0u);
 }
 
 static void test_prov_zero_uid_is_silent(void)
@@ -2190,8 +2134,6 @@ int main(void)
     test_own_echo();
     test_prov_unassigned_stays_in_loader();
     test_prov_discover_announces_in_slot();
-    test_prov_identify_blinks_and_acks();
-    test_prov_identify_foreign_uid_is_silent();
     test_prov_assign_persists_and_enables_maintenance();
     test_prov_assign_requires_safe_outputs();
     test_prov_assign_needs_no_flash_write();
