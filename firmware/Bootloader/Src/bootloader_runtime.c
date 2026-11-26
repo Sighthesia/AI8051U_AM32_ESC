@@ -922,6 +922,26 @@ uint8_t bootloader_runtime_feed_byte(bootloader_runtime_t *runtime,
  * MAINT_ERR_IO with the step code and the gate is already locked down, so
  * nothing more is erased and every later request is refused with ERR_STATE.
  */
+/* The deferred VERIFY answers the same request again, so the flight controller
+ * keeps the VERIFY outstanding while the image is read and the manifest is
+ * committed.  Its answer window is far shorter than that work. */
+static uint8_t bootloader_runtime_service_verify(bootloader_runtime_t *runtime,
+                                                 uint32_t now_us)
+{
+    escbus_maint_ack_t ack;
+
+    if (escupdate_maint_adapter_verify_step(&ack)
+        != ESCUPDATE_MAINT_ADAPTER_ACK) {
+        return 0u;
+    }
+    if (bootloader_runtime_encode_ack(runtime, &ack) == 0u) {
+        escupdate_maint_adapter_link_lost();
+        return 0u;
+    }
+    runtime->last_activity_us = now_us;
+    return bootloader_runtime_transmit(runtime);
+}
+
 static uint8_t bootloader_runtime_service_erase(bootloader_runtime_t *runtime,
                                                 uint32_t now_us)
 {
@@ -970,6 +990,7 @@ boot_window_state_t bootloader_runtime_poll(bootloader_runtime_t *runtime,
 
     /* Then one page of an erase in progress, if any. */
     (void)bootloader_runtime_service_erase(runtime, now_us);
+    (void)bootloader_runtime_service_verify(runtime, now_us);
 
     state = boot_window_poll(&runtime->window, now_us);
 

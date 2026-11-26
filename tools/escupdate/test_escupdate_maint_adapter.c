@@ -907,6 +907,13 @@ static void test_full_session_and_ack_context(void)
     CHECK_U8(escupdate_maint_adapter_handle(&frame, &ack),
              ESCUPDATE_MAINT_ADAPTER_ACK);
     expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_VERIFY, seq);
+    /* Progress only: reading the image and committing the manifest happen in
+     * the poll loop, which answers the same request again. */
+    CHECK_U8(ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U16(ack.token, token);
+    CHECK_U8(escupdate_maint_adapter_verify_step(&ack),
+             ESCUPDATE_MAINT_ADAPTER_ACK);
+    expect_ack_shape(&ack, ESCBUS_TYPE_MAINT_VERIFY, seq);
     CHECK_U8(ack.status, ESCBUS_MAINT_STATUS_VERIFIED);
     CHECK_U16(ack.token, token);
     CHECK_U16(fixture.verify_calls, 1u);

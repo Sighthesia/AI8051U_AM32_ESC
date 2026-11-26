@@ -108,6 +108,11 @@ void escupdate_maint_adapter_clear_message(escupdate_message_t *msg);
 
 uint8_t escupdate_maint_adapter_erasing(void);
 
+/* Run the deferred VERIFY once.  IGNORED when no VERIFY is pending, so the
+ * poll loop can call it unconditionally next to the erase step. */
+escupdate_maint_adapter_result_t escupdate_maint_adapter_verify_step(
+    escbus_maint_ack_t *ack);
+
 escupdate_maint_adapter_result_t escupdate_maint_adapter_erase_step(
     escbus_maint_ack_t *ack);
 

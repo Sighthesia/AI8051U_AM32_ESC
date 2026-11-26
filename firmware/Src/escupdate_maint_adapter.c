@@ -17,6 +17,7 @@ static uint8_t escupdateMaintAdapterReady;
 /* Request SEQ of the ERASE whose staged erase is still running, so every
  * progress ACK answers that same request. */
 static uint8_t escupdateMaintAdapterEraseSeq;
+static uint8_t escupdateMaintAdapterVerifySeq;
 
 /* ---- Small helpers ---- */
 
@@ -361,6 +362,16 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
         msg.token = issued_token;
         result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg, 0,
                                         0u, 0u);
+        if (request == ESCBUS_TYPE_MAINT_VERIFY
+            && result == ESCUPDATE_MAINT_OK
+            && escupdate_maint_verifying(&escupdateMaintAdapterGate) != 0u) {
+            /* Progress only: reading the image and committing the manifest run
+             * from the poll loop, which answers this same request again. */
+            escupdateMaintAdapterVerifySeq = frame->seq;
+            ack->status = ESCBUS_MAINT_STATUS_ACCEPTED;
+            escupdateMaintAdapterEchoToken(ack, ack->status);
+            return ESCUPDATE_MAINT_ADAPTER_ACK;
+        }
         ack->status = escupdateMaintAdapterStatus(result, request);
         escupdateMaintAdapterEchoToken(ack, ack->status);
         return ESCUPDATE_MAINT_ADAPTER_ACK;
@@ -395,6 +406,28 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
 uint8_t escupdate_maint_adapter_erasing(void)
 {
     return escupdate_maint_erasing(&escupdateMaintAdapterGate);
+}
+
+escupdate_maint_adapter_result_t escupdate_maint_adapter_verify_step(
+    escbus_maint_ack_t *ack)
+{
+    escupdate_maint_result_t result;
+
+    if (escupdateMaintAdapterReady == 0u || ack == 0) {
+        return ESCUPDATE_MAINT_ADAPTER_IGNORED;
+    }
+    if (escupdate_maint_verifying(&escupdateMaintAdapterGate) == 0u) {
+        return ESCUPDATE_MAINT_ADAPTER_IGNORED;
+    }
+    result = escupdate_maint_verify_step(&escupdateMaintAdapterGate);
+
+    escupdateMaintAdapterClearAck(ack);
+    ack->request = ESCBUS_TYPE_MAINT_VERIFY;
+    ack->node = escupdateMaintAdapterNode;
+    ack->request_seq = escupdateMaintAdapterVerifySeq;
+    ack->status = escupdateMaintAdapterStatus(result, ESCBUS_TYPE_MAINT_VERIFY);
+    escupdateMaintAdapterEchoToken(ack, ack->status);
+    return ESCUPDATE_MAINT_ADAPTER_ACK;
 }
 
 escupdate_maint_adapter_result_t escupdate_maint_adapter_erase_step(

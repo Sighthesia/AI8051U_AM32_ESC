@@ -474,10 +474,20 @@ static escupdate_maint_result_t do_data(uint16_t token, uint16_t sequence,
 static escupdate_maint_result_t do_verify(uint16_t token)
 {
     escupdate_message_t msg;
+    escupdate_maint_result_t result;
 
     message_init(&msg, ESCUPDATE_KIND_VERIFY);
     msg.token = token;
-    return escupdate_maint_accept(&fixture.gate, &msg, 0, 0u, 0u);
+    result = escupdate_maint_accept(&fixture.gate, &msg, 0, 0u, 0u);
+    if (result != ESCUPDATE_MAINT_OK) {
+        return result;
+    }
+    /* The gate answers VERIFY before it reads the image; the caller drives the
+     * read and the manifest commit, exactly like the loader's poll loop. */
+    if (escupdate_maint_verifying(&fixture.gate) != 0u) {
+        return escupdate_maint_verify_step(&fixture.gate);
+    }
+    return result;
 }
 
 static escupdate_maint_result_t do_run(uint16_t token)

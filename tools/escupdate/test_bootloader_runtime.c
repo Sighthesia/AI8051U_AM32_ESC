@@ -1009,6 +1009,16 @@ static void peer_verify(uint16_t token)
     (void)payload_token(payload, token);
     peer_request(ESCBUS_TYPE_MAINT_VERIFY, payload,
                  (uint8_t)ESCBUS_MAINT_TOKEN_LEN);
+    /* VERIFY is answered as progress and the read plus the manifest commit run
+     * from the poll loop, which answers the same request again.  Poll once more
+     * so the reply this helper leaves behind is the terminal one. */
+    if (reply.count != 0u
+        && reply.ack.status == ESCBUS_MAINT_STATUS_ACCEPTED) {
+        reply.count = 0u;
+        reply.bad = 0u;
+        (void)bootloader_runtime_poll(&runtime, clock_us);
+        reply_decode();
+    }
 }
 
 static void peer_run(uint16_t token)

@@ -491,6 +491,13 @@ static uint8_t peer_verify(uint16_t token, uint32_t now, peer_reply_t *out)
 
     len = payload_token(payload, token);
     peer_exchange(ESCBUS_TYPE_MAINT_VERIFY, LOCAL_NODE, len, now, out);
+    /* The gate answers VERIFY as progress and the poll loop drives the read and
+     * the manifest commit, which answers the same request again. */
+    if (out->ack.status == ESCBUS_MAINT_STATUS_ACCEPTED
+        && escupdate_maint_adapter_verify_step(&out->ack)
+            == ESCUPDATE_MAINT_ADAPTER_ACK) {
+        return out->ack.status;
+    }
     return out->ack.status;
 }
 
