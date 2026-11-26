@@ -363,6 +363,14 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
                                         0u, 0u);
         ack->status = escupdateMaintAdapterStatus(result, request);
         escupdateMaintAdapterEchoToken(ack, ack->status);
+        if (request == ESCBUS_TYPE_MAINT_VERIFY) {
+            /* BENCH MARKER.  The contract says every non-DATA answer carries
+             * series 0, so the flight controller reports a marked answer as
+             * FAILED instead of VERIFIED.  A FAILED with series 0x5A therefore
+             * proves the answer reached the matcher; a TIMEOUT proves it never
+             * did, which is the one fact the silence cannot tell us. */
+            ack->series = 0x5Au;
+        }
         return ESCUPDATE_MAINT_ADAPTER_ACK;
 
     case ESCBUS_TYPE_MAINT_ABORT:
