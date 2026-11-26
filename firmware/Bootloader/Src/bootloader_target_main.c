@@ -163,9 +163,24 @@ static uint8_t bootloader_target_flash_program(void *context, uint32_t address,
                                                uint16_t length)
     ESCUPDATE_C251_REENTRANT
 {
-    bootloader_hw_watchdog_feed();
-    return bootloaderTargetFlashBackend->program(context, address, bytes,
-                                                 length);
+    uint16_t index;
+    uint8_t completed;
+
+    /* One byte per backend call, feeding the inherited watchdog between them.
+     * A single program command blocks the core, and a 22-byte chunk is long
+     * enough to outlast the counter the application left behind: the reset that
+     * follows arrives after the flight controller has already queued the next
+     * chunk, which is why the failure showed up as "no answer to chunk 2" and a
+     * node ID that had gone back to unassigned. */
+    for (index = 0u; index < length; index++) {
+        bootloader_hw_watchdog_feed();
+        completed = bootloaderTargetFlashBackend->program(
+            context, (uint32_t)(address + index), &bytes[index], 1u);
+        if (completed == 0u) {
+            return 0u;
+        }
+    }
+    return 1u;
 }
 
 static uint8_t bootloader_target_flash_read(void *context, uint32_t address,
