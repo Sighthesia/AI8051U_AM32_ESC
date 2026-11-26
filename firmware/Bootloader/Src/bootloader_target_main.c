@@ -148,14 +148,13 @@ static uint8_t bootloader_target_flash_erase_page(void *context,
 {
     uint8_t completed;
     bootloader_hw_watchdog_feed();
+    /* One toggle on entry to the flash backend, driven straight onto the pin:
+     * the queued blink would be overwritten by the next page milliseconds
+     * later and show nothing.  Zero toggles during an ERASE means the request
+     * never reached any flash command; a single toggle followed by the
+     * three-toggle boot marker means the reset happens inside that one erase. */
+    P41 = (bit)(P41 ? 0 : 1);
     completed = bootloaderTargetFlashBackend->erase_page(context, page_address);
-    if (completed != 0u) {
-        /* One toggle per erased page, driven straight onto the pin: the queued
-         * blink would be overwritten by the next page milliseconds later and
-         * show nothing.  A fast flicker during ERASE proves the flash work is
-         * really happening; a dark pin proves the request never got here. */
-        P41 = (bit)(P41 ? 0 : 1);
-    }
     return completed;
 }
 
