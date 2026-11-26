@@ -75,6 +75,48 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
 
 /* ---- Watchdog ---- */
 
+/* RSTFLAG lives in the extended SFR area, so it needs EAXFR and a far
+ * pointer.  Bits are write-1-to-clear; reading them at boot is the only way to
+ * tell a watchdog reset from a brown-out one after the fact. */
+#define BOOTLOADER_HW_RST_ADDR  0x7EFE99ul
+#define BOOTLOADER_HW_RST_LVD   0x10u
+#define BOOTLOADER_HW_RST_WDT   0x08u
+#define BOOTLOADER_HW_RST_SW    0x04u
+#define BOOTLOADER_HW_RST_ROMOV 0x02u
+#define BOOTLOADER_HW_RST_EXT   0x01u
+
+uint8_t bootloader_hw_take_reset_cause(void)
+{
+    unsigned char far *rstflag;
+    uint8_t rst_flags;
+    uint8_t cause;
+
+    /* EAXFR stays set: the UART setup below sets it for the same reason and
+     * never clears it, so there is nothing to restore here. */
+    P_SW2 |= 0x80u;
+    rstflag = (unsigned char far *)BOOTLOADER_HW_RST_ADDR;
+    rst_flags = *rstflag;
+    *rstflag = rst_flags & 0x1Fu;
+
+    /* Ordered by what the bring-up needs to distinguish: a supply dip while a
+     * flash command runs looks exactly like a watchdog reset until this
+     * register is read. */
+    if ((rst_flags & BOOTLOADER_HW_RST_LVD) != 0u) {
+        cause = 5u;
+    } else if ((rst_flags & BOOTLOADER_HW_RST_WDT) != 0u) {
+        cause = 4u;
+    } else if ((rst_flags & BOOTLOADER_HW_RST_ROMOV) != 0u) {
+        cause = 2u;
+    } else if ((rst_flags & BOOTLOADER_HW_RST_SW) != 0u) {
+        cause = 3u;
+    } else if ((rst_flags & BOOTLOADER_HW_RST_EXT) != 0u) {
+        cause = 1u;
+    } else {
+        cause = 0u;
+    }
+    return cause;
+}
+
 void bootloader_hw_watchdog_relax(void)
 {
     /* The application picks the prescaler for its own loop (IWDG_Init() uses
