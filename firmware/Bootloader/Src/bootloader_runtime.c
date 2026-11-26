@@ -927,16 +927,11 @@ static uint8_t bootloader_runtime_service_erase(bootloader_runtime_t *runtime,
 {
     escbus_maint_ack_t ack;
 
-    /* Both deferred operations answer a request the gate acknowledged earlier;
-     * the adapter reports IGNORED when neither is in flight, so this needs no
-     * extra state query.  VERIFY is folded in here to keep one encode and one
-     * transmit site inside a 20 KiB window. */
+    /* The adapter itself reports IGNORED when no erase is in flight, so this
+     * does not need a second query of the same fact. */
     if (escupdate_maint_adapter_erase_step(&ack)
         != ESCUPDATE_MAINT_ADAPTER_ACK) {
-        if (escupdate_maint_adapter_verify_step(&ack)
-            != ESCUPDATE_MAINT_ADAPTER_ACK) {
-            return 0u;
-        }
+        return 0u;
     }
     /* Pages still to erase: ACCEPTED with the count so far.  The page that
      * finished the window leaves the gate out of ERASING, and that answer

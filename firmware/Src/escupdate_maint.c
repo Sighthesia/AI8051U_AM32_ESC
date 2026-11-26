@@ -74,7 +74,6 @@ static escupdate_maint_result_t escupdate_maint_map_result(
 
 static void escupdate_maint_lock_down(escupdate_maint_t *gate)
 {
-    gate->verify_pending = 0u;
     escupdate_session_abort(&gate->session);
     gate->handshake = 0u;
     gate->mode = ESCUPDATE_MAINT_LOCKED;
@@ -303,59 +302,6 @@ static escupdate_maint_result_t escupdate_maint_erase_slice(
     return ESCUPDATE_MAINT_OK;
 }
 
-/* The whole-image read, the CRC comparison and the manifest commit.  Split out
- * of the VERIFY case so the request is answered before any of it runs; the
- * answer that matters is sent from escupdate_maint_verify_step(). */
-static escupdate_maint_result_t escupdate_maint_do_verify(
-    escupdate_maint_t *gate)
-{
-    escupdate_result_t result;
-    uint32_t actual_crc32;
-
-    actual_crc32 = 0ul;
-    if (gate->ops.verify_app(gate->ops.context,
-                             gate->session.image_length,
-                             &actual_crc32)
-        != ESCUPDATE_MAINT_IO_DURABLE) {
-        escupdate_maint_lock_down(gate);
-        return ESCUPDATE_MAINT_ERR_OPERATION;
-    }
-    result = escupdate_session_mark_verified(&gate->session, actual_crc32);
-    if (result == ESCUPDATE_ERR_CRC) {
-        escupdate_maint_lock_down(gate);
-        return ESCUPDATE_MAINT_ERR_CRC;
-    }
-    if (result != ESCUPDATE_OK) {
-        escupdate_maint_lock_down(gate);
-        return ESCUPDATE_MAINT_ERR_STATE;
-    }
-
-    /*
-     * VERIFIED is the terminal VERIFY status on the wire, so it is withheld
-     * until the committed manifest has been written and decoded back.  A CRC
-     * match alone never returns OK.
-     */
-    if (gate->ops.commit_manifest == 0) {
-        escupdate_maint_lock_down(gate);
-        return ESCUPDATE_MAINT_ERR_MANIFEST;
-    }
-    if (gate->ops.commit_manifest(gate->ops.context,
-                                  gate->session.image_length,
-                                  gate->session.image_crc32,
-                                  gate->session.target_origin,
-                                  gate->session.image_abi)
-        != ESCUPDATE_MAINT_IO_DURABLE) {
-        escupdate_maint_lock_down(gate);
-        return ESCUPDATE_MAINT_ERR_MANIFEST;
-    }
-    result = escupdate_session_mark_committed(&gate->session);
-    if (result != ESCUPDATE_OK) {
-        escupdate_maint_lock_down(gate);
-        return ESCUPDATE_MAINT_ERR_STATE;
-    }
-    return ESCUPDATE_MAINT_OK;
-}
-
 static escupdate_maint_result_t escupdate_maint_accept_erase(
     escupdate_maint_t *gate, const escupdate_message_t *msg)
 {
@@ -391,23 +337,6 @@ static escupdate_maint_result_t escupdate_maint_accept_erase(
      * the session stays in ERASING until escupdate_maint_erase_step() has
      * erased the rest, so no DATA is authorized against a half-erased window. */
     return escupdate_maint_erase_slice(gate, &done);
-}
-
-uint8_t escupdate_maint_verifying(const escupdate_maint_t *gate)
-{
-    if (gate == 0) {
-        return 0u;
-    }
-    return gate->verify_pending;
-}
-
-escupdate_maint_result_t escupdate_maint_verify_step(escupdate_maint_t *gate)
-{
-    if (gate == 0 || gate->verify_pending == 0u) {
-        return ESCUPDATE_MAINT_ERR_STATE;
-    }
-    gate->verify_pending = 0u;
-    return escupdate_maint_do_verify(gate);
 }
 
 uint8_t escupdate_maint_erasing(const escupdate_maint_t *gate)
@@ -478,6 +407,7 @@ escupdate_maint_result_t escupdate_maint_accept(
 {
     escupdate_action_t action;
     escupdate_result_t result;
+    uint32_t actual_crc32;
 
     if (gate == 0 || msg == 0) {
         return ESCUPDATE_MAINT_ERR_STATE;
@@ -546,18 +476,47 @@ escupdate_maint_result_t escupdate_maint_accept(
             escupdate_maint_lock_down(gate);
             return ESCUPDATE_MAINT_ERR_OPERATION;
         }
-        /* Commit is part of VERIFY's contract: a CRC match alone never becomes
-         * VERIFIED, so a missing callback is refused here, before the request is
-         * acknowledged, rather than after the image was read. */
+        actual_crc32 = 0ul;
+        if (gate->ops.verify_app(gate->ops.context,
+                                 gate->session.image_length,
+                                 &actual_crc32)
+            != ESCUPDATE_MAINT_IO_DURABLE) {
+            escupdate_maint_lock_down(gate);
+            return ESCUPDATE_MAINT_ERR_OPERATION;
+        }
+        result = escupdate_session_mark_verified(&gate->session, actual_crc32);
+        if (result == ESCUPDATE_ERR_CRC) {
+            escupdate_maint_lock_down(gate);
+            return ESCUPDATE_MAINT_ERR_CRC;
+        }
+        if (result != ESCUPDATE_OK) {
+            escupdate_maint_lock_down(gate);
+            return ESCUPDATE_MAINT_ERR_STATE;
+        }
+
+        /*
+         * VERIFIED is the terminal VERIFY status on the wire, so it is
+         * withheld until the committed manifest has been written and decoded
+         * back.  A CRC match alone never returns OK.
+         */
         if (gate->ops.commit_manifest == 0) {
             escupdate_maint_lock_down(gate);
             return ESCUPDATE_MAINT_ERR_MANIFEST;
         }
-        /* Answer now, work from the poll loop: reading the whole image and
-         * committing the manifest takes far longer than the flight
-         * controller's answer window, and a silent window is indistinguishable
-         * from a node that dropped off the bus. */
-        gate->verify_pending = 1u;
+        if (gate->ops.commit_manifest(gate->ops.context,
+                                      gate->session.image_length,
+                                      gate->session.image_crc32,
+                                      gate->session.target_origin,
+                                      gate->session.image_abi)
+            != ESCUPDATE_MAINT_IO_DURABLE) {
+            escupdate_maint_lock_down(gate);
+            return ESCUPDATE_MAINT_ERR_MANIFEST;
+        }
+        result = escupdate_session_mark_committed(&gate->session);
+        if (result != ESCUPDATE_OK) {
+            escupdate_maint_lock_down(gate);
+            return ESCUPDATE_MAINT_ERR_STATE;
+        }
         return ESCUPDATE_MAINT_OK;
 
     case ESCUPDATE_KIND_RUN:

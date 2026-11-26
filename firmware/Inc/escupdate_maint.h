@@ -196,10 +196,6 @@ typedef struct escupdate_maint {
     escupdate_maint_mode_t mode;
     uint8_t handshake;    /* a fresh ENTER was accepted after the last lock/abort/loss */
     uint8_t identity_ok;  /* UID is nonzero and Node is 1..6 */
-    /* Set when VERIFY was admitted and acknowledged as progress only.  The read
-     * and the manifest commit then run from the poll loop: a whole-image CRC
-     * takes longer than the answer window the flight controller allows. */
-    uint8_t verify_pending;
 } escupdate_maint_t;
 
 /*
@@ -273,14 +269,6 @@ escupdate_maint_result_t escupdate_maint_accept(
  * every other update request are refused with ERR_STATE in the meantime.
  */
 uint8_t escupdate_maint_erasing(const escupdate_maint_t *gate);
-
-/* VERIFY admitted, terminal answer still owed. */
-uint8_t escupdate_maint_verifying(const escupdate_maint_t *gate);
-
-/* Run the deferred VERIFY: read the image, compare its CRC and commit the
- * manifest.  Returns the same result the synchronous path used to return, and
- * clears the pending flag.  Call only while escupdate_maint_verifying() is 1. */
-escupdate_maint_result_t escupdate_maint_verify_step(escupdate_maint_t *gate);
 
 /*
  * Advance a staged erase by one page.  *done is set to 1 when the last page
