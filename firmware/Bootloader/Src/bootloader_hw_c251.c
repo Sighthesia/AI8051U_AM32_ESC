@@ -247,6 +247,11 @@ uint8_t bootloader_hw_blink_poll(uint32_t now_us)
     blink_next_us = now_us;
     blink_left--;
     P41 = (uint8_t)(blink_left & 1u);
+    if (blink_left == 0u) {
+        /* Steady on is the resting state: any change of the lamp is then a
+         * marker, instead of a 1 Hz heartbeat that hides them. */
+        P41 = 1;
+    }
     return 1u;
 }
 

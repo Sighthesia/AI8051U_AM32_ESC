@@ -210,6 +210,7 @@ void main(void)
     /* Reset detector: three quick toggles mean this image has just started and
      * nothing before them survived.  A reset that lands in the middle of a
      * maintenance session is otherwise indistinguishable from a hung loop. */
+    P41 = 1;
     bootloader_hw_blink(3u);
 
     /* No interrupt is ever enabled: EA is cleared here and again by every
@@ -326,10 +327,8 @@ void main(void)
             bootloader_hw_blink(count);
             escupdate_maint_last_reject = 0u;
         }
-        /* ~1 Hz heartbeat: the loader is alive.  A diagnostic blink takes the
-         * pin over while it runs. */
-        if (bootloader_hw_blink_poll(now_us) == 0u) {
-            P41 = (bit)(((uint16_t)(now_us >> 19)) & 1u);
-        }
+        /* No heartbeat: the lamp rests at steady on, so every diagnostic toggle
+         * stands out instead of competing with a 1 Hz blink. */
+        (void)bootloader_hw_blink_poll(now_us);
     }
 }
