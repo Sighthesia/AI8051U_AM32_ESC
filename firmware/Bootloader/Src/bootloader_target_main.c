@@ -198,6 +198,7 @@ void main(void)
      * the flight controller's next request with ERR_STATE.  Feed first, then
      * feed on every loop pass and around every flash command. */
     bootloader_hw_watchdog_feed();
+    bootloader_hw_watchdog_relax();
 
     /* No interrupt is ever enabled: EA is cleared here and again by every
      * module that must not be preempted.  Clear flash/XDATA wait states

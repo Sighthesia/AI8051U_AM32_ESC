@@ -75,6 +75,21 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
 
 /* ---- Watchdog ---- */
 
+void bootloader_hw_watchdog_relax(void)
+{
+    /* The application picks the prescaler for its own loop (IWDG_Init() uses
+     * PS=100) and EN_WDT cannot be cleared again once set, so the only lever
+     * left is the period.  One IAP erase plus a full-page readback can outlast a
+     * budget sized for a control loop, and the reset that follows lands in the
+     * middle of an ERASE and throws the session away - measured as "BEGIN then
+     * ERASE never answers, and the node ID is gone afterwards".  Slow the
+     * counter to its longest period before any flash work. */
+    if (EN_WDT) {
+        WDT_CONTR = (uint8_t)(0x20u | 0x08u | 0x07u);   /* EN_WDT|IDL_WDT|PS=7 */
+        CLR_WDT = 1;
+    }
+}
+
 void bootloader_hw_watchdog_feed(void)
 {
     /* CLR_WDT is self-clearing.  Writing it while EN_WDT is clear is harmless,
