@@ -96,7 +96,9 @@ uint8_t bootloader_hw_take_reset_cause(void)
     P_SW2 |= 0x80u;
     rstflag = (unsigned char far *)BOOTLOADER_HW_RST_ADDR;
     rst_flags = *rstflag;
-    *rstflag = rst_flags & 0x1Fu;
+    /* Deliberately not cleared: the flags accumulate, so a cause that only
+     * shows up mid-session can still be read after a deliberate power cycle
+     * instead of having to be caught at the instant it happened. */
 
     /* Ordered by what the bring-up needs to distinguish: a supply dip while a
      * flash command runs looks exactly like a watchdog reset until this
