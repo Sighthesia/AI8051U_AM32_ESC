@@ -224,10 +224,11 @@ void main(void)
     bootloader_hw_safe_outputs();
 
     /* Report why this image started, before the application can take the pin
-     * over: 5 = brown-out, 4 = watchdog, 3 = software, 2 = code-area overflow,
-     * 1 = external/power-on, 0 = unknown (no blink). */
+     * over.  The code is a frequency on P4.1: 10 Hz brown-out, 5 Hz watchdog,
+     * 2.5 Hz software reset, 1.25 Hz code-area overflow, 0.6 Hz power-on,
+     * nothing recorded -> lamp on and no signal. */
     P41 = 1;
-    bootloader_hw_blink_now(bootloader_hw_take_reset_cause());
+    bootloader_hw_signal_code(bootloader_hw_take_reset_cause());
 
     clock_status = bootloader_clock_init();
     if (bootloader_timer_start(clock_status) == 0u) {
@@ -323,18 +324,9 @@ void main(void)
         /* A refused or ignored maintenance frame is reported as a counted
          * blink: with the bus itself under test there is no other channel that
          * does not need the flight controller to relay it. */
-        if (escupdate_maint_last_reject != 0u) {
-            /* 11..13 (a frame was ignored) become 1..3, 101..104 (an ERASE was
-             * refused) become 5..8.  A count that can be read by eye beats a
-             * code that needs the flight controller to relay it. */
-            const uint8_t reason = escupdate_maint_last_reject;
-            const uint8_t count = (uint8_t)(reason >= 100u ? reason - 96u
-                                                           : reason - 10u);
-            bootloader_hw_blink(count);
-            escupdate_maint_last_reject = 0u;
-        }
-        /* No heartbeat: the lamp rests at steady on, so every diagnostic toggle
-         * stands out instead of competing with a 1 Hz blink. */
-        (void)bootloader_hw_blink_poll(now_us);
+        /* No heartbeat and no queued blink: the lamp rests at steady on and the
+         * only signal is the startup frequency.  A rejection reason already
+         * travels in the ACK's series byte, so it does not need the pin. */
+        escupdate_maint_last_reject = 0u;
     }
 }

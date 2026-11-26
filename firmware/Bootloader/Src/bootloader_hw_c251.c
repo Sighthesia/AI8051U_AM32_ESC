@@ -85,23 +85,53 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
 #define BOOTLOADER_HW_RST_ROMOV 0x02u
 #define BOOTLOADER_HW_RST_EXT   0x01u
 
-/* Blocking blink, used before the scheduler-free main loop exists: the loader
+/* Blocking signal, used before the scheduler-free main loop exists: the loader
  * hands control to a valid application within milliseconds, so anything queued
- * for the loop never gets shown.  The delay is a loop count, not a calibrated
- * timeout - the only requirement is that a human can count the pulses. */
-void bootloader_hw_blink_now(uint8_t toggles)
+ * for the loop never gets shown.
+ *
+ * The cause is a *frequency*, not a count of pulses: a scope measures it
+ * directly and the eye reads fast from slow without counting edges.  Each code
+ * emits four half periods and leaves the lamp on.
+ *
+ * One hold unit is a 5000-pass inner loop, about 10.4 ms at 40 MHz with
+ * WTST = 0, so 24 units is a 50 ms half period:
+ *   cause 5 -> 10 Hz   brown-out / LVD
+ *   cause 4 ->  5 Hz   watchdog
+ *   cause 3 ->  2.5 Hz software reset
+ *   cause 2 ->  1.25 Hz code-area overflow
+ *   cause 1 ->  0.625 Hz external / power-on
+ *   cause 0 ->  lamp on, no signal (nothing recorded)
+ */
+#define BOOTLOADER_HW_UNIT_PERIOD  5000u
+
+static void bootloader_hw_hold(uint16_t units)
 {
-    uint8_t index;
     uint16_t outer;
     uint16_t inner;
 
-    for (index = 0u; index < toggles; index++) {
-        P41 = (bit)(P41 ? 0 : 1);
-        for (outer = 0u; outer < 120u; outer++) {
-            for (inner = 0u; inner < 5000u; inner++) {
-                /* deliberate spin: ~250 ms at 40 MHz with WTST = 0 */
-            }
+    for (outer = 0u; outer < units; outer++) {
+        for (inner = 0u; inner < BOOTLOADER_HW_UNIT_PERIOD; inner++) {
+            /* deliberate spin */
         }
+    }
+}
+
+void bootloader_hw_signal_code(uint8_t cause)
+{
+    static const uint16_t half_units[6] = { 0u, 384u, 192u, 96u, 48u, 24u };
+    uint16_t half;
+    uint8_t phase;
+
+    if (cause > 5u || cause == 0u) {
+        P41 = 1;
+        return;
+    }
+    half = half_units[cause];
+    for (phase = 0u; phase < 4u; phase++) {
+        P41 = 0;
+        bootloader_hw_hold(half);
+        P41 = 1;
+        bootloader_hw_hold(half);
     }
     P41 = 1;
 }
@@ -283,40 +313,6 @@ uint8_t bootloader_hw_uart_send_frame(const uint8_t *bytes, uint8_t length,
         return 0u;
     }
     bootloader_hw_release_tx();
-    return 1u;
-}
-
-/* ---- Diagnostic blink ----
- *
- * P4.1 is owned by the loader and forced low by safe_outputs(), so a counted
- * blink is the only way to report a reason while the bus is the thing under
- * test.  A quarter of a second per toggle makes 1..8 blinks countable.
- */
-static uint8_t blink_left;
-static uint32_t blink_next_us;
-
-void bootloader_hw_blink(uint8_t toggles)
-{
-    blink_left = toggles;
-    blink_next_us = 0ul;
-}
-
-uint8_t bootloader_hw_blink_poll(uint32_t now_us)
-{
-    if (blink_left == 0u) {
-        return 0u;
-    }
-    if ((uint32_t)(now_us - blink_next_us) < 250000ul) {
-        return;
-    }
-    blink_next_us = now_us;
-    blink_left--;
-    P41 = (uint8_t)(blink_left & 1u);
-    if (blink_left == 0u) {
-        /* Steady on is the resting state: any change of the lamp is then a
-         * marker, instead of a 1 Hz heartbeat that hides them. */
-        P41 = 1;
-    }
     return 1u;
 }
 

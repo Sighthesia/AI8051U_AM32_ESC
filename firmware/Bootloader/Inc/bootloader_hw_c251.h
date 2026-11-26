@@ -60,8 +60,6 @@
 #define BOOTLOADER_HW_MOSFET_MASK       0x3Fu
 
 /* Counted diagnostic blink on P4.1; the loader owns the pin. */
-void bootloader_hw_blink(uint8_t toggles);
-uint8_t bootloader_hw_blink_poll(uint32_t now_us);
 /* CN3 uses P1.6 (RX) and P1.7 (TX) together. */
 #define BOOTLOADER_HW_CN3_MASK          0xC0u
 #define BOOTLOADER_HW_TX_PIN_MASK       0x80u
@@ -159,7 +157,7 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN]);
  * firmware/Bootloader/ writes WDT_CONTR.  A parked loader deliberately stops
  * feeding, so a watchdog that is running still recovers a parked boot.
  */
-void bootloader_hw_blink_now(uint8_t toggles);
+void bootloader_hw_signal_code(uint8_t cause);
 uint8_t bootloader_hw_take_reset_cause(void);
 void bootloader_hw_watchdog_relax(void);
 void bootloader_hw_watchdog_feed(void);
