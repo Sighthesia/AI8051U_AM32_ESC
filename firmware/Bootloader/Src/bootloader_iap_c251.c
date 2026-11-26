@@ -55,12 +55,13 @@ uint8_t bootloader_iap_c251_write_range_ok(uint32_t address, uint32_t length)
  * controller armed for the next one. */
 static void bootloader_iap_c251_disable(void)
 {
-    IAP_CONTR = 0;
+    /* IAPEN is one bit of IAP_CONTR and the low five bits are the IAP wait-time
+     * field the system left for this clock.  Writing the whole byte (0x80 to
+     * enable, 0 to disable) clears that field, and the product's proven
+     * save_flash_nolib() only ever touches the bit. */
+    IAPEN = 0;
     IAP_CMD = 0;
     IAP_TRIG = 0;
-    IAP_ADDRE = 0;
-    IAP_ADDRH = 0xFFu;
-    IAP_ADDRL = 0xFFu;
 }
 
 /* Start one command with a 24-bit address already loaded.  The four NOPs are
@@ -128,7 +129,7 @@ static uint8_t bootloader_iap_c251_erase_page(void *context,
      * IAP_ENABLE() -> CMD_FAIL = 0 -> IAP_ERASE() -> address -> trigger.  The
      * sticky flag is cleared *before* the command register is written, exactly
      * as eeprom.c does; any other order is a guess. */
-    IAP_CONTR = BOOTLOADER_IAP_C251_ENABLE;
+    IAPEN = 1;
     CMD_FAIL = 0;
     IAP_CMD = BOOTLOADER_IAP_C251_CMD_ERASE;
     bootloader_iap_c251_set_address(page_address);
@@ -166,7 +167,7 @@ static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
         return BOOTLOADER_IAP_STEP_GUARD;
     }
 
-    IAP_CONTR = BOOTLOADER_IAP_C251_ENABLE;
+    IAPEN = 1;
     IAP_CMD = BOOTLOADER_IAP_C251_CMD_PROGRAM;
     for (index = 0u; index < length; index++) {
         current = address + (uint32_t)index;
