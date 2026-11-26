@@ -148,6 +148,20 @@ static uint8_t bootloader_iap_c251_erase_page(void *context,
     return BOOTLOADER_IAP_STEP_OK;
 }
 
+/* ~1 ms at 40 MHz: a loop count, not a calibrated delay, and only used where a
+ * flash operation has just finished. */
+static void bootloader_iap_c251_settle(void)
+{
+    uint16_t outer;
+    uint16_t inner;
+
+    for (outer = 0u; outer < 20u; outer++) {
+        for (inner = 0u; inner < 1000u; inner++) {
+            /* deliberate spin */
+        }
+    }
+}
+
 static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
                                            const uint8_t *bytes,
                                            uint16_t length)
@@ -192,6 +206,11 @@ static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
         }
     }
     bootloader_iap_c251_disable();
+    /* The command-complete flag clears before the cell has finished settling,
+     * and the caller reads the block back immediately to compare.  A few
+     * microseconds of margin here is the difference between a random
+     * PROGRAM_READBACK failure in the middle of an image and a clean write. */
+    bootloader_iap_c251_settle();
     return BOOTLOADER_IAP_STEP_OK;
 }
 
