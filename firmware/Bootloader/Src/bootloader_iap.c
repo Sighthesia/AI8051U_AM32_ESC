@@ -278,6 +278,10 @@ bootloader_iap_result_t bootloader_iap_manifest_invalidate(
 
 /* ---- Application erase and program ---- */
 
+/* Set only by a target that must keep a hardware watchdog fed while a flash
+ * command blocks the core.  Every host fixture leaves it NULL. */
+void (*bootloader_iap_watchdog_feed)(void) = 0;
+
 /* Start a staged erase: no flash access, just a cursor at the first page.  It
  * requires the invalidation latch, so a window with no confirmed invalidation
  * can never be erased through the staged path either. */

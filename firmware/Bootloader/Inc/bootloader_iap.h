@@ -190,6 +190,16 @@ typedef struct bootloader_iap_flash {
         ESCUPDATE_C251_REENTRANT;
 } bootloader_iap_flash_t;
 
+/*
+ * Optional watchdog hook, called by a backend immediately before each flash
+ * command it issues.  One program command blocks the core for milliseconds and
+ * a data chunk is long enough to outlast the counter the previous image left
+ * running; the reset then arrives while the flight controller is already
+ * waiting on the answer.  NULL everywhere except the C251 target, so the host
+ * fixtures exercise the same code with the hook absent.
+ */
+extern void (*bootloader_iap_watchdog_feed)(void);
+
 typedef struct bootloader_iap {
     const bootloader_iap_flash_t *flash;
     /* Set only by a successful manifest invalidation readback; cleared by

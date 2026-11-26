@@ -171,6 +171,13 @@ static uint8_t bootloader_iap_c251_program(void *context, uint32_t address,
     IAP_CMD = BOOTLOADER_IAP_C251_CMD_PROGRAM;
     for (index = 0u; index < length; index++) {
         current = address + (uint32_t)index;
+        /* One program command blocks the core for milliseconds; a 22-byte
+         * chunk is long enough to outlast the counter the application left
+         * running, and the reset arrives while the flight controller is already
+         * waiting on the answer. */
+        if (bootloader_iap_watchdog_feed != 0) {
+            bootloader_iap_watchdog_feed();
+        }
         CMD_FAIL = 0;
         bootloader_iap_c251_set_address(current);
         IAP_DATA = bytes[index];
