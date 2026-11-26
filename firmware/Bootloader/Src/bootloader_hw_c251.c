@@ -85,6 +85,27 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN])
 #define BOOTLOADER_HW_RST_ROMOV 0x02u
 #define BOOTLOADER_HW_RST_EXT   0x01u
 
+/* Blocking blink, used before the scheduler-free main loop exists: the loader
+ * hands control to a valid application within milliseconds, so anything queued
+ * for the loop never gets shown.  The delay is a loop count, not a calibrated
+ * timeout - the only requirement is that a human can count the pulses. */
+void bootloader_hw_blink_now(uint8_t toggles)
+{
+    uint8_t index;
+    uint16_t outer;
+    uint16_t inner;
+
+    for (index = 0u; index < toggles; index++) {
+        P41 = (bit)(P41 ? 0 : 1);
+        for (outer = 0u; outer < 120u; outer++) {
+            for (inner = 0u; inner < 5000u; inner++) {
+                /* deliberate spin: ~250 ms at 40 MHz with WTST = 0 */
+            }
+        }
+    }
+    P41 = 1;
+}
+
 uint8_t bootloader_hw_take_reset_cause(void)
 {
     unsigned char far *rstflag;

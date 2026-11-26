@@ -213,11 +213,6 @@ void main(void)
     /* Reset detector: three quick toggles mean this image has just started and
      * nothing before them survived.  A reset that lands in the middle of a
      * maintenance session is otherwise indistinguishable from a hung loop. */
-    P41 = 1;
-    /* Report why this image started: 5 = brown-out, 4 = watchdog, 3 = software,
-     * 2 = code-area overflow, 1 = external/power-on, 0 = unknown. */
-    bootloader_hw_blink(bootloader_hw_take_reset_cause());
-
     /* No interrupt is ever enabled: EA is cleared here and again by every
      * module that must not be preempted.  Clear flash/XDATA wait states
      * (WTST resets to 7, which slows 40 MHz execution ~8x and causes 500 kbaud
@@ -227,6 +222,12 @@ void main(void)
     WTST = 0x00;
 
     bootloader_hw_safe_outputs();
+
+    /* Report why this image started, before the application can take the pin
+     * over: 5 = brown-out, 4 = watchdog, 3 = software, 2 = code-area overflow,
+     * 1 = external/power-on, 0 = unknown (no blink). */
+    P41 = 1;
+    bootloader_hw_blink_now(bootloader_hw_take_reset_cause());
 
     clock_status = bootloader_clock_init();
     if (bootloader_timer_start(clock_status) == 0u) {
