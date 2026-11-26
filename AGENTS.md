@@ -331,3 +331,31 @@ this reason.
 Treat any measurement taken through SWD as a snapshot and **reset the FC
 afterwards** (`pyocd cmd -c "core 1" -c "reset" -c "go"`) before drawing a
 conclusion from serial traffic.
+
+## Bench lessons: ESC Bus update path (2026-11)
+
+Measured on the UluluDriveDayun board with the loader flashed over STC-ISP.
+
+- **A stale manifest blocks ERASE for good.** `ERASE` stalled at the 20 s window
+  until the merged image was re-flashed over ISP; the following `ERASE`
+  completed in 2.5 s. A manifest left in the pending state by an interrupted
+  VERIFY makes every later erase refuse, and the refusal is *silent* (the node
+  stops answering rather than returning an error).
+- **Frame loss is real and unrecoverable by the flight controller alone.** The
+  flight controller sends CTRL every 1 ms, and the loader polls its UART while
+  it programs a chunk, so a maintenance frame can be dropped mid-word. With a
+  fixed 5 s window a single loss ended the session; a chunk that stalls must be
+  retried, and the flight controller only re-sends an *identical* request while
+  it is still outstanding.
+- **Node ID lives in RAM only.** After any reset the ESC answers provisioning
+  from `0x0E` again; a maintenance request addressed to its old node is ignored.
+  `ASSIGN` must therefore follow every power cycle, not every update.
+- **`BEGIN` needs the boot window.** The application only answers maintenance
+  when it was built with `ESC_BUS_BOOTAPP_MAINT=1`, which the release BootApp
+  images have; the loader answers inside `BOOT_WINDOW_TIMEOUT_US` after reset.
+  Keeping that window at two minutes removed every "window expired" failure.
+- **The maintenance stack cannot grow freely.** The loader must stay below
+  `0xFF5000`; at the time of writing `code=20039` with ~270 bytes of headroom,
+  so every diagnostic added for the bench has to displace something else. Two
+  instruments were removed once their question was answered: the LED frequency
+  code for the reset cause, and the `100 + reason` encoding for a refused ERASE.
