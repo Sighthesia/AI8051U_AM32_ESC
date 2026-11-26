@@ -867,10 +867,15 @@ uint8_t bootloader_runtime_feed_byte(bootloader_runtime_t *runtime,
      * ACCEPTED with the count of erased pages in `series`.  A refused erase
      * keeps its BOOTLOADER_IAP_STEP_* code there instead (see bootloader_iap.h).
      */
-    /* The 100 + reason encoding for a refused ERASE is gone: the erase path is
-     * proven, and the 20 KiB window has no room for diagnostics that are not
-     * needed.  A refusal still travels as its coarse status. */
     if (frame.type == ESCBUS_TYPE_MAINT_ERASE
+        && ack.status != ESCBUS_MAINT_STATUS_ACCEPTED
+        && escupdate_maint_last_reject != 0u) {
+        /* 100 + reason: the coarse wire status cannot tell a latched gate (1)
+         * from a bad declaration (2), a refused session (3) or a state
+         * mismatch (4), and each needs a different fix. */
+        ack.series = (uint8_t)(100u + escupdate_maint_last_reject);
+        escupdate_maint_last_reject = 0u;
+    } else if (frame.type == ESCBUS_TYPE_MAINT_ERASE
         && ack.status == ESCBUS_MAINT_STATUS_ACCEPTED
         && escupdate_maint_adapter_erasing() != 0u) {
         ack.series = BOOTLOADER_IAP_ERASE_SERIES(
@@ -917,36 +922,21 @@ uint8_t bootloader_runtime_feed_byte(bootloader_runtime_t *runtime,
  * MAINT_ERR_IO with the step code and the gate is already locked down, so
  * nothing more is erased and every later request is refused with ERR_STATE.
  */
-/* The deferred VERIFY answers the same request again, so the flight controller
- * keeps the VERIFY outstanding while the image is read and the manifest is
- * committed.  Its answer window is far shorter than that work. */
-static uint8_t bootloader_runtime_service_verify(bootloader_runtime_t *runtime,
-                                                 uint32_t now_us)
-{
-    escbus_maint_ack_t ack;
-
-    if (escupdate_maint_adapter_verify_step(&ack)
-        != ESCUPDATE_MAINT_ADAPTER_ACK) {
-        return 0u;
-    }
-    if (bootloader_runtime_encode_ack(runtime, &ack) == 0u) {
-        escupdate_maint_adapter_link_lost();
-        return 0u;
-    }
-    runtime->last_activity_us = now_us;
-    return bootloader_runtime_transmit(runtime);
-}
-
 static uint8_t bootloader_runtime_service_erase(bootloader_runtime_t *runtime,
                                                 uint32_t now_us)
 {
     escbus_maint_ack_t ack;
 
-    /* The adapter itself reports IGNORED when no erase is in flight, so this
-     * does not need a second query of the same fact. */
+    /* Both deferred operations answer a request the gate acknowledged earlier;
+     * the adapter reports IGNORED when neither is in flight, so this needs no
+     * extra state query.  VERIFY is folded in here to keep one encode and one
+     * transmit site inside a 20 KiB window. */
     if (escupdate_maint_adapter_erase_step(&ack)
         != ESCUPDATE_MAINT_ADAPTER_ACK) {
-        return 0u;
+        if (escupdate_maint_adapter_verify_step(&ack)
+            != ESCUPDATE_MAINT_ADAPTER_ACK) {
+            return 0u;
+        }
     }
     /* Pages still to erase: ACCEPTED with the count so far.  The page that
      * finished the window leaves the gate out of ERASING, and that answer
@@ -985,7 +975,6 @@ boot_window_state_t bootloader_runtime_poll(bootloader_runtime_t *runtime,
 
     /* Then one page of an erase in progress, if any. */
     (void)bootloader_runtime_service_erase(runtime, now_us);
-    (void)bootloader_runtime_service_verify(runtime, now_us);
 
     state = boot_window_poll(&runtime->window, now_us);
 
