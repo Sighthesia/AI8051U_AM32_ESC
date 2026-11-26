@@ -146,8 +146,17 @@ static uint8_t bootloader_target_flash_erase_page(void *context,
                                                   uint32_t page_address)
     ESCUPDATE_C251_REENTRANT
 {
+    uint8_t completed;
     bootloader_hw_watchdog_feed();
-    return bootloaderTargetFlashBackend->erase_page(context, page_address);
+    completed = bootloaderTargetFlashBackend->erase_page(context, page_address);
+    if (completed != 0u) {
+        /* One toggle per erased page, driven straight onto the pin: the queued
+         * blink would be overwritten by the next page milliseconds later and
+         * show nothing.  A fast flicker during ERASE proves the flash work is
+         * really happening; a dark pin proves the request never got here. */
+        P41 = (bit)(P41 ? 0 : 1);
+    }
+    return completed;
 }
 
 static uint8_t bootloader_target_flash_program(void *context, uint32_t address,
@@ -199,6 +208,10 @@ void main(void)
      * feed on every loop pass and around every flash command. */
     bootloader_hw_watchdog_feed();
     bootloader_hw_watchdog_relax();
+    /* Reset detector: three quick toggles mean this image has just started and
+     * nothing before them survived.  A reset that lands in the middle of a
+     * maintenance session is otherwise indistinguishable from a hung loop. */
+    bootloader_hw_blink(3u);
 
     /* No interrupt is ever enabled: EA is cleared here and again by every
      * module that must not be preempted.  Clear flash/XDATA wait states
