@@ -89,7 +89,8 @@ def emit_hex(memory: dict[int, int]) -> str:
     lines: list[str] = []
 
     def record(kind: int, address: int, payload: bytes) -> None:
-        body = bytes(((address >> 8) & 0xFF, address & 0xFF, kind)) + payload
+        body = bytes((len(payload), (address >> 8) & 0xFF, address & 0xFF,
+                      kind)) + payload
         checksum = (-sum(body)) & 0xFF
         lines.append(":" + (body + bytes((checksum,))).hex().upper())
 
