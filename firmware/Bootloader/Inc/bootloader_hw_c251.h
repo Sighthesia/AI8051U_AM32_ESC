@@ -157,8 +157,6 @@ void bootloader_hw_read_uid(uint8_t uid[BOOTLOADER_HW_UID_LEN]);
  * firmware/Bootloader/ writes WDT_CONTR.  A parked loader deliberately stops
  * feeding, so a watchdog that is running still recovers a parked boot.
  */
-void bootloader_hw_signal_code(uint8_t cause);
-uint8_t bootloader_hw_take_reset_cause(void);
 void bootloader_hw_watchdog_relax(void);
 void bootloader_hw_watchdog_feed(void);
 

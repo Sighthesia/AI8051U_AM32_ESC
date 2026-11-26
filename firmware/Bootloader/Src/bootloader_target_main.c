@@ -148,12 +148,6 @@ static uint8_t bootloader_target_flash_erase_page(void *context,
 {
     uint8_t completed;
     bootloader_hw_watchdog_feed();
-    /* One toggle on entry to the flash backend, driven straight onto the pin:
-     * the queued blink would be overwritten by the next page milliseconds
-     * later and show nothing.  Zero toggles during an ERASE means the request
-     * never reached any flash command; a single toggle followed by the
-     * three-toggle boot marker means the reset happens inside that one erase. */
-    P41 = (bit)(P41 ? 0 : 1);
     completed = bootloaderTargetFlashBackend->erase_page(context, page_address);
     return completed;
 }
@@ -223,12 +217,9 @@ void main(void)
 
     bootloader_hw_safe_outputs();
 
-    /* Report why this image started, before the application can take the pin
-     * over.  The code is a frequency on P4.1: 10 Hz brown-out, 5 Hz watchdog,
-     * 2.5 Hz software reset, 1.25 Hz code-area overflow, 0.6 Hz power-on,
-     * nothing recorded -> lamp on and no signal. */
+    /* The lamp rests at steady on; the diagnostics that matter travel in the
+     * maintenance ACK's series byte, which needs no room in a 20 KiB window. */
     P41 = 1;
-    bootloader_hw_signal_code(bootloader_hw_take_reset_cause());
 
     clock_status = bootloader_clock_init();
     if (bootloader_timer_start(clock_status) == 0u) {
@@ -327,6 +318,6 @@ void main(void)
         /* No heartbeat and no queued blink: the lamp rests at steady on and the
          * only signal is the startup frequency.  A rejection reason already
          * travels in the ACK's series byte, so it does not need the pin. */
-        escupdate_maint_last_reject = 0u;
+        /* nothing to service without a request */
     }
 }

@@ -867,15 +867,10 @@ uint8_t bootloader_runtime_feed_byte(bootloader_runtime_t *runtime,
      * ACCEPTED with the count of erased pages in `series`.  A refused erase
      * keeps its BOOTLOADER_IAP_STEP_* code there instead (see bootloader_iap.h).
      */
+    /* The 100 + reason encoding for a refused ERASE is gone: the erase path is
+     * proven, and the 20 KiB window has no room for diagnostics that are not
+     * needed.  A refusal still travels as its coarse status. */
     if (frame.type == ESCBUS_TYPE_MAINT_ERASE
-        && ack.status != ESCBUS_MAINT_STATUS_ACCEPTED
-        && escupdate_maint_last_reject != 0u) {
-        /* 100 + reason: the coarse wire status cannot tell a latched gate (1)
-         * from a bad declaration (2), a refused session (3) or a state
-         * mismatch (4), and each needs a different fix. */
-        ack.series = (uint8_t)(100u + escupdate_maint_last_reject);
-        escupdate_maint_last_reject = 0u;
-    } else if (frame.type == ESCBUS_TYPE_MAINT_ERASE
         && ack.status == ESCBUS_MAINT_STATUS_ACCEPTED
         && escupdate_maint_adapter_erasing() != 0u) {
         ack.series = BOOTLOADER_IAP_ERASE_SERIES(
