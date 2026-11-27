@@ -527,42 +527,27 @@ static bootloader_iap_result_t bootloader_iap_check_image(
     return BOOTLOADER_IAP_ERR_MANIFEST;
 }
 
-/* ---- Manifest commit ---- */
+/* ---- Manifest commit ----
+ *
+ * Split so the frames never nest.  The C251 stack is a fixed 256 bytes in
+ * EDATA and this is the deepest chain in the loader; keeping the record
+ * buffers in one function and the image checks in another is what keeps the
+ * peak under that budget without spending any extra code.
+ */
 
-bootloader_iap_result_t bootloader_iap_manifest_commit(
+/* The record on flash must be the pending record for this image. */
+static bootloader_iap_result_t bootloader_iap_manifest_confirm_pending(
     bootloader_iap_t *iap, const escupdate_manifest_t *manifest)
 {
-    /* One record buffer, reused for the pending compare and the committed
-     * write.  This commit is the deepest call chain in the loader and the
-     * linker gives it a 256-byte stack; three separate 24-byte buffers
-     * overflowed it into the maintenance gate's file-scope state, after which
-     * every maintenance frame was ignored while provisioning still worked. */
     uint8_t record[ESCUPDATE_MANIFEST_LEN];
     uint8_t probe;
     uint16_t index;
-    escupdate_manifest_t decoded;
-    bootloader_iap_result_t result;
 
-    if (iap == 0) {
-        return BOOTLOADER_IAP_ERR_ARGUMENT;
-    }
-    /* Commit ends the update: application erase/program is refused afterwards
-     * even if the commit itself fails. */
-    iap->armed = 0u;
-
-    if (manifest == 0 || bootloader_iap_backend_ready(iap) == 0u) {
-        return BOOTLOADER_IAP_ERR_ARGUMENT;
-    }
     if (escupdate_manifest_encode_pending(manifest, record,
                                           ESCUPDATE_MANIFEST_LEN)
         != ESCUPDATE_OK) {
         return BOOTLOADER_IAP_ERR_MANIFEST;
     }
-
-    /* The record on flash must be the pending record for this image.  A torn,
-     * missing or different record must never be committed. */
-    /* Byte-at-a-time: a second 24-byte array is one of the things that made
-     * this frame overflow the stack. */
     for (index = 0u; index < (uint16_t)ESCUPDATE_MANIFEST_LEN; index++) {
         if (bootloader_iap_read_raw(iap,
                                     BOOTLOADER_IAP_MANIFEST_ADDRESS
@@ -574,27 +559,18 @@ bootloader_iap_result_t bootloader_iap_manifest_commit(
             return BOOTLOADER_IAP_ERR_MANIFEST;
         }
     }
+    return BOOTLOADER_IAP_OK;
+}
 
-    /* Identity record, reset target and declaration, read from flash before
-     * the marker can become durable. */
-    result = bootloader_iap_check_image(iap, manifest);
-    if (result != BOOTLOADER_IAP_OK) {
-        return result;
-    }
+/* Erase the page, write the whole committed record and decode its readback. */
+static bootloader_iap_result_t bootloader_iap_manifest_write_committed(
+    bootloader_iap_t *iap, const escupdate_manifest_t *manifest)
+{
+    uint8_t record[ESCUPDATE_MANIFEST_LEN];
+    uint8_t probe;
+    uint16_t index;
+    escupdate_manifest_t decoded;
 
-    /* The declared image CRC was checked by the gate's verify_app() before it
-     * asked for this commit; reading the whole image again here costs ~57 bytes
-     * of stack in the deepest frame and was the second half of the overflow. */
-
-    /* Commit last and only the commit field: bytes 0..13 stay as programmed
-     * by the pending record.  A flash cell can only be programmed once from
-     * 1 to 0, so rewriting the whole record would be wrong even if it
-     * happened to read back. */
-    /* Erase the page and write the whole committed record.  Programming only
-     * the commit field on top of the pending record fails on this part: the
-     * node goes silent mid-VERIFY and comes back unassigned, measured on the
-     * bench.  A torn commit leaves no record at all, which the loader already
-     * treats as "no valid image", so this is not weaker than the old path. */
     if (escupdate_manifest_encode_committed(manifest, record,
                                             ESCUPDATE_MANIFEST_LEN)
         != ESCUPDATE_OK) {
@@ -612,7 +588,6 @@ bootloader_iap_result_t bootloader_iap_manifest_commit(
         != BOOTLOADER_IAP_STEP_OK) {
         return BOOTLOADER_IAP_ERR_IO;
     }
-
     for (index = 0u; index < (uint16_t)ESCUPDATE_MANIFEST_LEN; index++) {
         if (bootloader_iap_read_raw(iap,
                                     BOOTLOADER_IAP_MANIFEST_ADDRESS
@@ -634,6 +609,36 @@ bootloader_iap_result_t bootloader_iap_manifest_commit(
         return BOOTLOADER_IAP_ERR_READBACK;
     }
     return BOOTLOADER_IAP_OK;
+}
+
+bootloader_iap_result_t bootloader_iap_manifest_commit(
+    bootloader_iap_t *iap, const escupdate_manifest_t *manifest)
+{
+    bootloader_iap_result_t result;
+
+    if (iap == 0) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    /* Commit ends the update: application erase/program is refused afterwards
+     * even if the commit itself fails. */
+    iap->armed = 0u;
+
+    if (manifest == 0 || bootloader_iap_backend_ready(iap) == 0u) {
+        return BOOTLOADER_IAP_ERR_ARGUMENT;
+    }
+    result = bootloader_iap_manifest_confirm_pending(iap, manifest);
+    if (result != BOOTLOADER_IAP_OK) {
+        return result;
+    }
+    /* Identity record, reset target and declaration, read from flash before
+     * the marker can become durable.  The declared image CRC was checked by the
+     * gate's verify_app() before it asked for this commit; reading the whole
+     * image again here cost the stack this split is trying to save. */
+    result = bootloader_iap_check_image(iap, manifest);
+    if (result != BOOTLOADER_IAP_OK) {
+        return result;
+    }
+    return bootloader_iap_manifest_write_committed(iap, manifest);
 }
 
 bootloader_iap_result_t bootloader_iap_manifest_valid(
