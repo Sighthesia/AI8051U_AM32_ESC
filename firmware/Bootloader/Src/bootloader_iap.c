@@ -593,6 +593,12 @@ bootloader_iap_result_t bootloader_iap_manifest_commit(
      * by the pending record.  A flash cell can only be programmed once from
      * 1 to 0, so rewriting the whole record would be wrong even if it
      * happened to read back. */
+#if ESCUPDATE_BENCH_SKIP_COMMIT_WRITE
+    /* BENCH BISECT: everything except the two-byte commit program.  If the
+     * node now answers, the program into the manifest page is what resets it;
+     * if it still goes silent, the second full-image read above is. */
+    return BOOTLOADER_IAP_OK;
+#endif
     if (iap->flash->program(iap->flash->context,
                             BOOTLOADER_IAP_MANIFEST_ADDRESS
                             + BOOTLOADER_IAP_COMMIT_OFFSET,
