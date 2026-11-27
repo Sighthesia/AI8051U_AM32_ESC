@@ -975,7 +975,14 @@ boot_window_state_t bootloader_runtime_poll(bootloader_runtime_t *runtime,
 
     if (state == BOOT_WINDOW_BOOT_APP && runtime->maintenance == 0u
         && runtime->run_pending == 0u && runtime->handoff_done == 0u
-        && bootloader_runtime_assigned(runtime) != 0u) {
+        && bootloader_runtime_assigned(runtime) != 0u
+        /* A commit makes the image valid, and the hand-off would otherwise
+         * start before the flight controller has sent RUN: the terminal
+         * acknowledgement and RUN are separated by a ground-station round
+         * trip.  Stay in the loader for a short quiet period after any
+         * maintenance activity. */
+        && (uint32_t)(now_us - runtime->last_activity_us)
+               >= BOOTLOADER_HANDOFF_QUIET_US) {
         runtime->handoff_done = 1u;
         if (runtime->io != 0 && runtime->io->handoff_app != 0) {
             runtime->io->handoff_app(runtime->io->context);

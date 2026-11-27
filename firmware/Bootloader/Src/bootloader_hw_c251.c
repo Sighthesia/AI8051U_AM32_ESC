@@ -223,6 +223,21 @@ uint8_t bootloader_hw_uart_send_frame(const uint8_t *bytes, uint8_t length,
 
 /* ---- Hand-off quiesce ---- */
 
+/* One byte time at 500 kbaud is 20 us; two is a safe margin.  TI is set at the
+ * START of the stop bit, so releasing the pin or clearing SCON as soon as TI
+ * appears truncates the last byte and the peer discards the whole frame. */
+static void bootloader_hw_drain_tx(void)
+{
+    uint16_t outer;
+    uint16_t inner;
+
+    for (outer = 0u; outer < 3u; outer++) {
+        for (inner = 0u; inner < 200u; inner++) {
+            /* deliberate spin: ~40 us at 40 MHz with WTST = 0 */
+        }
+    }
+}
+
 void bootloader_hw_quiesce_for_handoff(void)
 {
     EA = 0;
@@ -232,6 +247,9 @@ void bootloader_hw_quiesce_for_handoff(void)
     /* TMR0 first: the application reconfigures it for commutation timing, and
      * a running 1T counter would otherwise keep counting into its setup. */
     TR0 = 0;
+    /* Let the last stop bit finish before the UART is turned off: the hand-off
+     * follows the terminal acknowledgement immediately. */
+    bootloader_hw_drain_tx();
     /* UART1 off: SCON mode 0 clears REN, so no start bit can be received, and
      * T2R stops the baud generator. */
     SCON = 0;
