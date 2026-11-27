@@ -133,7 +133,12 @@ HDATALEN	EQU	0	; the length of HDATA memory in bytes.
 ;  251 application program.  It should be noted that the stack space must
 ;  be adjusted according the actual requirements of the application.
 ;
-STACKSIZE	EQU	100H	; set to 100H Bytes.
+;	The deepest chain is VERIFY -> manifest commit: the commit frame alone holds
+;	three 24-byte record buffers and then calls the full-image CRC read.  That
+;	chain measures ~340 bytes, and the old 100H stack overflowed into the
+;	file-scope EDATA of the maintenance adapter, which then ignored every
+;	later maintenance frame while provisioning kept working.  Keep a margin.
+STACKSIZE	EQU	180H	; set to 180H Bytes.
 ;
 ;------------------------------------------------------------------------------
 ;

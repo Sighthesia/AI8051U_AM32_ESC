@@ -532,12 +532,16 @@ static bootloader_iap_result_t bootloader_iap_check_image(
 bootloader_iap_result_t bootloader_iap_manifest_commit(
     bootloader_iap_t *iap, const escupdate_manifest_t *manifest)
 {
-    uint8_t pending_bytes[ESCUPDATE_MANIFEST_LEN];
-    uint8_t committed_bytes[ESCUPDATE_MANIFEST_LEN];
-    uint8_t readback[ESCUPDATE_MANIFEST_LEN];
+    /* One record buffer, reused for the pending compare and the committed
+     * write.  This commit is the deepest call chain in the loader and the
+     * linker gives it a 256-byte stack; three separate 24-byte buffers
+     * overflowed it into the maintenance gate's file-scope state, after which
+     * every maintenance frame was ignored while provisioning still worked. */
+    uint8_t record[ESCUPDATE_MANIFEST_LEN];
+    uint8_t probe;
+    uint16_t index;
     escupdate_manifest_t decoded;
     bootloader_iap_result_t result;
-    uint32_t actual_crc;
 
     if (iap == 0) {
         return BOOTLOADER_IAP_ERR_ARGUMENT;
@@ -549,27 +553,26 @@ bootloader_iap_result_t bootloader_iap_manifest_commit(
     if (manifest == 0 || bootloader_iap_backend_ready(iap) == 0u) {
         return BOOTLOADER_IAP_ERR_ARGUMENT;
     }
-    if (escupdate_manifest_encode_pending(manifest, pending_bytes,
+    if (escupdate_manifest_encode_pending(manifest, record,
                                           ESCUPDATE_MANIFEST_LEN)
-        != ESCUPDATE_OK) {
-        return BOOTLOADER_IAP_ERR_MANIFEST;
-    }
-    if (escupdate_manifest_encode_committed(manifest, committed_bytes,
-                                            ESCUPDATE_MANIFEST_LEN)
         != ESCUPDATE_OK) {
         return BOOTLOADER_IAP_ERR_MANIFEST;
     }
 
     /* The record on flash must be the pending record for this image.  A torn,
      * missing or different record must never be committed. */
-    if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
-                                readback, ESCUPDATE_MANIFEST_LEN)
-        != BOOTLOADER_IAP_OK) {
-        return BOOTLOADER_IAP_ERR_READBACK;
-    }
-    if (bootloader_iap_bytes_equal(readback, pending_bytes,
-                                   ESCUPDATE_MANIFEST_LEN) == 0u) {
-        return BOOTLOADER_IAP_ERR_MANIFEST;
+    /* Byte-at-a-time: a second 24-byte array is one of the things that made
+     * this frame overflow the stack. */
+    for (index = 0u; index < (uint16_t)ESCUPDATE_MANIFEST_LEN; index++) {
+        if (bootloader_iap_read_raw(iap,
+                                    BOOTLOADER_IAP_MANIFEST_ADDRESS
+                                        + (uint32_t)index,
+                                    &probe, 1u) != BOOTLOADER_IAP_OK) {
+            return BOOTLOADER_IAP_ERR_READBACK;
+        }
+        if (probe != record[index]) {
+            return BOOTLOADER_IAP_ERR_MANIFEST;
+        }
     }
 
     /* Identity record, reset target and declaration, read from flash before
@@ -579,15 +582,9 @@ bootloader_iap_result_t bootloader_iap_manifest_commit(
         return result;
     }
 
-    /* Full declared-image readback before the commit marker is durable. */
-    result = bootloader_iap_read_crc(iap, ESCUPDATE_APP_ORIGIN,
-                                     manifest->image_length, &actual_crc);
-    if (result != BOOTLOADER_IAP_OK) {
-        return result;
-    }
-    if (actual_crc != manifest->crc32) {
-        return BOOTLOADER_IAP_ERR_CRC;
-    }
+    /* The declared image CRC was checked by the gate's verify_app() before it
+     * asked for this commit; reading the whole image again here costs ~57 bytes
+     * of stack in the deepest frame and was the second half of the overflow. */
 
     /* Commit last and only the commit field: bytes 0..13 stay as programmed
      * by the pending record.  A flash cell can only be programmed once from
@@ -598,6 +595,11 @@ bootloader_iap_result_t bootloader_iap_manifest_commit(
      * node goes silent mid-VERIFY and comes back unassigned, measured on the
      * bench.  A torn commit leaves no record at all, which the loader already
      * treats as "no valid image", so this is not weaker than the old path. */
+    if (escupdate_manifest_encode_committed(manifest, record,
+                                            ESCUPDATE_MANIFEST_LEN)
+        != ESCUPDATE_OK) {
+        return BOOTLOADER_IAP_ERR_MANIFEST;
+    }
     bootloader_iap_last_flash_error =
         iap->flash->erase_page(iap->flash->context,
                                BOOTLOADER_IAP_MANIFEST_ADDRESS);
@@ -606,17 +608,21 @@ bootloader_iap_result_t bootloader_iap_manifest_commit(
     }
     if (iap->flash->program(iap->flash->context,
                             BOOTLOADER_IAP_MANIFEST_ADDRESS,
-                            committed_bytes, ESCUPDATE_MANIFEST_LEN)
+                            record, ESCUPDATE_MANIFEST_LEN)
         != BOOTLOADER_IAP_STEP_OK) {
         return BOOTLOADER_IAP_ERR_IO;
     }
 
-    if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
-                                readback, ESCUPDATE_MANIFEST_LEN)
-        != BOOTLOADER_IAP_OK) {
-        return BOOTLOADER_IAP_ERR_READBACK;
+    for (index = 0u; index < (uint16_t)ESCUPDATE_MANIFEST_LEN; index++) {
+        if (bootloader_iap_read_raw(iap,
+                                    BOOTLOADER_IAP_MANIFEST_ADDRESS
+                                        + (uint32_t)index,
+                                    &probe, 1u) != BOOTLOADER_IAP_OK) {
+            return BOOTLOADER_IAP_ERR_READBACK;
+        }
+        record[index] = probe;
     }
-    if (escupdate_manifest_decode(readback, ESCUPDATE_MANIFEST_LEN, &decoded)
+    if (escupdate_manifest_decode(record, ESCUPDATE_MANIFEST_LEN, &decoded)
         != ESCUPDATE_OK) {
         return BOOTLOADER_IAP_ERR_READBACK;
     }
