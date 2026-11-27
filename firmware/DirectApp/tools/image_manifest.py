@@ -94,6 +94,29 @@ def _checked_expected_digest(expected_sha256):
     return digest
 
 
+def _checked_required_explicit(required_explicit):
+    """Return an absolute half-open range that must be explicitly populated."""
+    if required_explicit is None:
+        return None
+    if not isinstance(required_explicit, (tuple, list)) or len(required_explicit) != 2:
+        raise ImageValidationError(
+            "required_explicit must be a (start_address, length) pair"
+        )
+    start, length = required_explicit
+    if (not isinstance(start, int) or isinstance(start, bool) or
+            not isinstance(length, int) or isinstance(length, bool)):
+        raise ImageValidationError(
+            "required_explicit start and length must be integers"
+        )
+    if length < 1 or start < APP_ORIGIN or start + length > APP_LIMIT:
+        raise ImageValidationError(
+            "required_explicit range [0x%06X, 0x%06X) is outside the BootApp "
+            "window [0x%06X, 0x%06X)"
+            % (start, start + length, APP_ORIGIN, APP_LIMIT)
+        )
+    return start, start + length
+
+
 def _parse_record(line, line_number):
     """Return ``(offset, record_type, data)`` for one checked Intel HEX line."""
     if not line:
@@ -148,23 +171,20 @@ def validate_bootapp_hex(path, *, expected_sha256=None, required_explicit=None):
 
     The reset vector must be an explicit three-byte LJMP at ``APP_ORIGIN`` whose
     same-bank target is inside the BootApp window and is itself an explicitly
-    populated byte.  This does not validate the rest of the C251 vector table,
-    the ABI, or whether the image should be installed.
+    populated byte.  ``required_explicit`` optionally names one absolute
+    ``(start_address, length)`` range that must also be explicitly populated;
+    a byte supplied only by hole filling does not satisfy it.  This does not
+    validate the rest of the C251 vector table, the ABI, or whether the image
+    should be installed.
 
     The raw file is read with a hard ``MAX_HEX_FILE_BYTES`` limit; oversized
     input is rejected before decoding or line splitting.  ``expected_sha256``
     is checked before the file is opened and must equal the SHA-256 of the raw
     file bytes, not of the normalized ``image_bytes``.  It is an identity check
     only, not an authorization or signature.
-
-    ``required_explicit`` is an optional ``(absolute_address, length)`` region
-    that must lie inside the window and be carried explicitly by the HEX, byte
-    for byte.  It exists for records the loader reads out of flash and must
-    never synthesize -- the 16-byte identity record at
-    ``APP_ORIGIN + 0x200`` is the one caller today.  A hole there is a rejected
-    image, not a normalization candidate.
     """
     expected = _checked_expected_digest(expected_sha256)
+    required = _checked_required_explicit(required_explicit)
     with Path(path).open("rb") as handle:
         raw = handle.read(MAX_HEX_FILE_BYTES + 1)
     if len(raw) > MAX_HEX_FILE_BYTES:
@@ -274,6 +294,15 @@ def validate_bootapp_hex(path, *, expected_sha256=None, required_explicit=None):
     if not saw_data:
         raise ImageValidationError("Intel HEX file has no BootApp data records")
 
+    if required is not None:
+        start, end = required
+        for address in range(start, end):
+            if address not in explicit:
+                raise ImageValidationError(
+                    "required byte at 0x%06X is not explicitly present in the "
+                    "HEX file" % address
+                )
+
     reset_bytes = []
     for delta in range(3):
         address = APP_ORIGIN + delta
@@ -300,38 +329,6 @@ def validate_bootapp_hex(path, *, expected_sha256=None, required_explicit=None):
         raise ImageValidationError(
             "reset LJMP target 0x%06X is not explicitly populated" % target
         )
-
-    if required_explicit is not None:
-        try:
-            required_address, required_length = required_explicit
-        except (TypeError, ValueError) as error:
-            raise ImageValidationError(
-                "required_explicit must be an (address, length) pair"
-            ) from error
-        if (not isinstance(required_address, int)
-                or not isinstance(required_length, int)
-                or isinstance(required_address, bool)
-                or isinstance(required_length, bool)
-                or required_length <= 0):
-            raise ImageValidationError(
-                "required_explicit must be an (address, length) pair of "
-                "positive integers"
-            )
-        required_end = required_address + required_length
-        if required_address < APP_ORIGIN or required_end > APP_LIMIT:
-            raise ImageValidationError(
-                "required_explicit region [0x%06X, 0x%06X) is outside the "
-                "BootApp window [0x%06X, 0x%06X)"
-                % (required_address, required_end, APP_ORIGIN, APP_LIMIT)
-            )
-        absent = [address for address in range(required_address, required_end)
-                  if address not in explicit]
-        if absent:
-            raise ImageValidationError(
-                "required_explicit region [0x%06X, 0x%06X) is missing %d "
-                "byte(s) from the HEX file, first 0x%06X"
-                % (required_address, required_end, len(absent), absent[0])
-            )
 
     last_address = max(explicit)
     image = bytearray(b"\xFF" * (last_address - APP_ORIGIN + 1))

@@ -432,7 +432,7 @@ class RequiredExplicitRegionTests(ValidatorTestCase):
     def test_missing_region_is_rejected(self):
         path = self.write_hex(make_hex(entry_record(APP_ORIGIN)))
 
-        with self.assertRaisesRegex(ImageValidationError, "missing 4 byte"):
+        with self.assertRaisesRegex(ImageValidationError, "not explicitly present"):
             validate_bootapp_hex(path, required_explicit=(APP_ORIGIN + 0x200, 4))
 
     def test_partially_present_region_is_rejected(self):
@@ -443,8 +443,8 @@ class RequiredExplicitRegionTests(ValidatorTestCase):
             )
         )
 
-        with self.assertRaisesRegex(ImageValidationError, "first 0x%06X"
-                                    % (APP_ORIGIN + 0x204)):
+        with self.assertRaisesRegex(ImageValidationError,
+                                    "not explicitly present"):
             validate_bootapp_hex(path, required_explicit=(APP_ORIGIN + 0x200, 5))
 
     def test_region_outside_the_window_is_rejected(self):
