@@ -168,4 +168,18 @@ $INCLUDE (Inc\bootloader_layout.inc)
                 CSEG    AT      00FBH
                 LJMP    APP_ORIGIN_OFFSET + 00FBH
 
+; ---------------------------------------------------------------------------
+;  Stack
+;
+;  The loader links no C251 startup module, so the linker synthesised the
+;  default 100H ?STACK and the deepest maintenance chain overflowed it: the
+;  VERIFY commit needs ~340 bytes, and the overflow landed in the maintenance
+;  adapter's file-scope EDATA (Ready/Node/gate), after which every maintenance
+;  frame was ignored while provisioning kept working.  Declaring the segment
+;  here replaces the default with one that fits every measured chain.
+;
+                ?STACK  SEGMENT EDATA
+                RSEG    ?STACK
+                DS      200H
+
                 END

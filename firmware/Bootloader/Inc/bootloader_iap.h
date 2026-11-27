@@ -351,3 +351,4 @@ uint8_t bootloader_iap_boot_check(bootloader_iap_t *iap,
                                   escupdate_manifest_t *manifest);
 
 #endif /* BOOTLOADER_IAP_H */
+
