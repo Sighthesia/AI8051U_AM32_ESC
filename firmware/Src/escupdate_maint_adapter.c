@@ -204,35 +204,19 @@ uint8_t escupdate_maint_adapter_force_zero(void)
 
 /* ---- Dispatch ---- */
 
-/* Single-threaded loader with interrupts off, so the decode temporaries live at
- * file scope: this function is the widest frame on the maintenance stack and
- * the deepest chain (VERIFY -> manifest commit) has to stay inside the 256-byte
- * ?STACK, whose overflow corrupts exactly these file-scope variables. */
-static escupdate_message_t adapterMessage;
-static escbus_maint_hello_t adapterHello;
-static escbus_maint_enter_t adapterEnter;
-static escbus_maint_erase_t adapterErase;
-static escbus_maint_data_t adapterBlock;
-
 escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
     const escbus_frame_t *frame, escbus_maint_ack_t *ack)
 {
-    escupdate_message_t *msg;
+    escupdate_message_t msg;
     escupdate_maint_result_t result;
     const escupdate_session_t *session;
     uint16_t issued_token;
     uint8_t node;
     uint8_t request;
-    escbus_maint_hello_t *hello;
-    escbus_maint_enter_t *enter;
-    escbus_maint_erase_t *erase;
-    escbus_maint_data_t *block;
-
-    msg = &adapterMessage;
-    hello = &adapterHello;
-    enter = &adapterEnter;
-    erase = &adapterErase;
-    block = &adapterBlock;
+    escbus_maint_hello_t hello;
+    escbus_maint_enter_t enter;
+    escbus_maint_erase_t erase;
+    escbus_maint_data_t block;
 
     if (escupdateMaintAdapterReady == 0u || frame == 0 || ack == 0) {
         escupdate_maint_last_reject = 11u;   /* adapter not initialised */
@@ -263,24 +247,24 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
             ack->status = ESCBUS_MAINT_ERR_NODE;
             return ESCUPDATE_MAINT_ADAPTER_ACK;
         }
-        escupdate_maint_adapter_clear_message(msg);
-        msg->kind = ESCUPDATE_KIND_LOCK;
-        msg->node = node;
-        result = escupdate_maint_accept(&escupdateMaintAdapterGate, msg,
+        escupdate_maint_adapter_clear_message(&msg);
+        msg.kind = ESCUPDATE_KIND_LOCK;
+        msg.node = node;
+        result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg,
                                         0, 0u, 0u);
         ack->status = escupdateMaintAdapterStatus(result, request);
         return ESCUPDATE_MAINT_ADAPTER_ACK;
 
     case ESCBUS_TYPE_MAINT_HELLO:
-        if (escbus_maint_decode_hello(frame->payload, frame->len, hello) == 0u) {
+        if (escbus_maint_decode_hello(frame->payload, frame->len, &hello) == 0u) {
             return ESCUPDATE_MAINT_ADAPTER_IGNORED;
         }
-        if (hello->node != frame->dst) {
+        if (hello.node != frame->dst) {
             ack->status = ESCBUS_MAINT_ERR_NODE;
             return ESCUPDATE_MAINT_ADAPTER_ACK;
         }
-        result = escupdate_maint_hello(&escupdateMaintAdapterGate, hello->node,
-                                       hello->uid);
+        result = escupdate_maint_hello(&escupdateMaintAdapterGate, hello.node,
+                                       hello.uid);
         ack->status = escupdateMaintAdapterStatus(result, request);
         if (result == ESCUPDATE_MAINT_OK) {
             escupdate_uid_copy(ack->uid, escupdateMaintAdapterUid);
@@ -288,20 +272,20 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
         return ESCUPDATE_MAINT_ADAPTER_ACK;
 
     case ESCBUS_TYPE_MAINT_ENTER:
-        if (escbus_maint_decode_enter(frame->payload, frame->len, enter) == 0u) {
+        if (escbus_maint_decode_enter(frame->payload, frame->len, &enter) == 0u) {
             return ESCUPDATE_MAINT_ADAPTER_IGNORED;
         }
-        if (enter->node != frame->dst) {
+        if (enter.node != frame->dst) {
             ack->status = ESCBUS_MAINT_ERR_NODE;
             return ESCUPDATE_MAINT_ADAPTER_ACK;
         }
-        escupdate_maint_adapter_clear_message(msg);
-        msg->kind = ESCUPDATE_KIND_ENTER;
-        msg->node = enter->node;
-        escupdate_uid_copy(msg->uid, enter->uid);
-        msg->nonce = enter->nonce;
-        issued_token = escupdateMaintAdapterNextToken(enter->nonce);
-        result = escupdate_maint_accept(&escupdateMaintAdapterGate, msg, 0,
+        escupdate_maint_adapter_clear_message(&msg);
+        msg.kind = ESCUPDATE_KIND_ENTER;
+        msg.node = enter.node;
+        escupdate_uid_copy(msg.uid, enter.uid);
+        msg.nonce = enter.nonce;
+        issued_token = escupdateMaintAdapterNextToken(enter.nonce);
+        result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg, 0,
                                         0u, issued_token);
         ack->status = escupdateMaintAdapterStatus(result, request);
         if (result == ESCUPDATE_MAINT_OK) {
@@ -317,18 +301,18 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
         return ESCUPDATE_MAINT_ADAPTER_ACK;
 
     case ESCBUS_TYPE_MAINT_ERASE:
-        if (escbus_maint_decode_erase(frame->payload, frame->len, erase) == 0u) {
+        if (escbus_maint_decode_erase(frame->payload, frame->len, &erase) == 0u) {
             return ESCUPDATE_MAINT_ADAPTER_IGNORED;
         }
-        escupdate_maint_adapter_clear_message(msg);
-        msg->kind = ESCUPDATE_KIND_ERASE_APP;
-        msg->node = frame->dst;
-        msg->token = erase->token;
-        msg->length = erase->image_length;
-        msg->offset = erase->image_crc32;
-        msg->target_origin = erase->target_origin;
-        msg->image_abi = erase->image_abi;
-        result = escupdate_maint_accept(&escupdateMaintAdapterGate, msg, 0,
+        escupdate_maint_adapter_clear_message(&msg);
+        msg.kind = ESCUPDATE_KIND_ERASE_APP;
+        msg.node = frame->dst;
+        msg.token = erase.token;
+        msg.length = erase.image_length;
+        msg.offset = erase.image_crc32;
+        msg.target_origin = erase.target_origin;
+        msg.image_abi = erase.image_abi;
+        result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg, 0,
                                         0u, 0u);
         ack->status = escupdateMaintAdapterStatus(result, request);
         escupdateMaintAdapterEchoToken(ack, ack->status);
@@ -340,27 +324,27 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
         return ESCUPDATE_MAINT_ADAPTER_ACK;
 
     case ESCBUS_TYPE_MAINT_DATA:
-        if (escbus_maint_decode_data(frame->payload, frame->len, block) == 0u) {
+        if (escbus_maint_decode_data(frame->payload, frame->len, &block) == 0u) {
             return ESCUPDATE_MAINT_ADAPTER_IGNORED;
         }
-        escupdate_maint_adapter_clear_message(msg);
-        msg->kind = ESCUPDATE_KIND_DATA;
-        msg->node = frame->dst;
-        msg->token = block->token;
+        escupdate_maint_adapter_clear_message(&msg);
+        msg.kind = ESCUPDATE_KIND_DATA;
+        msg.node = frame->dst;
+        msg.token = block.token;
         /* The wire contract starts at 1; Task 2 keeps a zero-based internal
          * counter for compatibility with its existing host model. */
-        if (block->sequence == 0u) {
+        if (block.sequence == 0u) {
             ack->status = ESCBUS_MAINT_ERR_SEQUENCE;
             ack->series = 0u;
             return ESCUPDATE_MAINT_ADAPTER_ACK;
         }
-        msg->sequence = (uint16_t)(block->sequence - 1u);
-        msg->offset = ESCUPDATE_APP_ORIGIN + block->offset;
-        msg->length = (uint16_t)block->chunk_len;
-        result = escupdate_maint_accept(&escupdateMaintAdapterGate, msg,
-                                        block->chunk, block->chunk_len, 0u);
+        msg.sequence = (uint16_t)(block.sequence - 1u);
+        msg.offset = ESCUPDATE_APP_ORIGIN + block.offset;
+        msg.length = (uint16_t)block.chunk_len;
+        result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg,
+                                        block.chunk, block.chunk_len, 0u);
         ack->status = escupdateMaintAdapterStatus(result, request);
-        ack->series = (uint8_t)(block->sequence & 0xFFu);
+        ack->series = (uint8_t)(block.sequence & 0xFFu);
         escupdateMaintAdapterEchoToken(ack, ack->status);
         return ESCUPDATE_MAINT_ADAPTER_ACK;
 
@@ -370,12 +354,12 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
                                       &issued_token) == 0u) {
             return ESCUPDATE_MAINT_ADAPTER_IGNORED;
         }
-        escupdate_maint_adapter_clear_message(msg);
-        msg->kind = (request == ESCBUS_TYPE_MAINT_VERIFY)
+        escupdate_maint_adapter_clear_message(&msg);
+        msg.kind = (request == ESCBUS_TYPE_MAINT_VERIFY)
             ? ESCUPDATE_KIND_VERIFY : ESCUPDATE_KIND_RUN;
-        msg->node = frame->dst;
-        msg->token = issued_token;
-        result = escupdate_maint_accept(&escupdateMaintAdapterGate, msg, 0,
+        msg.node = frame->dst;
+        msg.token = issued_token;
+        result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg, 0,
                                         0u, 0u);
         ack->status = escupdateMaintAdapterStatus(result, request);
         escupdateMaintAdapterEchoToken(ack, ack->status);
@@ -385,10 +369,10 @@ escupdate_maint_adapter_result_t escupdate_maint_adapter_handle(
         if (escbus_maint_decode_empty(frame->payload, frame->len) == 0u) {
             return ESCUPDATE_MAINT_ADAPTER_IGNORED;
         }
-        escupdate_maint_adapter_clear_message(msg);
-        msg->kind = ESCUPDATE_KIND_ABORT;
-        msg->node = frame->dst;
-        result = escupdate_maint_accept(&escupdateMaintAdapterGate, msg, 0,
+        escupdate_maint_adapter_clear_message(&msg);
+        msg.kind = ESCUPDATE_KIND_ABORT;
+        msg.node = frame->dst;
+        result = escupdate_maint_accept(&escupdateMaintAdapterGate, &msg, 0,
                                         0u, 0u);
         ack->status = escupdateMaintAdapterStatus(result, request);
         return ESCUPDATE_MAINT_ADAPTER_ACK;
