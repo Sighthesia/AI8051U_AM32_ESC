@@ -359,3 +359,21 @@ Measured on the UluluDriveDayun board with the loader flashed over STC-ISP.
   so every diagnostic added for the bench has to displace something else. Two
   instruments were removed once their question was answered: the LED frequency
   code for the reset cause, and the `100 + reason` encoding for a refused ERASE.
+
+### The loader's stack is the maintenance path's real limit
+
+`?STACK` in the loader map was `0x100` (256 bytes) while the `VERIFY -> manifest
+commit` chain needs roughly 340: three 24-byte record buffers in
+`bootloader_iap_manifest_commit` plus the full-image CRC read underneath.  An
+overflow lands in the maintenance adapter's file-scope EDATA (`Ready`, `Node`,
+the gate with its `ops` pointers), after which every maintenance frame is
+`IGNORED` while provisioning still works - the "BEGIN times out, ASSIGN still
+answers" signature that was previously blamed on a reset.
+
+The commit frame now uses one record buffer (byte-at-a-time compare and
+readback) and no longer repeats the full-image CRC, which the gate already
+checked.  `?STACK` cannot simply be enlarged: the loader links no C251 startup
+of its own, so declaring a bigger `?STACK` segment in `bootloader_vectors.a51`
+changes the map but produces a byte-identical image - nothing ever points SP at
+it.  Treat the 256-byte default as the budget and keep every maintenance chain
+under it.
