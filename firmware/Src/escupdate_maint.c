@@ -503,6 +503,12 @@ escupdate_maint_result_t escupdate_maint_accept(
             escupdate_maint_lock_down(gate);
             return ESCUPDATE_MAINT_ERR_MANIFEST;
         }
+#if ESCUPDATE_BENCH_SKIP_COMMIT
+        /* BENCH BISECT: the CRC read alone, no manifest write.  Separates
+         * "reading the image resets the node" from "committing the manifest
+         * resets it", which the silence cannot. */
+        return ESCUPDATE_MAINT_OK;
+#endif
         if (gate->ops.commit_manifest(gate->ops.context,
                                       gate->session.image_length,
                                       gate->session.image_crc32,

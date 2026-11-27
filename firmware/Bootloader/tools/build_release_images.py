@@ -125,7 +125,7 @@ OBSOLETE_IMAGE_PATTERNS = re.compile(r"^(bootloader|bootapp_(?:safe|bench))"
 #
 # There is deliberately no node define: this one image runs on node 1..6 and
 # reads its address from the identity page at 0x00FFFA00.
-LOADER_DEFINES = "ESC_BUS_ENABLED=1"
+LOADER_DEFINES = "ESC_BUS_ENABLED=1,ESCUPDATE_BENCH_SKIP_COMMIT=1"
 
 # The complete loader.  Order matters only for readability: L251 sees one
 # object list.

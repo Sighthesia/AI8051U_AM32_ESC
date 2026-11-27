@@ -60,6 +60,10 @@
 #ifndef ESCUPDATE_MAINT_H
 #define ESCUPDATE_MAINT_H
 
+#ifndef ESCUPDATE_BENCH_SKIP_COMMIT
+#define ESCUPDATE_BENCH_SKIP_COMMIT 0
+#endif
+
 #include "escupdate_protocol.h"
 
 /*
