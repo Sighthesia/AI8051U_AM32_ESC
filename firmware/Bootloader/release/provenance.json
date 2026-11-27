@@ -34,7 +34,7 @@
    "map": "bootloader.map",
    "target": "Bootloader",
    "sha256": "628a3ecf6a3659786154976fe50c9ca003cd710378eb46dc49a2e9a39bdf0990",
-   "map_sha256": "5aee983c4c627e0929378f65048b9f0158ad7bec5471831aaddccb579fbf1676",
+   "map_sha256": "0877d7c70c69effb001727302255276bca7ce80a56ac4ea0df68cfb06ff0f4fc",
    "program_size": "Program Size: data=8.0 edata+hdata=1066 xdata=18 const=28 code=20101",
    "code": 20101,
    "const": 28,
