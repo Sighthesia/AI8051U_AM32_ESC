@@ -253,14 +253,130 @@
 #define STATUS_LED_PORT			P4
 #define STATUS_LED_MODE_PIN			GPIO_ModePin_1
 
-#endif
-
-#define NVIC_SystemReset()	while (1)
-
-
+/* 20 kHz 主环频率。必须定义在 ESC_BUS_TIMEOUT_TICKS 之前，因为后者用
+ * LOOP_FREQUENCY_HZ 算超时 tick 数。 */
 #ifndef LOOP_FREQUENCY_HZ
 #define LOOP_FREQUENCY_HZ 20000
 #endif
+
+/*
+ * ESC Bus v1 串口总线协议（docs/ESC_BUS_PROTOCOL.md）。
+ *
+ * 默认 0：不接管 UART1，不改变任何现有行为。为 1 时需要：
+ *   - EEPROM 的 input_type = SERIAL_IN（3）
+ *   - UART1 帧格式为 8N1（当前 uart.c 是 8-O-1，见文档 §2.1.1）
+ *
+ * 为什么默认关：帧格式尚未确认（文档 §12.2 第 1 条），而且 ESC Bus 接管
+ * newinput 之后，PWM/DShot 输入通路就不再驱动电机。开关留着，便于在
+ * 同一份源码上同时保留两条输入路径，直到总线联调通过。
+ */
+#ifndef ESC_BUS_ENABLED
+#define ESC_BUS_ENABLED				0
+#endif
+
+/*
+ * Receive-only ESC Bus input on the CN3 control bus: the FC drives the ESC and
+ * the ESC never transmits.  Both options below skip TEL and printf, take UART
+ * reception out of the 20 kHz loop's polling and into an ISR ring parsed in the
+ * foreground, disable bench throttle injection and select SERIAL_IN.  They
+ * differ only in which UART1 pin receives.
+ *
+ *   ESC_BUS_P16_RX            1 = UART1 RXD on P1.6 (netlist CN3.2)
+ *   ESC_BUS_P17_RX_EXPERIMENT 1 = HDSEL receive on TXD/P1.7 (CN3.1, via diode)
+ *
+ * P1.6 is what the netlist wires to CN3.2, so it is the route a standard
+ * harness reaches.  P1.7 requires HDSEL, and the manual does not name HDSEL's
+ * receive pin; that option is kept only to rebuild the archived experiment.
+ * Neither is enabled by default.
+ */
+#ifndef ESC_BUS_P16_RX
+#define ESC_BUS_P16_RX 0
+#endif
+#ifndef ESC_BUS_P17_RX_EXPERIMENT
+#define ESC_BUS_P17_RX_EXPERIMENT 0
+#endif
+/* Either route.  This is the macro the shared receive path is guarded by. */
+#define ESC_BUS_EXTERNAL_RX (ESC_BUS_P16_RX || ESC_BUS_P17_RX_EXPERIMENT)
+#if ESC_BUS_EXTERNAL_RX && !ESC_BUS_ENABLED
+#error "external ESC Bus receive requires ESC_BUS_ENABLED"
+#endif
+#if ESC_BUS_P16_RX && ESC_BUS_P17_RX_EXPERIMENT
+#error "CN3.2 and CN3.1 receive routes are mutually exclusive"
+#endif
+
+/*
+ * ESC_BUS_COMPACT_CTRL: accept only the 12-byte compact CTRL as motor control.
+ *
+ * Off by default.  When on, the legacy 16-byte CTRL is not decoded at all, so
+ * there is no way for a noise byte to switch this node between two
+ * interpretations of the same bytes.  A node built this way only works with a
+ * flight controller whose SERVO_ESCB_FMT is 1; the two formats are not
+ * auto-detected in either direction.
+ *
+ * Compact frames have no poll field and no node byte, so this option requires
+ * the receive-only external route (the ESC never transmits).
+ */
+#ifndef ESC_BUS_COMPACT_CTRL
+#define ESC_BUS_COMPACT_CTRL 0
+#endif
+#if ESC_BUS_COMPACT_CTRL && !ESC_BUS_EXTERNAL_RX
+#error "ESC_BUS_COMPACT_CTRL requires ESC_BUS_P16_RX (receive-only route)"
+#endif
+
+/*
+ * ESC_BUS_BOOTAPP_MAINT: answer MAINT_LOCK/HELLO/ENTER/ABORT from the running
+ * application so a flight controller can lock the node and hand it to the
+ * bootloader (firmware/BootApp/Src/bootapp_runtime_maint.c).
+ *
+ * Off by default.  Without it the application has no maintenance entry at all
+ * and this macro contributes no code and no state.
+ *
+ * Why it cannot be combined with the other two options:
+ *   - a compact CTRL frame has no TYPE/node/LEN field, so the legacy parser
+ *     that dispatches MAINT requests never produces a frame from it;
+ *   - with ESC_BUS_ENABLED off there is no parser, no ACK transport and no
+ *     node address, so the entry would have nothing to answer on.
+ *
+ * The ACK goes out over P1.7 (CN3.1) as open-drain only, exactly like the
+ * bootloader's rule: the netlist ties that pin to the flight controller
+ * through a BAT54 diode, so driving it high would fight the other MCU.
+ */
+#ifndef ESC_BUS_BOOTAPP_MAINT
+#define ESC_BUS_BOOTAPP_MAINT 0
+#endif
+#if ESC_BUS_BOOTAPP_MAINT && (!ESC_BUS_ENABLED || ESC_BUS_COMPACT_CTRL)
+#error "ESC_BUS_BOOTAPP_MAINT requires the legacy parser (ESC_BUS_ENABLED=1, ESC_BUS_COMPACT_CTRL=0)"
+#endif
+
+/* 本节点地址，1..6。与飞控 CTRL.poll / thr[] 的索引一一对应。 */
+#ifndef ESC_BUS_NODE_ADDRESS
+#define ESC_BUS_NODE_ADDRESS		1
+#endif
+#if ESC_BUS_ENABLED
+#if ESC_BUS_NODE_ADDRESS < 1 || ESC_BUS_NODE_ADDRESS > 6
+#error "ESC_BUS_NODE_ADDRESS must be 1..6 (see docs/ESC_BUS_PROTOCOL.md section 3.3)"
+#endif
+#endif
+
+/*
+ * 链路超时：多少个 20 kHz 主环 tick 没有收到合法 CTRL 就判失联。
+ * 100 ms = 2000 tick。飞控以 1 kHz 发 CTRL，所以这是 100 个超帧的容限，
+ * 足以跨过一次 PARAM SAVE 的 4~6 ms CPU 停顿（文档 §5.4）。
+ */
+#ifndef ESC_BUS_TIMEOUT_TICKS
+#define ESC_BUS_TIMEOUT_TICKS		(LOOP_FREQUENCY_HZ / 10)
+#endif
+
+#endif /* AI8051U_DIRECT_APP */
+
+/* STM32 的软件复位在 AI8051U 上没有等价物。原定义是 `while (1)`，那在 STC 上
+ * 是死锁而不是复位：CPU 卡在主循环、电桥被 allOff() 关掉，但 20 kHz 中断还在
+ * 跑——现象是「LED 正常闪、有启动音、电机永远不转」，看着像硬件故障。
+ *
+ * main.c 里那三处调用已经换成 directAppSafeIdleLoop()，见那里的注释。
+ * 这里保留 `while (1)` 只是为了让任何遗漏的调用仍然安全（不驱动电机）。 */
+#define NVIC_SystemReset()	while (1)
+
 
 #define PID_LOOP_DIVIDER (LOOP_FREQUENCY_HZ / 1000)
 

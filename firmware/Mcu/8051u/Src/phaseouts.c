@@ -10,7 +10,17 @@
 #include "eeprom.h"
 #include "commutate.h"
 
-phaseFUNC_t* comStep[6] = {phaseAB,phaseCB,phaseCA,phaseBA,phaseBC,phaseAC};
+phaseFUNC_t* comStepTable[6] = {phaseAB,phaseCB,phaseCA,phaseBA,phaseBC,phaseAC};
+
+/* AM32 2.21 main.c 以 comStep(step) 调用，step 为 1..6。上游是 switch，
+ * 这里就是同六个状态的表查找。范围检查不能省：参数是 char，一个越界的
+ * 0 或 7 会把未定义的相组合加到桥上。 */
+void comStep(char newStep)
+{
+	if (newStep >= 1 && newStep <= 6) {
+		(*comStepTable[newStep - 1])();
+	}
+}
 
 ///////////////////////////////////////////////PHASE STEP////////////////////////////////////////////////////
 void phaseAB(void)

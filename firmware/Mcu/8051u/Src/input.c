@@ -300,9 +300,15 @@ void setInput(void)	{
 		if ((input >= 47 + (80 * eepromBuffer.eeppack.use_sine_start))) {
 			if (running == 0) {
 				allOff();
+#if ESC_BUS_EXTERNAL_RX
+                /* Polling mode is selected by zero throttle; it must not
+                 * suppress the first driven commutation on the next start. */
+                startMotor();
+#else
 				if (!old_routine) {
 					startMotor();
 				}
+#endif
 				running = 1;
 				last_duty_cycle = min_startup_duty;
 			}

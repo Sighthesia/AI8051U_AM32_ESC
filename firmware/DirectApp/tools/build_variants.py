@@ -69,6 +69,10 @@ RETIRED = {
     # code.  The definitions stay so a recorded run can still be reproduced.
     "ss15pre", "ss15cur", "ss15nn", "ss15fl2", "ss15crx",
 
+    # 正弦启动观察变体：只为验证 advanceincrement() 的相位方向，不是常规台架
+    # 镜像（它跑的是 926 rpm 的开环正弦步进，不是闭环换相）。需要时显式点名。
+    "ss_sine",
+
     # Soft-start experiments: the start/run split is now part of the profile.
     #
     # ss15hold is NOT retired in the ordinary sense -- it is the only image with
@@ -307,6 +311,23 @@ VARIANTS = {
     # would be meaningless.
     "ss10hold": stage_entry(200, 200),
     "ss15hold": stage_entry(298, 298),
+
+    # 正弦启动观察变体：use_sine_start = 1 + 油门落在 48..137（tenKhzRoutine 的
+    # 正弦步进区间）。只用于台架观察 advanceincrement() 的相位斜坡方向——
+    # 那个函数在普通台架变体里每轮都被 phase_A_position = 0 覆盖，看不出效果。
+    # 油门 100 对应 duty map(100,47,2047,30,2000) ≈ 83/2000 = 4 %，很低，
+    # 正弦步进本来就是低速模式。
+    "ss_sine": ("DIRECT_APP_BENCH_SINE_START=1,DIRECT_APP_BENCH_THROTTLE=100,"
+                 "BENCH_DUTY_CEILING=100,DIRECT_APP_BENCH_SOFT_START=0",
+                 "sine-start observation: use_sine_start=1, throttle 100 (in 48..137)"),
+
+    # The same duty and soft-start as ss15hold, built on the am32-221-upgrade
+    # branch where am32_221_contract.c is compiled in.  It is a SEPARATE name on
+    # purpose: ss15hold means "the bytes that were measured at full speed on
+    # 1700KV", and that sha must not change on one branch and not another.  This
+    # one costs 3 bytes of code (three empty contract functions) and has not been
+    # run yet, so it must not be confused with the baseline.
+    "ss15hold221": stage_entry(298, 298),
 
     # ss15hold plus the serial diagnostic, so the start-up handover can be
     # sampled instead of guessed at.  Same duty/soft-start defines as ss15hold;

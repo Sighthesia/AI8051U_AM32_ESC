@@ -27,7 +27,10 @@ uint8_t comp_edge_rising = 0; // 1 = 上升沿
 #endif
 
 // Counters
-int8_t step = 0; // 换相步骤
+/* [bisect] step 初值：本工程的 commutate() 用 0..5，2.21 的用 1..6。
+ * 当前 main.c 里启用的是 2.21 版本，所以初值取 1。
+ * 注意 main.c:554 的注释写的也是 char step = 1，与此一致。 */
+int8_t step = 0; // 换相步骤（原版 0..5 约定）
 uint8_t filter_level = 0; // 滤波等级
 uint8_t stuckcounter = 0; // 卡住计数器
 uint8_t bemfcounter = 0; // BEMF计数器
@@ -86,6 +89,7 @@ const int32_t pwmSin[] = { 180, 183, 186, 189, 193, 196, 199, 202, 205, 208,
 		158, 161, 164, 167, 171, 174, 177
 };
 
+#if 0 /* [bisect] changeCompInput 用 2.21 */
 void changeCompInput(void)
 {
 	if (rising) {
@@ -94,6 +98,9 @@ void changeCompInput(void)
 		ENABLE_RISE_INTERRUPT();
 	}
 }
+#endif /* [bisect] changeCompInput 用 2.21 */
+#if 1 /* [bisect] commutate 用原版 */
+#if 0 /* [bisect] commutate 用 2.21 */
 void commutate(void){
 	if (forward) {
 		step++;
@@ -112,7 +119,7 @@ void commutate(void){
 	}
 	__disable_irq();
 	if (!prop_brake_active) {
-		(*comStep[step])();
+		(*comStepTable[step])();
 	}
 	__enable_irq();
 
@@ -134,7 +141,10 @@ void commutate(void){
 		}
 #endif
 }
+#endif /* [bisect] commutate 用 2.21 */
+#endif /* [bisect] commutate 用 2.21 */
 
+#if 0 /* [bisect] interruptRoutine 用 2.21 */
 void interruptRoutine(void) {
 	static uint8_t i;
 	if (average_interval > 125) {
@@ -166,8 +176,10 @@ void interruptRoutine(void) {
 	SET_AND_ENABLE_COM_INT(waitTime+1);// enable COM_TIMER interrupt
 	__enable_irq();
 }
+#endif /* [bisect] interruptRoutine 用 2.21 */
 
 
+#if 0 /* [bisect] PeriodElapsedCallback 用 2.21 */
 void PeriodElapsedCallback(void) {
 	DISABLE_COM_TIMER_INT(); // disable interrupt
 	commutate();
@@ -185,7 +197,9 @@ void PeriodElapsedCallback(void) {
 		zero_crosses++;
 	}
 }
+#endif /* [bisect] PeriodElapsedCallback 用 2.21 */
 
+#if 0 /* [bisect] zcfoundroutine 用 2.21 */
 void zcfoundroutine(void) { // only used in polling mode, blocking routine.
 	thiszctime = INTERVAL_TIMER_COUNT();
 	SET_INTERVAL_TIMER_COUNT(0);
@@ -235,7 +249,9 @@ void zcfoundroutine(void) { // only used in polling mode, blocking routine.
 	}
 #endif
 }
+#endif /* [bisect] zcfoundroutine 用 2.21 */
 
+#if 0 /* [bisect] getBemfState 用 2.21 */
 void getBemfState(void) {
 	static uint8_t current_state = 0;
 #if defined(MCU_F031) || defined(MCU_G031)
@@ -271,7 +287,9 @@ void getBemfState(void) {
 		}
 	}
 }
+#endif /* [bisect] getBemfState 用 2.21 */
 
+#if 0 /* [bisect] advanceincrement 用 2.21 */
 void advanceincrement(void) {
 
 	if (forward) {
@@ -314,7 +332,9 @@ void advanceincrement(void) {
         (((2 * pwmSin[phase_C_position] / SINE_DIVIDER) + DEAD_TIME) * PWM_MAX_ARR / 2000) * eepromBuffer.eeppack.sine_mode_power / 10);
 #endif
 }
+#endif /* [bisect] advanceincrement 用 2.21 */
 
+#if 0 /* [bisect] startMotor 用 2.21 */
 void startMotor(void) {
 	if (running == 0) {
 		commutate();
@@ -324,3 +344,4 @@ void startMotor(void) {
 	}
 	enableCompInterrupts();
 }
+#endif /* [bisect] startMotor 用 2.21 */

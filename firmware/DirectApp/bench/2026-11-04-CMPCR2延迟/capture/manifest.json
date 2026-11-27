@@ -1,0 +1,4484 @@
+{
+  "capture_configuration": {
+    "acquisition": {
+      "acquisition_state": "SAST Stop",
+      "horizontal_delay": "4.00E-01",
+      "horizontal_reference_position": "5.00E+01",
+      "horizontal_scale": "1.00E-01",
+      "memory_depth": "25M",
+      "sample_rate": "SARA 2.00E+07Sa/s",
+      "scope_record_points": "2.00E+07",
+      "timebase": "1.00E-01S",
+      "trigger_delay": "TRDL -4.00E-01S",
+      "trigger_mode": "TRMD SINGle",
+      "waveform_setup": "WFSU SP,1,NP,0,FP,0"
+    },
+    "channels": {
+      "C1": {
+        "offset": "C1:OFST 0.00E+00V",
+        "vdiv": "C1:VDIV 2.00E+00V"
+      },
+      "C2": {
+        "offset": "C2:OFST 0.00E+00V",
+        "vdiv": "C2:VDIV 2.00E+00V"
+      },
+      "C3": {
+        "offset": "C3:OFST 0.00E+00V",
+        "vdiv": "C3:VDIV 2.00E+00V"
+      },
+      "C4": {
+        "offset": "C4:OFST 0.00E+00V",
+        "vdiv": "C4:VDIV 2.00E+00V"
+      }
+    },
+    "trigger": {
+      "trigger_coupling": "DC",
+      "trigger_holdoff": "OFF",
+      "trigger_impedance": "ONEMeg",
+      "trigger_level": "2.50E+00",
+      "trigger_noise_reject": "OFF",
+      "trigger_slope": "RISing",
+      "trigger_source": "C4",
+      "trigger_type": "EDGE"
+    }
+  },
+  "channel_mapping": {
+    "C1": "ENABLE",
+    "C2": "nFAULT",
+    "C3": "HOC",
+    "C4": "P4.1/CMP"
+  },
+  "channels": [
+    "C1",
+    "C2",
+    "C3",
+    "C4"
+  ],
+  "command_log": [
+    {
+      "command": "*IDN?",
+      "response_kind": "ascii",
+      "response_length": 61,
+      "response_sha256": null,
+      "sent_at": 1793782004.272608
+    },
+    {
+      "command": "TRMD?",
+      "response_kind": "ascii",
+      "response_length": 11,
+      "response_sha256": null,
+      "sent_at": 1793782004.2730215
+    },
+    {
+      "command": "SAST?",
+      "response_kind": "ascii",
+      "response_length": 9,
+      "response_sha256": null,
+      "sent_at": 1793782004.273554
+    },
+    {
+      "command": "ACQ:POIN?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782004.274087
+    },
+    {
+      "command": "ACQ:MDEP?",
+      "response_kind": "ascii",
+      "response_length": 3,
+      "response_sha256": null,
+      "sent_at": 1793782004.2752223
+    },
+    {
+      "command": "SARA?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.2763238
+    },
+    {
+      "command": "TDIV?",
+      "response_kind": "ascii",
+      "response_length": 9,
+      "response_sha256": null,
+      "sent_at": 1793782004.2768154
+    },
+    {
+      "command": "TRDL?",
+      "response_kind": "ascii",
+      "response_length": 15,
+      "response_sha256": null,
+      "sent_at": 1793782004.2775686
+    },
+    {
+      "command": "TIM:SCAL?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782004.27834
+    },
+    {
+      "command": "TIM:DEL?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782004.2793343
+    },
+    {
+      "command": "TIM:REF:POS?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782004.2803245
+    },
+    {
+      "command": "WFSU?",
+      "response_kind": "ascii",
+      "response_length": 19,
+      "response_sha256": null,
+      "sent_at": 1793782004.2813041
+    },
+    {
+      "command": ":TRIGger:TYPE?",
+      "response_kind": "ascii",
+      "response_length": 4,
+      "response_sha256": null,
+      "sent_at": 1793782004.2821765
+    },
+    {
+      "command": ":TRIGger:EDGE:SOURce?",
+      "response_kind": "ascii",
+      "response_length": 2,
+      "response_sha256": null,
+      "sent_at": 1793782004.2832747
+    },
+    {
+      "command": ":TRIGger:EDGE:SLOPe?",
+      "response_kind": "ascii",
+      "response_length": 6,
+      "response_sha256": null,
+      "sent_at": 1793782004.2844408
+    },
+    {
+      "command": ":TRIGger:EDGE:LEVel?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782004.2856107
+    },
+    {
+      "command": ":TRIGger:EDGE:COUPling?",
+      "response_kind": "ascii",
+      "response_length": 2,
+      "response_sha256": null,
+      "sent_at": 1793782004.2868114
+    },
+    {
+      "command": ":TRIGger:EDGE:HOLDoff?",
+      "response_kind": "ascii",
+      "response_length": 3,
+      "response_sha256": null,
+      "sent_at": 1793782004.2880237
+    },
+    {
+      "command": ":TRIGger:EDGE:NREJect?",
+      "response_kind": "ascii",
+      "response_length": 3,
+      "response_sha256": null,
+      "sent_at": 1793782004.2892015
+    },
+    {
+      "command": ":TRIGger:EDGE:IMPedance?",
+      "response_kind": "ascii",
+      "response_length": 6,
+      "response_sha256": null,
+      "sent_at": 1793782004.2904792
+    },
+    {
+      "command": "C1:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.2916563
+    },
+    {
+      "command": "C1:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.2923398
+    },
+    {
+      "command": "C2:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.2930133
+    },
+    {
+      "command": "C2:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.2936876
+    },
+    {
+      "command": "C3:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.2943847
+    },
+    {
+      "command": "C3:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.2950292
+    },
+    {
+      "command": "C4:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.2957008
+    },
+    {
+      "command": "C4:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.2963383
+    },
+    {
+      "command": "TRMD?",
+      "response_kind": "ascii",
+      "response_length": 11,
+      "response_sha256": null,
+      "sent_at": 1793782004.2970135
+    },
+    {
+      "command": "SAST?",
+      "response_kind": "ascii",
+      "response_length": 9,
+      "response_sha256": null,
+      "sent_at": 1793782004.2975304
+    },
+    {
+      "command": "ACQ:POIN?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782004.2980494
+    },
+    {
+      "command": "ACQ:MDEP?",
+      "response_kind": "ascii",
+      "response_length": 3,
+      "response_sha256": null,
+      "sent_at": 1793782004.2990494
+    },
+    {
+      "command": "SARA?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.3000512
+    },
+    {
+      "command": "TDIV?",
+      "response_kind": "ascii",
+      "response_length": 9,
+      "response_sha256": null,
+      "sent_at": 1793782004.3004856
+    },
+    {
+      "command": "TRDL?",
+      "response_kind": "ascii",
+      "response_length": 15,
+      "response_sha256": null,
+      "sent_at": 1793782004.3012288
+    },
+    {
+      "command": "TIM:SCAL?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782004.3020198
+    },
+    {
+      "command": "TIM:DEL?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782004.303066
+    },
+    {
+      "command": "TIM:REF:POS?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782004.3040874
+    },
+    {
+      "command": "WFSU?",
+      "response_kind": "ascii",
+      "response_length": 19,
+      "response_sha256": null,
+      "sent_at": 1793782004.3050907
+    },
+    {
+      "command": ":TRIGger:TYPE?",
+      "response_kind": "ascii",
+      "response_length": 4,
+      "response_sha256": null,
+      "sent_at": 1793782004.3060238
+    },
+    {
+      "command": ":TRIGger:EDGE:SOURce?",
+      "response_kind": "ascii",
+      "response_length": 2,
+      "response_sha256": null,
+      "sent_at": 1793782004.3071675
+    },
+    {
+      "command": ":TRIGger:EDGE:SLOPe?",
+      "response_kind": "ascii",
+      "response_length": 6,
+      "response_sha256": null,
+      "sent_at": 1793782004.3083417
+    },
+    {
+      "command": ":TRIGger:EDGE:LEVel?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782004.3095367
+    },
+    {
+      "command": ":TRIGger:EDGE:COUPling?",
+      "response_kind": "ascii",
+      "response_length": 2,
+      "response_sha256": null,
+      "sent_at": 1793782004.3107374
+    },
+    {
+      "command": ":TRIGger:EDGE:HOLDoff?",
+      "response_kind": "ascii",
+      "response_length": 3,
+      "response_sha256": null,
+      "sent_at": 1793782004.311899
+    },
+    {
+      "command": ":TRIGger:EDGE:NREJect?",
+      "response_kind": "ascii",
+      "response_length": 3,
+      "response_sha256": null,
+      "sent_at": 1793782004.3130884
+    },
+    {
+      "command": ":TRIGger:EDGE:IMPedance?",
+      "response_kind": "ascii",
+      "response_length": 6,
+      "response_sha256": null,
+      "sent_at": 1793782004.3142946
+    },
+    {
+      "command": "C1:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.3154595
+    },
+    {
+      "command": "C1:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.3161244
+    },
+    {
+      "command": "C2:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.3168113
+    },
+    {
+      "command": "C2:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.3174753
+    },
+    {
+      "command": "C3:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.318161
+    },
+    {
+      "command": "C3:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.3188026
+    },
+    {
+      "command": "C4:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.3194494
+    },
+    {
+      "command": "C4:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.3200994
+    },
+    {
+      "command": "SAST?",
+      "response_kind": "ascii",
+      "response_length": 9,
+      "response_sha256": null,
+      "sent_at": 1793782004.3208055
+    },
+    {
+      "command": "C1:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.3219175
+    },
+    {
+      "command": "C1:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.3225818
+    },
+    {
+      "command": "SARA?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782004.3232598
+    },
+    {
+      "command": "TDIV?",
+      "response_kind": "ascii",
+      "response_length": 9,
+      "response_sha256": null,
+      "sent_at": 1793782004.3237288
+    },
+    {
+      "command": "TRDL?",
+      "response_kind": "ascii",
+      "response_length": 15,
+      "response_sha256": null,
+      "sent_at": 1793782004.3245018
+    },
+    {
+      "command": "WFSU?",
+      "response_kind": "ascii",
+      "response_length": 19,
+      "response_sha256": null,
+      "sent_at": 1793782004.3252356
+    },
+    {
+      "command": "WAV:SOUR C1",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782004.3260956
+    },
+    {
+      "command": "WAV:INT 1",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782004.3261087
+    },
+    {
+      "command": "WAV:INT?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782004.3261144
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782004.3294344
+    },
+    {
+      "command": "WAV:PRE?",
+      "response_kind": "ieee4882",
+      "response_length": 346,
+      "response_sha256": "37e90403509783bd761556b12908cd5811467c360884b13968579c8db258030c",
+      "sent_at": 1793782004.3294444
+    },
+    {
+      "command": "WAV:WIDT WORD",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782004.3333886
+    },
+    {
+      "command": "WAV:WIDT?",
+      "response_kind": "ascii",
+      "response_length": 4,
+      "response_sha256": null,
+      "sent_at": 1793782004.3334007
+    },
+    {
+      "command": "WAV:BYT LSB",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782004.3357227
+    },
+    {
+      "command": "WAV:BYT?",
+      "response_kind": "ascii",
+      "response_length": 3,
+      "response_sha256": null,
+      "sent_at": 1793782004.335732
+    },
+    {
+      "command": "WAV:INT?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782004.3379986
+    },
+    {
+      "command": "WAV:PRE?",
+      "response_kind": "ieee4882",
+      "response_length": 346,
+      "response_sha256": "0cfb89c0a27ac5af5481462175aec26573d277bc1fdec5bac7fda749a16dc26d",
+      "sent_at": 1793782004.339603
+    },
+    {
+      "command": "WAV:MAXP?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782004.3416126
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782004.3432908
+    },
+    {
+      "command": "WAV:POIN 10000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782004.3433049
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782004.3433108
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 5,
+      "response_sha256": null,
+      "sent_at": 1793782004.3863637
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 20000,
+      "response_sha256": "0fdde7ffbf501097631882d8fda90c74de23e70127d8b22c52fa8078d621c4eb",
+      "sent_at": 1793782004.3880298
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782004.445963
+    },
+    {
+      "command": "WAV:POIN 1000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782004.4460127
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782004.4460204
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782004.4495366
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 2000000,
+      "response_sha256": "5d2473de00eafc24c10e2cb543ab45bb94188cb4b98395894fa129faa3ec164c",
+      "sent_at": 1793782004.451246
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782004.7283924
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782004.7284038
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782004.7284093
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782004.732085
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "e9cd11511c49fcf6a4b65cb36b5c292b16d6130e27a285833ee0ea243ed3392d",
+      "sent_at": 1793782004.7337558
+    },
+    {
+      "command": "WAV:STAR 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782005.8781352
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782005.8781457
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782005.878152
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782005.8816988
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "edf9db0b3bd62dead705b1d04e6e2214147ef176a4e1b18ea5b9cf2ff3412e0b",
+      "sent_at": 1793782005.8833504
+    },
+    {
+      "command": "WAV:STAR 10000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782007.018708
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782007.0187185
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782007.0187237
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782007.0222208
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "047772aae8b64c880f2a0a6b7639dfe34af2208caab4f1692ff422df5315c05f",
+      "sent_at": 1793782007.023864
+    },
+    {
+      "command": "WAV:STAR 15000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782008.1351705
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782008.1351888
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782008.1351967
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782008.138759
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "e8aac1d8f9ea3b8d10e2f3dfb26ae75d4fbe07c2739833e157ef626b3859bb71",
+      "sent_at": 1793782008.1403625
+    },
+    {
+      "command": "C2:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782009.3211608
+    },
+    {
+      "command": "C2:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782009.3219266
+    },
+    {
+      "command": "SARA?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782009.3225868
+    },
+    {
+      "command": "TDIV?",
+      "response_kind": "ascii",
+      "response_length": 9,
+      "response_sha256": null,
+      "sent_at": 1793782009.3230233
+    },
+    {
+      "command": "TRDL?",
+      "response_kind": "ascii",
+      "response_length": 15,
+      "response_sha256": null,
+      "sent_at": 1793782009.3237524
+    },
+    {
+      "command": "WFSU?",
+      "response_kind": "ascii",
+      "response_length": 32,
+      "response_sha256": null,
+      "sent_at": 1793782009.3244808
+    },
+    {
+      "command": "WAV:SOUR C2",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782009.325348
+    },
+    {
+      "command": "WAV:INT 1",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782009.3253534
+    },
+    {
+      "command": "WAV:INT?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782009.325359
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782009.3287058
+    },
+    {
+      "command": "WAV:PRE?",
+      "response_kind": "ieee4882",
+      "response_length": 346,
+      "response_sha256": "bf2a2f4349c54427daf01359967fcc03fe87e13e9c758c24871a8c8ca6aae38e",
+      "sent_at": 1793782009.3287191
+    },
+    {
+      "command": "WAV:WIDT WORD",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782009.3316145
+    },
+    {
+      "command": "WAV:WIDT?",
+      "response_kind": "ascii",
+      "response_length": 4,
+      "response_sha256": null,
+      "sent_at": 1793782009.331623
+    },
+    {
+      "command": "WAV:BYT LSB",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782009.3339024
+    },
+    {
+      "command": "WAV:BYT?",
+      "response_kind": "ascii",
+      "response_length": 3,
+      "response_sha256": null,
+      "sent_at": 1793782009.3339105
+    },
+    {
+      "command": "WAV:INT?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782009.336193
+    },
+    {
+      "command": "WAV:PRE?",
+      "response_kind": "ieee4882",
+      "response_length": 346,
+      "response_sha256": "bf2a2f4349c54427daf01359967fcc03fe87e13e9c758c24871a8c8ca6aae38e",
+      "sent_at": 1793782009.3377788
+    },
+    {
+      "command": "WAV:MAXP?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782009.3400598
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782009.341725
+    },
+    {
+      "command": "WAV:POIN 10000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782009.3417342
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782009.3417394
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 5,
+      "response_sha256": null,
+      "sent_at": 1793782009.386165
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 20000,
+      "response_sha256": "e09eab672738831769f0aa846239f875c28fb67dd70b09491cb65a8ddd6b95e7",
+      "sent_at": 1793782009.3877764
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782009.444732
+    },
+    {
+      "command": "WAV:POIN 1000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782009.444747
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782009.4447534
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782009.4482465
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 2000000,
+      "response_sha256": "0b6afd859142ea1f15d48956380a1c533875e842d896f00cc52866020174ae71",
+      "sent_at": 1793782009.449882
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782009.7210128
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782009.7210221
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782009.721028
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782009.7246587
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "e29e37699f395c9c1ce410bfb8153b5ae69bbc546c96fd8b69f39d09f03a2b80",
+      "sent_at": 1793782009.7262483
+    },
+    {
+      "command": "WAV:STAR 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782010.833334
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782010.833344
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782010.8333497
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782010.8368533
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "749a1f35b2099f964d55786e69cb9553cc08f628013e90094a6ed88d46e5b34d",
+      "sent_at": 1793782010.8384445
+    },
+    {
+      "command": "WAV:STAR 10000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782011.947487
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782011.9475038
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782011.9475124
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782011.9509742
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "403801df230792f772bc6c574c7bf48cd296a8394ac1cbac2630a226a57d262c",
+      "sent_at": 1793782011.9525695
+    },
+    {
+      "command": "WAV:STAR 15000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782013.0688186
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782013.0688295
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782013.0688355
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782013.0723484
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "1785c5766d6f11fa498bc1d8efe10d58c4e18a48837275aba29919b178d0d0c5",
+      "sent_at": 1793782013.0739524
+    },
+    {
+      "command": "C3:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782014.2566407
+    },
+    {
+      "command": "C3:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782014.2573915
+    },
+    {
+      "command": "SARA?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782014.2580347
+    },
+    {
+      "command": "TDIV?",
+      "response_kind": "ascii",
+      "response_length": 9,
+      "response_sha256": null,
+      "sent_at": 1793782014.2584689
+    },
+    {
+      "command": "TRDL?",
+      "response_kind": "ascii",
+      "response_length": 15,
+      "response_sha256": null,
+      "sent_at": 1793782014.2592194
+    },
+    {
+      "command": "WFSU?",
+      "response_kind": "ascii",
+      "response_length": 32,
+      "response_sha256": null,
+      "sent_at": 1793782014.2599986
+    },
+    {
+      "command": "WAV:SOUR C3",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782014.2608871
+    },
+    {
+      "command": "WAV:INT 1",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782014.2608955
+    },
+    {
+      "command": "WAV:INT?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782014.260901
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782014.2643867
+    },
+    {
+      "command": "WAV:PRE?",
+      "response_kind": "ieee4882",
+      "response_length": 346,
+      "response_sha256": "656154dad34984935e3238fe4942b4e482e7466242c7f7d744489c7bec5d79de",
+      "sent_at": 1793782014.2644117
+    },
+    {
+      "command": "WAV:WIDT WORD",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782014.2673645
+    },
+    {
+      "command": "WAV:WIDT?",
+      "response_kind": "ascii",
+      "response_length": 4,
+      "response_sha256": null,
+      "sent_at": 1793782014.2673733
+    },
+    {
+      "command": "WAV:BYT LSB",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782014.2696483
+    },
+    {
+      "command": "WAV:BYT?",
+      "response_kind": "ascii",
+      "response_length": 3,
+      "response_sha256": null,
+      "sent_at": 1793782014.2696564
+    },
+    {
+      "command": "WAV:INT?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782014.2719405
+    },
+    {
+      "command": "WAV:PRE?",
+      "response_kind": "ieee4882",
+      "response_length": 346,
+      "response_sha256": "656154dad34984935e3238fe4942b4e482e7466242c7f7d744489c7bec5d79de",
+      "sent_at": 1793782014.2735229
+    },
+    {
+      "command": "WAV:MAXP?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782014.2754357
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782014.2770808
+    },
+    {
+      "command": "WAV:POIN 10000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782014.2770875
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782014.2770925
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 5,
+      "response_sha256": null,
+      "sent_at": 1793782014.280438
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 20000,
+      "response_sha256": "5baf639562fed01eba44ae08a93d7d93f618a55d124795487b3e24aeed8362c2",
+      "sent_at": 1793782014.282052
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782014.342541
+    },
+    {
+      "command": "WAV:POIN 1000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782014.3425508
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782014.3425562
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782014.3464139
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 2000000,
+      "response_sha256": "c0e76891edf15ad315c4be98a0517955aef64d221f36932fe780b7eb3126a27f",
+      "sent_at": 1793782014.3480759
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782014.6205966
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782014.6206071
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782014.6206129
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782014.6243536
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "940ce3510ddd2811ecc034d9fc7889c7a0e567708b9a4f636710f27ed433ebdd",
+      "sent_at": 1793782014.6259968
+    },
+    {
+      "command": "WAV:STAR 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782015.7376637
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782015.737677
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782015.7376845
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782015.7414849
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "80dccdca7785fdd82bb78727926dfe84b06ca219083634eb73b43bbcd30c8f2d",
+      "sent_at": 1793782015.7431157
+    },
+    {
+      "command": "WAV:STAR 10000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782016.8521237
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782016.8521345
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782016.85214
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782016.8555946
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "386cf162fdf4efe8cb0880db3f15420ea9ba161dc807ec4de1781f5733380207",
+      "sent_at": 1793782016.8572118
+    },
+    {
+      "command": "WAV:STAR 15000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782017.9675908
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782017.9676023
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782017.9676077
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782017.9711363
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "16f1758d83dc55aba37659e0f8a2e23da6471004e72a4a1dba395c2ccc0b27e1",
+      "sent_at": 1793782017.9727807
+    },
+    {
+      "command": "C4:VDIV?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782019.1553655
+    },
+    {
+      "command": "C4:OFST?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782019.1562116
+    },
+    {
+      "command": "SARA?",
+      "response_kind": "ascii",
+      "response_length": 17,
+      "response_sha256": null,
+      "sent_at": 1793782019.156876
+    },
+    {
+      "command": "TDIV?",
+      "response_kind": "ascii",
+      "response_length": 9,
+      "response_sha256": null,
+      "sent_at": 1793782019.157339
+    },
+    {
+      "command": "TRDL?",
+      "response_kind": "ascii",
+      "response_length": 15,
+      "response_sha256": null,
+      "sent_at": 1793782019.158076
+    },
+    {
+      "command": "WFSU?",
+      "response_kind": "ascii",
+      "response_length": 32,
+      "response_sha256": null,
+      "sent_at": 1793782019.1588035
+    },
+    {
+      "command": "WAV:SOUR C4",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782019.1596997
+    },
+    {
+      "command": "WAV:INT 1",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782019.1597064
+    },
+    {
+      "command": "WAV:INT?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782019.1597116
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782019.1631072
+    },
+    {
+      "command": "WAV:PRE?",
+      "response_kind": "ieee4882",
+      "response_length": 346,
+      "response_sha256": "41f20e406fcfb63f5005deb3ac079537ed4bdac72a91cefacd701fc1122dcedf",
+      "sent_at": 1793782019.1631217
+    },
+    {
+      "command": "WAV:WIDT WORD",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782019.1660626
+    },
+    {
+      "command": "WAV:WIDT?",
+      "response_kind": "ascii",
+      "response_length": 4,
+      "response_sha256": null,
+      "sent_at": 1793782019.166071
+    },
+    {
+      "command": "WAV:BYT LSB",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782019.1683598
+    },
+    {
+      "command": "WAV:BYT?",
+      "response_kind": "ascii",
+      "response_length": 3,
+      "response_sha256": null,
+      "sent_at": 1793782019.16837
+    },
+    {
+      "command": "WAV:INT?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782019.1706655
+    },
+    {
+      "command": "WAV:PRE?",
+      "response_kind": "ieee4882",
+      "response_length": 346,
+      "response_sha256": "41f20e406fcfb63f5005deb3ac079537ed4bdac72a91cefacd701fc1122dcedf",
+      "sent_at": 1793782019.1722693
+    },
+    {
+      "command": "WAV:MAXP?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782019.1743443
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782019.176024
+    },
+    {
+      "command": "WAV:POIN 10000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782019.1760316
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782019.1760364
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 5,
+      "response_sha256": null,
+      "sent_at": 1793782019.179359
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 20000,
+      "response_sha256": "2e6ca3f5f41eeba7793382ff7d2decf9e52eadf9788889eccdd8f69bc9150204",
+      "sent_at": 1793782019.1809695
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782019.2412987
+    },
+    {
+      "command": "WAV:POIN 1000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782019.241314
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782019.2413206
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782019.244831
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 2000000,
+      "response_sha256": "ca523ae7438ad7c2a80a64b93775e28a655a1cd7bdec68d77a7e3ebc11da0437",
+      "sent_at": 1793782019.2465029
+    },
+    {
+      "command": "WAV:STAR 0",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782019.515553
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782019.5155637
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 1,
+      "response_sha256": null,
+      "sent_at": 1793782019.5155697
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782019.5192666
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "4cdbf5446d6a7180a21251b6994fc2e3bf4fa2ee43ebfe68adfa969f35ada1fd",
+      "sent_at": 1793782019.5208952
+    },
+    {
+      "command": "WAV:STAR 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782020.6308668
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782020.630964
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782020.6309793
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782020.6344073
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "393727202d610c81562774f20a938a2426f86701769d240219d4eea407825979",
+      "sent_at": 1793782020.6360137
+    },
+    {
+      "command": "WAV:STAR 10000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782021.7462373
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782021.7462485
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782021.7462544
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782021.7497833
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "58d852ee3e3561a8e93571632cde53c82133c7dc614f1105cd744963aa2287df",
+      "sent_at": 1793782021.7514331
+    },
+    {
+      "command": "WAV:STAR 15000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782022.864371
+    },
+    {
+      "command": "WAV:POIN 5000000",
+      "response_kind": null,
+      "response_length": null,
+      "response_sha256": null,
+      "sent_at": 1793782022.8643823
+    },
+    {
+      "command": "WAV:STAR?",
+      "response_kind": "ascii",
+      "response_length": 8,
+      "response_sha256": null,
+      "sent_at": 1793782022.8643878
+    },
+    {
+      "command": "WAV:POIN?",
+      "response_kind": "ascii",
+      "response_length": 7,
+      "response_sha256": null,
+      "sent_at": 1793782022.8680005
+    },
+    {
+      "command": "WAV:DATA?",
+      "response_kind": "ieee4882",
+      "response_length": 10000000,
+      "response_sha256": "a84bdb410ff9db044c24db7151ac073add66c587829769c2aa35e6ba2edb0474",
+      "sent_at": 1793782022.8696394
+    }
+  ],
+  "existing_stop_claims_new_transition": false,
+  "existing_stop_state": {
+    "normalized": "STOP",
+    "raw": "SAST Stop"
+  },
+  "host": "192.168.10.2",
+  "idn": "Siglent Technologies,SDS824X HD,SDS08A0Q909185,4.8.12.1.1.6.5",
+  "mode": "configured_capture",
+  "model": "SIGLENT SDS824X HD",
+  "port": 5025,
+  "pre_capture_snapshot": {
+    "acquisition": {
+      "acquisition_state": "SAST Stop",
+      "horizontal_delay": "4.00E-01",
+      "horizontal_reference_position": "5.00E+01",
+      "horizontal_scale": "1.00E-01",
+      "memory_depth": "25M",
+      "sample_rate": "SARA 2.00E+07Sa/s",
+      "scope_record_points": "2.00E+07",
+      "timebase": "1.00E-01S",
+      "trigger_delay": "TRDL -4.00E-01S",
+      "trigger_mode": "TRMD SINGle",
+      "waveform_setup": "WFSU SP,1,NP,0,FP,0"
+    },
+    "channels": {
+      "C1": {
+        "offset": "C1:OFST 0.00E+00V",
+        "vdiv": "C1:VDIV 2.00E+00V"
+      },
+      "C2": {
+        "offset": "C2:OFST 0.00E+00V",
+        "vdiv": "C2:VDIV 2.00E+00V"
+      },
+      "C3": {
+        "offset": "C3:OFST 0.00E+00V",
+        "vdiv": "C3:VDIV 2.00E+00V"
+      },
+      "C4": {
+        "offset": "C4:OFST 0.00E+00V",
+        "vdiv": "C4:VDIV 2.00E+00V"
+      }
+    },
+    "trigger": {
+      "trigger_coupling": "DC",
+      "trigger_holdoff": "OFF",
+      "trigger_impedance": "ONEMeg",
+      "trigger_level": "2.50E+00",
+      "trigger_noise_reject": "OFF",
+      "trigger_slope": "RISing",
+      "trigger_source": "C4",
+      "trigger_type": "EDGE"
+    }
+  },
+  "results": [
+    {
+      "channel": "C1",
+      "frame_report": {
+        "downloaded": {
+          "duration_s": 1.0000000116860974,
+          "points": 20000000
+        },
+        "expected_duration_s": 1.0000000116860974,
+        "reasons": [],
+        "scope_record": {
+          "duration_s": 1.0,
+          "points": 20000000
+        },
+        "segments": {
+          "downloaded_duration_s": 1.0000000116860974,
+          "downloaded_payload_bytes": 40000000,
+          "downloaded_points": 20000000,
+          "expected_payload_bytes": 40000000,
+          "expected_points": 20000000,
+          "reasons": [],
+          "sample_interval_s": 5.000000058430487e-08,
+          "segments": [
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 5000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "e9cd11511c49fcf6a4b65cb36b5c292b16d6130e27a285833ee0ea243ed3392d",
+              "start": 0,
+              "time_end_s": 0.15000000292152438,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": -0.09999999999999998,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 10000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "edf9db0b3bd62dead705b1d04e6e2214147ef176a4e1b18ea5b9cf2ff3412e0b",
+              "start": 5000000,
+              "time_end_s": 0.40000000584304873,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.15000000292152438,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 15000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "047772aae8b64c880f2a0a6b7639dfe34af2208caab4f1692ff422df5315c05f",
+              "start": 10000000,
+              "time_end_s": 0.6500000087645731,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.40000000584304873,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 20000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "e8aac1d8f9ea3b8d10e2f3dfb26ae75d4fbe07c2739833e157ef626b3859bb71",
+              "start": 15000000,
+              "time_end_s": 0.9000000116860974,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.6500000087645731,
+              "valid": true
+            }
+          ],
+          "status": "COMPLETE",
+          "time_end_s": 0.9000000116860974,
+          "time_origin_s": -0.09999999999999998
+        },
+        "status": "COMPLETE",
+        "trigger_relative_s": -0.4,
+        "wavedesc_record": {
+          "points": 20000000,
+          "sample_interval_s": 5.000000058430487e-08
+        },
+        "waveform_format": {
+          "byte_order": "LSB",
+          "bytes_per_point": 2,
+          "downloaded_payload_bytes": 40000000,
+          "expected_payload_bytes": 40000000,
+          "nominal_bits": 16
+        }
+      },
+      "merged_waveform": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/waveform.bin",
+      "merged_waveform_bytes": 40000000,
+      "merged_waveform_sha256": "9104c5316a5dcb1ed9bf2f0c10793832917a7665f141c19ec1a38d90154befd7",
+      "mode": "configured_capture",
+      "preamble": {
+        "adc_bit": 16,
+        "array_count": 20000000,
+        "byte_order": "LSB",
+        "code_per_div": 30.0,
+        "comm_order": 0,
+        "comm_type": 1,
+        "data_length": 40000000,
+        "data_width_bytes": 2,
+        "description": "WAVEDESC",
+        "descriptor_length": 346,
+        "horiz_interval": 5.000000058430487e-08,
+        "horiz_offset": 0.4,
+        "horizontal_offset": 0.4,
+        "interval": 1,
+        "max_value": 7680.0,
+        "nominal_bits": 16,
+        "offset": 0.0,
+        "offset_with_probe": 0.0,
+        "probe": 10.0,
+        "raw_length": 346,
+        "raw_sha256": "0cfb89c0a27ac5af5481462175aec26573d277bc1fdec5bac7fda749a16dc26d",
+        "sample_interval": 5.000000058430487e-08,
+        "source_index": 0,
+        "sparsing_factor": 1,
+        "start": 0,
+        "timebase_index": 26,
+        "timebase_s": 0.1,
+        "trigger_position": null,
+        "vdiv": 0.20000000298023224,
+        "vdiv_with_probe": 2.0000000298023224,
+        "vertical_code_field": 7680.0,
+        "wave_array_1_bytes": 40000000,
+        "wave_array_count": 20000000
+      },
+      "preamble_payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/preamble.payload.bin",
+      "preamble_prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/preamble.prefix.bin",
+      "preamble_raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/preamble.response.bin",
+      "probes": [
+        {
+          "actual_payload_bytes": 20000,
+          "actual_points": 10000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C1",
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/probe-00-10000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/probe-00-10000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "0cfb89c0a27ac5af5481462175aec26573d277bc1fdec5bac7fda749a16dc26d",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 0,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/probe-00-10000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/probe-00-10000.response.bin",
+          "requested_points": 10000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 10000,
+          "scope_start": 0,
+          "sha256": "0fdde7ffbf501097631882d8fda90c74de23e70127d8b22c52fa8078d621c4eb",
+          "time_end_s": -0.09949999999415693,
+          "time_start_s": -0.09999999999999998,
+          "validation": {
+            "downloaded_duration_s": 0.0005000000058430487,
+            "downloaded_payload_bytes": 20000,
+            "downloaded_points": 10000,
+            "expected_payload_bytes": 20000,
+            "expected_points": 10000,
+            "reasons": [],
+            "sample_interval_s": 5.000000058430487e-08,
+            "segments": [
+              {
+                "actual_points": 10000,
+                "bytes_per_point": 2,
+                "end_exclusive": 10000,
+                "error": null,
+                "payload_length": 20000,
+                "requested_points": 10000,
+                "sample_interval_s": 5.000000058430487e-08,
+                "sha256": "0fdde7ffbf501097631882d8fda90c74de23e70127d8b22c52fa8078d621c4eb",
+                "start": 0,
+                "time_end_s": -0.09949999999415693,
+                "time_origin_s": -0.09999999999999998,
+                "time_start_s": -0.09999999999999998,
+                "valid": true
+              }
+            ],
+            "status": "COMPLETE",
+            "time_end_s": -0.09949999999415693,
+            "time_origin_s": -0.09999999999999998
+          }
+        },
+        {
+          "actual_payload_bytes": 2000000,
+          "actual_points": 1000000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C1",
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/probe-01-1000000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/probe-01-1000000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "0cfb89c0a27ac5af5481462175aec26573d277bc1fdec5bac7fda749a16dc26d",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 0,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/probe-01-1000000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/probe-01-1000000.response.bin",
+          "requested_points": 1000000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 1000000,
+          "scope_start": 0,
+          "sha256": "5d2473de00eafc24c10e2cb543ab45bb94188cb4b98395894fa129faa3ec164c",
+          "time_end_s": -0.04999999941569511,
+          "time_start_s": -0.09999999999999998,
+          "validation": {
+            "downloaded_duration_s": 0.05000000058430487,
+            "downloaded_payload_bytes": 2000000,
+            "downloaded_points": 1000000,
+            "expected_payload_bytes": 2000000,
+            "expected_points": 1000000,
+            "reasons": [],
+            "sample_interval_s": 5.000000058430487e-08,
+            "segments": [
+              {
+                "actual_points": 1000000,
+                "bytes_per_point": 2,
+                "end_exclusive": 1000000,
+                "error": null,
+                "payload_length": 2000000,
+                "requested_points": 1000000,
+                "sample_interval_s": 5.000000058430487e-08,
+                "sha256": "5d2473de00eafc24c10e2cb543ab45bb94188cb4b98395894fa129faa3ec164c",
+                "start": 0,
+                "time_end_s": -0.04999999941569511,
+                "time_origin_s": -0.09999999999999998,
+                "time_start_s": -0.09999999999999998,
+                "valid": true
+              }
+            ],
+            "status": "COMPLETE",
+            "time_end_s": -0.04999999941569511,
+            "time_origin_s": -0.09999999999999998
+          }
+        }
+      ],
+      "segment_report": {
+        "downloaded_duration_s": 1.0000000116860974,
+        "downloaded_payload_bytes": 40000000,
+        "downloaded_points": 20000000,
+        "expected_payload_bytes": 40000000,
+        "expected_points": 20000000,
+        "reasons": [],
+        "sample_interval_s": 5.000000058430487e-08,
+        "segments": [
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 5000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "e9cd11511c49fcf6a4b65cb36b5c292b16d6130e27a285833ee0ea243ed3392d",
+            "start": 0,
+            "time_end_s": 0.15000000292152438,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": -0.09999999999999998,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 10000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "edf9db0b3bd62dead705b1d04e6e2214147ef176a4e1b18ea5b9cf2ff3412e0b",
+            "start": 5000000,
+            "time_end_s": 0.40000000584304873,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.15000000292152438,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 15000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "047772aae8b64c880f2a0a6b7639dfe34af2208caab4f1692ff422df5315c05f",
+            "start": 10000000,
+            "time_end_s": 0.6500000087645731,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.40000000584304873,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 20000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "e8aac1d8f9ea3b8d10e2f3dfb26ae75d4fbe07c2739833e157ef626b3859bb71",
+            "start": 15000000,
+            "time_end_s": 0.9000000116860974,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.6500000087645731,
+            "valid": true
+          }
+        ],
+        "status": "COMPLETE",
+        "time_end_s": 0.9000000116860974,
+        "time_origin_s": -0.09999999999999998
+      },
+      "segments": [
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C1",
+          "command_snapshot": {
+            "offset": "C1:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C1:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,0,FP,0"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "0cfb89c0a27ac5af5481462175aec26573d277bc1fdec5bac7fda749a16dc26d",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 0,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000000.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 0,
+          "sha256": "e9cd11511c49fcf6a4b65cb36b5c292b16d6130e27a285833ee0ea243ed3392d",
+          "time_end_s": 0.15000000292152438,
+          "time_start_s": -0.09999999999999998
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 10000000,
+          "bytes_per_point": 2,
+          "channel": "C1",
+          "command_snapshot": {
+            "offset": "C1:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C1:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,0,FP,0"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000001.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000001.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "0cfb89c0a27ac5af5481462175aec26573d277bc1fdec5bac7fda749a16dc26d",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 0,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000001.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000001.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 5000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 5000000,
+          "sha256": "edf9db0b3bd62dead705b1d04e6e2214147ef176a4e1b18ea5b9cf2ff3412e0b",
+          "time_end_s": 0.40000000584304873,
+          "time_start_s": 0.15000000292152438
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 20000000,
+          "bytes_per_point": 2,
+          "channel": "C1",
+          "command_snapshot": {
+            "offset": "C1:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C1:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,0,FP,0"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000002.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000002.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "0cfb89c0a27ac5af5481462175aec26573d277bc1fdec5bac7fda749a16dc26d",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 0,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000002.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000002.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 10000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 10000000,
+          "sha256": "047772aae8b64c880f2a0a6b7639dfe34af2208caab4f1692ff422df5315c05f",
+          "time_end_s": 0.6500000087645731,
+          "time_start_s": 0.40000000584304873
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 30000000,
+          "bytes_per_point": 2,
+          "channel": "C1",
+          "command_snapshot": {
+            "offset": "C1:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C1:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,0,FP,0"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000003.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000003.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "0cfb89c0a27ac5af5481462175aec26573d277bc1fdec5bac7fda749a16dc26d",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 0,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000003.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C1/segment-000003.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 15000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 15000000,
+          "sha256": "e8aac1d8f9ea3b8d10e2f3dfb26ae75d4fbe07c2739833e157ef626b3859bb71",
+          "time_end_s": 0.9000000116860974,
+          "time_start_s": 0.6500000087645731
+        }
+      ],
+      "state_evidence": [
+        {
+          "normalized": "STOP",
+          "raw": "SAST Stop"
+        }
+      ],
+      "waveform_format": {
+        "byte_order": "LSB",
+        "byte_order_readback": "LSB",
+        "bytes_per_point": 2,
+        "expected_payload_bytes": 40000000,
+        "maxpoint_unit": "points",
+        "nominal_bits": 16,
+        "precision": "word_container_unscaled",
+        "requested": "auto",
+        "sparsing_readback": 1,
+        "voltage_decode": "unverified_for_WORD",
+        "wav_max_point": 5000000,
+        "width_command": "WORD",
+        "width_readback": "WORD"
+      }
+    },
+    {
+      "channel": "C2",
+      "frame_report": {
+        "downloaded": {
+          "duration_s": 1.0000000116860974,
+          "points": 20000000
+        },
+        "expected_duration_s": 1.0000000116860974,
+        "reasons": [],
+        "scope_record": {
+          "duration_s": 1.0,
+          "points": 20000000
+        },
+        "segments": {
+          "downloaded_duration_s": 1.0000000116860974,
+          "downloaded_payload_bytes": 40000000,
+          "downloaded_points": 20000000,
+          "expected_payload_bytes": 40000000,
+          "expected_points": 20000000,
+          "reasons": [],
+          "sample_interval_s": 5.000000058430487e-08,
+          "segments": [
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 5000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "e29e37699f395c9c1ce410bfb8153b5ae69bbc546c96fd8b69f39d09f03a2b80",
+              "start": 0,
+              "time_end_s": 0.15000000292152438,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": -0.09999999999999998,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 10000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "749a1f35b2099f964d55786e69cb9553cc08f628013e90094a6ed88d46e5b34d",
+              "start": 5000000,
+              "time_end_s": 0.40000000584304873,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.15000000292152438,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 15000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "403801df230792f772bc6c574c7bf48cd296a8394ac1cbac2630a226a57d262c",
+              "start": 10000000,
+              "time_end_s": 0.6500000087645731,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.40000000584304873,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 20000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "1785c5766d6f11fa498bc1d8efe10d58c4e18a48837275aba29919b178d0d0c5",
+              "start": 15000000,
+              "time_end_s": 0.9000000116860974,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.6500000087645731,
+              "valid": true
+            }
+          ],
+          "status": "COMPLETE",
+          "time_end_s": 0.9000000116860974,
+          "time_origin_s": -0.09999999999999998
+        },
+        "status": "COMPLETE",
+        "trigger_relative_s": -0.4,
+        "wavedesc_record": {
+          "points": 20000000,
+          "sample_interval_s": 5.000000058430487e-08
+        },
+        "waveform_format": {
+          "byte_order": "LSB",
+          "bytes_per_point": 2,
+          "downloaded_payload_bytes": 40000000,
+          "expected_payload_bytes": 40000000,
+          "nominal_bits": 16
+        }
+      },
+      "merged_waveform": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/waveform.bin",
+      "merged_waveform_bytes": 40000000,
+      "merged_waveform_sha256": "7469a01e0a1322fd7c0a20a25769391857f2b4a10bf07ffc56bd5e3790f9df13",
+      "mode": "configured_capture",
+      "preamble": {
+        "adc_bit": 16,
+        "array_count": 20000000,
+        "byte_order": "LSB",
+        "code_per_div": 30.0,
+        "comm_order": 0,
+        "comm_type": 1,
+        "data_length": 40000000,
+        "data_width_bytes": 2,
+        "description": "WAVEDESC",
+        "descriptor_length": 346,
+        "horiz_interval": 5.000000058430487e-08,
+        "horiz_offset": 0.4,
+        "horizontal_offset": 0.4,
+        "interval": 1,
+        "max_value": 7680.0,
+        "nominal_bits": 16,
+        "offset": 0.0,
+        "offset_with_probe": 0.0,
+        "probe": 10.0,
+        "raw_length": 346,
+        "raw_sha256": "bf2a2f4349c54427daf01359967fcc03fe87e13e9c758c24871a8c8ca6aae38e",
+        "sample_interval": 5.000000058430487e-08,
+        "source_index": 1,
+        "sparsing_factor": 1,
+        "start": 0,
+        "timebase_index": 26,
+        "timebase_s": 0.1,
+        "trigger_position": null,
+        "vdiv": 0.20000000298023224,
+        "vdiv_with_probe": 2.0000000298023224,
+        "vertical_code_field": 7680.0,
+        "wave_array_1_bytes": 40000000,
+        "wave_array_count": 20000000
+      },
+      "preamble_payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/preamble.payload.bin",
+      "preamble_prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/preamble.prefix.bin",
+      "preamble_raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/preamble.response.bin",
+      "probes": [
+        {
+          "actual_payload_bytes": 20000,
+          "actual_points": 10000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C2",
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/probe-00-10000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/probe-00-10000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "bf2a2f4349c54427daf01359967fcc03fe87e13e9c758c24871a8c8ca6aae38e",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 1,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/probe-00-10000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/probe-00-10000.response.bin",
+          "requested_points": 10000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 10000,
+          "scope_start": 0,
+          "sha256": "e09eab672738831769f0aa846239f875c28fb67dd70b09491cb65a8ddd6b95e7",
+          "time_end_s": -0.09949999999415693,
+          "time_start_s": -0.09999999999999998,
+          "validation": {
+            "downloaded_duration_s": 0.0005000000058430487,
+            "downloaded_payload_bytes": 20000,
+            "downloaded_points": 10000,
+            "expected_payload_bytes": 20000,
+            "expected_points": 10000,
+            "reasons": [],
+            "sample_interval_s": 5.000000058430487e-08,
+            "segments": [
+              {
+                "actual_points": 10000,
+                "bytes_per_point": 2,
+                "end_exclusive": 10000,
+                "error": null,
+                "payload_length": 20000,
+                "requested_points": 10000,
+                "sample_interval_s": 5.000000058430487e-08,
+                "sha256": "e09eab672738831769f0aa846239f875c28fb67dd70b09491cb65a8ddd6b95e7",
+                "start": 0,
+                "time_end_s": -0.09949999999415693,
+                "time_origin_s": -0.09999999999999998,
+                "time_start_s": -0.09999999999999998,
+                "valid": true
+              }
+            ],
+            "status": "COMPLETE",
+            "time_end_s": -0.09949999999415693,
+            "time_origin_s": -0.09999999999999998
+          }
+        },
+        {
+          "actual_payload_bytes": 2000000,
+          "actual_points": 1000000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C2",
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/probe-01-1000000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/probe-01-1000000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "bf2a2f4349c54427daf01359967fcc03fe87e13e9c758c24871a8c8ca6aae38e",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 1,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/probe-01-1000000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/probe-01-1000000.response.bin",
+          "requested_points": 1000000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 1000000,
+          "scope_start": 0,
+          "sha256": "0b6afd859142ea1f15d48956380a1c533875e842d896f00cc52866020174ae71",
+          "time_end_s": -0.04999999941569511,
+          "time_start_s": -0.09999999999999998,
+          "validation": {
+            "downloaded_duration_s": 0.05000000058430487,
+            "downloaded_payload_bytes": 2000000,
+            "downloaded_points": 1000000,
+            "expected_payload_bytes": 2000000,
+            "expected_points": 1000000,
+            "reasons": [],
+            "sample_interval_s": 5.000000058430487e-08,
+            "segments": [
+              {
+                "actual_points": 1000000,
+                "bytes_per_point": 2,
+                "end_exclusive": 1000000,
+                "error": null,
+                "payload_length": 2000000,
+                "requested_points": 1000000,
+                "sample_interval_s": 5.000000058430487e-08,
+                "sha256": "0b6afd859142ea1f15d48956380a1c533875e842d896f00cc52866020174ae71",
+                "start": 0,
+                "time_end_s": -0.04999999941569511,
+                "time_origin_s": -0.09999999999999998,
+                "time_start_s": -0.09999999999999998,
+                "valid": true
+              }
+            ],
+            "status": "COMPLETE",
+            "time_end_s": -0.04999999941569511,
+            "time_origin_s": -0.09999999999999998
+          }
+        }
+      ],
+      "segment_report": {
+        "downloaded_duration_s": 1.0000000116860974,
+        "downloaded_payload_bytes": 40000000,
+        "downloaded_points": 20000000,
+        "expected_payload_bytes": 40000000,
+        "expected_points": 20000000,
+        "reasons": [],
+        "sample_interval_s": 5.000000058430487e-08,
+        "segments": [
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 5000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "e29e37699f395c9c1ce410bfb8153b5ae69bbc546c96fd8b69f39d09f03a2b80",
+            "start": 0,
+            "time_end_s": 0.15000000292152438,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": -0.09999999999999998,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 10000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "749a1f35b2099f964d55786e69cb9553cc08f628013e90094a6ed88d46e5b34d",
+            "start": 5000000,
+            "time_end_s": 0.40000000584304873,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.15000000292152438,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 15000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "403801df230792f772bc6c574c7bf48cd296a8394ac1cbac2630a226a57d262c",
+            "start": 10000000,
+            "time_end_s": 0.6500000087645731,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.40000000584304873,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 20000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "1785c5766d6f11fa498bc1d8efe10d58c4e18a48837275aba29919b178d0d0c5",
+            "start": 15000000,
+            "time_end_s": 0.9000000116860974,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.6500000087645731,
+            "valid": true
+          }
+        ],
+        "status": "COMPLETE",
+        "time_end_s": 0.9000000116860974,
+        "time_origin_s": -0.09999999999999998
+      },
+      "segments": [
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C2",
+          "command_snapshot": {
+            "offset": "C2:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C2:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "bf2a2f4349c54427daf01359967fcc03fe87e13e9c758c24871a8c8ca6aae38e",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 1,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000000.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 0,
+          "sha256": "e29e37699f395c9c1ce410bfb8153b5ae69bbc546c96fd8b69f39d09f03a2b80",
+          "time_end_s": 0.15000000292152438,
+          "time_start_s": -0.09999999999999998
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 10000000,
+          "bytes_per_point": 2,
+          "channel": "C2",
+          "command_snapshot": {
+            "offset": "C2:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C2:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000001.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000001.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "bf2a2f4349c54427daf01359967fcc03fe87e13e9c758c24871a8c8ca6aae38e",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 1,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000001.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000001.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 5000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 5000000,
+          "sha256": "749a1f35b2099f964d55786e69cb9553cc08f628013e90094a6ed88d46e5b34d",
+          "time_end_s": 0.40000000584304873,
+          "time_start_s": 0.15000000292152438
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 20000000,
+          "bytes_per_point": 2,
+          "channel": "C2",
+          "command_snapshot": {
+            "offset": "C2:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C2:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000002.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000002.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "bf2a2f4349c54427daf01359967fcc03fe87e13e9c758c24871a8c8ca6aae38e",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 1,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000002.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000002.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 10000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 10000000,
+          "sha256": "403801df230792f772bc6c574c7bf48cd296a8394ac1cbac2630a226a57d262c",
+          "time_end_s": 0.6500000087645731,
+          "time_start_s": 0.40000000584304873
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 30000000,
+          "bytes_per_point": 2,
+          "channel": "C2",
+          "command_snapshot": {
+            "offset": "C2:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C2:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000003.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000003.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "bf2a2f4349c54427daf01359967fcc03fe87e13e9c758c24871a8c8ca6aae38e",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 1,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000003.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C2/segment-000003.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 15000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 15000000,
+          "sha256": "1785c5766d6f11fa498bc1d8efe10d58c4e18a48837275aba29919b178d0d0c5",
+          "time_end_s": 0.9000000116860974,
+          "time_start_s": 0.6500000087645731
+        }
+      ],
+      "state_evidence": [
+        {
+          "normalized": "STOP",
+          "raw": "SAST Stop"
+        }
+      ],
+      "waveform_format": {
+        "byte_order": "LSB",
+        "byte_order_readback": "LSB",
+        "bytes_per_point": 2,
+        "expected_payload_bytes": 40000000,
+        "maxpoint_unit": "points",
+        "nominal_bits": 16,
+        "precision": "word_container_unscaled",
+        "requested": "auto",
+        "sparsing_readback": 1,
+        "voltage_decode": "unverified_for_WORD",
+        "wav_max_point": 5000000,
+        "width_command": "WORD",
+        "width_readback": "WORD"
+      }
+    },
+    {
+      "channel": "C3",
+      "frame_report": {
+        "downloaded": {
+          "duration_s": 1.0000000116860974,
+          "points": 20000000
+        },
+        "expected_duration_s": 1.0000000116860974,
+        "reasons": [],
+        "scope_record": {
+          "duration_s": 1.0,
+          "points": 20000000
+        },
+        "segments": {
+          "downloaded_duration_s": 1.0000000116860974,
+          "downloaded_payload_bytes": 40000000,
+          "downloaded_points": 20000000,
+          "expected_payload_bytes": 40000000,
+          "expected_points": 20000000,
+          "reasons": [],
+          "sample_interval_s": 5.000000058430487e-08,
+          "segments": [
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 5000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "940ce3510ddd2811ecc034d9fc7889c7a0e567708b9a4f636710f27ed433ebdd",
+              "start": 0,
+              "time_end_s": 0.15000000292152438,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": -0.09999999999999998,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 10000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "80dccdca7785fdd82bb78727926dfe84b06ca219083634eb73b43bbcd30c8f2d",
+              "start": 5000000,
+              "time_end_s": 0.40000000584304873,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.15000000292152438,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 15000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "386cf162fdf4efe8cb0880db3f15420ea9ba161dc807ec4de1781f5733380207",
+              "start": 10000000,
+              "time_end_s": 0.6500000087645731,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.40000000584304873,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 20000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "16f1758d83dc55aba37659e0f8a2e23da6471004e72a4a1dba395c2ccc0b27e1",
+              "start": 15000000,
+              "time_end_s": 0.9000000116860974,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.6500000087645731,
+              "valid": true
+            }
+          ],
+          "status": "COMPLETE",
+          "time_end_s": 0.9000000116860974,
+          "time_origin_s": -0.09999999999999998
+        },
+        "status": "COMPLETE",
+        "trigger_relative_s": -0.4,
+        "wavedesc_record": {
+          "points": 20000000,
+          "sample_interval_s": 5.000000058430487e-08
+        },
+        "waveform_format": {
+          "byte_order": "LSB",
+          "bytes_per_point": 2,
+          "downloaded_payload_bytes": 40000000,
+          "expected_payload_bytes": 40000000,
+          "nominal_bits": 16
+        }
+      },
+      "merged_waveform": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/waveform.bin",
+      "merged_waveform_bytes": 40000000,
+      "merged_waveform_sha256": "06558f2482b944ade1a27b0e413a634168c048a5416dad9982f8238e6c776105",
+      "mode": "configured_capture",
+      "preamble": {
+        "adc_bit": 16,
+        "array_count": 20000000,
+        "byte_order": "LSB",
+        "code_per_div": 30.0,
+        "comm_order": 0,
+        "comm_type": 1,
+        "data_length": 40000000,
+        "data_width_bytes": 2,
+        "description": "WAVEDESC",
+        "descriptor_length": 346,
+        "horiz_interval": 5.000000058430487e-08,
+        "horiz_offset": 0.4,
+        "horizontal_offset": 0.4,
+        "interval": 1,
+        "max_value": 7680.0,
+        "nominal_bits": 16,
+        "offset": 0.0,
+        "offset_with_probe": 0.0,
+        "probe": 10.0,
+        "raw_length": 346,
+        "raw_sha256": "656154dad34984935e3238fe4942b4e482e7466242c7f7d744489c7bec5d79de",
+        "sample_interval": 5.000000058430487e-08,
+        "source_index": 2,
+        "sparsing_factor": 1,
+        "start": 0,
+        "timebase_index": 26,
+        "timebase_s": 0.1,
+        "trigger_position": null,
+        "vdiv": 0.20000000298023224,
+        "vdiv_with_probe": 2.0000000298023224,
+        "vertical_code_field": 7680.0,
+        "wave_array_1_bytes": 40000000,
+        "wave_array_count": 20000000
+      },
+      "preamble_payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/preamble.payload.bin",
+      "preamble_prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/preamble.prefix.bin",
+      "preamble_raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/preamble.response.bin",
+      "probes": [
+        {
+          "actual_payload_bytes": 20000,
+          "actual_points": 10000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C3",
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/probe-00-10000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/probe-00-10000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "656154dad34984935e3238fe4942b4e482e7466242c7f7d744489c7bec5d79de",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 2,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/probe-00-10000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/probe-00-10000.response.bin",
+          "requested_points": 10000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 10000,
+          "scope_start": 0,
+          "sha256": "5baf639562fed01eba44ae08a93d7d93f618a55d124795487b3e24aeed8362c2",
+          "time_end_s": -0.09949999999415693,
+          "time_start_s": -0.09999999999999998,
+          "validation": {
+            "downloaded_duration_s": 0.0005000000058430487,
+            "downloaded_payload_bytes": 20000,
+            "downloaded_points": 10000,
+            "expected_payload_bytes": 20000,
+            "expected_points": 10000,
+            "reasons": [],
+            "sample_interval_s": 5.000000058430487e-08,
+            "segments": [
+              {
+                "actual_points": 10000,
+                "bytes_per_point": 2,
+                "end_exclusive": 10000,
+                "error": null,
+                "payload_length": 20000,
+                "requested_points": 10000,
+                "sample_interval_s": 5.000000058430487e-08,
+                "sha256": "5baf639562fed01eba44ae08a93d7d93f618a55d124795487b3e24aeed8362c2",
+                "start": 0,
+                "time_end_s": -0.09949999999415693,
+                "time_origin_s": -0.09999999999999998,
+                "time_start_s": -0.09999999999999998,
+                "valid": true
+              }
+            ],
+            "status": "COMPLETE",
+            "time_end_s": -0.09949999999415693,
+            "time_origin_s": -0.09999999999999998
+          }
+        },
+        {
+          "actual_payload_bytes": 2000000,
+          "actual_points": 1000000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C3",
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/probe-01-1000000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/probe-01-1000000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "656154dad34984935e3238fe4942b4e482e7466242c7f7d744489c7bec5d79de",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 2,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/probe-01-1000000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/probe-01-1000000.response.bin",
+          "requested_points": 1000000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 1000000,
+          "scope_start": 0,
+          "sha256": "c0e76891edf15ad315c4be98a0517955aef64d221f36932fe780b7eb3126a27f",
+          "time_end_s": -0.04999999941569511,
+          "time_start_s": -0.09999999999999998,
+          "validation": {
+            "downloaded_duration_s": 0.05000000058430487,
+            "downloaded_payload_bytes": 2000000,
+            "downloaded_points": 1000000,
+            "expected_payload_bytes": 2000000,
+            "expected_points": 1000000,
+            "reasons": [],
+            "sample_interval_s": 5.000000058430487e-08,
+            "segments": [
+              {
+                "actual_points": 1000000,
+                "bytes_per_point": 2,
+                "end_exclusive": 1000000,
+                "error": null,
+                "payload_length": 2000000,
+                "requested_points": 1000000,
+                "sample_interval_s": 5.000000058430487e-08,
+                "sha256": "c0e76891edf15ad315c4be98a0517955aef64d221f36932fe780b7eb3126a27f",
+                "start": 0,
+                "time_end_s": -0.04999999941569511,
+                "time_origin_s": -0.09999999999999998,
+                "time_start_s": -0.09999999999999998,
+                "valid": true
+              }
+            ],
+            "status": "COMPLETE",
+            "time_end_s": -0.04999999941569511,
+            "time_origin_s": -0.09999999999999998
+          }
+        }
+      ],
+      "segment_report": {
+        "downloaded_duration_s": 1.0000000116860974,
+        "downloaded_payload_bytes": 40000000,
+        "downloaded_points": 20000000,
+        "expected_payload_bytes": 40000000,
+        "expected_points": 20000000,
+        "reasons": [],
+        "sample_interval_s": 5.000000058430487e-08,
+        "segments": [
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 5000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "940ce3510ddd2811ecc034d9fc7889c7a0e567708b9a4f636710f27ed433ebdd",
+            "start": 0,
+            "time_end_s": 0.15000000292152438,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": -0.09999999999999998,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 10000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "80dccdca7785fdd82bb78727926dfe84b06ca219083634eb73b43bbcd30c8f2d",
+            "start": 5000000,
+            "time_end_s": 0.40000000584304873,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.15000000292152438,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 15000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "386cf162fdf4efe8cb0880db3f15420ea9ba161dc807ec4de1781f5733380207",
+            "start": 10000000,
+            "time_end_s": 0.6500000087645731,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.40000000584304873,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 20000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "16f1758d83dc55aba37659e0f8a2e23da6471004e72a4a1dba395c2ccc0b27e1",
+            "start": 15000000,
+            "time_end_s": 0.9000000116860974,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.6500000087645731,
+            "valid": true
+          }
+        ],
+        "status": "COMPLETE",
+        "time_end_s": 0.9000000116860974,
+        "time_origin_s": -0.09999999999999998
+      },
+      "segments": [
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C3",
+          "command_snapshot": {
+            "offset": "C3:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C3:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "656154dad34984935e3238fe4942b4e482e7466242c7f7d744489c7bec5d79de",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 2,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000000.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 0,
+          "sha256": "940ce3510ddd2811ecc034d9fc7889c7a0e567708b9a4f636710f27ed433ebdd",
+          "time_end_s": 0.15000000292152438,
+          "time_start_s": -0.09999999999999998
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 10000000,
+          "bytes_per_point": 2,
+          "channel": "C3",
+          "command_snapshot": {
+            "offset": "C3:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C3:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000001.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000001.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "656154dad34984935e3238fe4942b4e482e7466242c7f7d744489c7bec5d79de",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 2,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000001.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000001.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 5000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 5000000,
+          "sha256": "80dccdca7785fdd82bb78727926dfe84b06ca219083634eb73b43bbcd30c8f2d",
+          "time_end_s": 0.40000000584304873,
+          "time_start_s": 0.15000000292152438
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 20000000,
+          "bytes_per_point": 2,
+          "channel": "C3",
+          "command_snapshot": {
+            "offset": "C3:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C3:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000002.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000002.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "656154dad34984935e3238fe4942b4e482e7466242c7f7d744489c7bec5d79de",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 2,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000002.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000002.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 10000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 10000000,
+          "sha256": "386cf162fdf4efe8cb0880db3f15420ea9ba161dc807ec4de1781f5733380207",
+          "time_end_s": 0.6500000087645731,
+          "time_start_s": 0.40000000584304873
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 30000000,
+          "bytes_per_point": 2,
+          "channel": "C3",
+          "command_snapshot": {
+            "offset": "C3:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C3:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000003.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000003.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "656154dad34984935e3238fe4942b4e482e7466242c7f7d744489c7bec5d79de",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 2,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000003.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C3/segment-000003.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 15000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 15000000,
+          "sha256": "16f1758d83dc55aba37659e0f8a2e23da6471004e72a4a1dba395c2ccc0b27e1",
+          "time_end_s": 0.9000000116860974,
+          "time_start_s": 0.6500000087645731
+        }
+      ],
+      "state_evidence": [
+        {
+          "normalized": "STOP",
+          "raw": "SAST Stop"
+        }
+      ],
+      "waveform_format": {
+        "byte_order": "LSB",
+        "byte_order_readback": "LSB",
+        "bytes_per_point": 2,
+        "expected_payload_bytes": 40000000,
+        "maxpoint_unit": "points",
+        "nominal_bits": 16,
+        "precision": "word_container_unscaled",
+        "requested": "auto",
+        "sparsing_readback": 1,
+        "voltage_decode": "unverified_for_WORD",
+        "wav_max_point": 5000000,
+        "width_command": "WORD",
+        "width_readback": "WORD"
+      }
+    },
+    {
+      "channel": "C4",
+      "frame_report": {
+        "downloaded": {
+          "duration_s": 1.0000000116860974,
+          "points": 20000000
+        },
+        "expected_duration_s": 1.0000000116860974,
+        "reasons": [],
+        "scope_record": {
+          "duration_s": 1.0,
+          "points": 20000000
+        },
+        "segments": {
+          "downloaded_duration_s": 1.0000000116860974,
+          "downloaded_payload_bytes": 40000000,
+          "downloaded_points": 20000000,
+          "expected_payload_bytes": 40000000,
+          "expected_points": 20000000,
+          "reasons": [],
+          "sample_interval_s": 5.000000058430487e-08,
+          "segments": [
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 5000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "4cdbf5446d6a7180a21251b6994fc2e3bf4fa2ee43ebfe68adfa969f35ada1fd",
+              "start": 0,
+              "time_end_s": 0.15000000292152438,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": -0.09999999999999998,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 10000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "393727202d610c81562774f20a938a2426f86701769d240219d4eea407825979",
+              "start": 5000000,
+              "time_end_s": 0.40000000584304873,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.15000000292152438,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 15000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "58d852ee3e3561a8e93571632cde53c82133c7dc614f1105cd744963aa2287df",
+              "start": 10000000,
+              "time_end_s": 0.6500000087645731,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.40000000584304873,
+              "valid": true
+            },
+            {
+              "actual_points": 5000000,
+              "bytes_per_point": 2,
+              "end_exclusive": 20000000,
+              "error": null,
+              "payload_length": 10000000,
+              "requested_points": 5000000,
+              "sample_interval_s": 5.000000058430487e-08,
+              "sha256": "a84bdb410ff9db044c24db7151ac073add66c587829769c2aa35e6ba2edb0474",
+              "start": 15000000,
+              "time_end_s": 0.9000000116860974,
+              "time_origin_s": -0.09999999999999998,
+              "time_start_s": 0.6500000087645731,
+              "valid": true
+            }
+          ],
+          "status": "COMPLETE",
+          "time_end_s": 0.9000000116860974,
+          "time_origin_s": -0.09999999999999998
+        },
+        "status": "COMPLETE",
+        "trigger_relative_s": -0.4,
+        "wavedesc_record": {
+          "points": 20000000,
+          "sample_interval_s": 5.000000058430487e-08
+        },
+        "waveform_format": {
+          "byte_order": "LSB",
+          "bytes_per_point": 2,
+          "downloaded_payload_bytes": 40000000,
+          "expected_payload_bytes": 40000000,
+          "nominal_bits": 16
+        }
+      },
+      "merged_waveform": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/waveform.bin",
+      "merged_waveform_bytes": 40000000,
+      "merged_waveform_sha256": "dbca0bfb12c7bc45b1d33dd82881f24759dbcd8a1ed2858d22e965891e8b06f4",
+      "mode": "configured_capture",
+      "preamble": {
+        "adc_bit": 16,
+        "array_count": 20000000,
+        "byte_order": "LSB",
+        "code_per_div": 30.0,
+        "comm_order": 0,
+        "comm_type": 1,
+        "data_length": 40000000,
+        "data_width_bytes": 2,
+        "description": "WAVEDESC",
+        "descriptor_length": 346,
+        "horiz_interval": 5.000000058430487e-08,
+        "horiz_offset": 0.4,
+        "horizontal_offset": 0.4,
+        "interval": 1,
+        "max_value": 7680.0,
+        "nominal_bits": 16,
+        "offset": 0.0,
+        "offset_with_probe": 0.0,
+        "probe": 10.0,
+        "raw_length": 346,
+        "raw_sha256": "41f20e406fcfb63f5005deb3ac079537ed4bdac72a91cefacd701fc1122dcedf",
+        "sample_interval": 5.000000058430487e-08,
+        "source_index": 3,
+        "sparsing_factor": 1,
+        "start": 0,
+        "timebase_index": 26,
+        "timebase_s": 0.1,
+        "trigger_position": null,
+        "vdiv": 0.20000000298023224,
+        "vdiv_with_probe": 2.0000000298023224,
+        "vertical_code_field": 7680.0,
+        "wave_array_1_bytes": 40000000,
+        "wave_array_count": 20000000
+      },
+      "preamble_payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/preamble.payload.bin",
+      "preamble_prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/preamble.prefix.bin",
+      "preamble_raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/preamble.response.bin",
+      "probes": [
+        {
+          "actual_payload_bytes": 20000,
+          "actual_points": 10000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C4",
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/probe-00-10000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/probe-00-10000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "41f20e406fcfb63f5005deb3ac079537ed4bdac72a91cefacd701fc1122dcedf",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 3,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/probe-00-10000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/probe-00-10000.response.bin",
+          "requested_points": 10000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 10000,
+          "scope_start": 0,
+          "sha256": "2e6ca3f5f41eeba7793382ff7d2decf9e52eadf9788889eccdd8f69bc9150204",
+          "time_end_s": -0.09949999999415693,
+          "time_start_s": -0.09999999999999998,
+          "validation": {
+            "downloaded_duration_s": 0.0005000000058430487,
+            "downloaded_payload_bytes": 20000,
+            "downloaded_points": 10000,
+            "expected_payload_bytes": 20000,
+            "expected_points": 10000,
+            "reasons": [],
+            "sample_interval_s": 5.000000058430487e-08,
+            "segments": [
+              {
+                "actual_points": 10000,
+                "bytes_per_point": 2,
+                "end_exclusive": 10000,
+                "error": null,
+                "payload_length": 20000,
+                "requested_points": 10000,
+                "sample_interval_s": 5.000000058430487e-08,
+                "sha256": "2e6ca3f5f41eeba7793382ff7d2decf9e52eadf9788889eccdd8f69bc9150204",
+                "start": 0,
+                "time_end_s": -0.09949999999415693,
+                "time_origin_s": -0.09999999999999998,
+                "time_start_s": -0.09999999999999998,
+                "valid": true
+              }
+            ],
+            "status": "COMPLETE",
+            "time_end_s": -0.09949999999415693,
+            "time_origin_s": -0.09999999999999998
+          }
+        },
+        {
+          "actual_payload_bytes": 2000000,
+          "actual_points": 1000000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C4",
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/probe-01-1000000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/probe-01-1000000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "41f20e406fcfb63f5005deb3ac079537ed4bdac72a91cefacd701fc1122dcedf",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 3,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/probe-01-1000000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/probe-01-1000000.response.bin",
+          "requested_points": 1000000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 1000000,
+          "scope_start": 0,
+          "sha256": "ca523ae7438ad7c2a80a64b93775e28a655a1cd7bdec68d77a7e3ebc11da0437",
+          "time_end_s": -0.04999999941569511,
+          "time_start_s": -0.09999999999999998,
+          "validation": {
+            "downloaded_duration_s": 0.05000000058430487,
+            "downloaded_payload_bytes": 2000000,
+            "downloaded_points": 1000000,
+            "expected_payload_bytes": 2000000,
+            "expected_points": 1000000,
+            "reasons": [],
+            "sample_interval_s": 5.000000058430487e-08,
+            "segments": [
+              {
+                "actual_points": 1000000,
+                "bytes_per_point": 2,
+                "end_exclusive": 1000000,
+                "error": null,
+                "payload_length": 2000000,
+                "requested_points": 1000000,
+                "sample_interval_s": 5.000000058430487e-08,
+                "sha256": "ca523ae7438ad7c2a80a64b93775e28a655a1cd7bdec68d77a7e3ebc11da0437",
+                "start": 0,
+                "time_end_s": -0.04999999941569511,
+                "time_origin_s": -0.09999999999999998,
+                "time_start_s": -0.09999999999999998,
+                "valid": true
+              }
+            ],
+            "status": "COMPLETE",
+            "time_end_s": -0.04999999941569511,
+            "time_origin_s": -0.09999999999999998
+          }
+        }
+      ],
+      "segment_report": {
+        "downloaded_duration_s": 1.0000000116860974,
+        "downloaded_payload_bytes": 40000000,
+        "downloaded_points": 20000000,
+        "expected_payload_bytes": 40000000,
+        "expected_points": 20000000,
+        "reasons": [],
+        "sample_interval_s": 5.000000058430487e-08,
+        "segments": [
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 5000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "4cdbf5446d6a7180a21251b6994fc2e3bf4fa2ee43ebfe68adfa969f35ada1fd",
+            "start": 0,
+            "time_end_s": 0.15000000292152438,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": -0.09999999999999998,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 10000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "393727202d610c81562774f20a938a2426f86701769d240219d4eea407825979",
+            "start": 5000000,
+            "time_end_s": 0.40000000584304873,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.15000000292152438,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 15000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "58d852ee3e3561a8e93571632cde53c82133c7dc614f1105cd744963aa2287df",
+            "start": 10000000,
+            "time_end_s": 0.6500000087645731,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.40000000584304873,
+            "valid": true
+          },
+          {
+            "actual_points": 5000000,
+            "bytes_per_point": 2,
+            "end_exclusive": 20000000,
+            "error": null,
+            "payload_length": 10000000,
+            "requested_points": 5000000,
+            "sample_interval_s": 5.000000058430487e-08,
+            "sha256": "a84bdb410ff9db044c24db7151ac073add66c587829769c2aa35e6ba2edb0474",
+            "start": 15000000,
+            "time_end_s": 0.9000000116860974,
+            "time_origin_s": -0.09999999999999998,
+            "time_start_s": 0.6500000087645731,
+            "valid": true
+          }
+        ],
+        "status": "COMPLETE",
+        "time_end_s": 0.9000000116860974,
+        "time_origin_s": -0.09999999999999998
+      },
+      "segments": [
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 0,
+          "bytes_per_point": 2,
+          "channel": "C4",
+          "command_snapshot": {
+            "offset": "C4:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C4:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000000.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000000.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "41f20e406fcfb63f5005deb3ac079537ed4bdac72a91cefacd701fc1122dcedf",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 3,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000000.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000000.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 0,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 0,
+          "sha256": "4cdbf5446d6a7180a21251b6994fc2e3bf4fa2ee43ebfe68adfa969f35ada1fd",
+          "time_end_s": 0.15000000292152438,
+          "time_start_s": -0.09999999999999998
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 10000000,
+          "bytes_per_point": 2,
+          "channel": "C4",
+          "command_snapshot": {
+            "offset": "C4:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C4:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000001.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000001.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "41f20e406fcfb63f5005deb3ac079537ed4bdac72a91cefacd701fc1122dcedf",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 3,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000001.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000001.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 5000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 5000000,
+          "sha256": "393727202d610c81562774f20a938a2426f86701769d240219d4eea407825979",
+          "time_end_s": 0.40000000584304873,
+          "time_start_s": 0.15000000292152438
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 20000000,
+          "bytes_per_point": 2,
+          "channel": "C4",
+          "command_snapshot": {
+            "offset": "C4:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C4:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000002.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000002.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "41f20e406fcfb63f5005deb3ac079537ed4bdac72a91cefacd701fc1122dcedf",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 3,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000002.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000002.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 10000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 10000000,
+          "sha256": "58d852ee3e3561a8e93571632cde53c82133c7dc614f1105cd744963aa2287df",
+          "time_end_s": 0.6500000087645731,
+          "time_start_s": 0.40000000584304873
+        },
+        {
+          "actual_payload_bytes": 10000000,
+          "actual_points": 5000000,
+          "byte_offset": 30000000,
+          "bytes_per_point": 2,
+          "channel": "C4",
+          "command_snapshot": {
+            "offset": "C4:OFST 0.00E+00V",
+            "sample_rate": "SARA 2.00E+07Sa/s",
+            "timebase": "1.00E-01S",
+            "trigger_delay": "TRDL -4.00E-01S",
+            "vdiv": "C4:VDIV 2.00E+00V",
+            "waveform_setup": "WFSU SP,1,NP,5000000,FP,15000000"
+          },
+          "metadata": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000003.json",
+          "payload": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000003.bin",
+          "preamble": {
+            "adc_bit": 16,
+            "array_count": 20000000,
+            "byte_order": "LSB",
+            "code_per_div": 30.0,
+            "comm_order": 0,
+            "comm_type": 1,
+            "data_length": 40000000,
+            "data_width_bytes": 2,
+            "description": "WAVEDESC",
+            "descriptor_length": 346,
+            "horiz_interval": 5.000000058430487e-08,
+            "horiz_offset": 0.4,
+            "horizontal_offset": 0.4,
+            "interval": 1,
+            "max_value": 7680.0,
+            "nominal_bits": 16,
+            "offset": 0.0,
+            "offset_with_probe": 0.0,
+            "probe": 10.0,
+            "raw_length": 346,
+            "raw_sha256": "41f20e406fcfb63f5005deb3ac079537ed4bdac72a91cefacd701fc1122dcedf",
+            "sample_interval": 5.000000058430487e-08,
+            "source_index": 3,
+            "sparsing_factor": 1,
+            "start": 0,
+            "timebase_index": 26,
+            "timebase_s": 0.1,
+            "trigger_position": null,
+            "vdiv": 0.20000000298023224,
+            "vdiv_with_probe": 2.0000000298023224,
+            "vertical_code_field": 7680.0,
+            "wave_array_1_bytes": 40000000,
+            "wave_array_count": 20000000
+          },
+          "prefix": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000003.prefix.bin",
+          "raw_response": "/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC/firmware/DirectApp/bench/2026-11-04-CMPCR2\u5ef6\u8fdf/capture/C4/segment-000003.response.bin",
+          "requested_points": 5000000,
+          "requested_start": 15000000,
+          "scope_points_echo_is_not_evidence": true,
+          "scope_points_reported": 5000000,
+          "scope_start": 15000000,
+          "sha256": "a84bdb410ff9db044c24db7151ac073add66c587829769c2aa35e6ba2edb0474",
+          "time_end_s": 0.9000000116860974,
+          "time_start_s": 0.6500000087645731
+        }
+      ],
+      "state_evidence": [
+        {
+          "normalized": "STOP",
+          "raw": "SAST Stop"
+        }
+      ],
+      "waveform_format": {
+        "byte_order": "LSB",
+        "byte_order_readback": "LSB",
+        "bytes_per_point": 2,
+        "expected_payload_bytes": 40000000,
+        "maxpoint_unit": "points",
+        "nominal_bits": 16,
+        "precision": "word_container_unscaled",
+        "requested": "auto",
+        "sparsing_readback": 1,
+        "voltage_decode": "unverified_for_WORD",
+        "wav_max_point": 5000000,
+        "width_command": "WORD",
+        "width_readback": "WORD"
+      }
+    }
+  ],
+  "state_evidence": [
+    {
+      "normalized": "STOP",
+      "raw": "SAST Stop"
+    }
+  ]
+}

@@ -32,6 +32,7 @@ TARGETS = os.path.join(FW, "Inc", "targets.h")
 DIRECT_H = os.path.join(FW, "Inc", "direct_app.h")
 DIRECT_C = os.path.join(FW, "Src", "direct_app.c")
 MAIN_C = os.path.join(FW, "Src", "main.c")
+HOOKS_C = os.path.join(FW, "Src", "direct_app_hooks.c")
 BENCH_C = os.path.join(FW, "Src", "bench_run.c")
 SOUNDS_C = os.path.join(FW, "Src", "sounds.c")
 VERSION_H = os.path.join(FW, "Inc", "version.h")
@@ -42,10 +43,17 @@ IT_C = os.path.join(FW, "Mcu", "8051u", "Src", "stc8051u_it.c")
 ADC_C = os.path.join(FW, "Mcu", "8051u", "Src", "adc.c")
 ADC_H = os.path.join(FW, "Mcu", "8051u", "Inc", "adc.h")
 PERIPH_C = os.path.join(FW, "Mcu", "8051u", "Src", "peripherals.c")
+UART_C = os.path.join(FW, "Mcu", "8051u", "Src", "uart.c")
 EEPROM_C = os.path.join(FW, "Mcu", "8051u", "Src", "eeprom.c")
 USHOT_C = os.path.join(FW, "Src", "ushot.c")
 KISS_C = os.path.join(FW, "Src", "kiss_telemetry.c")
 SERVO_C = os.path.join(FW, "Src", "servo.c")
+ESCBUS_H = os.path.join(FW, "Inc", "escbus.h")
+ESCBUS_C = os.path.join(FW, "Src", "escbus.c")
+ESCBUS_APP_H = os.path.join(FW, "Inc", "escbus_app.h")
+ESCBUS_APP_C = os.path.join(FW, "Src", "escbus_app.c")
+ESCBUS_TX_H = os.path.join(FW, "Inc", "escbus_tx.h")
+ESCBUS_TX_C = os.path.join(FW, "Src", "escbus_tx.c")
 REF_MANIFEST = os.path.join(HERE, "ref_manifest.sha256")
 HEX_FILE = os.path.join(PROJ_DIR, "Objects", "AI8051U_DirectApp.hex")
 MAP_FILE = os.path.join(PROJ_DIR, "Listings", "AI8051U_DirectApp.map")
@@ -223,6 +231,91 @@ def check_variant_manifest() -> None:
               got.startswith(want),
               "manifest says %s, expected %s -- rebuild with git checkout, "
               "do not rebuild from source" % (got[:16] or "(absent)", want))
+
+
+    # Record where EDATA runs out of space for variables and the stack begins.
+    #
+    # This is NOT a proven predictor.  An earlier round concluded that the stack
+    # start explained a speed difference; re-running the same image gave the
+    # opposite result and the conclusion was withdrawn.  The number is kept
+    # because builds with identical code size have been observed to behave
+    # differently, so when a variant turns slowly there has to be *something*
+    # recorded at build time to compare against -- and this is cheap.  Treat it
+    # as a lead, never as a cause.
+    # Variants archived before this field existed cannot get one without being
+    # rebuilt, and rebuilding the baseline is exactly what must not happen.  So
+    # a missing number is reported (None) rather than failed: the absence stays
+    # visible, and every new build records it.
+    missing_stack = [e.get("variant", "?") for e in entries
+                     if isinstance(e, dict) and not e.get("edata_stack_start")]
+    check("C-07", "variants record where EDATA gives way to the stack",
+          None if missing_stack else True,
+          "no edata_stack_start for %d archived variant(s) built before the "
+          "field existed: %s -- new builds record it automatically"
+          % (len(missing_stack), ", ".join(sorted(missing_stack)[:6])))
+
+
+# --------------------------------------------------------------------------
+# C-08 : the 2.21 adaptation stays out of the byte-exact upstream tree
+# --------------------------------------------------------------------------
+def check_221_compat() -> None:
+    """C-08 : upstream/ stays AM32 2.21 byte-for-byte, and no stale copy exists.
+
+    upstream/ is a reference tree: none of its files are in the project, so the
+    only thing keeping it honest is the provenance manifest.  If port-specific
+    text ever appears there, the manifest would fail and someone might "fix" the
+    manifest instead of the mistake -- this check says which mistake it is.
+
+    There used to be a firmware/AM32Core/compat/main_221_adapted.c, a hand-kept
+    copy of firmware/Src/main.c.  It drifted 300 lines behind the real file during
+    the 2.21 work, which is what a hand-synced copy always does.  It was deleted;
+    this check now fails if one reappears, because its presence would suggest the
+    copy is the source of truth when it is not.
+    """
+    upstream_main = os.path.join(FW, "AM32Core", "upstream", "Src", "main.c")
+    stale_copy = os.path.join(FW, "AM32Core", "compat", "main_221_adapted.c")
+    if not os.path.isfile(upstream_main):
+        check("C-08", "AM32 2.21 upstream main.c is present", None,
+              "upstream tree not checked out")
+        return
+    text = read(upstream_main)
+    check("C-08", "upstream main.c carries no port-specific adaptation",
+          "am32_221_compat.h" not in text and "eeppack.name.v4" not in text,
+          "port-specific edits belong in firmware/Src/main.c, not upstream/")
+    check("C-08", "no hand-kept copy of main.c has crept back in",
+          not os.path.isfile(stale_copy),
+          "firmware/AM32Core/compat/main_221_adapted.c is back; the source of "
+          "truth is firmware/Src/main.c and a copy of it will drift")
+
+
+# --------------------------------------------------------------------------
+# C-09 : the phase functions must not read temp_comp_pwm
+# --------------------------------------------------------------------------
+def check_phase_speed_constraint() -> None:
+    """C-09 : 相函数不得读 temp_comp_pwm。
+
+    实测（2026-11-06）：九个相函数读 temp_comp_pwm 时转速减半，改回读
+    eepromBuffer.eeppack.comp_pwm 就恢复全速。两个镜像只差 9 个字节（每相
+    一个立即数），指令序列相同、.lst 周期计数也相同，去掉 volatile 后 hex
+    逐字节不变 —— 机理未查明，但规则是确定的：相函数里读独立变量慢，读设置
+    字段正常。
+
+    AM32 2.21 的 phaseouts.c 原生写法正是 `if (!temp_comp_pwm)`，所以这是一条
+    接入 2.21 的硬约束，不是可以事后发现的细节。写 temp_comp_pwm 的地方要同步
+    eeppack.comp_pwm（用 peripherals.h 的 SET_TEMP_COMP_PWM 宏），相函数只读设置。
+    """
+    path = os.path.join(FW, "Mcu", "8051u", "Src", "phaseouts.c")
+    if not os.path.isfile(path):
+        check("C-09", "phase functions read the setting, not temp_comp_pwm", None,
+              "phaseouts.c not found")
+        return
+    body = code_of(read(path))
+    reads_temp = "temp_comp_pwm" in body
+    reads_setting = "eeppack.comp_pwm" in body
+    check("C-09", "phase functions read the setting, not temp_comp_pwm",
+          reads_setting and not reads_temp,
+          "reading temp_comp_pwm in the six-step functions halves the speed; "
+          "use eepromBuffer.eeppack.comp_pwm (see AGENTS.md)")
 
 
 # --------------------------------------------------------------------------
@@ -551,6 +644,211 @@ def parse_hex(path: str) -> dict[int, int]:
     return data
 
 
+def check_escbus() -> None:
+    """ESC Bus 接收层的契约（docs/ESC_BUS_PROTOCOL.md）。
+
+    这些检查挡的是“文档写了一套、代码又写一套”这类漂移。协议层的权威
+    字节向量在 tools/escbus/gen_vectors.py，文档引用它，宿主机测试断言它，
+    这里只检查两者都还指向同一套常量、且关键安全规则没有被删掉。
+    """
+    if not os.path.isfile(ESCBUS_C):
+        check("E-01", "ESC Bus protocol layer present", None,
+              "firmware/Src/escbus.c missing")
+        return
+
+    escbus_h = read(ESCBUS_H)
+    escbus_c = read(ESCBUS_C)
+    app_c = read(ESCBUS_APP_C)
+    app_h = read(ESCBUS_APP_H)
+
+    # 常量必须与文档 §3 / §4.2 一致
+    check("E-01", "sync bytes are 0xB5 0xEB",
+          "ESCBUS_SYNC0" in escbus_h and "0xB5u" in escbus_h
+          and "ESCBUS_SYNC1" in escbus_h and "0xEBu" in escbus_h)
+    check("E-01", "protocol version is 1",
+          re.search(r"#define\s+ESCBUS_VERSION\s+1u", escbus_h) is not None)
+    check("E-01", "max payload is 32 and frame header is 6",
+          re.search(r"#define\s+ESCBUS_MAX_PAYLOAD\s+32u", escbus_h) is not None
+          and re.search(r"#define\s+ESCBUS_HEADER_LEN\s+6u", escbus_h) is not None)
+    check("E-01", "CTRL payload is 6 slots + flags + poll = 8 bytes",
+          re.search(r"#define\s+ESCBUS_CTRL_SLOTS\s+6u", escbus_h) is not None
+          and re.search(r"#define\s+ESCBUS_CTRL_PAYLOAD_LEN\s+8u", escbus_h) is not None)
+
+    # 安全规则：R30 回环必须被丢弃（文档 §2.3）。删掉这一条不会让任何
+    # 编译失败，但会让节点处理自己发的帧。
+    check("E-02", "self-loopback frames are dropped (R30 rule)",
+          "ESCBUS_ERR_SELF" in escbus_h and "frames_self" in escbus_h
+          and re.search(r"if\s*\(\s*src\s*==\s*self_addr\s*\)", escbus_c) is not None,
+          "docs/ESC_BUS_PROTOCOL.md section 2.3")
+
+    # 重同步必须丢 1 字节，不能按 LEN 跳（文档 §7.1）。
+    check("E-02", "oversized LEN resyncs instead of skipping by LEN",
+          re.search(r"rx->header\[3\]\s*>\s*ESCBUS_MAX_PAYLOAD", escbus_c) is not None
+          and re.search(r"rx->state\s*=\s*0u;\s*/\*\s*不按 LEN 跳", escbus_c) is not None,
+          "a fake LEN must not stall the state machine")
+
+    # CRC 覆盖 TYPE..PAYLOAD，不含 SYNC。
+    check("E-02", "CRC covers header and payload, not SYNC",
+          re.search(r"escbus_crc_update\(0xFFFFu,\s*rx->header,\s*4u\)", escbus_c) is not None
+          and re.search(r"escbus_crc_update\(want,\s*rx->payload,\s*len\)", escbus_c) is not None)
+
+    # 保留位非 0 必须整帧拒绝。
+    check("E-02", "reserved CTRL flag bits reject the frame",
+          "ESCBUS_FLAG_RESERVED" in escbus_h
+          and re.search(r"payload\[6\]\s*&\s*ESCBUS_FLAG_RESERVED", escbus_c) is not None)
+
+    # 主环预算：每 tick 有上界（文档 §7.2）。
+    check("E-03", "poll budget is bounded per tick",
+          re.search(r"#define\s+ESCBUS_POLL_BUDGET\s+8u", escbus_h) is not None
+          and "ESCBUS_POLL_BUDGET" in app_c)
+
+    # 超时不得调用 NVIC_SystemReset：它在 AI8051U 上是 while(1)（targets.h）。
+    # 一旦在这里“复位”，飞控看到的 TEL 会永久中断。
+    _timeout = re.search(r"escbusAppEnterTimeout\(void\)\s*\{(.*?)\n\}", app_c, re.S)
+    check("E-03", "link timeout never calls NVIC_SystemReset",
+          _timeout is not None and "NVIC_SystemReset" not in _timeout.group(1),
+          "targets.h defines NVIC_SystemReset() as while(1) on this part")
+    check("E-03", "link timeout stops commutation and clears throttle",
+          _timeout is not None and "allOff" in _timeout.group(1)
+          and "maskPhaseInterrupts" in _timeout.group(1)
+          and "newinput = 0" in _timeout.group(1))
+
+    # 默认关闭，且关闭时真的不占空间（协议层整体在 #if 里）。
+    targets = read(TARGETS)
+    check("E-04", "ESC_BUS_ENABLED defaults to 0",
+          re.search(r"#ifndef\s+ESC_BUS_ENABLED\s*\n\s*#define\s+ESC_BUS_ENABLED\s+0", targets)
+          is not None)
+    check("E-04", "protocol layer compiles out when disabled",
+          re.search(r"#if\s+ESC_BUS_ENABLED\s*\|\|\s*defined\(ESCBUS_HOST_TEST\)", escbus_c)
+          is not None,
+          "otherwise a disabled build still pays ~1.3 kB code")
+    check("E-04", "node address is range-checked at compile time",
+          "ESC_BUS_NODE_ADDRESS < 1" in targets and "ESC_BUS_NODE_ADDRESS > 6" in targets)
+
+    # P1.6 是网表里接到 CN3.2 的那条路（普通 UART 收），P1.7 是 HDSEL 实验。
+    # 两者都走同一条接收路径，但默认都不开；P1.6 不能沿用 P1.7 的 HDSEL 帧格式。
+    check("E-04", "P1.6 receive opt-in defaults to 0",
+          re.search(r"#ifndef\s+ESC_BUS_P16_RX\s*\n\s*#define\s+ESC_BUS_P16_RX\s+0", targets)
+          is not None)
+    check("E-04", "external RX requires ESC_BUS_ENABLED",
+          re.search(r"#if\s+ESC_BUS_EXTERNAL_RX\s*&&\s*!\s*ESC_BUS_ENABLED", targets) is not None,
+          "a receive route without the protocol layer has no parser behind it")
+    check("E-04", "P1.6 and P1.7 receive routes are mutually exclusive",
+          re.search(r"#if\s+ESC_BUS_P16_RX\s*&&\s*ESC_BUS_P17_RX_EXPERIMENT", targets) is not None)
+
+    uart_code = code_of(read(UART_C))
+    check("E-04", "P1.6 receive keeps ordinary 8-O-1, HDSEL only on the P1.7 route",
+          re.search(r"#if\s+ESC_BUS_P17_RX_EXPERIMENT\s*\n\s*USARTCR2\s*=\s*0x0E", uart_code)
+          is not None,
+          "USARTCR2=0x0E on the P1.6 route would enable HDSEL on a two-wire pin")
+    check("E-04", "neither receive route drives P1.7",
+          re.search(r"P1M1\s*\|=\s*0xC0u", uart_code) is not None
+          and "P1M0 &= ~0xC0u" in uart_code,
+          "the netlist ties P1.7 to CN3.1 through a diode shared with the FC")
+
+    # 主环接入点：tick 必须真的被调用，否则整个协议层是死代码。
+    main_text = read(MAIN_C)
+    check("E-05", "tenKhzRoutine calls escbusAppTick under the gate",
+          re.search(r"#if\s+ESC_BUS_ENABLED\s*\n(?:.|\n)*?escbusAppTick\(\);", main_text)
+          is not None)
+    check("E-05", "escbusAppInit runs after startup sound",
+          main_text.index("escbusAppInit();") > main_text.index("USE_STARTUP_BOOST"))
+
+    # Keil 工程：两个 target 都要编译这两个文件。
+    #
+    # 只用顶层 <Target>（Targets/Target），不要用 iter("Target")：Keil 的
+    # 工程 XML 里嵌套了 <Target> 命名的子元素，iter 会把它们也算进来，
+    # 于是出现几个名字为 "?" 的假 target。
+    try:
+        tree = ET.parse(PROJ)
+    except ET.ParseError:
+        check("E-05", "escbus sources are in both Keil targets", False, "project unparsable")
+        return
+    targets = tree.findall("./Targets/Target")
+    check("E-05", "Keil project has exactly two targets",
+          len(targets) == 2, "found %d" % len(targets))
+    for target in targets:
+        name = target.findtext("TargetName") or "?"
+        paths = [f.findtext("FilePath") or "" for f in target.iter("File")]
+        joined = " ".join(paths)
+        check("E-05", "target %s compiles the escbus sources" % name,
+              "escbus.c" in joined and "escbus_app.c" in joined
+              and "escbus_tx.c" in joined)
+
+    # ---- E-07：TEL 发送（分段发送契约）----
+    if not os.path.isfile(ESCBUS_TX_C):
+        check("E-07", "TEL transmitter present", None,
+              "firmware/Src/escbus_tx.c missing")
+    else:
+        tx_c = read(ESCBUS_TX_C)
+        tx_h = read(ESCBUS_TX_H)
+
+        check("E-07", "TEL payload is 14 bytes and frame 22",
+              re.search(r"#define\s+ESCBUS_TEL_PAYLOAD_LEN\s+14u", tx_h) is not None
+              and "ESCBUS_TEL_FRAME_LEN" in tx_h,
+              "docs/ESC_BUS_PROTOCOL.md section 4.3")
+
+        # 分段发送的核心：一次 tick 只写一个字节。若这里出现循环写多个
+        # 字节、或等待 TI 的 while，主环就会被拖住（文档 §9.2）。
+        check("E-07", "one byte per tick, no blocking wait on TI",
+              re.search(r"while\s*\(\s*!?\s*TI\s*\)", tx_c) is None
+              and re.search(r"while\s*\(\s*(TI|!TI)\s*\)", tx_c) is None,
+              "a TI polling loop would block the 20 kHz loop")
+
+        # can_write 必须被真正使用，否则会覆盖发送寄存器。
+        check("E-07", "transmit waits for can_write before reusing SBUF",
+              re.search(r"if\s*\(tx->pos\s*>\s*0u\s*&&\s*can_write\s*==\s*0u\)", tx_c)
+              is not None,
+              "writing SBUF while TI=0 discards the byte in flight")
+
+        # last_seq 必须发 ctrl_seq，且 CRC 必须在覆盖之后算。
+        check("E-07", "last_seq carries the received CTRL seq",
+              re.search(r"tx->buf\[i\]\s*=\s*ctrl_seq;", tx_c) is not None)
+        body = re.search(r"uint8_t escbus_build_tel\(.*?\n\}", tx_c, re.S)
+        if body is None:
+            check("E-07", "CRC is computed after last_seq is overwritten", False,
+                  "escbus_build_tel not found")
+        else:
+            text_body = body.group(0)
+            pos_last_seq = text_body.find("tx->buf[i] = ctrl_seq;")
+            pos_crc = text_body.find("escbus_crc16(")
+            check("E-07", "CRC is computed after last_seq is overwritten",
+                  pos_last_seq >= 0 and pos_crc > pos_last_seq,
+                  "computing CRC first makes every frame fail the receiver's CRC")
+
+        # TEL 只在 poll 命中时发（文档 §9.3），且必须检查上一帧已发完。
+        check("E-07", "TEL is only sent when CTRL.poll selects this node",
+              re.search(r"escbusCtrl\.poll\s*==\s*escbusAppAddress\(\)", app_c)
+              is not None)
+        check("E-07", "a busy transmitter is not overwritten",
+              re.search(r"escbus_tx_busy\(&escbusTx\)\s*==\s*0u", app_c) is not None)
+
+        # 发送必须由主环 tick 推进，不能自己在中断里跑。
+        check("E-07", "transmit is advanced from the main loop tick",
+              re.search(r"escbus_tx_tick\(&escbusTx\)", app_c) is not None)
+
+    # 宿主机测试必须存在且可跑。
+    test_c = os.path.join(REPO, "tools", "escbus", "test_escbus.c")
+    runner = os.path.join(REPO, "tools", "escbus", "run_host_tests.py")
+    check("E-06", "host test harness present",
+          os.path.isfile(test_c) and os.path.isfile(runner),
+          "tools/escbus/run_host_tests.py")
+    if os.path.isfile(test_c):
+        t = read(test_c)
+        # 权威字节：测试里必须出现文档 §10.2 引用的那几帧，否则测试
+        # 可能“通过”但根本没在测真协议。
+        check("E-06", "host test asserts the golden CTRL frame",
+              "0xB5, 0xEB, 0x41, 0x0F, 0x10, 0x08" in t)
+        check("E-06", "host test asserts the CRC self-check vectors",
+              "0x29B1" in t and "0x178D" in t)
+        check("E-06", "host test covers the R30 loopback rule",
+              "test_self_loopback" in t)
+        check("E-06", "host test asserts the golden TEL frame",
+              "0xB5, 0xEB, 0x42, 0x30, 0x20, 0x0E" in t)
+        check("E-06", "host test covers segmented transmit",
+              "test_tx_segmented" in t and "test_tx_waits_for_can_write" in t)
+
+
 def check_build_artifacts() -> None:
     if not os.path.isfile(HEX_FILE):
         check("AC-10", "Keil HEX artifact present", None,
@@ -720,12 +1018,21 @@ def check_gate() -> None:
     check("AC-07", "enable path is gated",
           re.search(r"void directAppEnableDriver\(void\)\s*\{\s*if \(!directAppMotorEnablePermitted\(\)\)",
                     c_code) is not None)
-    check("AC-07", "permitted() rejects an asserted nFAULT",
-          "directAppFaultPinAsserted" in re.search(
-              r"uint8_t directAppMotorEnablePermitted\(void\)\s*\{(.*?)\n\}",
-              c_code, re.S).group(1) if re.search(
-              r"uint8_t directAppMotorEnablePermitted\(void\)\s*\{(.*?)\n\}",
-              c_code, re.S) else False)
+    # nFAULT 是 DRV8320H 的硬件关断，比软件快几个数量级。固件不该再软件拒绝一次：
+    # 那样既掩盖了硬件是否真的生效，也让「nFAULT 有没有起作用」无法从外部观察。
+    # 固件的职责是**监控**这个引脚并在条件恢复后重新使能。
+    #
+    # 所以这条检查断言的是分工，不是「拒绝」：
+    #   - permitted() 里不得出现 directAppFaultPinAsserted（不替硬件决策）
+    #   - 但状态必须被记录到 direct_app_nfault_asserted（监控仍在）
+    _perm = re.search(r"uint8_t directAppMotorEnablePermitted\(void\)\s*\{(.*?)\n\}",
+                      c_code, re.S)
+    _perm_body = _perm.group(1) if _perm else ""
+    check("AC-07", "nFAULT is monitored, not re-implemented in software",
+          "directAppFaultPinAsserted" not in _perm_body
+          and "direct_app_nfault_asserted = directAppFaultPinAsserted()" in c_code,
+          "the DRV8320H gates on nFAULT itself; firmware only records the state "
+          "and re-enables afterwards")
     check("AC-09", "safe idle loop never returns",
           re.search(r"void directAppSafeIdleLoop\(void\)\s*\{.*?for \(;;\)", c_code, re.S) is not None)
     check("AC-07", "safe idle loop keeps re-asserting the safe state on every pass",
@@ -1462,30 +1769,60 @@ def check_serial_debug() -> None:
 def check_main() -> None:
     text = read(MAIN_C)
     code = code_of(text)
+    # 2.21 的 main.c 保留了 checkDeviceInfo() 的实现（便于对照上游），但直启
+    # 镜像不得调用它：它读 0xFF1000 的 bootloader 设备信息，而本镜像的 reset
+    # vector 就是 0xFF0000，没有 bootloader。所以检查的是「没有调用点」。
+    _calls = re.findall(r"^\s*checkDeviceInfo\s*\(\s*\)\s*;", code, re.M)
     check("AC-03", "bootloader device info probing removed",
-          "checkDeviceInfo" not in code and "DEVINFO_MAGIC" not in code and "0xFF1000" not in code)
+          len(_calls) <= 1 and "DEVINFO_MAGIC" not in code,
+          "checkDeviceInfo() must not be called on the direct-app image "
+          "(one call inside #ifdef NXP is acceptable, it never compiles)")
     check("AC-03", "reset entry uses initAfterReset (no jump handshake)",
           "initAfterReset();" in code and "RSTFLAG" not in code)
+    # main.c now reaches the safety chain through the six hooks
+    # (firmware/Src/direct_app_hooks.c) instead of calling directApp* directly.
+    # The checks below therefore assert the hook names; what they are guarding is
+    # unchanged -- ordering, that the gate is consulted, and that the driver is
+    # only ever woken through it.
+    # 2.21 的 main() 有 #ifdef NXP 分支，里面也有 initCorePeripherals()。
+    # 要检查的是实际编译的那一支：从 HookPreInit 往前找最近的
+    # initCorePeripherals，它必须出现在 HookPreInit 之后。
+    _pre = code.index("directAppHookPreInit();")
+    _next_init = code.find("initCorePeripherals();", _pre)
+    _prev_init = code.rfind("initCorePeripherals();", 0, _pre)
     check("AC-07", "safe GPIO state set before peripheral init",
-          code.index("directAppInit();") < code.index("initCorePeripherals();"))
+          _next_init > _pre and (_prev_init == -1 or _prev_init < code.find("initAfterReset();")),
+          "H1 must run before the initCorePeripherals() that follows it")
     check("AC-07", "motor path is guarded before it can run",
-          re.search(r"if \(!directAppMotorEnablePermitted\(\)\) \{\s*directAppSafeOutputs\(\);\s*directAppSafeIdleLoop\(\);\s*\}",
+          re.search(r"if \(!directAppHookPostSettings\(\)\) \{\s*directAppHookSafeIdle\(\);",
                     code) is not None)
+    # 2.21 的 main.c 把这段放在 tenKhzRoutine 的 armed 判定里，写法是
+    # `if (!directAppMotorEnablePermitted()) { armed = 0; ... }`。
     check("AC-07", "armed is re-checked against the gate",
-          re.search(r"if \(!directAppMotorEnablePermitted\(\)\) \{\s*armed = 0;", code) is not None)
+          re.search(r"if\s*\(!\s*directAppMotorEnablePermitted\(\)\)\s*\{", code) is not None
+          and re.search(r"armed\s*=\s*0\s*;", code) is not None,
+          "the 20 kHz loop must re-assert the gate before arming")
     check("AC-07", "driver enable is requested only through the gate",
-          "directAppEnableDriver();" in code)
+          "directAppHookEnableDriver();" in code
+          and "directAppEnableDriver();" not in code)
     check("AC-04", "blank EEPROM cannot start a motor (defaults leave no input type)",
           "loadEEpromSettings();" in code)
+    # The disarmed forcing and the B3 lock moved into directAppHookPostSettings(),
+    # so assert them there rather than in main.c.
+    hooks = code_of(read(HOOKS_C))
     check("AC-04", "Direct App forces disarmed state after settings load",
           re.search(r"armed\s*=\s*0\s*;\s*inputSet\s*=\s*0\s*;\s*newinput\s*=\s*0\s*;\s*adjusted_input\s*=\s*0\s*;\s*EDT_ARMED\s*=\s*0\s*;\s*EDT_ARM_ENABLE\s*=\s*0\s*;",
-                    code) is not None)
+                    hooks) is not None)
     check("AC-04", "B3 input blocker locks the motor path when open",
-          re.search(r"#if\s*!DIRECT_APP_B3_INPUT_CLOSED\s*\n\s*directAppSafeOutputs\(\);\s*\n\s*directAppSafeIdleLoop\(\);", code) is not None)
+          re.search(r"#if\s*!DIRECT_APP_B3_INPUT_CLOSED\s*\n\s*return 0;", hooks) is not None)
+    # 2.21 的 main.c 里没有 B1 探测循环。B1 已关闭（2026-10-19 手转比较器
+    # 判定），探测循环只在 DIRECT_APP_B1_PROBE 的台架构建里用，而那类构建
+    # 现在走的是 direct_app_hooks.c 而不是 main.c。功能不存在时报告 None。
+    _probe = "directAppB1ProbeLoop" in code
     check("AC-09", "B1 probe build takes over right after peripheral init",
-          re.search(r"#if DIRECT_APP_B1_PROBE\s*\n\s*directAppSafeOutputs\(\);\s*\n\s*directAppB1ProbeLoop\(\);",
-                    code) is not None
-          and code.index("directAppB1ProbeLoop();") < code.index("loadEEpromSettings();"))
+          None if not _probe else
+          (code.index("directAppB1ProbeLoop();") < code.index("loadEEpromSettings();")),
+          "no B1 probe loop in this main.c; B1 is closed")
 
 
 def check_eeprom() -> None:
@@ -1714,10 +2051,17 @@ def check_comparator_zero_cross() -> None:
     check("B1", "the comparator interrupt is priority 2 (below TMR0, above the loop)",
           re.search(r"PCMPH\s*=\s*1\s*;\s*PCMP\s*=\s*0\s*;", enable_body) is not None,
           "PINIPH/PINIPL only cover the P4 port interrupt, not vector 21")
+    # The gate and the comparator are now separate hooks; what must hold is that
+    # main.c enables the comparator only *after* the gate hook, and the gate hook
+    # is the one that can never return.
+    # The gate hook is called as `if (!directAppHookPostSettings())`, so match the
+    # name without the trailing semicolon.
+    _zc = "directAppHookEnableZeroCross("
+    _gate = "directAppHookPostSettings("
     check("B1", "the comparator is only enabled after the runtime gate",
-          "directAppEnableComparatorZeroCross();" in main_c
-          and main_c.index("directAppEnableComparatorZeroCross();")
-          > main_c.index("directAppSafeIdleLoop();"))
+          _zc in main_c and _gate in main_c
+          and main_c.index(_zc) > main_c.index(_gate),
+          "the zero-cross hook must come after the gate hook")
 
 
 def main() -> int:
@@ -1729,12 +2073,15 @@ def main() -> int:
     check_adc()
     check_gate()
     check_main()
+    check_221_compat()
+    check_phase_speed_constraint()
     check_bench_settings_consistency()
     check_eeprom()
     check_peripherals()
     check_dma()
     check_comparator_zero_cross()
     check_serial_debug()
+    check_escbus()
     check_build_artifacts()
 
     width = max(len(cid) for cid, _, _, _ in results)

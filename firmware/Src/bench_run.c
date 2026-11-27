@@ -213,7 +213,11 @@ static int32_t benchStartThrottle(void)
 
 /* Values written on a blank part.  A bench configuration, not a flight one. */
 #define BENCH_EEPROM_VERSION      1
+#if ESC_BUS_EXTERNAL_RX
+#define BENCH_INPUT_TYPE          SERIAL_IN
+#else
 #define BENCH_INPUT_TYPE          AUTO_IN
+#endif
 #define BENCH_MOTOR_POLES         14   /* 12N14P = 7 pole pairs */
 /* 1700 KV, 12N14P.  loadEEpromSettings() computes
  *     motor_kv = (eeppack.motor_kv * 40) + 20
@@ -241,6 +245,14 @@ static int32_t benchStartThrottle(void)
 #endif
 
 #define BENCH_ADVANCE_LEVEL       DIRECT_APP_BENCH_ADVANCE_LEVEL
+
+/* 正弦启动变体用：默认关闭，与所有现有变体保持行为一致。
+ * 打开后 use_sine_start = 1，配合 DIRECT_APP_BENCH_THROTTLE 落在 48..137
+ * （tenKhzRoutine 里 `input > 48 && input < 137` 才走正弦步进）就能台架观察
+ * advanceincrement() 的相位斜坡方向。 */
+#ifndef DIRECT_APP_BENCH_SINE_START
+#define DIRECT_APP_BENCH_SINE_START 0
+#endif
 #define BENCH_BEEP_VOLUME         5
 #define BENCH_SINE_CHANGEOVER     5
 #define BENCH_DRAG_BRAKE          10
@@ -280,14 +292,14 @@ static uint8_t benchSettingsMatch(void)
 	    eepromBuffer.eeppack.eeprom_version != BENCH_EEPROM_VERSION ||
 	    eepromBuffer.eeppack.version.major != VERSION_MAJOR ||
 	    eepromBuffer.eeppack.version.minor != VERSION_MINOR ||
-	    eepromBuffer.eeppack.firmware_name[0] != 'B' ||
-	    eepromBuffer.eeppack.firmware_name[1] != 'E' ||
-	    eepromBuffer.eeppack.firmware_name[2] != 'N' ||
-	    eepromBuffer.eeppack.firmware_name[3] != 'C' ||
-	    eepromBuffer.eeppack.firmware_name[4] != 'H' ||
+	    eepromBuffer.eeppack.name.firmware_name[0] != 'B' ||
+	    eepromBuffer.eeppack.name.firmware_name[1] != 'E' ||
+	    eepromBuffer.eeppack.name.firmware_name[2] != 'N' ||
+	    eepromBuffer.eeppack.name.firmware_name[3] != 'C' ||
+	    eepromBuffer.eeppack.name.firmware_name[4] != 'H' ||
 	    eepromBuffer.eeppack.dir_reversed != 0 ||
 	    eepromBuffer.eeppack.bi_direction != 0 ||
-	    eepromBuffer.eeppack.use_sine_start != 0 ||
+	    eepromBuffer.eeppack.use_sine_start != DIRECT_APP_BENCH_SINE_START ||
 	    eepromBuffer.eeppack.comp_pwm != 0 ||
 	    eepromBuffer.eeppack.variable_pwm != 0 ||
 	    eepromBuffer.eeppack.stuck_rotor_protection != 0 ||
@@ -364,11 +376,11 @@ uint8_t directAppBenchEnsureSettings(void)
 			bench_ready = 1;
 			return 1;           /* already carrying exactly this build's block */
 		}
-		if (eepromBuffer.eeppack.firmware_name[0] != 'B' ||
-		    eepromBuffer.eeppack.firmware_name[1] != 'E' ||
-		    eepromBuffer.eeppack.firmware_name[2] != 'N' ||
-		    eepromBuffer.eeppack.firmware_name[3] != 'C' ||
-		    eepromBuffer.eeppack.firmware_name[4] != 'H') {
+		if (eepromBuffer.eeppack.name.firmware_name[0] != 'B' ||
+		    eepromBuffer.eeppack.name.firmware_name[1] != 'E' ||
+		    eepromBuffer.eeppack.name.firmware_name[2] != 'N' ||
+		    eepromBuffer.eeppack.name.firmware_name[3] != 'C' ||
+		    eepromBuffer.eeppack.name.firmware_name[4] != 'H') {
 			bench_ready = 1;
 			return 1;           /* not ours: leave it untouched */
 		}
@@ -383,17 +395,17 @@ uint8_t directAppBenchEnsureSettings(void)
 	eepromBuffer.eeppack.eeprom_version = BENCH_EEPROM_VERSION;
 	eepromBuffer.eeppack.version.major = VERSION_MAJOR;
 	eepromBuffer.eeppack.version.minor = VERSION_MINOR;
-	eepromBuffer.eeppack.firmware_name[0] = 'B';
-	eepromBuffer.eeppack.firmware_name[1] = 'E';
-	eepromBuffer.eeppack.firmware_name[2] = 'N';
-	eepromBuffer.eeppack.firmware_name[3] = 'C';
-	eepromBuffer.eeppack.firmware_name[4] = 'H';
+	eepromBuffer.eeppack.name.firmware_name[0] = 'B';
+	eepromBuffer.eeppack.name.firmware_name[1] = 'E';
+	eepromBuffer.eeppack.name.firmware_name[2] = 'N';
+	eepromBuffer.eeppack.name.firmware_name[3] = 'C';
+	eepromBuffer.eeppack.name.firmware_name[4] = 'H';
 	eepromBuffer.eeppack.dir_reversed = 0;
 	/* bi_direction = 0 makes setInput() copy newinput straight into
 	 * adjusted_input, which is what lets the fixed throttle stay a fixed
 	 * throttle without a receiver. */
 	eepromBuffer.eeppack.bi_direction = 0;
-	eepromBuffer.eeppack.use_sine_start = 0;
+	eepromBuffer.eeppack.use_sine_start = DIRECT_APP_BENCH_SINE_START;
 	eepromBuffer.eeppack.comp_pwm = 0;
 	eepromBuffer.eeppack.variable_pwm = 0;
 	eepromBuffer.eeppack.stuck_rotor_protection = 0;
@@ -486,7 +498,7 @@ void directAppBenchInit(void)
 
 	/* Re-assert what the bench needs, in case the stored block differed. */
 	eepromBuffer.eeppack.bi_direction = 0;
-	eepromBuffer.eeppack.use_sine_start = 0;
+	eepromBuffer.eeppack.use_sine_start = DIRECT_APP_BENCH_SINE_START;
 	eepromBuffer.eeppack.rc_car_reverse = 0;
 	eepromBuffer.eeppack.stuck_rotor_protection = 0;
 	eepromBuffer.eeppack.stall_protection = 0;
@@ -500,6 +512,15 @@ void directAppBenchInit(void)
 	bench_active_throttle = benchStartThrottle();
 #else
 	bench_active_throttle = DIRECT_APP_BENCH_THROTTLE;
+#endif
+
+#if ESC_BUS_EXTERNAL_RX
+	/* External commands own throttle and arming in this opt-in image. */
+	newinput = adjusted_input = input = 0;
+	inputSet = 0;
+	armed = 0;
+	zero_input_count = armed_timeout_count = 0;
+	return;
 #endif
 
 	/* bi_direction = 0 makes setInput() copy newinput into adjusted_input, so
@@ -534,6 +555,14 @@ void directAppBenchTick(void)
 	if (!bench_ready) {
 		return;
 	}
+
+#if ESC_BUS_EXTERNAL_RX
+	/* Keep the bench power ceiling, but never inject throttle or force ARM. */
+	if (duty_cycle_setpoint > BENCH_DUTY_CEILING) {
+		duty_cycle_setpoint = BENCH_DUTY_CEILING;
+	}
+	return;
+#endif
 
 	/* Advance the soft-start state machine before the throttle is published.
 	 *
@@ -617,5 +646,6 @@ void directAppBenchTick(void)
 		STATUS_LED_PIN = !STATUS_LED_PIN;
 	}
 }
+
 
 #endif /* DIRECT_APP_BENCH_RUN */

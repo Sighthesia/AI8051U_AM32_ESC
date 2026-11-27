@@ -344,3 +344,135 @@ for line in open('firmware/DirectApp/Listings/BenchRun/AI8051U_BenchRun.map'):
 阶段 C 的准备工作已保留并继续有效：`Mcu/8051u/Src/am32_221_contract.c`（契约符号）、
 EEPROM 布局对齐 2.21（`EEPROM_VERSION 4`，字节 5-16 双视图）、
 `firmware/AM32Core/upstream/` 逐字节原版。**2.21 原版随时可用于对照或将来接入。**
+
+## 同一项目：飞控与电调协同开发
+
+本仓库与 ArduPilot 飞控仓库属于同一个项目，开发与联调必须协同进行：
+
+- 电调：`/home/Sighthesia/0_Files/Producing/Hardware/MCU/STC32/AI8051U_AM32_ESC`
+- 飞控：`/home/Sighthesia/0_Files/Producing/Hardware/MCU/Infineon/ardupilot`
+
+修改电调通信前，先读取两边的 `AGENTS.md`，核实当前分支、实际实现、
+管脚映射和构建配置。帧格式、波特率/校验、节点地址、解锁和失联策略须
+同时核对两端；区分已编译镜像与板上已烧录镜像。协议文档与向量生成器
+保持逐字节一致，改共享契约后运行 `tools/escbus/check_sync.py`。
+台架验收记录两端对应提交及固件 SHA256；单侧编译成功不能视为通信已通。
+
+## ESC Bus 串口总线：实现到了哪一步（2026-11-08）
+
+与飞控对接的双向总线协议，协议文本见 `docs/ESC_BUS_PROTOCOL.md`。
+
+| 层 | 状态 |
+|---|---|
+| 帧编解码 + CRC16 + 接收状态机 | ✅ `firmware/Src/escbus.c` |
+| TEL 组装 + 分段发送 | ✅ `firmware/Src/escbus_tx.c` |
+| UART 接入 / 油门 / 超时 | ✅ `firmware/Src/escbus_app.c` |
+| 参数通道（PARAM_REQ/RSP）| ⬜ 未实现 |
+| 节点管理（NODE_CMD/NODE_INFO）| ⬜ 未实现 |
+| 飞控侧驱动 | 已有 `AP_ESCBase`（协议 52），位于飞控 `master`；须核实当前工作分支和板上镜像是否包含它 |
+
+**默认关闭**：`ESC_BUS_ENABLED = 0`（`firmware/Inc/targets.h`）。关闭时
+`escbus.c` / `escbus_tx.c` 整体不编译进来，code 与改动前完全相同（14402）。
+启用步骤见 `docs/ESC_BUS_PROTOCOL.md` §9.1。
+
+**默认关的原因**：`uart.c` 当前配的是 **8-O-1**（`SCON = 0xD0` 是模式 3，
+`USARTCR2 = 0x06` 开奇校验），而协议按 8N1 写的。要么在飞控侧调
+`configure_parity(1)`，要么把电调改回 `SCON = 0x50` + `USARTCR2 = 0x00`。
+这一条没定之前不开关。
+
+**CN3 单向接收镜像**（电调只听、不发 TEL）：`ESC_BUS_P16_RX`（P1.6 / CN3.2，
+普通 8-O-1）与 `ESC_BUS_P17_RX_EXPERIMENT`（P1.7 / CN3.1，HDSEL，未证实）都
+默认 0，共用 `ESC_BUS_EXTERNAL_RX` 这条接收路径（ISR ring + 前台解析 +
+台架油门注入关闭 + SERIAL_IN）。构建见
+`python3 firmware/DirectApp/tools/build_escbus_rx.py --pin16`，说明见
+`docs/ESC_BUS_EXTERNAL_RX.md`。
+
+**TEL 不用 TX 中断**，而是主环每 tick 写一个字节（一帧 22 字节跨 22 个
+tick = 1.1 ms，每 tick 开销约 0.5 µs）。回传延迟不重要，而中断会在换相
+比较器中断之间随机插入引入抖动。详见协议文档 §9.2。
+
+## STC32/AI8051U IAP: addresses are EEPROM offsets, not code addresses
+
+Reference manual 18.3: "使用 IAP 方式时，地址数据为 EEPROM 的目标地址，地址从 0000
+开始" — `IAP_ADDRE/H/L` carry the **offset inside the EEPROM data area**, which
+starts at 0. `MOV` reads use `FE:0000 + offset`; `IAP_ADDRE` is therefore always
+0 for a data area of at most 64 K.
+
+The data area is the **top** `EEPROM大小` bytes of flash (ISP download option):
+
+```
+code address A  <->  EEPROM offset A - (0x1000000 - EEPROM大小)
+```
+
+Consequences measured on hardware, after a long detour:
+
+- Writing code-space addresses into the IAP registers makes every erase/program
+  land at the wrong offset: `0xFF5000` becomes offset `0x5000`, which is only
+  valid while the data area is at least 20 K. This looked like "the chip refuses
+  to erase" and produced weeks of contradictory masks.
+- An offset beyond the data area is not merely refused: writing one hung the
+  core until power cycle (the old `0xFFFA00` identity-page hazard).
+- `write_range_ok()` must therefore validate against the data area
+  (`[0x1000000 - size, 0x1000000)`), not against `APP_ORIGIN`.
+- The ISP option must match `BOOTLOADER_IAP_C251_EEPROM_BYTES`. 44 K puts the
+  base exactly at `0xFF5000`, so the existing layout needs no change; other
+  sizes move `APP_ORIGIN` and force a BootApp relink.
+
+Erasing the whole window and reading `series` back is the only trustworthy
+check; an ACK of "ACCEPTED, series 0" does not prove that pages were erased.
+
+## Maintenance sessions latch: one refused request needs a power cycle
+
+`escupdate_maint_lock_down()` runs on every refusal, so after a single rejected
+request the gate stops answering `LOCK`. On the wire this shows up as `BEGIN`
+timing out (FC status 4) and every later `ERASE` coming back `REJECTED`, which
+looks like a protocol bug but is the fail-closed design working as written.
+Only a power cycle clears it, because the latch is RAM.
+
+Two consequences for testing:
+
+- Judge a session by the FIRST round after power-up; a failure in round N
+  invalidates every measurement in round N+1 on the same power cycle.
+- `ASSIGN` uses the provisioning path and keeps working while maintenance is
+  latched, so "assign works, begin times out" is the signature of a latched
+  gate rather than a broken node address.
+
+## Bench harness: SWD reads halt the flight controller
+
+Every `pyocd ... --connect attach` (and the helper scripts under
+`Tools/scripts/` on the FC side) halts the CM7 core. While it is halted the FC
+stops transmitting, so the console looks dead and the ESC appears to have
+"stopped announcing". Three separate conclusions in one session were wrong for
+this reason.
+
+Treat any measurement taken through SWD as a snapshot and **reset the FC
+afterwards** (`pyocd cmd -c "core 1" -c "reset" -c "go"`) before drawing a
+conclusion from serial traffic.
+
+## Bench lessons: ESC Bus update path (2026-11)
+
+Measured on the UluluDriveDayun board with the loader flashed over STC-ISP.
+
+- **A stale manifest blocks ERASE for good.** `ERASE` stalled at the 20 s window
+  until the merged image was re-flashed over ISP; the following `ERASE`
+  completed in 2.5 s. A manifest left in the pending state by an interrupted
+  VERIFY makes every later erase refuse, and the refusal is *silent* (the node
+  stops answering rather than returning an error).
+- **Frame loss is real and unrecoverable by the flight controller alone.** The
+  flight controller sends CTRL every 1 ms, and the loader polls its UART while
+  it programs a chunk, so a maintenance frame can be dropped mid-word. With a
+  fixed 5 s window a single loss ended the session; a chunk that stalls must be
+  retried, and the flight controller only re-sends an *identical* request while
+  it is still outstanding.
+- **Node ID lives in RAM only.** After any reset the ESC answers provisioning
+  from `0x0E` again; a maintenance request addressed to its old node is ignored.
+  `ASSIGN` must therefore follow every power cycle, not every update.
+- **`BEGIN` needs the boot window.** The application only answers maintenance
+  when it was built with `ESC_BUS_BOOTAPP_MAINT=1`, which the release BootApp
+  images have; the loader answers inside `BOOT_WINDOW_TIMEOUT_US` after reset.
+  Keeping that window at two minutes removed every "window expired" failure.
+- **The maintenance stack cannot grow freely.** The loader must stay below
+  `0xFF5000`; at the time of writing `code=20039` with ~270 bytes of headroom,
+  so every diagnostic added for the bench has to displace something else. Two
+  instruments were removed once their question was answered: the LED frequency
+  code for the reset cause, and the `100 + reason` encoding for a refused ERASE.

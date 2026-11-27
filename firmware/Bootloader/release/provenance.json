@@ -1,0 +1,52 @@
+{
+ "generated_by": "firmware/Bootloader/tools/build_release_images.py",
+ "toolchain": "Keil C251 V5.60 (UV4 via Wine, WINEPREFIX ~/.local/share/c251-wine)",
+ "kind": "loader",
+ "layout": {
+  "app_origin": "0xFF5000",
+  "app_limit": "0xFFF600",
+  "max_image_bytes": "0xA600",
+  "identity_offset": "0x200",
+  "identity_length": 16
+ },
+ "checks": {
+  "loader": [
+   "0 ERROR(S) in the map, no WARNING L30, no *** OVERLAP ***",
+   "highest byte below 0xFF5000",
+   "32 trampoline slots at 0xFF0000+3+8n jump to 0xFF5000+3+8n",
+   "bootloader_handoff_jump?_ is C2 AF 02 50 00",
+   "no ?PR?IV? section (the loader takes no interrupt)"
+  ],
+  "bootapp": [
+   "BH-09..BH-13 identity record at 0xFF5200",
+   "validate_bootapp_hex(required_explicit=(0xFF5200, 16))",
+   "highest byte below 0xFFF600"
+  ]
+ },
+ "universal_image": {
+  "per_node_builds": false,
+  "node_identity_page": "0x00FFFA00",
+  "note": "one HEX per profile; the ESC Bus address comes from the ESCN record at 0x00FFFA00, written by PROV_ASSIGN"
+ },
+ "images": [
+  {
+   "hex": "bootloader.hex",
+   "map": "bootloader.map",
+   "target": "Bootloader",
+   "sha256": "39ff28840cc3c64d96db83ceca192ae7f55e88b037a3da93683c21f7a915f2f5",
+   "map_sha256": "4bcebb4b9ce0e73869e70930de01f04b43efa807ddbde791bee7ac190fe400a4",
+   "program_size": "Program Size: data=8.0 edata+hdata=554 xdata=18 const=28 code=20060",
+   "code": 20060,
+   "const": 28,
+   "warnings": 17,
+   "defines": "ESC_BUS_ENABLED=1",
+   "highest_address": "0xFF4F00",
+   "lowest_address": "0xFF0000",
+   "data_bytes": 20088,
+   "headroom_bytes": 255,
+   "loader_window_bytes": 20480,
+   "reset_target": "0xFF427F",
+   "handoff_address": "0xFF000E"
+  }
+ ]
+}

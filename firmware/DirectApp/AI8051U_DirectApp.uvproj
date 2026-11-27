@@ -272,7 +272,7 @@
               <MiscControls></MiscControls>
               <Define></Define>
               <Undefine></Undefine>
-              <IncludePath>..\Inc;..\Mcu\8051u\Inc</IncludePath>
+              <IncludePath>..\Inc;..\Mcu\8051u\Inc;..\AM32Core\compat</IncludePath>
             </VariousControls>
           </C251>
           <Ax51>
@@ -335,6 +335,11 @@
               <FilePath>..\Src\direct_app.c</FilePath>
             </File>
             <File>
+              <FileName>direct_app_hooks.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\direct_app_hooks.c</FilePath>
+            </File>
+            <File>
               <FileName>bench_run.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\bench_run.c</FilePath>
@@ -364,11 +369,31 @@
               <FileType>1</FileType>
               <FilePath>..\Src\ushot.c</FilePath>
             </File>
+            <File>
+              <FileName>escbus.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\escbus.c</FilePath>
+            </File>
+            <File>
+              <FileName>escbus_app.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\escbus_app.c</FilePath>
+            </File>
+            <File>
+              <FileName>escbus_tx.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\escbus_tx.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
           <GroupName>8051u</GroupName>
           <Files>
+            <File>
+              <FileName>am32_221_contract.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Mcu\8051u\Src\am32_221_contract.c</FilePath>
+            </File>
             <File>
               <FileName>commutate.c</FileName>
               <FileType>1</FileType>
@@ -739,7 +764,7 @@
               <MiscControls></MiscControls>
               <Define>DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1</Define>
               <Undefine></Undefine>
-              <IncludePath>..\Inc;..\Mcu\8051u\Inc</IncludePath>
+              <IncludePath>..\Inc;..\Mcu\8051u\Inc;..\AM32Core\compat</IncludePath>
             </VariousControls>
           </C251>
           <Ax51>
@@ -802,6 +827,11 @@
               <FilePath>..\Src\direct_app.c</FilePath>
             </File>
             <File>
+              <FileName>direct_app_hooks.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\direct_app_hooks.c</FilePath>
+            </File>
+            <File>
               <FileName>bench_run.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\Src\bench_run.c</FilePath>
@@ -831,11 +861,31 @@
               <FileType>1</FileType>
               <FilePath>..\Src\ushot.c</FilePath>
             </File>
+            <File>
+              <FileName>escbus.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\escbus.c</FilePath>
+            </File>
+            <File>
+              <FileName>escbus_app.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\escbus_app.c</FilePath>
+            </File>
+            <File>
+              <FileName>escbus_tx.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Src\escbus_tx.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
           <GroupName>8051u</GroupName>
           <Files>
+            <File>
+              <FileName>am32_221_contract.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Mcu\8051u\Src\am32_221_contract.c</FilePath>
+            </File>
             <File>
               <FileName>commutate.c</FileName>
               <FileType>1</FileType>

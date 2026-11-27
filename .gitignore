@@ -18,3 +18,16 @@ ref/
 
 # Vendored flash tool: Python bytecode is regenerated on import
 tools/flash/vendor/**/__pycache__/
+
+# BootApp experimental profile outputs (non-deployable, separate build)
+firmware/BootApp/Objects/
+firmware/BootApp/Listings/
+firmware/BootApp/uv4_*.log
+
+# BootApp validator host-test cache
+firmware/Bootloader/tools/__pycache__/
+
+# Bootloader validation profile outputs (non-deployable, separate build)
+firmware/Bootloader/Objects/
+firmware/Bootloader/Listings/
+firmware/Bootloader/uv4_*.log

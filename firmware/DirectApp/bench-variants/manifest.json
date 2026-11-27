@@ -24,6 +24,46 @@
   "description": "base_diag without periodic frames; RX read-memory only (tools/dbg/read_mem.py)"
  },
  {
+  "variant": "directapp",
+  "hex": "AI8051U_DirectApp_directapp.hex",
+  "code": "14402",
+  "bytes": 48152,
+  "sha256": "bc1d8d29c97a29028a89c5518b6014676e2963a885af65c54657bb2cab584c5f",
+  "description": "the safe image -- motor enable not acknowledged, B2..B5 open, stays in directAppSafeIdleLoop()"
+ },
+ {
+  "variant": "escbus_p16_rx",
+  "hex": "AI8051U_BenchRun_escbus_p16_rx.hex",
+  "code": "18010",
+  "bytes": 58412,
+  "sha256": "0e32c987629dcf23e86c1e467b0f65ce7be67de5b6683a7456157f9b131e9b7b",
+  "description": "ESC Bus receive only on P1.6/CN3.2 (ordinary 8-O-1 UART), external CTRL arming, no TEL; CN3 route not yet bench-verified"
+ },
+ {
+  "variant": "escbus_p16_rx_v2",
+  "hex": "AI8051U_BenchRun_escbus_p16_rx_v2.hex",
+  "code": "18179",
+  "bytes": 58880,
+  "sha256": "a0be43789649f1c69bd9d0ab9bf8710443cf7503aff8c67b366617f9041d636e",
+  "description": "P1.6 RX only: first commutation fix, nonblocking arming tone, bus timeout recovery; 10% cap"
+ },
+ {
+  "variant": "escbus_p16_rx_v3_compact",
+  "hex": "AI8051U_BenchRun_escbus_p16_rx_v3_compact.hex",
+  "code": "18670",
+  "bytes": 60265,
+  "sha256": "433b7800137f7924eba01114f544712df25828fe53d97f322baa9297eca29e80",
+  "description": "P1.6 RX only, 12-byte compact CTRL only (no legacy decode, no dual-format unlock), 10% cap, no TEL"
+ },
+ {
+  "variant": "escbus_p17_rx",
+  "hex": "AI8051U_BenchRun_escbus_p17_rx.hex",
+  "code": "18015",
+  "bytes": 58422,
+  "sha256": "e0c883d827d8c6e9228cfc70fbdca94b079da2fabc7d3f52af54300d16042abd",
+  "description": "EXPERIMENTAL P1.7 HDSEL RX only, external CTRL arming, no TEL; route not bench verified"
+ },
+ {
   "variant": "hs45brake",
   "hex": "AI8051U_BenchRun_hs45brake.hex",
   "code": "15698",
@@ -104,6 +144,14 @@
   "description": "start 298/2000 (14.9 %) -> target 298/2000 (14.9 %)"
  },
  {
+  "variant": "ss15hold221",
+  "hex": "AI8051U_BenchRun_ss15hold221.hex",
+  "code": "15634",
+  "bytes": 51723,
+  "sha256": "63fa69bb3586729749a17d33c61db62aab86a81ececafb6d5dc3d3a43e8285b2",
+  "description": "start 298/2000 (14.9 %) -> target 298/2000 (14.9 %)"
+ },
+ {
   "variant": "ss15rx",
   "hex": "AI8051U_BenchRun_ss15rx.hex",
   "code": "17514",
@@ -126,5 +174,13 @@
   "bytes": 50508,
   "sha256": "5fc70d783e2e42491a338a425adf4fb832756c18799a275f535f627326227855",
   "description": "soft start 10.0% then 20.0% (target 400/2000)"
+ },
+ {
+  "variant": "ss_sine",
+  "hex": "AI8051U_BenchRun_ss_sine.hex",
+  "code": "15528",
+  "bytes": 51420,
+  "sha256": "da96b544b5aac244e09d7faf58a992487cbcd61cd3a70600f90d66b7e9e788a9",
+  "description": "sine-start observation: use_sine_start=1, throttle 100 (in 48..137)"
  }
 ]

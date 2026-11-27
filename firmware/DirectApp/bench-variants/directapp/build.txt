@@ -1,0 +1,6 @@
+variant: directapp
+target: DirectApp
+description: the safe image -- motor enable not acknowledged, B2..B5 open, stays in directAppSafeIdleLoop()
+defines: (none; the DirectApp target's Define field must be empty)
+Program Size: data=26.5 edata+hdata=1041 xdata=412 const=2704 code=14402
+".\Objects\AI8051U_DirectApp" - 0 Error(s), 135 Warning(s).
