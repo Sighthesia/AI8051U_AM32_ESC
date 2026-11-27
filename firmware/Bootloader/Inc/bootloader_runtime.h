@@ -238,3 +238,10 @@ boot_window_state_t bootloader_runtime_poll(bootloader_runtime_t *runtime,
                                             uint32_t now_us);
 
 #endif /* BOOTLOADER_RUNTIME_H */
+
+/* A committed image makes the application bootable, and without a quiet period
+ * the loader hands off before the flight controller has sent RUN: the terminal
+ * acknowledgement and RUN are separated by a ground-station round trip. */
+#ifndef BOOTLOADER_HANDOFF_QUIET_US
+#define BOOTLOADER_HANDOFF_QUIET_US 300000ul
+#endif
