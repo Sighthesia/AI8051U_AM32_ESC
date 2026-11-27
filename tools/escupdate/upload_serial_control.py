@@ -55,6 +55,14 @@ IDENTITY_CRC_END = 12
 UPDATE_MAX_IMAGE_LENGTH = 0xA600
 MAX_ATTEMPTS = 3
 REPLY_TIMEOUT_MS = 250
+# A DATA chunk is answered only after the node has programmed the chunk, so the
+# wait must cover the flight controller's own transfer window instead of the
+# control-frame one; giving up first turns a slow chunk into a failed update.
+DATA_REPLY_TIMEOUT_MS = 6000
+# A DATA chunk may be retried: the flight controller re-sends an identical
+# request while it is still outstanding, and refuses anything else, so a retry
+# can never advance the session twice.
+DATA_ATTEMPTS = 3
 NODE_COUNT = 6
 LABEL_TO_MOTOR = {1: 1, 2: 4, 3: 6, 4: 2, 5: 3, 6: 5}
 
@@ -148,9 +156,9 @@ EXPECTED_COMPLETION_ESC_STATUS = {
 # transfer window.  Client deadlines are deliberately larger but bounded, so
 # the host sees the FC's own terminal result first when the FC is reachable.
 DEFAULT_BEGIN_TIMEOUT_S = 5.0
-DEFAULT_ERASE_TIMEOUT_S = 6.0
-DEFAULT_DATA_TIMEOUT_S = 2.0
-DEFAULT_VERIFY_TIMEOUT_S = 6.0
+DEFAULT_ERASE_TIMEOUT_S = 25.0
+DEFAULT_DATA_TIMEOUT_S = 10.0
+DEFAULT_VERIFY_TIMEOUT_S = 25.0
 DEFAULT_RUN_TIMEOUT_S = 2.0
 DEFAULT_ABORT_TIMEOUT_S = 2.0
 MAX_DRAIN_MESSAGES = 64
@@ -1346,8 +1354,8 @@ def make_dry_run(image_path: str | Path, registry_path: str | Path,
         actions.append({"command": "MAINT_DATA", "node": target["node"],
                         "sequence": sequence, "offset": offset,
                         "chunk_length": len(chunk),
-                        "attempts": MAX_ATTEMPTS,
-                        "timeout_ms": REPLY_TIMEOUT_MS})
+                        "attempts": DATA_ATTEMPTS,
+                        "timeout_ms": DATA_REPLY_TIMEOUT_MS})
     actions.extend([
         {"command": "MAINT_VERIFY", "node": target["node"],
          "success_status": "VERIFIED", "attempts": MAX_ATTEMPTS,
