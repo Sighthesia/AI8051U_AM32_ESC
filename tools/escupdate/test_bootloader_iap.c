@@ -710,11 +710,11 @@ static void test_manifest_commit(void)
     log_start = program_log_count;
     CHECK_RESULT(bootloader_iap_manifest_commit(&iap, &pending),
                  BOOTLOADER_IAP_OK);
+    /* The commit rewrites the whole record after erasing the page: programming
+     * only the commit field on top of a pending record fails on the part. */
     CHECK_U32(program_log_count - log_start, 1ul);
-    CHECK_U32(program_log_address[log_start],
-              TEST_MANIFEST + (uint32_t)BOOTLOADER_IAP_COMMIT_OFFSET);
-    CHECK((uint32_t)program_log_length[log_start]
-          == BOOTLOADER_IAP_COMMIT_BYTES);
+    CHECK_U32(program_log_address[log_start], TEST_MANIFEST);
+    CHECK((uint32_t)program_log_length[log_start] == ESCUPDATE_MANIFEST_LEN);
     CHECK_ENCODE(escupdate_manifest_encode_committed(&pending,
                                                      expected_committed,
                                                      ESCUPDATE_MANIFEST_LEN),

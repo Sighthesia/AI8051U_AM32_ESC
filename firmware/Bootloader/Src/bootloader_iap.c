@@ -593,17 +593,20 @@ bootloader_iap_result_t bootloader_iap_manifest_commit(
      * by the pending record.  A flash cell can only be programmed once from
      * 1 to 0, so rewriting the whole record would be wrong even if it
      * happened to read back. */
-#if ESCUPDATE_BENCH_SKIP_COMMIT_WRITE
-    /* BENCH BISECT: everything except the two-byte commit program.  If the
-     * node now answers, the program into the manifest page is what resets it;
-     * if it still goes silent, the second full-image read above is. */
-    return BOOTLOADER_IAP_OK;
-#endif
+    /* Erase the page and write the whole committed record.  Programming only
+     * the commit field on top of the pending record fails on this part: the
+     * node goes silent mid-VERIFY and comes back unassigned, measured on the
+     * bench.  A torn commit leaves no record at all, which the loader already
+     * treats as "no valid image", so this is not weaker than the old path. */
+    bootloader_iap_last_flash_error =
+        iap->flash->erase_page(iap->flash->context,
+                               BOOTLOADER_IAP_MANIFEST_ADDRESS);
+    if (bootloader_iap_last_flash_error != BOOTLOADER_IAP_STEP_OK) {
+        return BOOTLOADER_IAP_ERR_IO;
+    }
     if (iap->flash->program(iap->flash->context,
-                            BOOTLOADER_IAP_MANIFEST_ADDRESS
-                            + BOOTLOADER_IAP_COMMIT_OFFSET,
-                            &committed_bytes[BOOTLOADER_IAP_COMMIT_OFFSET],
-                            BOOTLOADER_IAP_COMMIT_BYTES)
+                            BOOTLOADER_IAP_MANIFEST_ADDRESS,
+                            committed_bytes, ESCUPDATE_MANIFEST_LEN)
         != BOOTLOADER_IAP_STEP_OK) {
         return BOOTLOADER_IAP_ERR_IO;
     }

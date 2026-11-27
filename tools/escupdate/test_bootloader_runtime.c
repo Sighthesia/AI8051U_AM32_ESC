@@ -235,9 +235,8 @@ static uint8_t flash_program(void *context, uint32_t address,
      * the one case that must never be reported as a durable commit.
      */
     if (read_fail_after_commit_marker != 0ul
-        && address == (BOOTLOADER_IAP_MANIFEST_ADDRESS
-                       + BOOTLOADER_IAP_COMMIT_OFFSET)
-        && length == (uint16_t)BOOTLOADER_IAP_COMMIT_BYTES) {
+        && address == BOOTLOADER_IAP_MANIFEST_ADDRESS
+        && length == (uint16_t)ESCUPDATE_MANIFEST_LEN) {
         read_fail_after_commit_marker = 0ul;
         read_fail_next = 1ul;
     }
