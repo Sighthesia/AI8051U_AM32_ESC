@@ -1,4 +1,4 @@
-L251 LINKER/LOCATER V4.66.93.0                                                          11/27/2026  18:51:05  PAGE 1
+L251 LINKER/LOCATER V4.66.93.0                                                          11/27/2026  18:55:21  PAGE 1
 
 
 L251 LINKER/LOCATER V4.66.93.0, INVOKED BY:
@@ -66,8 +66,8 @@ ACTIVE MEMORY CLASSES OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_targe
 
 BASE        START       END         USED      MEMORY CLASS
 ==========================================================
-000000H     000000H     0007FFH     00022AH   EDATA
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 2
+000000H     000000H     0007FFH     00042AH   EDATA
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 2
 
 
 000000H     000000H     0007FFH               HDATA
@@ -88,8 +88,8 @@ START     STOP      LENGTH    ALIGN  RELOC    MEMORY CLASS   SEGMENT NAME
 00012DH   00012FH   000003H   BYTE   UNIT     EDATA          ?ED?BOOTLOADER_IAP
 000130H   000130H   000001H   BYTE   UNIT     EDATA          ?ED?ESCUPDATE_MAINT
 000131H   000131H   000001H   BYTE   UNIT     EDATA          ?ED?ESC_NODE_CONFIG
-000132H   000231H   000100H   BYTE   UNIT     EDATA          ?STACK
-000232H   017FDFH   017DAEH   ---    ---      **GAP**
+000132H   000431H   000300H   BYTE   UNIT     EDATA          ?STACK
+000432H   017FDFH   017BAEH   ---    ---      **GAP**
 017FE0H   017FF1H   000012H   BYTE   OFFS..   XDATA          ?XD?OF_7FE0_?1?BOOTLOADER_HANDOFF_MAILBOX
 017FF2H   FEFFFFH   FD800EH   ---    ---      **GAP**
 FF0000H   FF0002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
@@ -135,7 +135,7 @@ FF0093H   FF0095H   000003H   ---    OFFS..   CODE           ?CO?bootloader_vect
 FF0096H   FF009AH   000005H   ---    ---      **GAP**
 FF009BH   FF009DH   000003H   ---    OFFS..   CODE           ?CO?bootloader_vectors?20
 FF009EH   FF00A2H   000005H   ---    ---      **GAP**
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 3
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 3
 
 
 FF00A3H   FF00A5H   000003H   ---    OFFS..   CODE           ?CO?bootloader_vectors?21
@@ -203,7 +203,7 @@ FF30AEH   FF3149H   00009CH   BYTE   INSEG    CODE           ?PR?ESCBUS_PROV_ENC
 FF314AH   FF31DAH   000091H   BYTE   INSEG    CODE           ?PR?BOOTLOADER_IAP_BOOT_CHECK?_?BOOTLOADER_IAP
 FF31DBH   FF3266H   00008CH   BYTE   INSEG    CODE           ?PR?BOOTLOADER_RUNTIME_WINDOW_READ?_?BOOTLOADER_RUNTIME
 FF3267H   FF32F1H   00008BH   BYTE   INSEG    CODE           ?PR?ESCUPDATE_MAINT_ACCEPT_ERASE?_?ESCUPDATE_MAINT
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 4
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 4
 
 
 FF32F2H   FF3377H   000086H   BYTE   INSEG    CODE           ?PR?BOOTLOADER_RUNTIME_HOLD_WINDOW?_?BOOTLOADER_RUNTIME
@@ -271,7 +271,7 @@ FF4544H   FF4577H   000034H   BYTE   INSEG    CODE           ?PR?BOOTLOADER_HAND
                                                              -BOX
 FF4578H   FF45ABH   000034H   BYTE   INSEG    CODE           ?PR?ESCUPDATEMAINTADAPTERCLEARACK?_?ESCUPDATE_MAINT_ADAPTE
                                                              -R
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 5
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 5
 
 
 FF45ACH   FF45DDH   000032H   BYTE   INSEG    CODE           ?PR?BOOTLOADER_HW_UART_INIT?_?BOOTLOADER_HW_C251
@@ -339,7 +339,7 @@ FF4D56H   FF4D69H   000014H   BYTE   INSEG    CODE           ?PR?ESCUPDATE_WRITE
 FF4D6AH   FF4D7BH   000012H   BYTE   INSEG    CODE           ?PR?BOOTLOADER_HW_QUIESCE_FOR_HANDOFF?_?BOOTLOADER_HW_C251
 FF4D7CH   FF4D8CH   000011H   BYTE   INSEG    CODE           ?PR?BOOTLOADER_HANDOFF_NODE_OK?_?BOOTLOADER_HANDOFF_MAILBO
                                                              -X
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 6
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 6
 
 
 FF4D8DH   FF4D9DH   000011H   BYTE   INSEG    CODE           ?PR?ESCUPDATE_MAINT_NODE_VALID?_?ESCUPDATE_MAINT
@@ -407,7 +407,7 @@ FF5000H   FFFFFFH   00B000H   ---    ---      *** RESERVED MEMORY ***
    *DEL*:           00001AH   BYTE   INSEG    CODE           ?PR?ESCUPDATE_MAINT_FORCE_ZERO?_?ESCUPDATE_MAINT
    *DEL*:           000012H   BYTE   INSEG    CODE           ?PR?ESCUPDATE_MAINT_ADAPTER_RESET?_?ESCUPDATE_MAINT_ADAPTE
                                                              -R
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 7
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 7
 
 
    *DEL*:           000007H   BYTE   INSEG    CODE           ?PR?ESCUPDATE_MAINT_ADAPTER_NORMAL_ALLOWED?_?ESCUPDATE_MAI
@@ -475,7 +475,7 @@ main/bootloader_target_main                   ----- -----  ----- -----
   +--> bootloader_handoff_mailbox_take?_/bootloader_handoff_mailbox
   +--> bootloader_iap_c251_flash_ops?_/bootloader_iap_c251
   +--> bootloader_target_confirm_outputs_safe?_/bootloader_target_main
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 8
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 8
 
 
   +--> bootloader_target_tx_frame?_/bootloader_target_main
@@ -543,7 +543,7 @@ esc_node_config_decode?_/esc_node_config      ----- -----  ----- -----
 
 esc_node_config_node_valid?_/esc_node_co+     ----- -----  ----- -----
 ... nfig
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 9
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 9
 
 
 
@@ -611,7 +611,7 @@ bootloader_hw_quiesce_for_handoff?_/boot+     ----- -----  ----- -----
 
 bootloader_hw_drain_tx?_/bootloader_hw_c+     ----- -----  ----- -----
 ... 251
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 10
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 10
 
 
 
@@ -679,7 +679,7 @@ bootloader_iap_manifest_invalidate?_/boo+     ----- -----  ----- -----
   +--> bootloader_iap_backend_ready?_/bootloader_iap
   +--> escupdate_manifest_encode_pending?_/escupdate_protocol
   +--> bootloader_iap_manifest_page_ok?_/bootloader_iap
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 11
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 11
 
 
   +--> bootloader_iap_read_raw?_/bootloader_iap
@@ -747,7 +747,7 @@ bootloader_iap_write_chunk_body?_/bootlo+     ----- -----  ----- -----
 ... ader_iap
   +--> bootloader_iap_app_write_ok?_/bootloader_iap
   +--> bootloader_iap_read_raw?_/bootloader_iap
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 12
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 12
 
 
   +--> bootloader_iap_bytes_equal?_/bootloader_iap
@@ -815,7 +815,7 @@ escupdate_manifest_encode_committed?_/es+     ----- -----  ----- -----
 bootloader_runtime_confirm_run?_/bootloa+     ----- -----  ----- -----
 ... der_runtime
   +--> bootloader_iap_boot_check?_/bootloader_iap
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 13
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 13
 
 
 
@@ -883,7 +883,7 @@ escupdate_uid_matches?_/escupdate_protoc+     ----- -----  ----- -----
 
 bootloader_runtime_build_frame?_/bootloa+     ----- -----  ----- -----
 ... der_runtime
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 14
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 14
 
 
 
@@ -951,7 +951,7 @@ escupdate_session_accept?_/escupdate_pro+     ----- -----  ----- -----
 escupdate_session_abort?_/escupdate_prot+     ----- -----  ----- -----
 ... ocol
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 15
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 15
 
 
 escupdate_maint_map_result?_/escupdate_m+     ----- -----  ----- -----
@@ -1019,7 +1019,7 @@ escupdateMaintAdapterNextToken?_/escupda+     ----- -----  ----- -----
 escupdate_maint_session?_/escupdate_main+     ----- -----  ----- -----
 ... t
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 16
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 16
 
 
 escbus_maint_decode_erase?_/escbus            ----- -----  ----- -----
@@ -1087,7 +1087,7 @@ bootloader_runtime_encode_ack?_/bootload+     ----- -----  ----- -----
   +--> bootloader_runtime_encode_frame?_/bootloader_runtime
 
 escbus_maint_encode_ack?_/escbus              ----- -----  ----- -----
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 17
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 17
 
 
   +--> escbus_maint_is_request?_/escbus
@@ -1155,7 +1155,7 @@ bootloader_runtime_send_announce?_/bootl+     ----- -----  ----- -----
   +--> escbus_prov_encode_announce?_/escbus
   +--> bootloader_runtime_source?_/bootloader_runtime
   +--> bootloader_runtime_encode_frame?_/bootloader_runtime
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 18
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 18
 
 
   +--> bootloader_runtime_transmit?_/bootloader_runtime
@@ -1223,7 +1223,7 @@ bootloader_runtime_service_prov?_/bootlo+     ----- -----  ----- -----
   +--> bootloader_runtime_send_announce?_/bootloader_runtime
 
 bootloader_runtime_due?_/bootloader_runt+     ----- -----  ----- -----
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 19
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 19
 
 
 ... ime
@@ -1291,7 +1291,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
 *DEL*:00000000H   CODE     ---       bootloader_flash_read?_
       00FF000EH   CODE     ---       bootloader_handoff_jump?_
 *DEL*:00000000H   CODE     ---       bootloader_handoff_mailbox_clear?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 20
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 20
 
 
       00FF28F7H   CODE     ---       bootloader_handoff_mailbox_decode?_
@@ -1359,7 +1359,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
 *DEL*:00000000H   CODE     ---       escbus_ctrl_for_node?_
 *DEL*:00000000H   CODE     ---       escbus_decode_compact?_
 *DEL*:00000000H   CODE     ---       escbus_decode_ctrl?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 21
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 21
 
 
       00FF1EA1H   CODE     ---       escbus_feed?_
@@ -1427,7 +1427,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF49FEH   CODE     ---       escupdate_manifest_decode?_
       00FF1FD1H   CODE     ---       escupdate_manifest_decode_expected?_
       00FF4CC6H   CODE     ---       escupdate_manifest_encode_committed?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 22
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 22
 
 
       00FF4CB0H   CODE     ---       escupdate_manifest_encode_pending?_
@@ -1495,7 +1495,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
 *SFR* 000000ACH   DATA     BYTE      S3CON
 *SFR* 000000FDH   DATA     BYTE      S4CON
 *SFR* 00000099H   DATA     BYTE      SBUF
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 23
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 23
 
 
 *SFR* 00000098H   DATA     BYTE      SCON
@@ -1563,7 +1563,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       000000ACH   SFRSYM    DATA     BYTE      S3CON
       000000ABH   SFRSYM    DATA     BYTE      WKTCH
       000000A8H.7 SFRSYM    DATA     BIT       EA
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 24
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 24
 
 
       000000A8H   SFRSYM    DATA     BYTE      IE
@@ -1631,7 +1631,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4A4BH   BLOCK     CODE     NEAR LAB  LVL=1
       R11         REGSYM    ---      BYTE      completed
       ---         BLOCKEND  ---      ---       LVL=1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 25
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 25
 
 
       00FF4A45H   LINE      CODE     ---       #145
@@ -1699,7 +1699,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF131CH   LINE      CODE     ---       #231
       00FF1327H   LINE      CODE     ---       #236
       00FF1330H   LINE      CODE     ---       #238
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 26
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 26
 
 
       00FF1333H   LINE      CODE     ---       #243
@@ -1767,7 +1767,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       000000DEH   SFRSYM    DATA     BYTE      ADCCFG
       000000DDH   SFRSYM    DATA     BYTE      T4T3M
       000000D1H   SFRSYM    DATA     BYTE      PSW1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 27
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 27
 
 
       000000D0H   SFRSYM    DATA     BYTE      PSW
@@ -1835,7 +1835,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       FFFFFFFEH   STKSYM    ---      BYTE      length
       00FF4A89H   LINE      CODE     ---       #26
       00FF4A8DH   LINE      CODE     ---       #29
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 28
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 28
 
 
       00FF4A90H   LINE      CODE     ---       #30
@@ -1903,7 +1903,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF1C05H   BLOCK     CODE     NEAR LAB  LVL=1
       FFFFFFFDH   STKSYM    ---      ---       runtime
       FFFFFFE9H   STKSYM    ---      ---       current
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 29
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 29
 
 
       FFFFFFD5H   STKSYM    ---      ---       pending
@@ -1971,7 +1971,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF46A5H   LINE      CODE     ---       #183
       00FF46ABH   LINE      CODE     ---       #184
       00FF46AEH   LINE      CODE     ---       #185
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 30
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 30
 
 
       00FF46AEH   LINE      CODE     ---       #186
@@ -2039,7 +2039,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4961H   LINE      CODE     ---       #237
       00FF4963H   LINE      CODE     ---       #239
       00FF4963H   LINE      CODE     ---       #242
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 31
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 31
 
 
       00FF4965H   LINE      CODE     ---       #243
@@ -2107,7 +2107,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF2793H   LINE      CODE     ---       #321
       00FF27ADH   LINE      CODE     ---       #322
       00FF27B1H   LINE      CODE     ---       #323
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 32
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 32
 
 
       00FF27B9H   LINE      CODE     ---       #324
@@ -2175,7 +2175,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       FFFFFFE5H   STKSYM    ---      ---       msg
       ---         BLOCKEND  ---      ---       LVL=1
       00FF32F2H   LINE      CODE     ---       #383
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 33
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 33
 
 
       00FF32FEH   LINE      CODE     ---       #387
@@ -2243,7 +2243,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       ---         BLOCKEND  ---      ---       LVL=1
       00FF111BH   LINE      CODE     ---       #471
       00FF1125H   LINE      CODE     ---       #474
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 34
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 34
 
 
       00FF1125H   LINE      CODE     ---       #481
@@ -2311,7 +2311,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       FFFFFFF8H   STKSYM    ---      ---       announce
       FFFFFFEEH   STKSYM    ---      ---       payload
       R7          REGSYM    ---      BYTE      index
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 35
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 35
 
 
       ---         BLOCKEND  ---      ---       LVL=1
@@ -2379,7 +2379,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       FFFFFFFDH   STKSYM    ---      ---       discover
       FFFFFFF5H   STKSYM    ---      ---       assign
       ---         BLOCKEND  ---      ---       LVL=1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 36
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 36
 
 
       00FF233BH   LINE      CODE     ---       #661
@@ -2447,7 +2447,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF161EH   LINE      CODE     ---       #758
       00FF162EH   LINE      CODE     ---       #764
       00FF163CH   LINE      CODE     ---       #766
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 37
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 37
 
 
       00FF1641H   LINE      CODE     ---       #767
@@ -2515,7 +2515,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF14C9H   LINE      CODE     ---       #850
       00FF14E3H   LINE      CODE     ---       #852
       00FF14E7H   LINE      CODE     ---       #853
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 38
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 38
 
 
       00FF14EBH   LINE      CODE     ---       #854
@@ -2583,7 +2583,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       REG=3       REGSYM    ---      ---       runtime
       FFFFFFFBH   STKSYM    ---      DWORD     now_us
       00FF265FH   BLOCK     CODE     NEAR LAB  LVL=1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 39
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 39
 
 
       FFFFFFFFH   STKSYM    ---      INT       state
@@ -2651,7 +2651,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       000000B6H   SFRSYM    DATA     BYTE      IP2H
       000000B5H   SFRSYM    DATA     BYTE      IP2
       000000B4H   SFRSYM    DATA     BYTE      P4M0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 40
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 40
 
 
       000000B3H   SFRSYM    DATA     BYTE      P4M1
@@ -2719,7 +2719,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4A69H   LINE      CODE     ---       #69
       00FF4A6BH   LINE      CODE     ---       #70
       00FF4A81H   LINE      CODE     ---       #71
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 41
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 41
 
 
       00FF4A88H   LINE      CODE     ---       #72
@@ -2787,7 +2787,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4288H   LINE      CODE     ---       #171
       00FF428CH   LINE      CODE     ---       #172
       00FF428CH   LINE      CODE     ---       #173
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 42
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 42
 
 
       00FF428EH   LINE      CODE     ---       #174
@@ -2855,7 +2855,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4D76H   LINE      CODE     ---       #256
       00FF4D79H   LINE      CODE     ---       #258
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 43
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 43
 
 
 
@@ -2923,7 +2923,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4D1AH   SYMBOL    CODE     ---       bootloader_iap_c251_set_address?_
       00FF3F70H   SYMBOL    CODE     ---       bootloader_iap_c251_erase_page?_
       00FF4EB3H   SYMBOL    CODE     ---       bootloader_iap_c251_settle?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 44
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 44
 
 
       00FF2CD4H   SYMBOL    CODE     ---       bootloader_iap_c251_program?_
@@ -2991,7 +2991,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4C97H   LINE      CODE     ---       #97
       ---         BLOCKEND  ---      ---       LVL=0
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 45
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 45
 
 
       00FF4D1AH   BLOCK     CODE     ---       LVL=0
@@ -3059,7 +3059,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       FFFFFFFEH   STKSYM    ---      BYTE      completed
       FFFFFFFAH   STKSYM    ---      DWORD     current
       ---         BLOCKEND  ---      ---       LVL=1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 46
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 46
 
 
       00FF2CD4H   LINE      CODE     ---       #165
@@ -3127,7 +3127,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
 
       ---         MODULE    ---      ---       bootloader_iap
       00FF478FH   PUBLIC    CODE     ---       bootloader_iap_flash_range_ok?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 47
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 47
 
 
       00FF4610H   PUBLIC    CODE     ---       bootloader_iap_app_range_ok?_
@@ -3195,7 +3195,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF48E6H   SYMBOL    CODE     ---       bootloader_iap_bytes_equal?_
       00FF4B6CH   SYMBOL    CODE     ---       bootloader_iap_bytes_erased?_
       00FF4BC7H   SYMBOL    CODE     ---       bootloader_iap_failure_is_durable?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 48
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 48
 
 
       00FF4510H   SYMBOL    CODE     ---       bootloader_iap_backend_ready?_
@@ -3263,7 +3263,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       REG=3       REGSYM    ---      ---       iap
       FFFFFFFDH   STKSYM    ---      DWORD     address
       FFFFFFF3H   STKSYM    ---      ---       bytes
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 49
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 49
 
 
       FFFFFFF1H   STKSYM    ---      WORD      length
@@ -3331,7 +3331,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4894H   LINE      CODE     ---       #136
       00FF4896H   LINE      CODE     ---       #138
       00FF489CH   LINE      CODE     ---       #139
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 50
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 50
 
 
       00FF489EH   LINE      CODE     ---       #140
@@ -3399,7 +3399,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF1969H   LINE      CODE     ---       #223
       00FF196CH   LINE      CODE     ---       #224
       00FF196CH   LINE      CODE     ---       #225
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 51
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 51
 
 
       00FF1979H   LINE      CODE     ---       #227
@@ -3467,7 +3467,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF17BEH   LINE      CODE     ---       #315
       00FF17C0H   LINE      CODE     ---       #316
       00FF17C0H   LINE      CODE     ---       #317
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 52
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 52
 
 
       00FF17DAH   LINE      CODE     ---       #318
@@ -3535,7 +3535,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       ---         BLOCKEND  ---      ---       LVL=1
       00FF2ED1H   LINE      CODE     ---       #401
       00FF2EDBH   LINE      CODE     ---       #404
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 53
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 53
 
 
       00FF2EDBH   LINE      CODE     ---       #407
@@ -3603,7 +3603,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF2497H   LINE      CODE     ---       #466
       00FF2499H   LINE      CODE     ---       #467
       00FF24A7H   LINE      CODE     ---       #468
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 54
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 54
 
 
       00FF24ADH   LINE      CODE     ---       #469
@@ -3671,7 +3671,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF0D42H   LINE      CODE     ---       #547
       00FF0D44H   LINE      CODE     ---       #548
       00FF0D44H   LINE      CODE     ---       #551
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 55
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 55
 
 
       00FF0D49H   LINE      CODE     ---       #553
@@ -3739,7 +3739,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF314AH   BLOCK     CODE     ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 56
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 56
 
 
       REG=3       REGSYM    ---      ---       iap
@@ -3807,7 +3807,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       000000BBH   SFRSYM    DATA     BYTE      P_SW3
       000000BAH   SFRSYM    DATA     BYTE      P_SW2
       000000B8H   SFRSYM    DATA     BYTE      IP
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 57
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 57
 
 
       000000B7H   SFRSYM    DATA     BYTE      IPH
@@ -3875,7 +3875,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       REG=7       REGSYM    ---      ---       poll
       R7          REGSYM    ---      BYTE      hirc_stable
       00FF4A22H   LINE      CODE     ---       #39
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 58
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 58
 
 
       00FF4A26H   LINE      CODE     ---       #42
@@ -3943,7 +3943,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF2DCFH   LINE      CODE     ---       #124
       00FF2DD6H   LINE      CODE     ---       #125
       00FF2DDCH   LINE      CODE     ---       #126
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 59
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 59
 
 
       00FF2DDCH   LINE      CODE     ---       #132
@@ -4011,7 +4011,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       WR2         REGSYM    ---      WORD      index
 
       ---         MODULE    ---      ---       boot_window
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 60
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 60
 
 
       00FF4436H   PUBLIC    CODE     ---       boot_window_init?_
@@ -4079,7 +4079,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       FFFFFF96H   STKSYM    ---      DWORD     remaining
       FFFFFF94H   STKSYM    ---      WORD      chunk
       ---         BLOCKEND  ---      ---       LVL=1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 61
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 61
 
 
       00FF0F3FH   LINE      CODE     ---       #17
@@ -4147,7 +4147,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       R11         REGSYM    ---      BYTE      local_node
       FFFFFFF7H   STKSYM    ---      DWORD     now_us
       FFFFFFF5H   STKSYM    ---      ---       read
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 62
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 62
 
 
       FFFFFFF1H   STKSYM    ---      ---       read_context
@@ -4215,7 +4215,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       000000EFH   SFRSYM    DATA     BYTE      AUXINTIF
       000000EEH   SFRSYM    DATA     BYTE      IP3H
       000000E8H   SFRSYM    DATA     BYTE      P6
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 63
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 63
 
 
       000000E7H   SFRSYM    DATA     BYTE      CMPCR2
@@ -4283,7 +4283,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4544H   LINE      CODE     ---       #40
       00FF4546H   LINE      CODE     ---       #43
       00FF4577H   LINE      CODE     ---       #47
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 64
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 64
 
 
       ---         BLOCKEND  ---      ---       LVL=0
@@ -4351,7 +4351,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
 
       00FF3E17H   BLOCK     CODE     ---       LVL=0
       REG=7       REGSYM    ---      ---       mailbox
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 65
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 65
 
 
       00FF3E1DH   BLOCK     CODE     NEAR LAB  LVL=1
@@ -4419,7 +4419,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF004BH   LINE      CODE     ---       #81
       ---         BLOCKEND  ---      ---       LVL=0
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 66
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 66
 
 
       00FF0053H   BLOCK     CODE     NEAR LAB  LVL=0
@@ -4487,7 +4487,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF00D3H   BLOCK     CODE     NEAR LAB  LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 67
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 67
 
 
       00FF00D3H   LINE      CODE     ---       #149
@@ -4555,7 +4555,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       000000E6H   SFRSYM    DATA     BYTE      CMPCR1
       000000DFH   SFRSYM    DATA     BYTE      IP3
       000000DEH   SFRSYM    DATA     BYTE      ADCCFG
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 68
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 68
 
 
       000000DDH   SFRSYM    DATA     BYTE      T4T3M
@@ -4623,7 +4623,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       ---         BLOCKEND  ---      ---       LVL=1
       00FF4B8BH   LINE      CODE     ---       #24
       00FF4B8FH   LINE      CODE     ---       #25
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 69
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 69
 
 
       00FF4B8FH   LINE      CODE     ---       #28
@@ -4691,7 +4691,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       R10         REGSYM    ---      BYTE      bit_index
       ---         BLOCKEND  ---      ---       LVL=1
       00FF3E72H   LINE      CODE     ---       #72
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 70
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 70
 
 
       00FF3E76H   LINE      CODE     ---       #75
@@ -4759,7 +4759,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF3D8CH   LINE      CODE     ---       #132
       00FF3D96H   LINE      CODE     ---       #133
       00FF3DA6H   LINE      CODE     ---       #134
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 71
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 71
 
 
       00FF3DAEH   LINE      CODE     ---       #135
@@ -4827,7 +4827,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
 
       00FF066DH   BLOCK     CODE     ---       LVL=0
       REG=3       REGSYM    ---      ---       state
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 72
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 72
 
 
       FFFFFFFDH   STKSYM    ---      ---       msg
@@ -4895,7 +4895,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF080AH   LINE      CODE     ---       #257
       00FF080AH   LINE      CODE     ---       #258
       00FF0835H   LINE      CODE     ---       #261
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 73
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 73
 
 
       00FF0839H   LINE      CODE     ---       #262
@@ -4963,7 +4963,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF09F2H   LINE      CODE     ---       #332
       00FF09F2H   LINE      CODE     ---       #333
       00FF0A06H   LINE      CODE     ---       #334
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 74
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 74
 
 
       00FF0A0CH   LINE      CODE     ---       #335
@@ -5031,7 +5031,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF2A7CH   LINE      CODE     ---       #421
       00FF2A8CH   LINE      CODE     ---       #422
       00FF2A8CH   LINE      CODE     ---       #423
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 75
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 75
 
 
       00FF2A8EH   LINE      CODE     ---       #424
@@ -5099,7 +5099,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       FFFFFFEBH   STKSYM    ---      WORD      expected_image_abi
       FFFFFFDDH   STKSYM    ---      ---       manifest
       00FF1FDDH   BLOCK     CODE     NEAR LAB  LVL=1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 76
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 76
 
 
       FFFFFFEDH   STKSYM    ---      ---       decoded
@@ -5167,7 +5167,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF2240H   LINE      CODE     ---       #548
       00FF2246H   LINE      CODE     ---       #549
       00FF2248H   LINE      CODE     ---       #550
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 77
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 77
 
 
       00FF2248H   LINE      CODE     ---       #551
@@ -5235,7 +5235,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       000000CEH   SFRSYM    DATA     BYTE      SPCTL
       000000CDH   SFRSYM    DATA     BYTE      SPSTAT
       000000C8H   SFRSYM    DATA     BYTE      P5
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 78
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 78
 
 
       000000C7H   SFRSYM    DATA     BYTE      IAP_CONTR
@@ -5303,7 +5303,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF4C98H   BLOCK     CODE     ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 79
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 79
 
 
       REG=1       REGSYM    ---      ---       uid
@@ -5371,7 +5371,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4C67H   LINE      CODE     ---       #93
       ---         BLOCKEND  ---      ---       LVL=0
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 80
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 80
 
 
       00FF49D9H   BLOCK     CODE     ---       LVL=0
@@ -5439,7 +5439,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4E7BH   LINE      CODE     ---       #176
       00FF4E81H   LINE      CODE     ---       #177
       00FF4E84H   LINE      CODE     ---       #178
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 81
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 81
 
 
       00FF4E84H   LINE      CODE     ---       #179
@@ -5507,7 +5507,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       WR6         REGSYM    ---      INT       result
       00000000H   STKSYM    ---      BYTE      finished
       ---         BLOCKEND  ---      ---       LVL=1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 82
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 82
 
 
       00FF2E2DH   LINE      CODE     ---       #268
@@ -5575,7 +5575,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4C1BH   LINE      CODE     ---       #344
       00FF4C21H   LINE      CODE     ---       #345
       00FF4C23H   LINE      CODE     ---       #346
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 83
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 83
 
 
       00FF4C23H   LINE      CODE     ---       #347
@@ -5643,7 +5643,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       FFFFFFE8H   STKSYM    ---      WORD      issued_token
       00FF0A34H   BLOCK     CODE     NEAR LAB  LVL=1
       FFFFFFFFH   STKSYM    ---      INT       action
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 84
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 84
 
 
       FFFFFFFDH   STKSYM    ---      INT       result
@@ -5711,7 +5711,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF0B8EH   LINE      CODE     ---       #475
       00FF0B96H   LINE      CODE     ---       #476
       00FF0B96H   LINE      CODE     ---       #477
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 85
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 85
 
 
       00FF0B98H   LINE      CODE     ---       #478
@@ -5779,7 +5779,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF0D01H   LINE      CODE     ---       #563
       00FF0D0AH   LINE      CODE     ---       #564
       00FF0D0AH   LINE      CODE     ---       #565
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 86
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 86
 
 
       00FF0D14H   LINE      CODE     ---       #566
@@ -5847,7 +5847,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       ---         MODULE    ---      ---       escupdate_maint_adapter
       00FF405BH   PUBLIC    CODE     ---       escupdate_maint_adapter_init?_
       00FF4EF9H   PUBLIC    CODE     ---       escupdate_maint_adapter_link_lost?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 87
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 87
 
 
       00FF4F00H   PUBLIC    CODE     ---       escupdate_maint_adapter_timeout?_
@@ -5915,7 +5915,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4578H   BLOCK     CODE     ---       LVL=0
       REG=7       REGSYM    ---      ---       ack
       00FF457AH   BLOCK     CODE     NEAR LAB  LVL=1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 88
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 88
 
 
       R10         REGSYM    ---      BYTE      index
@@ -5983,7 +5983,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF36FFH   LINE      CODE     ---       #82
       00FF3701H   LINE      CODE     ---       #85
       00FF373EH   LINE      CODE     ---       #86
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 89
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 89
 
 
       00FF373EH   LINE      CODE     ---       #87
@@ -6051,7 +6051,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       R11         REGSYM    ---      BYTE      local_node
       REG=0       REGSYM    ---      ---       local_uid
       REG=3       REGSYM    ---      ---       ops
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 90
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 90
 
 
       00FF405FH   BLOCK     CODE     NEAR LAB  LVL=1
@@ -6119,7 +6119,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF01E2H   LINE      CODE     ---       #244
       00FF01E7H   LINE      CODE     ---       #245
       00FF01E7H   LINE      CODE     ---       #246
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 91
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 91
 
 
       00FF01F3H   LINE      CODE     ---       #247
@@ -6187,7 +6187,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF0424H   LINE      CODE     ---       #317
       00FF0437H   LINE      CODE     ---       #318
       00FF0446H   LINE      CODE     ---       #323
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 92
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 92
 
 
       00FF044EH   LINE      CODE     ---       #324
@@ -6255,7 +6255,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
 
       00FF3C3FH   BLOCK     CODE     ---       LVL=0
       REG=3       REGSYM    ---      ---       ack
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 93
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 93
 
 
       00FF3C45H   BLOCK     CODE     NEAR LAB  LVL=1
@@ -6323,7 +6323,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       000000C0H   SFRSYM    DATA     BYTE      P4
       000000BFH   SFRSYM    DATA     BYTE      P_SW4
       000000BCH   SFRSYM    DATA     BYTE      ADC_CONTR
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 94
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 94
 
 
       000000BBH   SFRSYM    DATA     BYTE      P_SW3
@@ -6391,7 +6391,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4EC0H   LINE      CODE     ---       #72
       ---         BLOCKEND  ---      ---       LVL=0
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 95
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 95
 
 
       00FF47E9H   BLOCK     CODE     ---       LVL=0
@@ -6459,7 +6459,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF1E27H   LINE      CODE     ---       #169
       00FF1E2DH   LINE      CODE     ---       #170
       00FF1E2DH   LINE      CODE     ---       #173
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 96
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 96
 
 
       00FF1E3CH   LINE      CODE     ---       #174
@@ -6527,7 +6527,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF1FB5H   LINE      CODE     ---       #240
       00FF1FB5H   LINE      CODE     ---       #241
       00FF1FB9H   LINE      CODE     ---       #242
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 97
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 97
 
 
       00FF1FBDH   LINE      CODE     ---       #243
@@ -6595,7 +6595,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF4DC0H   LINE      CODE     ---       #476
       00FF4DC2H   LINE      CODE     ---       #478
       00FF4DD0H   LINE      CODE     ---       #480
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 98
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 98
 
 
       ---         BLOCKEND  ---      ---       LVL=0
@@ -6663,7 +6663,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       FFFFFFFDH   STKSYM    ---      ---       payload
       R7          REGSYM    ---      BYTE      len
       REG=3       REGSYM    ---      ---       out
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 99
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 99
 
 
       00FF3A4BH   BLOCK     CODE     NEAR LAB  LVL=1
@@ -6731,7 +6731,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF396AH   LINE      CODE     ---       #613
       00FF396AH   LINE      CODE     ---       #614
       00FF3978H   LINE      CODE     ---       #615
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 100
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 100
 
 
       00FF3989H   LINE      CODE     ---       #616
@@ -6799,7 +6799,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
 
       00FF4B2CH   BLOCK     CODE     ---       LVL=0
       REG=7       REGSYM    ---      ---       uid
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 101
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 101
 
 
       00FF4B2EH   BLOCK     CODE     NEAR LAB  LVL=1
@@ -6867,7 +6867,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF1BC0H   LINE      CODE     ---       #768
       00FF1BD2H   LINE      CODE     ---       #769
       00FF1BD4H   LINE      CODE     ---       #770
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 102
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 102
 
 
       00FF1BECH   LINE      CODE     ---       #771
@@ -6935,7 +6935,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF36C6H   LINE      CODE     ---       #837
       00FF36C6H   LINE      CODE     ---       #838
       00FF36D8H   LINE      CODE     ---       #839
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 103
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 103
 
 
       00FF36E8H   LINE      CODE     ---       #840
@@ -7003,7 +7003,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF30DBH   LINE      CODE     ---       #944
       00FF30DBH   LINE      CODE     ---       #945
       00FF30E4H   LINE      CODE     ---       #946
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 104
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 104
 
 
       00FF30E7H   LINE      CODE     ---       #947
@@ -7071,7 +7071,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       WR6         REGSYM    ---      WORD      seed
       R5          REGSYM    ---      BYTE      slot_count
       R15         REGSYM    ---      BYTE      slot_ms
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 105
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 105
 
 
       DR4         REGSYM    ---      DWORD     slot
@@ -7139,7 +7139,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF001EH   SYMBOL    CODE     ---       esc_node_config_read_byte?_
 
       00FF3F1CH   BLOCK     CODE     ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 106
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 106
 
 
       REG=7       REGSYM    ---      ---       bytes
@@ -7207,7 +7207,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       00FF2886H   LINE      CODE     ---       #154
       00FF2889H   LINE      CODE     ---       #155
       00FF2889H   LINE      CODE     ---       #160
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 107
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 107
 
 
       00FF28A7H   LINE      CODE     ---       #162
@@ -7275,7 +7275,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
       ---         MODULE    ---      ---       ?C?ULDIV
 
       ---         MODULE    ---      ---       ?C?BMOVEPN
-L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:51:05  PAGE 108
+L251 LINKER/LOCATER V4.66.93.0                                                        11/27/2026  18:55:21  PAGE 108
 
 
 
@@ -7302,5 +7302,5 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_Bootloader (bootloader_target_main)
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    bootloader_iap_c251_read?_/bootloader_iap_c251
 
-Program Size: data=8.0 edata+hdata=554 xdata=18 const=28 code=20101
+Program Size: data=8.0 edata+hdata=1066 xdata=18 const=28 code=20101
 L251 RUN COMPLETE.  6 WARNING(S),  0 ERROR(S)
