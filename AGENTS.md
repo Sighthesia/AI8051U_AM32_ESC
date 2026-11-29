@@ -377,3 +377,62 @@ of its own, so declaring a bigger `?STACK` segment in `bootloader_vectors.a51`
 changes the map but produces a byte-identical image - nothing ever points SP at
 it.  Treat the 256-byte default as the budget and keep every maintenance chain
 under it.
+
+## A silent node: the measurement order that actually separates the causes (2026-11)
+
+A node that stops answering after a failed update is the most expensive symptom
+this bench produces, because every candidate (flash state, stack, reset,
+wiring) looks identical from the flight controller: `discover` returns
+`0 ESC answered` and nothing else.  This is the order that resolves it.
+
+**1. Prove the flight controller transmits.** Read the ESC-bus pins directly;
+do not infer it from a completed round:
+
+```
+PRT13_IN  = 0x00000101   P13.0 (RX) idle high, P13.1 (TX) idle high
+PRT13_CFG = 0x0000006A   P13.0 PULLUP+IN_EN, P13.1 STRONG (driving)
+```
+
+and on the scope, C1 on the flight-controller TX shows `PKPK 3.39 V`,
+`MAX 3.33`, `MIN -0.06`, `FREQ 250 kHz` - a full-swing UART stream.  A
+`0 ESC answered` reply is only meaningful once this holds.
+
+**2. Prove whether the ESC transmits.** C2 on the ESC TX pin: `PKPK 0.32 V`,
+`MAX 3.40`, `MIN 3.08`, `FREQ 22.9 kHz` means the line sits at its idle high
+level and carries only crosstalk.  No frame ever leaves the ESC.
+
+**3. Prove whether the ESC receives at all.** Neither of the above answers
+this, and a multimeter cannot either: continuity says the wire is connected,
+not that the UART is sampling it.  A bench loader that toggles the lamp from the
+receive path answers it - steady lamp means no byte has ever arrived, a ~7.6 Hz
+blink means bytes arrive, ~30 Hz means at least one frame decoded (commits
+`fdc1869`, `00e9164`).  On this board the ESC **did** blink, so the flight
+controller's frames reach the ESC and the fault is in decode/filter or in the
+ESC's transmit path, not in the harness.
+
+**4. Only then suspect flash state.** These were eliminated one measurement at a
+time, each costing a flash cycle: the identity page is never written; erasing
+the EEPROM data area through STC-ISP and re-flashing the merged image changed
+nothing; the loader's window checks pass (`code=20276`, `highest=0xFF4F9E`);
+`SERIAL3_BAUD=500` (500 kbaud) still matches `SERIAL3_PROTOCOL=52`; the option
+bytes are IRC 40.000 MHz with a 44 K EEPROM, so the baud divisor is right.  Two
+of those had already been blamed once and were wrong.
+
+**5. Never trust a "hardware is fine" claim that was not measured on the failing
+direction.** Continuity, a steady lamp, and a completed provisioning round all
+hold for a node that receives nothing, for a node that receives garbage, and for
+a node whose transmitter is dead.
+
+### Transport notes for this bench
+
+`/dev/ttyACM0` is the DAPLink CDC and delivers 1-5 heartbeats per 8 s.  Two
+shipped windows are too short for it and produce failures that read like node
+faults: `provision_esc.py` waits 1.0 s for a discover answer and 5 s for the
+`SERIAL3_PROTOCOL` parameter, and the uploader aborts the whole session when one
+DATA chunk misses its 10 s reply.  Raise those windows or retry; the flight
+controller already treats a byte-identical outstanding request as a
+retransmission, so re-sending the same chunk is safe.
+
+The CH340 is a `/dev/ttyUSB*` device only when it is **not** attached to a
+running VM: `lsusb` shows `1a86:7523` while no `ttyUSB` node exists when its
+interface is bound to `usbfs` by libvirt passthrough.
