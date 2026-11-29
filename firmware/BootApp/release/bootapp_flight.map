@@ -1,4 +1,4 @@
-L251 LINKER/LOCATER V4.66.93.0                                                          11/29/2026  22:03:18  PAGE 1
+L251 LINKER/LOCATER V4.66.93.0                                                          11/29/2026  22:23:48  PAGE 1
 
 
 L251 LINKER/LOCATER V4.66.93.0, INVOKED BY:
@@ -67,7 +67,7 @@ INPUT MODULES INCLUDED:
          COMMENT TYPE 0: C251 V5.60.0
   .\Objects\mcu.obj (mcu)
          COMMENT TYPE 0: C251 V5.60.0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 2
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 2
 
 
   .\Objects\adc.obj (adc)
@@ -135,7 +135,7 @@ START     STOP      LENGTH    ALIGN  RELOC    MEMORY CLASS   SEGMENT NAME
 0003CFH   0003DAH   00000CH   BYTE   UNIT     EDATA          ?ED?USHOT
 0003DBH   0003E6H   00000CH   BYTE   UNIT     EDATA          ?ED?PHASEOUTS
 0003E7H   0003F1H   00000BH   BYTE   UNIT     EDATA          ?ED?SERVO
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 3
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 3
 
 
 0003F2H   0003F3H   000002H   BYTE   UNIT     EDATA          ?ED?SOUNDS
@@ -203,7 +203,7 @@ FF868FH   FF874BH   0000BDH   BYTE   INSEG    CODE           ?PR?BOOTAPP_RUNTIME
                                                              -INT
 FF874CH   FF8804H   0000B9H   BYTE   INSEG    CODE           ?PR?ESCBUS_COMPACT_FEED?_?ESCBUS
 FF8805H   FF88BCH   0000B8H   BYTE   INSEG    CODE           ?PR?PLAYBLUEJAYTUNE?_?SOUNDS
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 4
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 4
 
 
 FF88BDH   FF8966H   0000AAH   BYTE   INSEG    CODE           ?PR?COMMUTATE?_?MAIN
@@ -271,7 +271,7 @@ FFA191H   FFA1DAH   00004AH   BYTE   INSEG    CODE           ?PR?DIRECTAPPENABLE
 FFA1DBH   FFA223H   000049H   BYTE   INSEG    CODE           ?PR?ESCBUS_TONE_TICK?_?ESCBUS_APP
 FFA224H   FFA26BH   000048H   BYTE   INSEG    CODE           ?PR?STARTMOTOR?_?MAIN
 FFA26CH   FFA2B2H   000047H   BYTE   INSEG    CODE           ?PR?DIRECTAPPGATEPINSLOW?_?DIRECT_APP
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 5
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 5
 
 
 FFA2B3H   FFA2F7H   000045H   BYTE   INSEG    CODE           ?PR?TMR11_INIT?_?PERIPHERALS
@@ -339,7 +339,7 @@ FFAD5BH   FFAD81H   000027H   BYTE   INSEG    CODE           ?PR?TMR0_ISR?_?STC8
 FFAD82H   FFADA7H   000026H   BYTE   INSEG    CODE           ?PR?UPDATE_CRC8?_?FUNCTIONS
 FFADA8H   FFADCDH   000026H   BYTE   INSEG    CODE           ?PR?CHECKUSHOT?_?USHOT
 FFADCEH   FFADF3H   000026H   BYTE   INSEG    CODE           ?PR?ESCBUS_CTRL_FOR_NODE?_?ESCBUS
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 6
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 6
 
 
 FFADF4H   FFAE19H   000026H   BYTE   INSEG    CODE           ?PR?ESCBUS_COMPACT_FOR_NODE?_?ESCBUS
@@ -407,7 +407,7 @@ FFB371H   FFB380H   000010H   BYTE   INSEG    CODE           ?PR?ESCBUS_MAINT_ST
 FFB381H   FFB390H   000010H   BYTE   INSEG    CODE           ?PR?BOOTAPP_RUNTIME_MAINT_RESET?_?BOOTAPP_RUNTIME_MAINT
 FFB391H   FFB3A0H   000010H   BYTE   INSEG    CODE           ?PR?READ_FLASH_BIN?_?EEPROM
 FFB3A1H   FFB3B0H   000010H   BYTE   INSEG    CODE           ?PR?IWDG_INIT?_?PERIPHERALS
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 7
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 7
 
 
 FFB3B1H   FFB3BFH   00000FH   BYTE   INSEG    CODE           ?PR?ESCBUS_PROV_STATUS_KNOWN?_?ESCBUS
@@ -475,7 +475,7 @@ FFB5D6H   FFB5D9H   000004H   BYTE   UNIT     CODE           ?PR?FPDIV?AI8051U_3
 FFB5DAH   FFB5DDH   000004H   BYTE   UNIT     CODE           ?PR?SQRT?AI8051U_32_TFPU
 FFB5DEH   FFB5E1H   000004H   BYTE   UNIT     CODE           ?PR?SIN?AI8051U_32_TFPU
 FFB5E2H   FFB5E5H   000004H   BYTE   UNIT     CODE           ?PR?COS?AI8051U_32_TFPU
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 8
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 8
 
 
 FFB5E6H   FFB5E9H   000004H   BYTE   UNIT     CODE           ?PR?TAN?AI8051U_32_TFPU
@@ -543,7 +543,7 @@ main/main                                     ----- -----  ----- -----
   +--> escbusAppProcess?_/escbus_app
   +--> map?_/functions
   +--> FCASTI/AI8051U_32_TFPU
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 9
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 9
 
 
   +--> FPADD/AI8051U_32_TFPU
@@ -611,7 +611,7 @@ CMP_Init?_/peripherals                        ----- -----  ----- -----
 
 UART1_Init?_/uart                             ----- -----  ----- -----
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 10
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 10
 
 
 PWMA_Init?_/peripherals                       ----- -----  ----- -----
@@ -679,7 +679,7 @@ directAppSafeOutputs?_/direct_app             ----- -----  ----- -----
 directAppSafeIdleLoop?_/direct_app            ----- -----  ----- -----
   +--> IWDG_Init?_/peripherals
   +--> directAppSafeOutputs?_/direct_app
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 11
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 11
 
 
   +--> delayMicros?_/functions
@@ -747,7 +747,7 @@ SET_DUTY_CYCLE_ALL?_/peripherals              ----- -----  ----- -----
 getBlueJayNoteFrequency?_/sounds              ----- -----  ----- -----
   +--> LIMUL/AI8051U_32_MDU32
   +--> SLDIV/AI8051U_32_MDU32
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 12
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 12
 
 
 
@@ -815,7 +815,7 @@ escbusMaintLedMode?_/escbus_app               ----- -----  ----- -----
 escbusMaintConfirmSafe?_/escbus_app           ----- -----  ----- -----
   +--> escbusAppArmingToneCancel?_/escbus_app
   +--> allOff?_/phaseouts
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 13
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 13
 
 
 
@@ -883,7 +883,7 @@ esc_node_config_encode?_/esc_node_config      ----- -----  ----- -----
 
 esc_node_config_erase_page?_/esc_node_co+     ----- -----  ----- -----
 ... nfig
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 14
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 14
 
 
   +--> esc_node_config_page_range_ok?_/esc_node_config
@@ -951,7 +951,7 @@ escbus_finish?_/escbus                        ----- -----  ----- -----
 escbus_prov_is_type?_/escbus                  ----- -----  ----- -----
 
 bootapp_runtime_maint_handle_prov?_/boot+     ----- -----  ----- -----
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 15
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 15
 
 
 ... app_runtime_maint
@@ -1019,7 +1019,7 @@ escbus_prov_encode_ack?_/escbus               ----- -----  ----- -----
 escbus_prov_status_known?_/escbus             ----- -----  ----- -----
 
 escbus_prov_address_known?_/escbus            ----- -----  ----- -----
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 16
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 16
 
 
   +--> escbus_maint_node_valid?_/escbus
@@ -1087,7 +1087,7 @@ commutate?_/main                              ----- -----  ----- -----
   +--> changeCompInput?_/main
 
 comStep?_/phaseouts                           ----- -----  ----- -----
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 17
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 17
 
 
 
@@ -1155,7 +1155,7 @@ bootapp_runtime_maint_handle?_/bootapp_r+     ----- -----  ----- -----
 bootapp_runtime_maint_lock?_/bootapp_run+     ----- -----  ----- -----
 ... time_maint
   +--> escbus_maint_decode_lock?_/escbus
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 18
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 18
 
 
   +--> bootapp_runtime_maint_outputs_safe?_/bootapp_runtime_maint
@@ -1223,7 +1223,7 @@ zcfoundroutine?_/main                         ----- -----  ----- -----
 
 allpwm?_/phaseouts                            ----- -----  ----- -----
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 19
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 19
 
 
 advanceincrement?_/main                       ----- -----  ----- -----
@@ -1291,7 +1291,7 @@ bootapp_runtime_maint_set_state?_/bootap+     ----- -----  ----- -----
 
 bootapp_runtime_maint_tick?_/bootapp_run+     ----- -----  ----- -----
 ... time_maint
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 20
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 20
 
 
   +--> bootapp_runtime_maint_due?_/bootapp_runtime_maint
@@ -1359,7 +1359,7 @@ escbus_ring_push?_/uart                       ----- -----  ----- -----
 *** NEW ROOT ********************************
 
 ?C_C51STARTUP?2                               ----- -----  ----- -----
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 21
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 21
 
 
 
@@ -1427,7 +1427,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFB5EAH   CODE     ---       ATAN?_
       000101CBH   XDATA    ---       aTxBuffer
       0000035FH   EDATA    BYTE      auto_advance_level
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 22
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 22
 
 
 *SFR* 000000EFH   DATA     BYTE      AUXINTIF
@@ -1495,7 +1495,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFB4A5H   CODE     ---       changeCompInput?_
       00000361H   EDATA    BYTE      changeover_step
       00FFAB27H   CODE     ---       checkServo?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 23
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 23
 
 
       00FFADA8H   CODE     ---       checkUshot?_
@@ -1563,7 +1563,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA84FH   CODE     ---       directAppReassertSafePins?_
       00FFA994H   CODE     ---       directAppSafeIdleLoop?_
       00FF98DCH   CODE     ---       directAppSafeOutputs?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 24
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 24
 
 
 *SFR* 000000E7H.6 DATA     BIT       DISFLT
@@ -1631,7 +1631,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA7EEH   CODE     ---       escbus_maint_request_for_me?_
       00FFB371H   CODE     ---       escbus_maint_status_is_failure?_
       00FFA0A9H   CODE     ---       escbus_maint_status_is_success_for?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 25
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 25
 
 
       00FFB0F5H   CODE     ---       escbus_maint_status_known?_
@@ -1699,7 +1699,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFB562H   CODE     ---       FXAM
       0000018DH   EDATA    WORD      gate_drive_offset
       00FFB524H   CODE     ---       generatePwmTimerEvent?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 26
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 26
 
 
       00FFA5A7H   CODE     ---       get_crc8?_
@@ -1767,7 +1767,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000CEH   EDATA    WORD      ledcounter
       00FF64E4H   CODE     ---       loadEEpromSettings?_
       000003EBH   EDATA    BYTE      low_calibration_counter
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 27
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 27
 
 
       00000266H   EDATA    WORD      low_cell_volt_cutoff
@@ -1835,7 +1835,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
 *SFR* 000000F8H   DATA     BYTE      P7
 *SFR* 000000A2H   DATA     BYTE      P_SW1
 *SFR* 000000BAH   DATA     BYTE      P_SW2
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 28
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 28
 
 
 *SFR* 000000BBH   DATA     BYTE      P_SW3
@@ -1903,7 +1903,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
 *SFR* 000000B0H.7 DATA     BIT       RD
       00FFB391H   CODE     ---       read_flash_bin?_
       00000123H   EDATA    BYTE      readIndex
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 29
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 29
 
 
       00000128H   EDATA    ---       readings
@@ -1971,7 +1971,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00000262H   EDATA    WORD      stall_protect_minimum_duty
       000000C9H   EDATA    WORD      stall_protect_target_interval
       000000C5H   EDATA    FLOAT     stall_protection_adjust
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 30
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 30
 
 
       00000085H   EDATA    ---       stallPid
@@ -2039,7 +2039,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFB33EH   CODE     ---       TMR3_RELOAD?_
       00FFAFA3H   CODE     ---       TMR4_Init?_
       00FFAAFBH   CODE     ---       TMR4_ISR?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 31
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 31
 
 
       00FFB34FH   CODE     ---       TMR4_RELOAD?_
@@ -2107,7 +2107,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA224H   PUBLIC    CODE     ---       startMotor?_
       00FF60DBH   PUBLIC    CODE     ---       tenKhzRoutine?_
       00FF9B66H   PUBLIC    CODE     ---       getSmoothedCurrent?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 32
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 32
 
 
       00FFA56DH   PUBLIC    CODE     ---       processDshot?_
@@ -2175,7 +2175,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       0000010CH   PUBLIC    EDATA    WORD      sin_mode_min_s_d
       0000010EH   PUBLIC    EDATA    WORD      low_pin_count
       00000110H   PUBLIC    EDATA    CHAR      fast_deccel
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 33
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 33
 
 
       00000111H   PUBLIC    EDATA    CHAR      low_kv_filter_level
@@ -2243,7 +2243,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000ACH   SFRSYM    DATA     BYTE      S3CON
       000000ABH   SFRSYM    DATA     BYTE      WKTCH
       000000A8H.1 SFRSYM    DATA     BIT       ET0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 34
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 34
 
 
       000000A8H.7 SFRSYM    DATA     BIT       EA
@@ -2311,7 +2311,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF88BDH   LINE      CODE     ---       #902
       00FF88C7H   LINE      CODE     ---       #904
       00FF88CEH   LINE      CODE     ---       #905
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 35
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 35
 
 
       00FF88D7H   LINE      CODE     ---       #906
@@ -2379,7 +2379,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA095H   LINE      CODE     ---       #1041
       00FFA09BH   LINE      CODE     ---       #1042
       00FFA0A6H   LINE      CODE     ---       #1043
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 36
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 36
 
 
       00FFA0A8H   LINE      CODE     ---       #1044
@@ -2447,7 +2447,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF6182H   LINE      CODE     ---       #1530
       00FF618CH   LINE      CODE     ---       #1531
       00FF61A4H   LINE      CODE     ---       #1535
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 37
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 37
 
 
       00FF61A6H   LINE      CODE     ---       #1536
@@ -2515,7 +2515,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF6372H   LINE      CODE     ---       #1629
       00FF637EH   LINE      CODE     ---       #1630
       00FF6380H   LINE      CODE     ---       #1631
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 38
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 38
 
 
       00FF6382H   LINE      CODE     ---       #1633
@@ -2583,7 +2583,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA595H   LINE      CODE     ---       #1708
       00FFA59AH   LINE      CODE     ---       #1709
       00FFA59AH   LINE      CODE     ---       #1710
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 39
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 39
 
 
       00FFA59FH   LINE      CODE     ---       #1711
@@ -2651,7 +2651,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF7B68H   LINE      CODE     ---       #1829
       ---         BLOCKEND  ---      ---       LVL=0
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 40
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 40
 
 
       00FF59B1H   BLOCK     CODE     ---       LVL=0
@@ -2719,7 +2719,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF5AEBH   LINE      CODE     ---       #2129
       00FF5AEDH   LINE      CODE     ---       #2130
       00FF5AF3H   LINE      CODE     ---       #2131
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 41
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 41
 
 
       00FF5AF3H   LINE      CODE     ---       #2132
@@ -2787,7 +2787,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF5CBEH   LINE      CODE     ---       #2306
       00FF5CC1H   LINE      CODE     ---       #2347
       00FF5CC9H   LINE      CODE     ---       #2355
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 42
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 42
 
 
       00FF5CFBH   LINE      CODE     ---       #2356
@@ -2855,7 +2855,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF5F0BH   LINE      CODE     ---       #2471
       00FF5F15H   LINE      CODE     ---       #2472
       00FF5F1AH   LINE      CODE     ---       #2473
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 43
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 43
 
 
       00FF5F22H   LINE      CODE     ---       #2474
@@ -2923,7 +2923,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF60CAH   LINE      CODE     ---       #2572
       00FF60CFH   LINE      CODE     ---       #2573
       00FF60D2H   LINE      CODE     ---       #2574
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 44
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 44
 
 
       00FF60D2H   LINE      CODE     ---       #2575
@@ -2991,7 +2991,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000D1H   SFRSYM    DATA     BYTE      PSW1
       000000D0H   SFRSYM    DATA     BYTE      PSW
       000000CEH   SFRSYM    DATA     BYTE      SPCTL
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 45
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 45
 
 
       000000CDH   SFRSYM    DATA     BYTE      SPSTAT
@@ -3059,7 +3059,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA276H   LINE      CODE     ---       #31
       00FFA278H   LINE      CODE     ---       #32
       00FFA28EH   LINE      CODE     ---       #33
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 46
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 46
 
 
       00FFA2A6H   LINE      CODE     ---       #34
@@ -3127,7 +3127,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF9908H   LINE      CODE     ---       #116
       00FF990BH   LINE      CODE     ---       #117
       00FF990EH   LINE      CODE     ---       #118
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 47
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 47
 
 
       00FF9911H   LINE      CODE     ---       #119
@@ -3195,7 +3195,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA8F5H   LINE      CODE     ---       #223
       00FFA8FDH   LINE      CODE     ---       #224
       00FFA900H   LINE      CODE     ---       #230
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 48
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 48
 
 
       00FFA906H   LINE      CODE     ---       #231
@@ -3263,7 +3263,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000ACH   SFRSYM    DATA     BYTE      S3CON
       000000ABH   SFRSYM    DATA     BYTE      WKTCH
       000000A8H   SFRSYM    DATA     BYTE      IE
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 49
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 49
 
 
       000000A2H   SFRSYM    DATA     BYTE      P_SW1
@@ -3331,7 +3331,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000FDH   SFRSYM    DATA     BYTE      S4CON
       000000F8H   SFRSYM    DATA     BYTE      P7
       000000F4H   SFRSYM    DATA     BYTE      USBCON
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 50
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 50
 
 
       000000EFH   SFRSYM    DATA     BYTE      AUXINTIF
@@ -3399,7 +3399,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000DEH   SFRSYM    DATA     BYTE      ADCCFG
       000000DDH.3 SFRSYM    DATA     BIT       T3R
       000000DDH   SFRSYM    DATA     BYTE      T4T3M
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 51
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 51
 
 
       000000D1H   SFRSYM    DATA     BYTE      PSW1
@@ -3467,7 +3467,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF73A7H   LINE      CODE     ---       #27
       00FF73A7H   LINE      CODE     ---       #28
       00FF73C5H   LINE      CODE     ---       #29
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 52
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 52
 
 
       00FF73CDH   LINE      CODE     ---       #30
@@ -3535,7 +3535,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FFAD82H   BLOCK     CODE     ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 53
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 53
 
 
       R7          REGSYM    ---      BYTE      crc
@@ -3603,7 +3603,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000CDH   SFRSYM    DATA     BYTE      SPSTAT
       000000C8H   SFRSYM    DATA     BYTE      P5
       000000C7H   SFRSYM    DATA     BYTE      IAP_CONTR
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 54
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 54
 
 
       000000C1H   SFRSYM    DATA     BYTE      WDT_CONTR
@@ -3671,7 +3671,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF6D8FH   LINE      CODE     ---       #73
       00FF6D93H   LINE      CODE     ---       #74
       00FF6D93H   LINE      CODE     ---       #75
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 55
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 55
 
 
       00FF6D98H   LINE      CODE     ---       #76
@@ -3739,7 +3739,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       ---         BLOCKEND  ---      ---       LVL=0
 
       ---         MODULE    ---      ---       sounds
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 56
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 56
 
 
       00FF994DH   PUBLIC    CODE     ---       playStartupTune?_
@@ -3807,7 +3807,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00000080H   SFRSYM    DATA     BYTE      P0
 
       00FFB051H   BLOCK     CODE     ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 57
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 57
 
 
       WR14        REGSYM    ---      WORD      ms
@@ -3875,7 +3875,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF8832H   LINE      CODE     ---       #64
       00FF883FH   LINE      CODE     ---       #65
       00FF8842H   LINE      CODE     ---       #66
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 58
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 58
 
 
       00FF884BH   LINE      CODE     ---       #67
@@ -3943,7 +3943,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF9777H   LINE      CODE     ---       #130
       00FF977EH   LINE      CODE     ---       #131
       00FF9780H   LINE      CODE     ---       #132
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 59
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 59
 
 
       ---         BLOCKEND  ---      ---       LVL=0
@@ -4011,7 +4011,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF9EE3H   LINE      CODE     ---       #190
       00FF9EEAH   LINE      CODE     ---       #191
       00FF9EEDH   LINE      CODE     ---       #192
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 60
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 60
 
 
       00FF9EF2H   LINE      CODE     ---       #193
@@ -4079,7 +4079,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000101CBH   PUBLIC    XDATA    ---       aTxBuffer
       000000FFH   SFRSYM    DATA     BYTE      RSTCFG
       000000FDH   SFRSYM    DATA     BYTE      S4CON
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 61
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 61
 
 
       000000F8H   SFRSYM    DATA     BYTE      P7
@@ -4147,7 +4147,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
 
       00FF8511H   BLOCK     CODE     ---       LVL=0
       DR0         REGSYM    ---      FLOAT     voltage
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 62
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 62
 
 
       FFFFFFF7H   STKSYM    ---      FLOAT     current
@@ -4215,7 +4215,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000D0H   SFRSYM    DATA     BYTE      PSW
       000000CEH   SFRSYM    DATA     BYTE      SPCTL
       000000CDH   SFRSYM    DATA     BYTE      SPSTAT
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 63
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 63
 
 
       000000C8H   SFRSYM    DATA     BYTE      P5
@@ -4283,7 +4283,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF6B1EH   LINE      CODE     ---       #65
       00FF6B2DH   LINE      CODE     ---       #66
       00FF6B3CH   LINE      CODE     ---       #67
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 64
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 64
 
 
       00FF6B4BH   LINE      CODE     ---       #68
@@ -4351,7 +4351,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF6CDDH   LINE      CODE     ---       #137
       00FF6CDDH   LINE      CODE     ---       #138
       00FF6CDEH   LINE      CODE     ---       #139
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 65
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 65
 
 
       00FF6CE0H   LINE      CODE     ---       #140
@@ -4419,7 +4419,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA7EEH   PUBLIC    CODE     ---       escbus_maint_request_for_me?_
       00FFA81FH   PUBLIC    CODE     ---       escbus_maint_decode_lock?_
       00FF9AFEH   PUBLIC    CODE     ---       escbus_maint_decode_hello?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 66
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 66
 
 
       00FF94BBH   PUBLIC    CODE     ---       escbus_maint_decode_enter?_
@@ -4487,7 +4487,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00000089H   SFRSYM    DATA     BYTE      TMOD
       00000088H   SFRSYM    DATA     BYTE      TCON
       00000087H   SFRSYM    DATA     BYTE      PCON
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 67
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 67
 
 
       00000080H   SFRSYM    DATA     BYTE      P0
@@ -4555,7 +4555,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF50BAH   BLOCK     CODE     NEAR LAB  LVL=1
       WR4         REGSYM    ---      WORD      want
       WR6         REGSYM    ---      WORD      got
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 68
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 68
 
 
       00000000H   STKSYM    ---      BYTE      type
@@ -4623,7 +4623,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF724CH   LINE      CODE     ---       #191
       00FF724FH   LINE      CODE     ---       #192
       00FF724FH   LINE      CODE     ---       #193
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 69
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 69
 
 
       00FF725DH   LINE      CODE     ---       #194
@@ -4691,7 +4691,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF92BFH   LINE      CODE     ---       #251
       00FF92C9H   LINE      CODE     ---       #253
       00FF92C9H   LINE      CODE     ---       #258
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 70
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 70
 
 
       00FF92D5H   LINE      CODE     ---       #259
@@ -4759,7 +4759,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFB1A1H   LINE      CODE     ---       #329
       ---         BLOCKEND  ---      ---       LVL=0
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 71
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 71
 
 
       00FFA9EEH   BLOCK     CODE     ---       LVL=0
@@ -4827,7 +4827,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       ---         BLOCKEND  ---      ---       LVL=1
       00FF874CH   LINE      CODE     ---       #390
       00FF8754H   LINE      CODE     ---       #392
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 72
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 72
 
 
       00FF8754H   LINE      CODE     ---       #398
@@ -4895,7 +4895,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FFB2D8H   BLOCK     CODE     ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 73
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 73
 
 
       R7          REGSYM    ---      BYTE      node
@@ -4963,7 +4963,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       R13         REGSYM    ---      BYTE      src
       R14         REGSYM    ---      BYTE      dst
       R15         REGSYM    ---      BYTE      self_addr
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 74
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 74
 
 
       00FFA7EEH   LINE      CODE     ---       #528
@@ -5031,7 +5031,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF94BBH   BLOCK     CODE     ---       LVL=0
       FFFFFFFDH   STKSYM    ---      ---       payload
       R7          REGSYM    ---      BYTE      len
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 75
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 75
 
 
       REG=3       REGSYM    ---      ---       out
@@ -5099,7 +5099,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF8C31H   LINE      CODE     ---       #637
       00FF8C34H   LINE      CODE     ---       #638
       00FF8C34H   LINE      CODE     ---       #639
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 76
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 76
 
 
       00FF8C3AH   LINE      CODE     ---       #640
@@ -5167,7 +5167,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF838AH   LINE      CODE     ---       #693
       ---         BLOCKEND  ---      ---       LVL=0
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 77
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 77
 
 
       00FFAEE6H   BLOCK     CODE     ---       LVL=0
@@ -5235,7 +5235,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF7066H   LINE      CODE     ---       #766
       00FF7076H   LINE      CODE     ---       #767
       00FF7086H   LINE      CODE     ---       #768
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 78
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 78
 
 
       00FF7098H   LINE      CODE     ---       #769
@@ -5303,7 +5303,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF935EH   LINE      CODE     ---       #827
       00FF9363H   LINE      CODE     ---       #828
       00FF9366H   LINE      CODE     ---       #829
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 79
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 79
 
 
       00FF9366H   LINE      CODE     ---       #830
@@ -5371,7 +5371,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF9563H   LINE      CODE     ---       #885
       00FF9563H   LINE      CODE     ---       #886
       00FF956CH   LINE      CODE     ---       #887
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 80
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 80
 
 
       00FF956FH   LINE      CODE     ---       #888
@@ -5439,7 +5439,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF8CB8H   LINE      CODE     ---       #941
       00FF8CB8H   LINE      CODE     ---       #942
       00FF8CBFH   LINE      CODE     ---       #943
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 81
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 81
 
 
       00FF8CC2H   LINE      CODE     ---       #944
@@ -5507,7 +5507,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF8450H   LINE      CODE     ---       #996
       00FF8456H   LINE      CODE     ---       #998
       00FF8456H   LINE      CODE     ---       #1001
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 82
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 82
 
 
       00FF8468H   LINE      CODE     ---       #1002
@@ -5575,7 +5575,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFAE45H   LINE      CODE     ---       #1056
       00FFAE4CH   LINE      CODE     ---       #1057
       00FFAE5EH   LINE      CODE     ---       #1058
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 83
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 83
 
 
       ---         BLOCKEND  ---      ---       LVL=0
@@ -5643,7 +5643,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000A0H   SFRSYM    DATA     BYTE      P2
       0000009DH   SFRSYM    DATA     BYTE      IRCBAND
       0000009AH   SFRSYM    DATA     BYTE      S2CON
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 84
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 84
 
 
       00000099H   SFRSYM    DATA     BYTE      SBUF
@@ -5711,7 +5711,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFB4B9H   LINE      CODE     ---       #23
       00FFB4BEH   LINE      CODE     ---       #24
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 85
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 85
 
 
 
@@ -5779,7 +5779,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF9A9FH   LINE      CODE     ---       #160
       00FF9AA5H   LINE      CODE     ---       #161
       00FF9AA9H   LINE      CODE     ---       #162
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 86
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 86
 
 
       00FF9AABH   LINE      CODE     ---       #163
@@ -5847,7 +5847,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF921CH   LINE      CODE     ---       #237
       00FF921EH   LINE      CODE     ---       #238
       00FF921FH   LINE      CODE     ---       #239
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 87
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 87
 
 
       00FF9227H   LINE      CODE     ---       #240
@@ -5915,7 +5915,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA4AFH   LINE      CODE     ---       #337
       00FFA4B2H   LINE      CODE     ---       #338
       00FFA4B2H   LINE      CODE     ---       #339
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 88
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 88
 
 
       00FFA4B6H   LINE      CODE     ---       #340
@@ -5983,7 +5983,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF8A49H   LINE      CODE     ---       #419
       00FF8A4FH   LINE      CODE     ---       #420
       00FF8A52H   LINE      CODE     ---       #423
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 89
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 89
 
 
       00FF8A52H   LINE      CODE     ---       #427
@@ -6051,7 +6051,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF80D6H   LINE      CODE     ---       #523
       00FF80D8H   LINE      CODE     ---       #524
       00FF80DAH   LINE      CODE     ---       #527
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 90
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 90
 
 
       00FF80FCH   LINE      CODE     ---       #532
@@ -6119,7 +6119,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF75A7H   BLOCK     CODE     NEAR LAB  LVL=1
       FFFFFFF8H   STKSYM    ---      ---       frame
       WR12        REGSYM    ---      INT       status
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 91
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 91
 
 
       FFFFFFF7H   STKSYM    ---      BYTE      byte
@@ -6187,7 +6187,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFB597H   LINE      CODE     ---       #961
       00FFB59BH   LINE      CODE     ---       #963
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 92
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 92
 
 
 
@@ -6255,7 +6255,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000A0H   SFRSYM    DATA     BYTE      P2
       0000009DH   SFRSYM    DATA     BYTE      IRCBAND
       0000009AH   SFRSYM    DATA     BYTE      S2CON
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 93
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 93
 
 
       00000099H   SFRSYM    DATA     BYTE      SBUF
@@ -6323,7 +6323,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA8A0H   LINE      CODE     ---       #76
       00FFA8A4H   LINE      CODE     ---       #77
       00FFA8A8H   LINE      CODE     ---       #78
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 94
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 94
 
 
       00FFA8ACH   LINE      CODE     ---       #79
@@ -6391,7 +6391,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF96E2H   LINE      CODE     ---       #156
       00FF96EFH   LINE      CODE     ---       #157
       00FF96EFH   LINE      CODE     ---       #158
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 95
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 95
 
 
       00FF96F1H   LINE      CODE     ---       #159
@@ -6459,7 +6459,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000C7H   SFRSYM    DATA     BYTE      IAP_CONTR
       000000C1H   SFRSYM    DATA     BYTE      WDT_CONTR
       000000C0H   SFRSYM    DATA     BYTE      P4
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 96
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 96
 
 
       000000BFH   SFRSYM    DATA     BYTE      P_SW4
@@ -6527,7 +6527,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFABFCH   BLOCK     CODE     NEAR LAB  LVL=1
       R7          REGSYM    ---      BYTE      index
       ---         BLOCKEND  ---      ---       LVL=1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 97
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 97
 
 
       00FFABF8H   LINE      CODE     ---       #32
@@ -6595,7 +6595,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       R11         REGSYM    ---      BYTE      request
       FFFFFFDEH   STKSYM    ---      BYTE      status
       FFFFFFDCH   STKSYM    ---      WORD      token
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 98
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 98
 
 
       FFFFFFD8H   STKSYM    ---      ---       uid
@@ -6663,7 +6663,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF8D31H   LINE      CODE     ---       #176
       00FF8D3BH   LINE      CODE     ---       #178
       00FF8D3BH   LINE      CODE     ---       #181
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 99
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 99
 
 
       00FF8D5AH   LINE      CODE     ---       #182
@@ -6731,7 +6731,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF9FFFH   LINE      CODE     ---       #271
       ---         BLOCKEND  ---      ---       LVL=0
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 100
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 100
 
 
       00FFB15CH   BLOCK     CODE     ---       LVL=0
@@ -6799,7 +6799,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF9A84H   LINE      CODE     ---       #347
       00FF9A8AH   LINE      CODE     ---       #348
       00FF9A8AH   LINE      CODE     ---       #349
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 101
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 101
 
 
       00FF9A8EH   LINE      CODE     ---       #350
@@ -6867,7 +6867,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       ---         BLOCKEND  ---      ---       LVL=1
       00FF7C47H   LINE      CODE     ---       #411
       00FF7C4FH   LINE      CODE     ---       #415
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 102
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 102
 
 
       00FF7C4FH   LINE      CODE     ---       #418
@@ -6935,7 +6935,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF813EH   BLOCK     CODE     ---       LVL=0
       FFFFFFFDH   STKSYM    ---      ---       maint
       REG=3       REGSYM    ---      ---       frame
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 103
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 103
 
 
       00FF813EH   LINE      CODE     ---       #478
@@ -7003,7 +7003,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF6870H   LINE      CODE     ---       #550
       00FF6890H   LINE      CODE     ---       #551
       00FF6895H   LINE      CODE     ---       #552
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 104
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 104
 
 
       00FF6895H   LINE      CODE     ---       #555
@@ -7071,7 +7071,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       FFFFFFFDH   STKSYM    ---      DWORD     now_us
       00FF8E65H   LINE      CODE     ---       #656
       00FF8E6BH   LINE      CODE     ---       #659
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 105
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 105
 
 
       00FF8E74H   LINE      CODE     ---       #660
@@ -7139,7 +7139,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000A0H   SFRSYM    DATA     BYTE      P2
       0000009DH   SFRSYM    DATA     BYTE      IRCBAND
       0000009AH   SFRSYM    DATA     BYTE      S2CON
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 106
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 106
 
 
       00000098H   SFRSYM    DATA     BYTE      SCON
@@ -7207,7 +7207,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       FFFFFFFDH   STKSYM    ---      ---       mailbox
       REG=3       REGSYM    ---      ---       raw
       R11         REGSYM    ---      BYTE      capacity
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 107
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 107
 
 
       00FF85D7H   BLOCK     CODE     NEAR LAB  LVL=1
@@ -7275,7 +7275,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF7F41H   LINE      CODE     ---       #129
       00FF7F44H   LINE      CODE     ---       #130
       00FF7F44H   LINE      CODE     ---       #131
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 108
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 108
 
 
       00FF7F4BH   LINE      CODE     ---       #133
@@ -7343,7 +7343,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA454H   LINE      CODE     ---       #203
       00FFA454H   LINE      CODE     ---       #204
       00FFA456H   LINE      CODE     ---       #205
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 109
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 109
 
 
       00FFA470H   LINE      CODE     ---       #206
@@ -7411,7 +7411,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000A2H   SFRSYM    DATA     BYTE      P_SW1
       000000A0H   SFRSYM    DATA     BYTE      P2
       0000009DH   SFRSYM    DATA     BYTE      IRCBAND
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 110
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 110
 
 
       0000009AH   SFRSYM    DATA     BYTE      S2CON
@@ -7479,7 +7479,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA693H   LINE      CODE     ---       #74
       00FFA69FH   LINE      CODE     ---       #75
       00FFA6A1H   LINE      CODE     ---       #76
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 111
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 111
 
 
       00FFA6A1H   LINE      CODE     ---       #78
@@ -7547,7 +7547,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF7E22H   LINE      CODE     ---       #134
       00FF7E26H   LINE      CODE     ---       #135
       00FF7E26H   LINE      CODE     ---       #141
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 112
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 112
 
 
       00FF7E43H   LINE      CODE     ---       #145
@@ -7615,7 +7615,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA767H   LINE      CODE     ---       #265
       00FFA769H   LINE      CODE     ---       #266
       00FFA769H   LINE      CODE     ---       #268
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 113
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 113
 
 
       00FFA76BH   LINE      CODE     ---       #271
@@ -7683,7 +7683,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF9C1EH   LINE      CODE     ---       #339
       00FF9C20H   LINE      CODE     ---       #340
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 114
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 114
 
 
 
@@ -7751,7 +7751,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000ECH   SFRSYM    DATA     BYTE      CCAP2L
       000000FDH   SFRSYM    DATA     BYTE      CCAP3H
       000000EDH   SFRSYM    DATA     BYTE      CCAP3L
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 115
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 115
 
 
       000000FEH   SFRSYM    DATA     BYTE      CCAP4H
@@ -7819,7 +7819,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000D1H   SFRSYM    DATA     BYTE      PSW1
       000000B8H.1 SFRSYM    DATA     BIT       PT0
       000000B8H.3 SFRSYM    DATA     BIT       PT1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 116
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 116
 
 
       000000B8H.5 SFRSYM    DATA     BIT       PT2
@@ -7887,7 +7887,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00000003H   SYMBOL    NUMBER   ---       WSA
       00000003H   SYMBOL    NUMBER   ---       WSB
       00000001H   SYMBOL    NUMBER   ---       XALE
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 117
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 117
 
 
       00000000H   SYMBOL    NUMBER   ---       XBPSTACK
@@ -7955,7 +7955,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000A0H   SFRSYM    DATA     BYTE      P2
       0000009DH   SFRSYM    DATA     BYTE      IRCBAND
       0000009AH   SFRSYM    DATA     BYTE      S2CON
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 118
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 118
 
 
       00000098H   SFRSYM    DATA     BYTE      SCON
@@ -8023,7 +8023,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00000020H.3 PUBLIC    BIT      BIT       prop_brake_active
       00000020H.4 PUBLIC    BIT      BIT       old_routine
       00000020H.5 PUBLIC    BIT      BIT       zcfound
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 119
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 119
 
 
       00000020H.6 PUBLIC    BIT      BIT       do_once_sinemode
@@ -8091,7 +8091,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00000266H   PUBLIC    EDATA    WORD      low_cell_volt_cutoff
       00000268H   PUBLIC    EDATA    WORD      throttle_max_at_low_rpm
       0000026AH   PUBLIC    EDATA    WORD      throttle_max_at_high_rpm
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 120
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 120
 
 
       0000026CH   PUBLIC    EDATA    WORD      low_rpm_level
@@ -8159,7 +8159,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00000090H   SFRSYM    DATA     BYTE      P1
       0000008FH   SFRSYM    DATA     BYTE      INTCLKO
       0000008EH   SFRSYM    DATA     BYTE      AUXR
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 121
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 121
 
 
       00000089H   SFRSYM    DATA     BYTE      TMOD
@@ -8227,7 +8227,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF78FEH   LINE      CODE     ---       #125
       00FF7902H   LINE      CODE     ---       #126
       00FF7905H   LINE      CODE     ---       #128
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 122
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 122
 
 
       00FF7917H   LINE      CODE     ---       #129
@@ -8295,7 +8295,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF6609H   LINE      CODE     ---       #204
       00FF6609H   LINE      CODE     ---       #206
       00FF660BH   LINE      CODE     ---       #207
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 123
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 123
 
 
       00FF6613H   LINE      CODE     ---       #208
@@ -8363,7 +8363,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF67C0H   LINE      CODE     ---       #312
       00FF67C0H   LINE      CODE     ---       #313
       00FF67C2H   LINE      CODE     ---       #314
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 124
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 124
 
 
       00FF67C4H   LINE      CODE     ---       #316
@@ -8431,7 +8431,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFB619H   PUBLIC    CODE     ---       enableHalfTransferInt?_
       00000020H.7 PUBLIC    BIT      BIT       servoPwm
       00000021H.0 PUBLIC    BIT      BIT       ushot
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 125
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 125
 
 
       00000021H.1 PUBLIC    BIT      BIT       inputSet
@@ -8499,7 +8499,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00000097H   SFRSYM    DATA     BYTE      AUXR2
       00000090H.1 SFRSYM    DATA     BIT       P11
       00000090H   SFRSYM    DATA     BYTE      P1
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 126
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 126
 
 
       0000008FH   SFRSYM    DATA     BYTE      INTCLKO
@@ -8567,7 +8567,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF7A22H   LINE      CODE     ---       #100
       00FF7A22H   LINE      CODE     ---       #101
       00FF7A3BH   LINE      CODE     ---       #102
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 127
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 127
 
 
       00FF7A4EH   LINE      CODE     ---       #103
@@ -8635,7 +8635,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF5393H   LINE      CODE     ---       #172
       00FF5393H   LINE      CODE     ---       #173
       00FF53BAH   LINE      CODE     ---       #174
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 128
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 128
 
 
       00FF53BAH   LINE      CODE     ---       #175
@@ -8703,7 +8703,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF559EH   LINE      CODE     ---       #251
       00FF55A8H   LINE      CODE     ---       #252
       00FF55AEH   LINE      CODE     ---       #253
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 129
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 129
 
 
       00FF55AEH   LINE      CODE     ---       #254
@@ -8771,7 +8771,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF57DCH   LINE      CODE     ---       #339
       00FF57DCH   LINE      CODE     ---       #340
       00FF57DFH   LINE      CODE     ---       #341
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 130
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 130
 
 
       00FF57E1H   LINE      CODE     ---       #342
@@ -8839,7 +8839,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF5944H   LINE      CODE     ---       #416
       00FF5944H   LINE      CODE     ---       #417
       00FF5950H   LINE      CODE     ---       #418
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 131
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 131
 
 
       00FF5954H   LINE      CODE     ---       #419
@@ -8907,7 +8907,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000F4H   SFRSYM    DATA     BYTE      USBCON
       000000EFH.5 SFRSYM    DATA     BIT       INT3IF
       000000EFH   SFRSYM    DATA     BYTE      AUXINTIF
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 132
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 132
 
 
       000000EEH   SFRSYM    DATA     BYTE      IP3H
@@ -8975,7 +8975,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00000093H   SFRSYM    DATA     BYTE      P0M1
       00000090H   SFRSYM    DATA     BYTE      P1
       0000008FH.5 SFRSYM    DATA     BIT       EX3
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 133
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 133
 
 
       0000008FH   SFRSYM    DATA     BYTE      INTCLKO
@@ -9043,7 +9043,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
 
       00FF8B59H   BLOCK     CODE     ---       LVL=0
       00FF8B59H   LINE      CODE     ---       #123
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 134
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 134
 
 
       00FF8B59H   LINE      CODE     ---       #125
@@ -9111,7 +9111,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FF7DA8H   LINE      CODE     ---       #227
       00FF7DAEH   LINE      CODE     ---       #229
       00FF7DB3H   LINE      CODE     ---       #230
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 135
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 135
 
 
       00FF7DB7H   LINE      CODE     ---       #231
@@ -9179,7 +9179,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFAF78H   LINE      CODE     ---       #294
       00FFAF84H   LINE      CODE     ---       #295
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 136
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 136
 
 
 
@@ -9247,7 +9247,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFAEC2H   LINE      CODE     ---       #349
       00FFAEC4H   LINE      CODE     ---       #350
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 137
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 137
 
 
 
@@ -9315,7 +9315,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000E6H   SFRSYM    DATA     BYTE      CMPCR1
       000000DFH   SFRSYM    DATA     BYTE      IP3
       000000DEH   SFRSYM    DATA     BYTE      ADCCFG
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 138
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 138
 
 
       000000DDH   SFRSYM    DATA     BYTE      T4T3M
@@ -9383,7 +9383,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFAA48H   LINE      CODE     ---       #41
       00FFAA48H   LINE      CODE     ---       #42
       00FFAA48H   LINE      CODE     ---       #44
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 139
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 139
 
 
       00FFAA4CH   LINE      CODE     ---       #45
@@ -9451,7 +9451,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA966H   LINE      CODE     ---       #105
       00FFA966H   LINE      CODE     ---       #107
       00FFA96AH   LINE      CODE     ---       #108
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 140
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 140
 
 
       00FFA970H   LINE      CODE     ---       #109
@@ -9519,7 +9519,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFAEC5H   LINE      CODE     ---       #166
       00FFAEC5H   LINE      CODE     ---       #168
       00FFAEC9H   LINE      CODE     ---       #169
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 141
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 141
 
 
       00FFAECFH   LINE      CODE     ---       #170
@@ -9587,7 +9587,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       0000009AH   SFRSYM    DATA     BYTE      S2CON
       00000098H   SFRSYM    DATA     BYTE      SCON
       00000097H   SFRSYM    DATA     BYTE      AUXR2
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 142
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 142
 
 
       00000090H   SFRSYM    DATA     BYTE      P1
@@ -9655,7 +9655,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000CEH   SFRSYM    DATA     BYTE      SPCTL
       000000CDH   SFRSYM    DATA     BYTE      SPSTAT
       000000C8H   SFRSYM    DATA     BYTE      P5
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 143
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 143
 
 
       000000C7H   SFRSYM    DATA     BYTE      IAP_CONTR
@@ -9723,7 +9723,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       WR8         REGSYM    ---      WORD      time
       00FFB33EH   LINE      CODE     ---       #31
       00FFB340H   LINE      CODE     ---       #32
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 144
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 144
 
 
       00FFB346H   LINE      CODE     ---       #33
@@ -9791,7 +9791,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       000000AFH   SFRSYM    DATA     BYTE      IE2
       000000ACH   SFRSYM    DATA     BYTE      S3CON
       000000ABH   SFRSYM    DATA     BYTE      WKTCH
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 145
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 145
 
 
       000000A8H   SFRSYM    DATA     BYTE      IE
@@ -9859,7 +9859,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFA789H   PUBLIC    CODE     ---       UART1_Init?_
       00FFB143H   PUBLIC    CODE     ---       escbusUartRxStart?_
       00FFAF46H   PUBLIC    CODE     ---       escbusUartRxOverflow?_
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 146
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 146
 
 
       00FFB4F3H   PUBLIC    CODE     ---       escbusUartRxRead?_
@@ -9927,7 +9927,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
 
       00FFB500H   BLOCK     CODE     ---       LVL=0
       REG=0       REGSYM    ---      ---       ring
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 147
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 147
 
 
       00FFB500H   LINE      CODE     ---       #19
@@ -9995,7 +9995,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
 
       00FFB4F3H   BLOCK     CODE     ---       LVL=0
       REG=0       REGSYM    ---      ---       byte
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 148
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 148
 
 
       00FFB4F3H   LINE      CODE     ---       #30
@@ -10063,7 +10063,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFB558H   LINE      CODE     ---       #31
       00FFB55BH   LINE      CODE     ---       #32
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 149
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 149
 
 
 
@@ -10131,7 +10131,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00000020H   SYMBOL    NUMBER   ---       DMA_FPSQRT
       00000033H   SYMBOL    NUMBER   ---       DMA_FPSRR
       00000034H   SYMBOL    NUMBER   ---       DMA_FPSRW
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 150
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 150
 
 
       0000001DH   SYMBOL    NUMBER   ---       DMA_FPSUB
@@ -10199,7 +10199,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFB5DEH   LINE      CODE     ---       #174
       00FFB5E1H   LINE      CODE     ---       #175
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 151
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 151
 
 
 
@@ -10267,7 +10267,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
       00FFB586H   LINE      CODE     ---       #312
       00FFB589H   LINE      CODE     ---       #313
       00FFB58BH   LINE      CODE     ---       #314
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 152
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 152
 
 
       ---         BLOCKEND  ---      ---       LVL=0
@@ -10335,7 +10335,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    telem_UART_Init?_/kiss_telemetry
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 153
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 153
 
 
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
@@ -10403,7 +10403,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
 
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    escbusAppLastSeq?_/escbus_app
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 154
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 154
 
 
 
@@ -10471,7 +10471,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
     NAME:    twoChannelReverse?_/phaseouts
 
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 155
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 155
 
 
     NAME:    TMR1_RELOAD?_/mcu
@@ -10539,7 +10539,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\AI8051U_BootAppFlight (main)
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    FPCRR/AI8051U_32_TFPU
 
-L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:03:18  PAGE 156
+L251 LINKER/LOCATER V4.66.93.0                                                        11/29/2026  22:23:48  PAGE 156
 
 
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
