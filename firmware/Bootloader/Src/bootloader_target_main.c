@@ -275,7 +275,7 @@ void main(void)
             RI = 0u;
             last_byte_us = now_us;
             (void)bootloader_runtime_feed_byte(&bootloaderTargetRuntime, byte,
-                                              now_us);
+                                               now_us);
             continue;
         }
         /* Everything below costs microseconds, so run it only every eighth
@@ -312,6 +312,14 @@ void main(void)
         }
         polled_us = now_us;
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
+        /* Bench diagnostic only: steady lamp means no byte has ever arrived on
+         * the bus; a ~7.6 Hz blink means bytes are arriving and the RX path is
+         * alive, so a missing answer is a decode or a TX fault instead.  The
+         * phase comes straight from the microsecond counter, which keeps this
+         * inside the loader's remaining window without new variables. */
+        if (last_byte_us != 0ul) {
+            P41 = (uint8_t)((now_us >> 16) & 1ul);
+        }
         /* A refused or ignored maintenance frame is reported as a counted
          * blink: with the bus itself under test there is no other channel that
          * does not need the flight controller to relay it. */
