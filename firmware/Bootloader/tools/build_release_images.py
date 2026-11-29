@@ -860,7 +860,7 @@ def write_node_provenance(directory: str, node: int, entries: list) -> None:
         "checks": _layout_checks(),
         "fixed_node": {
             "define": "%s=%d" % (FIXED_NODE_DEFINE, node),
-            "note": ("compile-time address: the loader and the BootApps answer "
+            "note": ("compile-time address: the loader and the BootApp answer "
                      "as this node from reset; the identity page at "
                      "0x00FFFA00 is never read and no PROV_ASSIGN is needed"),
         },
