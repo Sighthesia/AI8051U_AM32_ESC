@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
-"""Build and verify the release images: one loader and two BootApps.
+"""Build and verify the release images: one loader and one BootApp.
 
 What it produces
 ----------------
     firmware/Bootloader/release/bootloader.hex            (+ .map)
     firmware/Bootloader/release/bootloader_diag.hex       (+ .map, --diag)
-    firmware/BootApp/release/safe/bootapp_safe.hex        (+ .map)
-    firmware/BootApp/release/bench/bootapp_bench.hex      (+ .map)
+    firmware/BootApp/release/bootapp_flight.hex           (+ .map)
 
     with --node N (one directory per node, nothing else is written):
     firmware/release/node<N>/bootloader_node<N>.hex        (+ .map)
-    firmware/release/node<N>/bootapp_safe_node<N>.hex      (+ .map)
-    firmware/release/node<N>/bootapp_bench_node<N>.hex     (+ .map)
-    firmware/release/node<N>/install_node<N>.hex           loader + safe app + manifest
+    firmware/release/node<N>/bootapp_flight_node<N>.hex    (+ .map)
+    firmware/release/node<N>/install_node<N>.hex           loader + flight app + manifest
 
 Each directory also gets ``SHA256SUMS`` and ``provenance.json``.  Without
 ``--node`` these are **universal** images: one file per profile, flashed onto
@@ -21,7 +19,7 @@ every node, with the address taken from the 16-byte "ESCN" record at
 ISP of the program area, so the same HEX turns into node 1..6 through
 ``PROV_ASSIGN`` on the bench (``docs/ESC_BUS_PROTOCOL.md`` §6.5).
 
-``--node N`` is the other half of that choice: the loader and the BootApps are
+``--node N`` is the other half of that choice: the loader and the BootApp are
 compiled with ``ESCBUS_FIXED_NODE=N``, so they answer as node N from reset and
 never read the identity page (see ``firmware/Inc/esc_node_config.h``).  One
 image per node, selected by the operator, with no provisioning step at all.
@@ -31,14 +29,17 @@ image per node, selected by the operator, with no provisioning step at all.
   mailbox and stub, the R2 trampoline table, the node-identity record and the
   update stack (``escupdate_protocol.c``, ``escupdate_maint.c``,
   ``escupdate_maint_adapter.c``, ``escbus.c``, ``esc_node_config.c``).
-* **safe BootApp** -- the full AM32 application relocated to
+* **flight BootApp** -- the full AM32 application relocated to
   ``ESCUPDATE_APP_ORIGIN`` with the ESC Bus parser, the CN3.2 receive route and
-  the running-application maintenance entry, but with
-  ``DIRECT_APP_MOTOR_ENABLE_ACK`` left at its default 0, so ``main()`` stays in
-  ``directAppSafeIdleLoop()`` and never enables the bridge.
-* **bench BootApp** -- same, plus ``build_variants.py``'s ``BASE`` defines, so
-  the bench 10 % duty ceiling (``BENCH_DUTY_CEILING`` 200 in
-  ``firmware/Src/bench_run.c``) is preserved.  Nothing here raises it.
+  the running-application maintenance entry.  This is the only BootApp profile:
+  the power stage is enabled and throttle/arming come from the ESC Bus CTRL
+  frame (``firmware/Src/escbus_app.c``).  There is no bench harness in the
+  image -- no ``DIRECT_APP_BENCH_RUN``, no fixed throttle, no
+  ``BENCH_DUTY_CEILING`` 10 % clamp.  ``DIRECT_APP_MOTOR_ENABLE_ACK=1`` and the
+  four ``*_CLOSED`` declarations are the acknowledgements
+  ``directAppMotorEnablePermitted()`` reads; ``main()`` still forces the
+  disarmed state first, and ``armed`` is only set after one second of zero
+  throttle from the bus.
 * **diag loader** (``--diag`` only, never part of a default run) -- a
   diagnostic-only reduction of the loader: ``bootloader_diag_main.c`` plus the
   hardware backend, the validation clock/timer helpers, the node identity
@@ -69,9 +70,9 @@ recorded in ``provenance.json``; the raw log is never written anywhere.
 Usage
 -----
     python3 firmware/Bootloader/tools/build_release_images.py
-    python3 firmware/Bootloader/tools/build_release_images.py --only safe
+    python3 firmware/Bootloader/tools/build_release_images.py --only flight
     python3 firmware/Bootloader/tools/build_release_images.py --node 3
-    python3 firmware/Bootloader/tools/build_release_images.py --node 3 --only loader --only safe
+    python3 firmware/Bootloader/tools/build_release_images.py --node 3 --only loader --only flight
     python3 firmware/Bootloader/tools/build_release_images.py --diag
 
 Host-only build script: no ISP, no serial port, no hardware and no flashing.
@@ -96,8 +97,6 @@ REPO = os.path.dirname(FW)
 
 BOOTLOADER_RELEASE = os.path.join(BOOTLOADER_DIR, "release")
 BOOTAPP_RELEASE = os.path.join(FW, "BootApp", "release")
-SAFE_RELEASE = os.path.join(BOOTAPP_RELEASE, "safe")
-BENCH_RELEASE = os.path.join(BOOTAPP_RELEASE, "bench")
 # Per-node images get one directory each, so a --node run can never overwrite a
 # universal image or its SHA256SUMS/provenance.json.
 NODE_RELEASE_ROOT = os.path.join(FW, "release")
@@ -124,8 +123,7 @@ RESET_BYTES = 3
 
 # One image per profile.  The name is the file stem; nothing here is per-node.
 LOADER_BASE = "bootloader"
-SAFE_BASE = "bootapp_safe"
-BENCH_BASE = "bootapp_bench"
+FLIGHT_BASE = "bootapp_flight"
 
 # A pinned build answers as this node and never reads the identity page.  0 is
 # the "unassigned" state, never a pin; esc_node_config.h refuses anything
@@ -135,9 +133,11 @@ NODE_LAST = 6
 FIXED_NODE_DEFINE = "ESCBUS_FIXED_NODE"
 
 # Files this script used to emit and no longer does.  Removed before a build so
-# a stale per-node image cannot be mistaken for this profile.
-OBSOLETE_IMAGE_PATTERNS = re.compile(r"^(bootloader|bootapp_(?:safe|bench))"
-                                     r"(?:_node[1-6])?\.(?:hex|map)$")
+# a stale per-node image or a removed BootApp profile cannot be mistaken for
+# the single flight image this script now produces.
+OBSOLETE_IMAGE_PATTERNS = re.compile(
+    r"^(?:bootloader_node[1-6]"
+    r"|bootapp_(?:safe|bench)(?:_node[1-6])?)\.(?:hex|map)$")
 
 
 def node_release_dir(node: int) -> str:
@@ -239,17 +239,36 @@ BOOTAPP_ESC_DEFINES = (
     "ESC_BUS_BOOTAPP_MAINT=1",
 )
 
-# `build_variants.py`'s BASE: the bench shape.  It carries
-# DIRECT_APP_MOTOR_ENABLE_ACK=1 and the four closed blockers, and it does not
-# touch BENCH_DUTY_CEILING, so the 10 % cap in bench_run.c still applies.
-BENCH_BASE_DEFINES = [
-    "DIRECT_APP_BENCH_RUN=1",
+# The motor-path acknowledgements ``directAppMotorEnablePermitted()`` reads.
+# These are not bench switches: every one of them must be true for ``main()``
+# to leave ``directAppSafeIdleLoop()``, and each is a declaration about the
+# image, not a substitute for the runtime gate (the gate still runs).
+#   DIRECT_APP_MOTOR_ENABLE_ACK  master acknowledgement; without it the gate
+#                                refuses regardless of the four below.
+#   DIRECT_APP_B2_CLOCK_CLOSED   the firmware-programmed 40 MHz HIRC is the
+#                                clock this image runs on (24 kHz PWM, 500 kbaud
+#                                UART1, TMR3 delays).  It is a risk
+#                                acknowledgement: the frequency has not been
+#                                measured on hardware.
+#   DIRECT_APP_B3_INPUT_CLOSED   a throttle input exists.  In this image it is
+#                                the ESC Bus CTRL frame on CN3.2, not a PWM
+#                                capture pin.
+#   DIRECT_APP_B4_CURRENT_CLOSED current sense is not a calibrated protection.
+#                                Closing it accepts running without one; the
+#                                image does not enable the current limiter.
+#   DIRECT_APP_B5_CN3_CLOSED     the shared CN3 control protocol exists.  Here
+#                                it is ESC Bus: CTRL on P1.6, maintenance on
+#                                P1.7, parsed by ``escbus_app.c``.
+# There is deliberately no DIRECT_APP_BENCH_RUN here: that define pulls in
+# ``firmware/Src/bench_run.c``, which publishes a fixed throttle and clamps
+# the duty cycle to BENCH_DUTY_CEILING.
+BOOTAPP_FLIGHT_DEFINES = (
     "DIRECT_APP_MOTOR_ENABLE_ACK=1",
     "DIRECT_APP_B2_CLOCK_CLOSED=1",
     "DIRECT_APP_B3_INPUT_CLOSED=1",
     "DIRECT_APP_B4_CURRENT_CLOSED=1",
     "DIRECT_APP_B5_CN3_CLOSED=1",
-]
+)
 
 # Licence material must never be written to a file or echoed.  The patterns are
 # deliberately narrow: they only match the shapes a toolchain licence banner
@@ -428,22 +447,20 @@ def diag_project_text() -> str:
                                        LOADER_INCLUDES, DIAG_SOURCES, False)
 
 
-def bootapp_project_text(bench: bool, node=None) -> str:
-    """A product BootApp project: the DirectApp target relocated to 0xFF5000."""
+def bootapp_project_text(node=None) -> str:
+    """The flight BootApp project: the DirectApp target at 0xFF5000."""
     with open(DIRECTAPP_PROJECT, encoding="utf-8", errors="replace") as handle:
         text = handle.read()
     text = _first_target_only(text, "<TargetName>BenchRun</TargetName>")
 
-    name = "BootAppBench" if bench else "BootAppSafe"
+    name = "BootAppFlight"
     # No ESC_BUS_NODE_ADDRESS either: the BootApp reads the identity page at
     # 0x00FFFA00 (esc_node_config_load) and every node address it puts on the
     # wire comes from there.  With --node N that read returns N, because the
     # same define is passed to this build and compiles the pinned half instead.
-    defines = list(BOOTAPP_ESC_DEFINES)
+    defines = list(BOOTAPP_ESC_DEFINES) + list(BOOTAPP_FLIGHT_DEFINES)
     if node is not None:
         defines.append("%s=%d" % (FIXED_NODE_DEFINE, node))
-    if bench:
-        defines = BENCH_BASE_DEFINES + defines
 
     text = _replace_once(text, "<TargetName>DirectApp</TargetName>",
                          "<TargetName>%s</TargetName>" % name, "BootApp target")
@@ -866,8 +883,19 @@ def _merge_existing_entries(directory: str, keep: list) -> list:
     except (ValueError, OSError):
         return []
     names = {entry["hex"] for entry in keep}
-    return [item for item in document.get("images", [])
-            if isinstance(item, dict) and item.get("hex") not in names]
+    merged = []
+    for item in document.get("images", []):
+        if not isinstance(item, dict) or item.get("hex") in names:
+            continue
+        # An entry whose file no longer exists is stale, not evidence: this is
+        # what removes the deleted safe/bench images from an older
+        # provenance.json instead of carrying them into every later run.
+        if not isinstance(item.get("hex"), str):
+            continue
+        if not os.path.isfile(os.path.join(directory, item["hex"])):
+            continue
+        merged.append(item)
+    return merged
 
 
 def write_diag_provenance(directory: str, entry: dict) -> None:
@@ -914,7 +942,7 @@ def build_profile(work: str, kind: str, out_dir: str, node=None) -> dict:
     """Generate one project, build it, verify it and copy the artifacts out.
 
     ``node`` pins the ESC Bus address at compile time (ESCBUS_FIXED_NODE) for
-    the loader and the BootApps; ``None`` keeps the universal image that reads
+    the loader and the BootApp; ``None`` keeps the universal image that reads
     the identity page.
     """
     if kind in ("loader", "diag"):
@@ -928,10 +956,9 @@ def build_profile(work: str, kind: str, out_dir: str, node=None) -> dict:
                          None if diag else node)
         output_name = "AI8051U_" + target
     else:
-        bench = kind == "bench"
-        project_text = bootapp_project_text(bench, node)
-        target = "BootAppBench" if bench else "BootAppSafe"
-        base = node_base(BENCH_BASE if bench else SAFE_BASE, node)
+        project_text = bootapp_project_text(node)
+        target = "BootAppFlight"
+        base = node_base(FLIGHT_BASE, node)
         output_name = "AI8051U_" + target
 
     # One project directory per profile, one level below the mirrored
@@ -997,18 +1024,17 @@ def _defines_of(project_text: str) -> str:
 
 
 def remove_obsolete_images(directory: str) -> list:
-    """Delete the per-node images this script used to emit.
+    """Delete the images the removed profiles and layouts used to emit.
 
-    A stale ``bootloader_node3.hex`` next to the universal ``bootloader.hex``
-    is worse than no file at all: it invites flashing a baked-in address onto
-    the wrong board.  Only the two names this script owns are touched.
+    A stale ``bootapp_bench_node3.hex`` or ``bootloader_node3.hex`` next to the
+    current images is worse than no file at all: it invites flashing a bench
+    BootApp or a baked-in address onto the wrong board.  Only names this script
+    used to write are touched; the flight image and the universal loader stay.
     """
     removed = []
     for name in sorted(os.listdir(directory)):
         if not OBSOLETE_IMAGE_PATTERNS.match(name):
             continue
-        if "_node" not in name:
-            continue   # the universal image is about to be written
         os.remove(os.path.join(directory, name))
         removed.append(name)
     return removed
@@ -1032,7 +1058,7 @@ def _load_install_merger():
 
 def build_install_image(out_dir: str, loader_entry: dict, app_entry: dict,
                         node: int) -> dict:
-    """Merge one node's loader and safe BootApp into a single STC-ISP image."""
+    """Merge one node's loader and flight BootApp into a single STC-ISP image."""
     merger = _load_install_merger()
     install_hex = "install_node%d.hex" % node
     out_path = os.path.join(out_dir, install_hex)
@@ -1065,6 +1091,9 @@ def build_node(work: str, profiles, node: int) -> int:
     out_dir = node_release_dir(node)
     if not os.path.isdir(out_dir):
         os.makedirs(out_dir)
+    for name in remove_obsolete_images(out_dir):
+        print("removed obsolete %s" % os.path.join(
+            os.path.relpath(out_dir, REPO), name))
     entries = []
     for kind in profiles:
         print("building %s (node %d) ..." % (kind, node), end=" ", flush=True)
@@ -1081,7 +1110,7 @@ def build_node(work: str, profiles, node: int) -> int:
               % (kind, entry["hex"], os.path.relpath(out_dir, REPO)))
 
     loader_hex = node_base(LOADER_BASE, node) + ".hex"
-    app_hex = node_base(SAFE_BASE, node) + ".hex"
+    app_hex = node_base(FLIGHT_BASE, node) + ".hex"
     loader_entry = next((item for item in entries if item["hex"] == loader_hex),
                         None)
     app_entry = next((item for item in entries if item["hex"] == app_hex), None)
@@ -1099,7 +1128,7 @@ def build_node(work: str, profiles, node: int) -> int:
         # Never merge a HEX from an earlier run with one built now: a mixed pair
         # carries two different revisions and nothing in the image says so.
         print("node %d: no install image; it needs both the loader and the "
-              "safe BootApp in one run (drop --only)" % node)
+              "flight BootApp in one run (drop --only)" % node)
     return 0
 
 
@@ -1110,7 +1139,7 @@ def build_all(only, keep_work: bool, diag: bool = False, node=None) -> int:
         # the loader or a BootApp output.
         profiles = ["diag"]
     else:
-        profiles = [kind for kind in ("loader", "safe", "bench")
+        profiles = [kind for kind in ("loader", "flight")
                     if only is None or kind in only]
     work = tempfile.mkdtemp(prefix="esc_release_")
     print("work tree: %s" % work)
@@ -1121,8 +1150,7 @@ def build_all(only, keep_work: bool, diag: bool = False, node=None) -> int:
         for kind in profiles:
             out_dir = {"loader": BOOTLOADER_RELEASE,
                        "diag": BOOTLOADER_RELEASE,
-                       "safe": SAFE_RELEASE,
-                       "bench": BENCH_RELEASE}[kind]
+                       "flight": BOOTAPP_RELEASE}[kind]
             if not os.path.isdir(out_dir):
                 os.makedirs(out_dir)
             for name in remove_obsolete_images(out_dir):
@@ -1152,9 +1180,9 @@ def build_all(only, keep_work: bool, diag: bool = False, node=None) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", action="append",
-                        choices=("loader", "safe", "bench"),
-                        help="build only the named profile(s) instead of all "
-                             "three; repeat the flag to name more than one")
+                        choices=("loader", "flight"),
+                        help="build only the named profile(s) instead of both; "
+                             "repeat the flag to name more than one")
     parser.add_argument("--diag", action="store_true",
                         help="build only the diagnostic image "
                              "(release/bootloader_diag.hex); no product image "
@@ -1162,10 +1190,10 @@ def main(argv=None) -> int:
     parser.add_argument("--node", type=int, choices=range(NODE_FIRST, NODE_LAST + 1),
                         metavar="{%d..%d}" % (NODE_FIRST, NODE_LAST),
                         help="build one node's images with ESCBUS_FIXED_NODE=N "
-                             "in the loader and the BootApps, named "
+                             "in the loader and the BootApp, named "
                              "*_nodeN.hex in release/nodeN/, plus the merged "
                              "install_nodeN.hex when both the loader and the "
-                             "safe BootApp are built")
+                             "flight BootApp are built")
     parser.add_argument("--keep-work", action="store_true",
                         help="keep the temporary build tree")
     args = parser.parse_args(argv)

@@ -462,17 +462,9 @@ uint8_t directAppBenchEnsureSettings(void)
 
 void directAppBenchReleasePwm(void)
 {
-	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
-
-	/* Same register values as the non-Direct-App branch of PWMA_Init(): six
-	 * gate pins on PWM, MOE enabled, counter running, 24 kHz.  The benchmark
-	 * gates are still low here because no channel is enabled yet (CCER=0). */
-	SET_AUTO_RELOAD_PWM(PWM_AUTORELOAD);
-	SET_PRESCALER_PWM(0);
-	PWMA_ENO = 0x3F;
-	PWMA->BKR = 0x88;
-	PWMA->CR1 = 0x81;
-	PWMA->EGR = 0x01;
+	/* One implementation of the PWM release: the flight image needs the same
+	 * register set without the bench harness, so it lives in direct_app.c. */
+	directAppEnablePwm();
 }
 
 /* ------------------------------------------------------------------------- */

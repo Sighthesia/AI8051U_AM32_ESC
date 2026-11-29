@@ -1,7 +1,7 @@
 {
  "generated_by": "firmware/Bootloader/tools/build_release_images.py",
  "toolchain": "Keil C251 V5.60 (UV4 via Wine, WINEPREFIX ~/.local/share/c251-wine)",
- "kind": "safe",
+ "kind": "flight",
  "layout": {
   "app_origin": "0xFF5000",
   "app_limit": "0xFFF600",
@@ -30,21 +30,21 @@
  },
  "images": [
   {
-   "hex": "bootapp_safe.hex",
-   "map": "bootapp_safe.map",
-   "target": "BootAppSafe",
-   "sha256": "3051415844e6dca7af0bf50c99ffa7269a718b6fcb816783a82b6b8643871797",
-   "map_sha256": "4738cf8c4aaa6f818e4fa1878137f9a1e0733e559b08c0e5be17b91b14d55518",
-   "program_size": "Program Size: data=26.5 edata+hdata=1371 xdata=497 const=2704 code=26077",
-   "code": 26077,
+   "hex": "bootapp_flight.hex",
+   "map": "bootapp_flight.map",
+   "target": "BootAppFlight",
+   "sha256": "a81ff0f44e5f9217b02792e2470fbd11defac021298d0d9261696914d6a56285",
+   "map_sha256": "c0dbe6d415b6177b8bf0398ebb88dcdf163e50d84ee0b111463b42be0cec11d9",
+   "program_size": "Program Size: data=26.5 edata+hdata=1371 xdata=497 const=2704 code=26139",
+   "code": 26139,
    "const": 2704,
-   "warnings": 177,
-   "defines": "ESC_BUS_ENABLED=1,ESC_BUS_P16_RX=1,ESC_BUS_BOOTAPP_MAINT=1",
-   "highest_address": "0xFFC06C",
+   "warnings": 174,
+   "defines": "ESC_BUS_ENABLED=1,ESC_BUS_P16_RX=1,ESC_BUS_BOOTAPP_MAINT=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1",
+   "highest_address": "0xFFC0AA",
    "entry_address": "0xFF8EF7",
-   "image_bytes": 28781,
+   "image_bytes": 28843,
    "identity_record": "41424952010001000050FF00BDD85298",
-   "sha256_of_hex": "3051415844e6dca7af0bf50c99ffa7269a718b6fcb816783a82b6b8643871797"
+   "sha256_of_hex": "a81ff0f44e5f9217b02792e2470fbd11defac021298d0d9261696914d6a56285"
   }
  ]
 }
