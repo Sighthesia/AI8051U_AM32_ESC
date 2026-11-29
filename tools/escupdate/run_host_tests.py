@@ -42,6 +42,13 @@ itself with a RAM flash fixture behind the injected
 512-byte erase boundaries, manifest invalidate/commit order, torn programs,
 failed readbacks and the zero-CRC value without touching an IAP register.
 
+The node-identity tests compile ``firmware/Src/esc_node_config.c`` for its
+encode/decode/validate half and its record-versus-page policy.  The pin tests
+compile the same file with ``-DESCBUS_FIXED_NODE=1`` .. ``=6`` and require
+``esc_node_config_load()`` to report exactly the value it was built with, then
+require ``-DESCBUS_FIXED_NODE=0`` and ``=7`` to fail to compile: the pin is a
+compile-time constant, so a compile is the only honest way to assert it.
+
 The bootloader-runtime tests compile the C251 loader engine
 (``firmware/Bootloader/Src/bootloader_runtime.c``) unchanged, with every
 hardware action injected: the RAM flash fixture is the byte source, the frame
@@ -87,6 +94,9 @@ TEST_BOOTLOADER_IAP_C = os.path.join(HERE, "test_bootloader_iap.c")
 TEST_BOOTLOADER_RUNTIME_C = os.path.join(HERE,
                                         "test_bootloader_runtime.c")
 TEST_ESC_NODE_CONFIG_C = os.path.join(HERE, "test_esc_node_config.c")
+TEST_ESC_NODE_FIXED_C = os.path.join(
+    HERE, "test_esc_node_config_fixed_node.c"
+)
 SRC_C = os.path.join(REPO, "firmware", "Src", "escupdate_protocol.c")
 MAINT_C = os.path.join(REPO, "firmware", "Src", "escupdate_maint.c")
 MAINT_ADAPTER_C = os.path.join(REPO, "firmware", "Src",
@@ -189,6 +199,56 @@ def _build_and_run(cc, flags, workdir, name, test_c, extra_sources, keep,
     return ran.returncode == 0
 
 
+def _build_must_be_refused(cc, flags, workdir, define):
+    """Require one build to fail on `define` and to name the macro.
+
+    esc_node_config.h rejects a pin outside 1..6 with #error, and a preprocessor
+    rejection is the only thing that can be asserted about it from the host: a
+    build that succeeds would mean the guard was lost.
+    """
+    out = os.path.join(workdir, "refused_probe.o")
+    command = [cc] + flags + [define, "-I", INC, "-c", ESC_NODE_CONFIG_C,
+                              "-o", out]
+    print(" ".join(command))
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode == 0:
+        print("\n%s compiled; esc_node_config.h must refuse it" % define)
+        return False
+    combined = (result.stderr or "") + (result.stdout or "")
+    if "ESCBUS_FIXED_NODE" not in combined:
+        print("\n%s failed without naming ESCBUS_FIXED_NODE:\n%s"
+              % (define, combined))
+        return False
+    print("%s refused by esc_node_config.h" % define)
+    return True
+
+
+def _run_fixed_node_tests(cc, flags, workdir, keep):
+    """Assert the compile-time node pin, once per build of the same source.
+
+    Seven builds: no define (the universal image), then 1..6.  Each must pass
+    its own assertions, which are about the value *that* build reports.  Two
+    more builds must be refused: node 0 is the "unassigned" state, never a pin,
+    and 7 is outside the ESC Bus address range.
+    """
+    for node in (None, 1, 2, 3, 4, 5, 6):
+        if node is None:
+            name = "test_esc_node_config_fixed_node"
+            pinned = []
+        else:
+            name = "test_esc_node_config_fixed_node_node%d" % node
+            pinned = ["-DESCBUS_FIXED_NODE=%d" % node]
+        if not _build_and_run(cc, flags + pinned, workdir, name,
+                              TEST_ESC_NODE_FIXED_C, [ESC_NODE_CONFIG_C],
+                              keep):
+            return False
+    for node in (0, 7):
+        if not _build_must_be_refused(cc, flags, workdir,
+                                      "-DESCBUS_FIXED_NODE=%d" % node):
+            return False
+    return True
+
+
 def _checked_layout(cc, flags, workdir):
     """Compile the header probe and compare it with Task 2a constants."""
     probe_c = os.path.join(workdir, "layout_probe.c")
@@ -238,7 +298,7 @@ def main() -> int:
                  TEST_LOADER_TRANSACTION_C, TEST_BOOTAPP_MAINT_C,
                  TEST_BOOTAPP_RUNTIME_MAINT_C,
                  TEST_BOOTLOADER_IAP_C, TEST_BOOTLOADER_RUNTIME_C,
-                 TEST_ESC_NODE_CONFIG_C, SRC_C,
+                 TEST_ESC_NODE_CONFIG_C, TEST_ESC_NODE_FIXED_C, SRC_C,
                  MAINT_C, MAINT_ADAPTER_C, ESCBUS_C, IAP_MODEL_C,
                  LOADER_TRANSACTION_C, BOOT_WINDOW_C, BOOTAPP_MAINT_C,
                  BOOTAPP_RUNTIME_MAINT_C,
@@ -333,6 +393,8 @@ def main() -> int:
                 TEST_ESC_NODE_CONFIG_C,
                 [ESC_NODE_CONFIG_C, SRC_C, BOOTLOADER_IAP_C251_C],
                 args.keep, extra_includes=[BOOTLOADER_INC]):
+            return 1
+        if not _run_fixed_node_tests(args.cc, flags, workdir, args.keep):
             return 1
 
     return 0

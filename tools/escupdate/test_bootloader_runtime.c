@@ -31,7 +31,9 @@
  * handshake and echoes the original request SEQ; a pre-erase declaration
  * refusal costs no flash call and no session state; a post-commit readback
  * failure produces no VERIFIED answer and no transfer; ABORT leaves the outputs
- * safe and never transfers; an own-echo frame is dropped silently.
+ * safe and never transfers; an own-echo frame is dropped silently; a node that
+ * was pinned at build time answers maintenance for that node from the first
+ * frame, with no PROV exchange and no identity-page write.
  *
  * What is NOT proven and is not claimed: anything about silicon.  Page-erase
  * atomicity, program timing, endurance, retention, the diode-OR bus behaviour,
@@ -1965,6 +1967,60 @@ static void test_prov_zero_uid_is_silent(void)
     CHECK_U8(runtime.local_node, ESC_NODE_UNASSIGNED);
 }
 
+/*
+ * A build with ESCBUS_FIXED_NODE=n reaches bootloader_runtime_init() with n and
+ * no PROV exchange of any kind (esc_node_config_load() returns the constant
+ * without reading the identity page).  This is the engine's half of that
+ * contract: the node is addressable from the first frame, it does not answer a
+ * sibling's frames, and nothing writes the identity page.
+ */
+static void test_fixed_node_answers_without_assign(void)
+{
+    const uint8_t fixed_node = 5u;   /* stand-in for the compile-time pin */
+    uint8_t payload[ESCBUS_MAINT_ENTER_LEN];
+    uint8_t index;
+
+    printf("-- provisioning: a fixed node answers without ASSIGN\n");
+
+    flash_reset();
+    runtime_start_node(fixed_node, 0);
+
+    /* No PROV_DISCOVER and no PROV_ASSIGN were sent: the session node is the
+     * value the build was pinned to. */
+    CHECK_U8(runtime.local_node, fixed_node);
+    CHECK_U32(prov.count, 0u);
+
+    (void)payload_lock(payload, fixed_node);
+    peer_request_to(fixed_node, ESCBUS_TYPE_MAINT_LOCK, payload,
+                    (uint8_t)ESCBUS_MAINT_LOCK_LEN);
+    CHECK_U8(reply.count, 1u);
+    CHECK_U8(reply.ack.request, ESCBUS_TYPE_MAINT_LOCK);
+    CHECK_U8(reply.ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK_U8(reply.ack.node, fixed_node);
+
+    (void)payload_enter(payload, fixed_node, local_uid, SESSION_NONCE);
+    peer_request_to(fixed_node, ESCBUS_TYPE_MAINT_ENTER, payload,
+                    (uint8_t)ESCBUS_MAINT_ENTER_LEN);
+    CHECK_U8(reply.count, 1u);
+    CHECK_U8(reply.ack.request, ESCBUS_TYPE_MAINT_ENTER);
+    CHECK_U8(reply.ack.status, ESCBUS_MAINT_STATUS_ACCEPTED);
+    CHECK(reply.ack.token != 0u);
+    CHECK_U8(reply.ack.node, fixed_node);
+
+    /* A pin narrows the address, it does not widen it: another node's unicast
+     * is not this node's request. */
+    (void)payload_lock(payload, OTHER_NODE);
+    peer_request_to(OTHER_NODE, ESCBUS_TYPE_MAINT_LOCK, payload,
+                    (uint8_t)ESCBUS_MAINT_LOCK_LEN);
+    CHECK_U16(reply.count, 0u);
+
+    /* Nothing wrote the identity page, and it is still blank. */
+    CHECK_U32(identity_save_calls, 0ul);
+    for (index = 0u; index < (uint8_t)ESC_NODE_CONFIG_RECORD_LEN; index++) {
+        CHECK_U8(identity_page[index], 0xFFu);
+    }
+}
+
 /* ---- ERASE failure step code ---- */
 
 static void test_erase_failure_step_code(void)
@@ -2138,6 +2194,7 @@ int main(void)
     test_prov_assign_needs_no_flash_write();
     test_prov_from_a_node_is_not_provisioning();
     test_prov_zero_uid_is_silent();
+    test_fixed_node_answers_without_assign();
 
     printf("\n%d checks, %d failure(s)\n", checks, failures);
     return failures != 0 ? 1 : 0;

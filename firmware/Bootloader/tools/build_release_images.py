@@ -8,12 +8,23 @@ What it produces
     firmware/BootApp/release/safe/bootapp_safe.hex        (+ .map)
     firmware/BootApp/release/bench/bootapp_bench.hex      (+ .map)
 
-Each directory also gets ``SHA256SUMS`` and ``provenance.json``.  These are
-**universal** images: one file per profile, flashed onto every node.  Nothing
-bakes a node address in at compile time.  The address lives in the 16-byte
-"ESCN" record at ``0x00FFFA00`` (``firmware/Src/esc_node_config.c``), which
-survives a full-chip ISP of the program area, so the same HEX turns into node
-1..6 through ``PROV_ASSIGN`` on the bench (``docs/ESC_BUS_PROTOCOL.md`` §6.5).
+    with --node N (one directory per node, nothing else is written):
+    firmware/release/node<N>/bootloader_node<N>.hex        (+ .map)
+    firmware/release/node<N>/bootapp_safe_node<N>.hex      (+ .map)
+    firmware/release/node<N>/bootapp_bench_node<N>.hex     (+ .map)
+    firmware/release/node<N>/install_node<N>.hex           loader + safe app + manifest
+
+Each directory also gets ``SHA256SUMS`` and ``provenance.json``.  Without
+``--node`` these are **universal** images: one file per profile, flashed onto
+every node, with the address taken from the 16-byte "ESCN" record at
+``0x00FFFA00`` (``firmware/Src/esc_node_config.c``), which survives a full-chip
+ISP of the program area, so the same HEX turns into node 1..6 through
+``PROV_ASSIGN`` on the bench (``docs/ESC_BUS_PROTOCOL.md`` §6.5).
+
+``--node N`` is the other half of that choice: the loader and the BootApps are
+compiled with ``ESCBUS_FIXED_NODE=N``, so they answer as node N from reset and
+never read the identity page (see ``firmware/Inc/esc_node_config.h``).  One
+image per node, selected by the operator, with no provisioning step at all.
 
 * **loader** -- the complete C251 bootloader: the reset entry, the runtime, the
   hardware and IAP backends, the validation/boot-window policy, the hand-off
@@ -59,6 +70,8 @@ Usage
 -----
     python3 firmware/Bootloader/tools/build_release_images.py
     python3 firmware/Bootloader/tools/build_release_images.py --only safe
+    python3 firmware/Bootloader/tools/build_release_images.py --node 3
+    python3 firmware/Bootloader/tools/build_release_images.py --node 3 --only loader --only safe
     python3 firmware/Bootloader/tools/build_release_images.py --diag
 
 Host-only build script: no ISP, no serial port, no hardware and no flashing.
@@ -85,6 +98,9 @@ BOOTLOADER_RELEASE = os.path.join(BOOTLOADER_DIR, "release")
 BOOTAPP_RELEASE = os.path.join(FW, "BootApp", "release")
 SAFE_RELEASE = os.path.join(BOOTAPP_RELEASE, "safe")
 BENCH_RELEASE = os.path.join(BOOTAPP_RELEASE, "bench")
+# Per-node images get one directory each, so a --node run can never overwrite a
+# universal image or its SHA256SUMS/provenance.json.
+NODE_RELEASE_ROOT = os.path.join(FW, "release")
 
 LOADER_PROJECT = os.path.join(BOOTLOADER_DIR, "AI8051U_Bootloader.uvproj")
 DIRECTAPP_PROJECT = os.path.join(FW, "DirectApp", "AI8051U_DirectApp.uvproj")
@@ -110,10 +126,29 @@ RESET_BYTES = 3
 LOADER_BASE = "bootloader"
 SAFE_BASE = "bootapp_safe"
 BENCH_BASE = "bootapp_bench"
+
+# A pinned build answers as this node and never reads the identity page.  0 is
+# the "unassigned" state, never a pin; esc_node_config.h refuses anything
+# outside this range at compile time.
+NODE_FIRST = 1
+NODE_LAST = 6
+FIXED_NODE_DEFINE = "ESCBUS_FIXED_NODE"
+
 # Files this script used to emit and no longer does.  Removed before a build so
 # a stale per-node image cannot be mistaken for this profile.
 OBSOLETE_IMAGE_PATTERNS = re.compile(r"^(bootloader|bootapp_(?:safe|bench))"
                                      r"(?:_node[1-6])?\.(?:hex|map)$")
+
+
+def node_release_dir(node: int) -> str:
+    """Directory holding every image of one pinned node."""
+    return os.path.join(NODE_RELEASE_ROOT, "node%d" % node)
+
+
+def node_base(base: str, node) -> str:
+    """File stem for one profile: universal, or per node with --node."""
+    return base if node is None else "%s_node%d" % (base, node)
+
 
 # ---- source sets -----------------------------------------------------------
 
@@ -123,9 +158,18 @@ OBSOLETE_IMAGE_PATTERNS = re.compile(r"^(bootloader|bootapp_(?:safe|bench))"
 # it the adapter has unresolved externals.  The receive routes and the running
 # application's maintenance entry stay off: the loader owns UART1 itself.
 #
-# There is deliberately no node define: this one image runs on node 1..6 and
-# reads its address from the identity page at 0x00FFFA00.
+# There is deliberately no node define here: this one image runs on node 1..6 and
+# reads its address from the identity page at 0x00FFFA00.  loader_defines() adds
+# ESCBUS_FIXED_NODE=N for --node runs, in addition to this list.
 LOADER_DEFINES = "ESC_BUS_ENABLED=1"
+
+
+def loader_defines(node=None) -> str:
+    """The loader's define list: universal, or pinned to `node`."""
+    if node is None:
+        return LOADER_DEFINES
+    return "%s,%s=%d" % (LOADER_DEFINES, FIXED_NODE_DEFINE, node)
+
 
 # The complete loader.  Order matters only for readability: L251 sees one
 # object list.
@@ -372,9 +416,9 @@ def _loader_shaped_project_text(target_name: str, defines: str, includes: str,
         "loader linker controls")
 
 
-def loader_project_text() -> str:
-    """The complete-loader project: one universal loader, no node define."""
-    return _loader_shaped_project_text("Bootloader", LOADER_DEFINES,
+def loader_project_text(node=None) -> str:
+    """The complete-loader project: universal, or pinned to `node`."""
+    return _loader_shaped_project_text("Bootloader", loader_defines(node),
                                        LOADER_INCLUDES, LOADER_SOURCES, True)
 
 
@@ -384,7 +428,7 @@ def diag_project_text() -> str:
                                        LOADER_INCLUDES, DIAG_SOURCES, False)
 
 
-def bootapp_project_text(bench: bool) -> str:
+def bootapp_project_text(bench: bool, node=None) -> str:
     """A product BootApp project: the DirectApp target relocated to 0xFF5000."""
     with open(DIRECTAPP_PROJECT, encoding="utf-8", errors="replace") as handle:
         text = handle.read()
@@ -393,8 +437,11 @@ def bootapp_project_text(bench: bool) -> str:
     name = "BootAppBench" if bench else "BootAppSafe"
     # No ESC_BUS_NODE_ADDRESS either: the BootApp reads the identity page at
     # 0x00FFFA00 (esc_node_config_load) and every node address it puts on the
-    # wire comes from there.
+    # wire comes from there.  With --node N that read returns N, because the
+    # same define is passed to this build and compiles the pinned half instead.
     defines = list(BOOTAPP_ESC_DEFINES)
+    if node is not None:
+        defines.append("%s=%d" % (FIXED_NODE_DEFINE, node))
     if bench:
         defines = BENCH_BASE_DEFINES + defines
 
@@ -719,9 +766,9 @@ def write_sums(directory: str) -> None:
         handle.write("\n".join(lines) + "\n")
 
 
-def write_provenance(directory: str, kind: str, entries: list,
-                     extra_checks=None) -> None:
-    checks = {
+def _layout_checks() -> dict:
+    """The per-profile check list every provenance.json carries."""
+    return {
         "loader": [
             "0 ERROR(S) in the map, no WARNING L30, no *** OVERLAP ***",
             "highest byte below 0x%06X" % APP_ORIGIN,
@@ -739,6 +786,21 @@ def write_provenance(directory: str, kind: str, entries: list,
             "highest byte below 0x%06X" % APP_LIMIT,
         ],
     }
+
+
+def _layout_block() -> dict:
+    return {
+        "app_origin": "0x%06X" % APP_ORIGIN,
+        "app_limit": "0x%06X" % APP_LIMIT,
+        "max_image_bytes": "0x%04X" % (APP_LIMIT - APP_ORIGIN),
+        "identity_offset": "0x%03X" % IDENTITY_OFFSET,
+        "identity_length": IDENTITY_LEN,
+    }
+
+
+def write_provenance(directory: str, kind: str, entries: list,
+                     extra_checks=None) -> None:
+    checks = _layout_checks()
     # Profiles that share one directory add their own check list here instead of
     # overwriting the other profile's.
     if extra_checks:
@@ -747,13 +809,7 @@ def write_provenance(directory: str, kind: str, entries: list,
         "generated_by": "firmware/Bootloader/tools/build_release_images.py",
         "toolchain": TOOLCHAIN,
         "kind": kind,
-        "layout": {
-            "app_origin": "0x%06X" % APP_ORIGIN,
-            "app_limit": "0x%06X" % APP_LIMIT,
-            "max_image_bytes": "0x%04X" % (APP_LIMIT - APP_ORIGIN),
-            "identity_offset": "0x%03X" % IDENTITY_OFFSET,
-            "identity_length": IDENTITY_LEN,
-        },
+        "layout": _layout_block(),
         "checks": checks,
         "universal_image": {
             "per_node_builds": False,
@@ -767,6 +823,51 @@ def write_provenance(directory: str, kind: str, entries: list,
               encoding="utf-8") as handle:
         json.dump(document, handle, indent=1)
         handle.write("\n")
+
+
+def write_node_provenance(directory: str, node: int, entries: list) -> None:
+    """Write the provenance of one per-node directory.
+
+    ``kind`` is ``"node"``: these images are not interchangeable with the
+    universal ones, and a flash tool that cross-checks by name must be able to
+    see which address the build was pinned to.  The node directory is written
+    from scratch on every --node run, so an entry from an earlier run of the
+    same node is replaced only when this run rebuilt that image.
+    """
+    document = {
+        "generated_by": "firmware/Bootloader/tools/build_release_images.py",
+        "toolchain": TOOLCHAIN,
+        "kind": "node",
+        "node": node,
+        "layout": _layout_block(),
+        "checks": _layout_checks(),
+        "fixed_node": {
+            "define": "%s=%d" % (FIXED_NODE_DEFINE, node),
+            "note": ("compile-time address: the loader and the BootApps answer "
+                     "as this node from reset; the identity page at "
+                     "0x00FFFA00 is never read and no PROV_ASSIGN is needed"),
+        },
+        "images": entries,
+    }
+    with open(os.path.join(directory, "provenance.json"), "w",
+              encoding="utf-8") as handle:
+        json.dump(document, handle, indent=1)
+        handle.write("\n")
+
+
+def _merge_existing_entries(directory: str, keep: list) -> list:
+    """Provenance entries already on disk that this run did not rebuild."""
+    existing_path = os.path.join(directory, "provenance.json")
+    if not os.path.isfile(existing_path):
+        return []
+    try:
+        with open(existing_path, encoding="utf-8") as handle:
+            document = json.load(handle)
+    except (ValueError, OSError):
+        return []
+    names = {entry["hex"] for entry in keep}
+    return [item for item in document.get("images", [])
+            if isinstance(item, dict) and item.get("hex") not in names]
 
 
 def write_diag_provenance(directory: str, entry: dict) -> None:
@@ -809,19 +910,28 @@ def write_diag_provenance(directory: str, entry: dict) -> None:
 # --------------------------------------------------------------------------
 # one profile
 # --------------------------------------------------------------------------
-def build_profile(work: str, kind: str, out_dir: str) -> dict:
-    """Generate one project, build it, verify it and copy the artifacts out."""
+def build_profile(work: str, kind: str, out_dir: str, node=None) -> dict:
+    """Generate one project, build it, verify it and copy the artifacts out.
+
+    ``node`` pins the ESC Bus address at compile time (ESCBUS_FIXED_NODE) for
+    the loader and the BootApps; ``None`` keeps the universal image that reads
+    the identity page.
+    """
     if kind in ("loader", "diag"):
         diag = kind == "diag"
-        project_text = diag_project_text() if diag else loader_project_text()
+        if diag:
+            project_text = diag_project_text()
+        else:
+            project_text = loader_project_text(node)
         target = DIAG_TARGET if diag else "Bootloader"
-        base = DIAG_BASE if diag else LOADER_BASE
+        base = node_base(DIAG_BASE if diag else LOADER_BASE,
+                         None if diag else node)
         output_name = "AI8051U_" + target
     else:
         bench = kind == "bench"
-        project_text = bootapp_project_text(bench)
+        project_text = bootapp_project_text(bench, node)
         target = "BootAppBench" if bench else "BootAppSafe"
-        base = BENCH_BASE if bench else SAFE_BASE
+        base = node_base(BENCH_BASE if bench else SAFE_BASE, node)
         output_name = "AI8051U_" + target
 
     # One project directory per profile, one level below the mirrored
@@ -875,6 +985,8 @@ def build_profile(work: str, kind: str, out_dir: str) -> dict:
         "warnings": bookkeeping["warnings"],
         "defines": _defines_of(project_text),
     }
+    if node is not None:
+        entry["node"] = node
     entry.update(detail)
     return entry
 
@@ -902,18 +1014,110 @@ def remove_obsolete_images(directory: str) -> list:
     return removed
 
 
-def build_all(only, keep_work: bool, diag: bool = False) -> int:
+# --------------------------------------------------------------------------
+# per-node images
+# --------------------------------------------------------------------------
+def _load_install_merger():
+    """Import ``make_install_image`` from this directory.
+
+    The merge contract (identity record, manifest bytes, window checks) lives in
+    that tool; a per-node install image is produced by running it, not by a
+    second implementation of the same record layout.
+    """
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import make_install_image
+    return make_install_image
+
+
+def build_install_image(out_dir: str, loader_entry: dict, app_entry: dict,
+                        node: int) -> dict:
+    """Merge one node's loader and safe BootApp into a single STC-ISP image."""
+    merger = _load_install_merger()
+    install_hex = "install_node%d.hex" % node
+    out_path = os.path.join(out_dir, install_hex)
+    argv = ["--loader", os.path.join(out_dir, loader_entry["hex"]),
+            "--app", os.path.join(out_dir, app_entry["hex"]),
+            "--out", out_path, "--force"]
+    try:
+        merger.main(argv)
+    except SystemExit as error:
+        raise BuildError("node %d: make_install_image refused the pair: %s"
+                         % (node, error)) from error
+    if not os.path.isfile(out_path):
+        raise BuildError("node %d: make_install_image wrote no %s"
+                         % (node, install_hex))
+    with open(out_path, "rb") as handle:
+        digest = hashlib.sha256(handle.read()).hexdigest()
+    return {
+        "hex": install_hex,
+        "node": node,
+        "loader": loader_entry["hex"],
+        "app": app_entry["hex"],
+        "loader_sha256": loader_entry["sha256"],
+        "app_sha256": app_entry["sha256"],
+        "sha256": digest,
+    }
+
+
+def build_node(work: str, profiles, node: int) -> int:
+    """Build and verify every requested image of one pinned node."""
+    out_dir = node_release_dir(node)
+    if not os.path.isdir(out_dir):
+        os.makedirs(out_dir)
+    entries = []
+    for kind in profiles:
+        print("building %s (node %d) ..." % (kind, node), end=" ", flush=True)
+        entry = build_profile(work, kind, out_dir, node)
+        print("ok  code=%d const=%d highest=%s"
+              % (entry["code"], entry["const"],
+                 entry.get("highest_address", "?")))
+        entries.append(entry)
+        write_sums(out_dir)
+        write_node_provenance(out_dir, node,
+                              entries + _merge_existing_entries(out_dir,
+                                                                entries))
+        print("%s: %s in %s"
+              % (kind, entry["hex"], os.path.relpath(out_dir, REPO)))
+
+    loader_hex = node_base(LOADER_BASE, node) + ".hex"
+    app_hex = node_base(SAFE_BASE, node) + ".hex"
+    loader_entry = next((item for item in entries if item["hex"] == loader_hex),
+                        None)
+    app_entry = next((item for item in entries if item["hex"] == app_hex), None)
+    if loader_entry is not None and app_entry is not None:
+        install = build_install_image(out_dir, loader_entry, app_entry, node)
+        entries.append(install)
+        write_sums(out_dir)
+        write_node_provenance(out_dir, node,
+                              entries + _merge_existing_entries(out_dir,
+                                                                entries))
+        print("install: %s in %s (sha256 %s)"
+              % (install["hex"], os.path.relpath(out_dir, REPO),
+                 install["sha256"]))
+    else:
+        # Never merge a HEX from an earlier run with one built now: a mixed pair
+        # carries two different revisions and nothing in the image says so.
+        print("node %d: no install image; it needs both the loader and the "
+              "safe BootApp in one run (drop --only)" % node)
+    return 0
+
+
+def build_all(only, keep_work: bool, diag: bool = False, node=None) -> int:
+    """Build the requested profiles; ``only`` is a list of kinds or None."""
     if diag:
         # --diag is a single-image run: the diagnostic build must never rewrite
         # the loader or a BootApp output.
         profiles = ["diag"]
     else:
         profiles = [kind for kind in ("loader", "safe", "bench")
-                    if only is None or only == kind]
+                    if only is None or kind in only]
     work = tempfile.mkdtemp(prefix="esc_release_")
     print("work tree: %s" % work)
     try:
         mirror_work_tree(work)
+        if node is not None:
+            return build_node(work, profiles, node)
         for kind in profiles:
             out_dir = {"loader": BOOTLOADER_RELEASE,
                        "diag": BOOTLOADER_RELEASE,
@@ -947,12 +1151,21 @@ def build_all(only, keep_work: bool, diag: bool = False) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=("loader", "safe", "bench"),
-                        help="build one profile instead of all three")
+    parser.add_argument("--only", action="append",
+                        choices=("loader", "safe", "bench"),
+                        help="build only the named profile(s) instead of all "
+                             "three; repeat the flag to name more than one")
     parser.add_argument("--diag", action="store_true",
                         help="build only the diagnostic image "
                              "(release/bootloader_diag.hex); no product image "
                              "is rebuilt")
+    parser.add_argument("--node", type=int, choices=range(NODE_FIRST, NODE_LAST + 1),
+                        metavar="{%d..%d}" % (NODE_FIRST, NODE_LAST),
+                        help="build one node's images with ESCBUS_FIXED_NODE=N "
+                             "in the loader and the BootApps, named "
+                             "*_nodeN.hex in release/nodeN/, plus the merged "
+                             "install_nodeN.hex when both the loader and the "
+                             "safe BootApp are built")
     parser.add_argument("--keep-work", action="store_true",
                         help="keep the temporary build tree")
     args = parser.parse_args(argv)
@@ -960,13 +1173,16 @@ def main(argv=None) -> int:
     if args.diag and args.only is not None:
         parser.error("--diag builds only the diagnostic image; it cannot be "
                      "combined with --only")
+    if args.diag and args.node is not None:
+        parser.error("--diag builds the diagnostic image, which has no node "
+                     "identity; it cannot be combined with --node")
 
     if not os.path.isfile(UV4):
         print("no UV4 at %s; the Keil C251 toolchain is not installed"
               % UV4, file=sys.stderr)
         return 2
     try:
-        return build_all(args.only, args.keep_work, args.diag)
+        return build_all(args.only, args.keep_work, args.diag, args.node)
     except BuildError as error:
         print("\nFAILED: %s" % error, file=sys.stderr)
         return 1

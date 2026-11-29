@@ -28,3 +28,7 @@ firmware/Bootloader/tools/__pycache__/
 firmware/Bootloader/Objects/
 firmware/Bootloader/Listings/
 firmware/Bootloader/uv4_*.log
+
+# Per-node release images (build_release_images.py --node N).  Reproducible
+# from one command; the hashes are recorded in each directory's provenance.json.
+firmware/release/
