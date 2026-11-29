@@ -350,10 +350,13 @@ Measured on the UluluDriveDayun board with the loader flashed over STC-ISP.
 - **Node ID lives in RAM only.** After any reset the ESC answers provisioning
   from `0x0E` again; a maintenance request addressed to its old node is ignored.
   `ASSIGN` must therefore follow every power cycle, not every update.
-- **`BEGIN` needs the boot window.** The application only answers maintenance
-  when it was built with `ESC_BUS_BOOTAPP_MAINT=1`, which the release BootApp
-  images have; the loader answers inside `BOOT_WINDOW_TIMEOUT_US` after reset.
-  Keeping that window at two minutes removed every "window expired" failure.
+- **The boot window is now only a boot-shim delay.** `BOOT_WINDOW_TIMEOUT_US`
+  was two minutes while a ground station still had to open a maintenance
+  session; that field-update path is retired, so the window is 2 s and the
+  loader hands off to a committed BootApp.  A node with no valid manifest
+  stays in the loader instead of booting.  The application only answers
+  maintenance when it was built with `ESC_BUS_BOOTAPP_MAINT=1`, which the
+  release BootApp images have.
 - **The maintenance stack cannot grow freely.** The loader must stay below
   `0xFF5000`; at the time of writing `code=20039` with ~270 bytes of headroom,
   so every diagnostic added for the bench has to displace something else. Two
