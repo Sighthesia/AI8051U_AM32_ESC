@@ -33,18 +33,18 @@
    "hex": "bootapp_bench.hex",
    "map": "bootapp_bench.map",
    "target": "BootAppBench",
-   "sha256": "2dbbf38fa34f6d85017a403de09e9b3e18b30fc9d4542e428f61f4cfdf594077",
-   "map_sha256": "f7059e953edfbe5948d42ea15553f0d5a9b76ead9b14e76a0d841beaf2a11781",
-   "program_size": "Program Size: data=26.5 edata+hdata=1250 xdata=497 const=2744 code=27050",
-   "code": 27050,
+   "sha256": "ae257144b4a32d47427d2c77a2ff9f8de6e85635b47bfb01ec93f4000c4f5f8e",
+   "map_sha256": "8dc084b79214b4c06ce94afe397769fcbdf946c7735883787332465b39efff57",
+   "program_size": "Program Size: data=26.5 edata+hdata=1383 xdata=497 const=2744 code=27089",
+   "code": 27089,
    "const": 2744,
    "warnings": 191,
    "defines": "DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,ESC_BUS_ENABLED=1,ESC_BUS_P16_RX=1,ESC_BUS_BOOTAPP_MAINT=1",
-   "highest_address": "0xFFC461",
+   "highest_address": "0xFFC488",
    "entry_address": "0xFF91F4",
-   "image_bytes": 29794,
+   "image_bytes": 29833,
    "identity_record": "41424952010001000050FF00BDD85298",
-   "sha256_of_hex": "2dbbf38fa34f6d85017a403de09e9b3e18b30fc9d4542e428f61f4cfdf594077"
+   "sha256_of_hex": "ae257144b4a32d47427d2c77a2ff9f8de6e85635b47bfb01ec93f4000c4f5f8e"
   }
  ]
 }
