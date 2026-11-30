@@ -450,6 +450,12 @@ void escbusAppInit(void)
                                    escbusMaintUid, &maintOps);
     }
 #endif
+#if ESC_BUS_RX_DIAG
+    /* Diagnostic build: state the interrupt enables explicitly instead of
+     * relying on whatever earlier init left behind. */
+    ES = 1;
+    EA = 1;
+#endif
 }
 
 /* --------------------------------------------------------------------------
@@ -708,8 +714,17 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
 #if ESC_BUS_RX_DIAG
 static void escbusDiagLamp(void)
 {
-    const uint16_t period = (escbusDiagCtrl != 0u) ? 300u
-                          : ((escbusDiagBytes != 0u) ? 1000u : 0u);
+    uint16_t period;
+    /* Backstop: poll the receive flag the way the loader does, so a byte is
+     * detected even when the UART interrupt is never taken.  Any single catch
+     * is enough to tell "the UART receives" from "the UART does not". */
+    if (RI != 0u) {
+        (void)SBUF;
+        RI = 0u;
+        escbusDiagBytes = 1u;
+    }
+    period = (escbusDiagCtrl != 0u) ? 300u
+           : ((escbusDiagBytes != 0u) ? 1000u : 0u);
     if (period == 0u) {
         return;
     }
