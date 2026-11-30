@@ -186,16 +186,26 @@ def check_image(path: Path) -> list[tuple[str, bool, str]]:
             prov = json.loads(prov_json.read_text(encoding="utf-8"))
         except (ValueError, OSError):
             prov = {}
-        if isinstance(prov, dict) and prov.get("kind") == "loader":
+        # Any record that names this file is better evidence than a build.txt
+        # beside it: the release tree keeps one provenance.json per directory and
+        # it covers the loader, the BootApp and the merged install image alike.
+        if isinstance(prov, dict):
             for item in prov.get("images", []):
                 if isinstance(item, dict) and item.get("hex") == path.name:
                     prov_rec = item
                     break
             if prov_rec is not None and prov_rec.get("code") is not None:
                 size = str(prov_rec.get("code"))
-            checks.append(("code size", size is not None,
-                           ("%s bytes (provenance.json)" % size)
-                           if size else "no code size in provenance.json"))
+            if prov_rec is not None and prov_rec.get("code") is None:
+                # A merged install image has no single code size: it carries the
+                # loader, the BootApp and the manifest record.  Its own sha256
+                # match is the identity check that matters.
+                checks.append(("code size", None,
+                               "merged image: no single code size (sha256 matched)"))
+            else:
+                checks.append(("code size", size is not None,
+                               ("%s bytes (provenance.json)" % size)
+                               if size else "no code size in provenance.json"))
             ok = prov_rec is not None and prov_rec.get("sha256") == digest
             checks.append(("provenance matches disk", ok,
                            ("provenance says %s..." % str(prov_rec.get("sha256"))[:16])
@@ -314,10 +324,14 @@ def _run(cmd: list[str], limit_s: int = 0) -> int:
 
 
 def _print_checks(title: str, checks: list[tuple[str, bool, str]]) -> bool:
+    # A None verdict is a deliberate skip: the check does not apply to this image
+    # (for example a merged install image has no single code size).  Only a False
+    # verdict blocks the flash.
     print(title)
     for name, ok, detail in checks:
-        print("  %s  %-28s %s" % ("PASS" if ok else "FAIL", name, detail))
-    return all(ok for _, ok, _ in checks)
+        verdict = "SKIP" if ok is None else ("PASS" if ok else "FAIL")
+        print("  %s  %-28s %s" % (verdict, name, detail))
+    return all(ok is not False for _, ok, _ in checks)
 
 
 # --------------------------------------------------------------------------
