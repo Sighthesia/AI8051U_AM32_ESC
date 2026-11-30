@@ -439,3 +439,25 @@ retransmission, so re-sending the same chunk is safe.
 The CH340 is a `/dev/ttyUSB*` device only when it is **not** attached to a
 running VM: `lsusb` shows `1a86:7523` while no `ttyUSB` node exists when its
 interface is bound to `usbfs` by libvirt passthrough.
+
+### "The ESC stopped answering" was a silent flight controller, twice
+
+Two separate week-long investigations on this bench ended at the same place: the
+ESC was fine and the flight controller had stopped transmitting.  Recorded so the
+next session starts with the measurement instead of the hypothesis.
+
+- Once it was an unfinished ESC Bus update session: `AP_ESCBase` suppresses the
+  1 kHz `CTRL` cadence while a session holds the bus, so one `BEGIN` without a
+  terminal result silences every throttle frame until the flight controller is
+  reset.  See the sibling repository's `AGENTS.md`.
+- Once it was the layout: the application lived at `0xFF5000` on the assumption
+  that this is the EEPROM data-area base, while the ISP and the vendored stcgal
+  both put `CODE` at `0xFF0000` and `EEPROM` at `0xFE0000`.  With a 44 K EEPROM
+  the code area is 20 KiB, so a write past byte 20480 was rejected (stcgal failed
+  at exactly 32.5 %) and the loader never found a valid image.  The deployed
+  firmware is now one standalone image at `0xFF0000` with EEPROM set to 0 K.
+
+The measurement that settles both in under a minute: put the scope on the
+flight controller's ESC-bus TX pin and on the ESC's TX pin at the same time.  A
+constantly high TX pin means nobody is transmitting, which no amount of
+firmware reading will tell you.
