@@ -18,10 +18,12 @@ read-range helpers only; BOOTLOADER_HOST_TEST removes the TMR0 and far-read
 half so no MCU register header is part of the host build.
 ESCUPDATE_HOST_TEST swaps the 8051 headers for ``<stdint.h>``.
 
-The BootApp window is not duplicated here: this runner imports the Task 2a
-``image_manifest`` constants and compiles a small probe against
-``escupdate_protocol.h`` to prove the C macros still equal ``APP_ORIGIN`` and
-``APP_LIMIT``.  No Intel HEX parsing lives in this directory.
+Neither window is duplicated here: this runner imports the Task 2a
+``image_manifest`` window and compiles a small probe against
+``escupdate_protocol.h``.  The header describes the archived loader's update
+window and is only required to be self-consistent; the deployed image is the
+whole code area below the settings page, so ``image_manifest`` must start at
+the code bank.  No Intel HEX parsing lives in this directory.
 
 The loader-transaction tests additionally compile
 ``tools/escupdate/loader_transaction.c``: a host-only composition of the real
@@ -250,7 +252,16 @@ def _run_fixed_node_tests(cc, flags, workdir, keep):
 
 
 def _checked_layout(cc, flags, workdir):
-    """Compile the header probe and compare it with Task 2a constants."""
+    """Compile the header probe and check both layout windows.
+
+    ``escupdate_protocol.h`` is the archived loader's update contract: its
+    window must still be internally consistent (``MAX_IMAGE_BYTES`` is
+    ``APP_LIMIT - APP_ORIGIN``), but it is no longer the window the deployed
+    image is linked into.  That image is the whole firmware, so the one thing
+    asserted about ``image_manifest`` here is that it starts at the code bank --
+    a validator still bound to the retired 0xFF5000 origin would refuse every
+    image this tree now builds.
+    """
     probe_c = os.path.join(workdir, "layout_probe.c")
     probe_bin = os.path.join(workdir, "layout_probe")
     with open(probe_c, "w", encoding="ascii") as handle:
@@ -268,19 +279,24 @@ def _checked_layout(cc, flags, workdir):
     except ValueError as error:
         raise RuntimeError("unexpected layout probe output: %r" % output) from error
 
-    manifest = _load_image_manifest()
-    expected_max = manifest.APP_LIMIT - manifest.APP_ORIGIN
-    if (origin, limit, max_image) != (manifest.APP_ORIGIN,
-                                      manifest.APP_LIMIT,
-                                      expected_max):
+    if max_image != limit - origin:
         raise RuntimeError(
-            "escupdate_protocol.h layout (0x%06X, 0x%06X, 0x%X) does not "
-            "match image_manifest.py (0x%06X, 0x%06X, 0x%X)"
-            % (origin, limit, max_image, manifest.APP_ORIGIN,
-               manifest.APP_LIMIT, expected_max)
+            "escupdate_protocol.h declares MAX_IMAGE_BYTES=0x%X but its window "
+            "0x%06X..0x%06X is 0x%X bytes" % (max_image, origin, limit,
+                                              limit - origin)
         )
-    print("layout: APP_ORIGIN=0x%06X APP_LIMIT=0x%06X max_image=0x%X "
-          "(from image_manifest.py)" % (origin, limit, max_image))
+    manifest = _load_image_manifest()
+    if manifest.APP_ORIGIN != manifest.APP_BANK:
+        raise RuntimeError(
+            "image_manifest.py APP_ORIGIN is 0x%06X, not the code bank 0x%06X: "
+            "the deployed image is the whole firmware"
+            % (manifest.APP_ORIGIN, manifest.APP_BANK)
+        )
+    print("layout: archived update window 0x%06X..0x%06X max_image=0x%X "
+          "(escupdate_protocol.h)" % (origin, limit, max_image))
+    print("layout: deployed image window 0x%06X..0x%06X max_image=0x%X "
+          "(image_manifest.py)" % (manifest.APP_ORIGIN, manifest.APP_LIMIT,
+                                   manifest.APP_LIMIT - manifest.APP_ORIGIN))
 
 
 def main() -> int:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline validation of a BootApp Intel HEX image.
+"""Offline validation of the application Intel HEX image.
 
 This module is host-only. It checks the container structure that must hold
 before a later manifest/upload step may trust an image, but it is not an
@@ -7,14 +7,13 @@ authorization check: it does not prove the complete C251 interrupt-vector
 layout or ABI, and a linker-map review is still required.  The optional
 ``expected_sha256`` identifies the exact raw file bytes; it is not a signature.
 
-The boot design splits the 64 KiB code flash as:
+The deployed floor is one self-contained application image, so the whole 64 KiB
+code flash is laid out as:
 
-    Bootloader  [0xFF0000, 0xFF5000)
-    BootApp     [0xFF5000, 0xFFF600)
-    Manifest    [0xFFF600, 0xFFF800)
-    Settings    [0xFFF800, ...)
+    Application  [0xFF0000, 0xFFF800)
+    Settings     [0xFFF800, 0xFFFA00)
 
-Only the BootApp window is accepted here.  Sparse records are allowed: the
+Only that application window is accepted here.  Sparse records are allowed: the
 normalized image starts at ``APP_ORIGIN`` and ends at the highest address that
 was explicitly written, and holes inside that span are filled with 0xFF.
 
@@ -30,11 +29,11 @@ from pathlib import Path
 APP_BANK = 0x00FF0000
 """Upper 16 address bits carried by the accepted type-04 record."""
 
-APP_ORIGIN = APP_BANK + 0x5000
-"""Reset-vector address of the BootApp."""
+APP_ORIGIN = APP_BANK
+"""Reset-vector address of the application image: the code bank itself."""
 
-APP_LIMIT = APP_BANK + 0xF600
-"""Exclusive upper bound of the BootApp window."""
+APP_LIMIT = APP_BANK + 0xF800
+"""Exclusive upper bound: the AM32 settings page (``EEPROM_START_ADD``)."""
 
 RESET_OPCODE = 0x02
 """LJMP opcode required at APP_ORIGIN."""
@@ -43,8 +42,8 @@ _APP_WINDOW_BYTES = APP_LIMIT - APP_ORIGIN
 
 # One data byte in its own record needs 13 characters plus CRLF.  The 64-byte
 # allowance covers a type-04 base record (17), EOF (13), one redundant base
-# record (17), and 17 bytes of slack.  For the current 0xA600-byte window this
-# yields MAX_HEX_FILE_BYTES == 637504.
+# record (17), and 17 bytes of slack.  For the current 0xF800-byte window this
+# yields MAX_HEX_FILE_BYTES == 952384.
 _MAX_ONE_BYTE_DATA_RECORD_BYTES = 15
 MAX_HEX_FILE_BYTES = (
     _APP_WINDOW_BYTES * _MAX_ONE_BYTE_DATA_RECORD_BYTES + 64
@@ -58,7 +57,7 @@ _EXTENDED_LINEAR_ADDRESS_RECORD = 0x04
 
 
 class ImageValidationError(ValueError):
-    """Raised when a candidate BootApp Intel HEX file is not acceptable."""
+    """Raised when a candidate application HEX file is not acceptable."""
 
 
 @dataclass(frozen=True)
@@ -71,7 +70,7 @@ class BootAppImage:
     ``image_bytes``; the HEX encoding and gap filling make them different
     identities.  ``entry_address`` is the absolute target of the reset LJMP at
     ``APP_ORIGIN``; it has already been checked to be an explicitly populated
-    byte inside the BootApp window.
+    byte inside the application window.
     """
 
     image_bytes: bytes
@@ -138,7 +137,7 @@ def _parse_record(line, line_number):
 
 
 def validate_bootapp_hex(path, *, expected_sha256=None, required_explicit=None):
-    """Validate a BootApp Intel HEX file and return an immutable image record.
+    """Validate an application Intel HEX file and return an immutable image record.
 
     Structural checks are strict: every record length and checksum must be
     correct, exactly one EOF record must terminate the file, the type-04 base
@@ -147,7 +146,7 @@ def validate_bootapp_hex(path, *, expected_sha256=None, required_explicit=None):
     order is irrelevant for data records; sparse holes are normalized to 0xFF.
 
     The reset vector must be an explicit three-byte LJMP at ``APP_ORIGIN`` whose
-    same-bank target is inside the BootApp window and is itself an explicitly
+    same-bank target is inside the application window and is itself an explicitly
     populated byte.  This does not validate the rest of the C251 vector table,
     the ABI, or whether the image should be installed.
 
@@ -224,7 +223,7 @@ def validate_bootapp_hex(path, *, expected_sha256=None, required_explicit=None):
             if start < APP_ORIGIN or end > APP_LIMIT:
                 raise ImageValidationError(
                     "line %d: data range [0x%06X, 0x%06X) is outside the "
-                    "BootApp window [0x%06X, 0x%06X)"
+                    "application window [0x%06X, 0x%06X)"
                     % (line_number, start, end, APP_ORIGIN, APP_LIMIT)
                 )
 
@@ -272,7 +271,7 @@ def validate_bootapp_hex(path, *, expected_sha256=None, required_explicit=None):
             "Intel HEX file has no extended linear address (type 04) base record"
         )
     if not saw_data:
-        raise ImageValidationError("Intel HEX file has no BootApp data records")
+        raise ImageValidationError("Intel HEX file has no application data records")
 
     reset_bytes = []
     for delta in range(3):
@@ -293,7 +292,7 @@ def validate_bootapp_hex(path, *, expected_sha256=None, required_explicit=None):
     target = APP_BANK | (reset_bytes[1] << 8) | reset_bytes[2]
     if target < APP_ORIGIN or target >= APP_LIMIT:
         raise ImageValidationError(
-            "reset LJMP target 0x%06X is outside the BootApp window "
+            "reset LJMP target 0x%06X is outside the application window "
             "[0x%06X, 0x%06X)" % (target, APP_ORIGIN, APP_LIMIT)
         )
     if target not in explicit:
@@ -321,7 +320,7 @@ def validate_bootapp_hex(path, *, expected_sha256=None, required_explicit=None):
         if required_address < APP_ORIGIN or required_end > APP_LIMIT:
             raise ImageValidationError(
                 "required_explicit region [0x%06X, 0x%06X) is outside the "
-                "BootApp window [0x%06X, 0x%06X)"
+                "application window [0x%06X, 0x%06X)"
                 % (required_address, required_end, APP_ORIGIN, APP_LIMIT)
             )
         absent = [address for address in range(required_address, required_end)

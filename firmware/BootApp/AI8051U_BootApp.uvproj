@@ -269,7 +269,7 @@
             <SizSpd>1</SizSpd>
             <AcaOpt>0</AcaOpt>
             <VariousControls>
-              <MiscControls>INTVECTOR(0x5000)</MiscControls>
+              <MiscControls>INTVECTOR(0x0)</MiscControls>
               <Define>ESC_BUS_ENABLED=1</Define>
               <Undefine></Undefine>
               <IncludePath>..\Inc;..\BootApp\Inc;..\Bootloader\Inc;..\Mcu\8051u\Inc;..\AM32Core\compat</IncludePath>
@@ -299,12 +299,12 @@
             <DisableWarningNumbers></DisableWarningNumbers>
             <LinkerCmdFile></LinkerCmdFile>
             <Assign></Assign>
-            <ReserveString>0xFF0000-0xFF4FFF,0xFFF600-0xFFFFFF</ReserveString>
+            <ReserveString>0xFFF800-0xFFFFFF</ReserveString>
             <CClasses></CClasses>
             <UserClasses></UserClasses>
             <CSection></CSection>
             <UserSection></UserSection>
-            <CodeBaseAddress>0xFF5000</CodeBaseAddress>
+            <CodeBaseAddress>0xFF0000</CodeBaseAddress>
             <XDataBaseAddress></XDataBaseAddress>
             <PDataBaseAddress></PDataBaseAddress>
             <BitBaseAddress></BitBaseAddress>

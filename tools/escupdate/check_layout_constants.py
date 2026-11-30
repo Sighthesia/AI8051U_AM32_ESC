@@ -1,31 +1,52 @@
 #!/usr/bin/env python3
-"""Prove the ESC update layout constants have exactly one source.
+"""Prove the hard-coded copies of each layout contract still agree.
 
-The layout contract -- where the BootApp lives, how big it may be, where its
-identity record and manifest sit, and which image ABI those bytes declare -- is
-hard-coded in six files in this repository and in two partner repositories:
+Two contracts live in this tree, and they no longer share an origin:
+
+**The archived update contract** -- where the retired loader accepted an
+update, how big that image may be, where its identity record and manifest sit,
+and which image ABI those bytes declare.  It is still referenced by the
+mirrored protocol document and by the flight controller and uploader
+repositories, so its copies must not drift apart:
 
     firmware/Inc/escupdate_protocol.h          the authority: the protocol header
-    firmware/DirectApp/tools/image_manifest.py the HEX validator's window
     firmware/Bootloader/Inc/bootloader_layout.inc  the loader's LJMP operands
-    firmware/BootApp/START251.A51              the BootApp reset vector
-    firmware/BootApp/AI8051U_BootApp.uvproj    the C251 INTVECTOR base
     <flight controller>/libraries/AP_ESCBase/ESCBase_UpdateSession.h
     <uploader>/tools/escupdate/upload_serial_control.py
 
-A change that moves the origin in the header but not in, say, the A251 include
-still links, and the resulting pair of images is wrong in a way no compiler
-diagnoses: the loader jumps to an address the application does not occupy.  This
-checker is the missing diagnosis.
+**The deployed application image** -- the whole firmware, linked at the code
+bank with the reset vector at its first byte and the settings page as its upper
+bound.  Its copies are:
+
+    firmware/DirectApp/tools/image_manifest.py the authority: the HEX validator
+    firmware/BootApp/START251.A51              the application reset vector
+    firmware/BootApp/AI8051U_BootApp.uvproj    the C251 INTVECTOR base
+
+A change that moves the origin in one copy but not in, say, the A251 include
+still links, and the resulting image is wrong in a way no compiler diagnoses.
+This checker is the missing diagnosis.
+
+Why the two groups are separate
+-------------------------------
+The 0xFF5000 layout put the application behind a loader in a 20,480-byte
+window that this part does not have with a 44 K data area, so the loader-based
+delivery was retired and the application became the whole firmware.  The
+application origin is therefore the code-bank base, not the header's
+``ESCUPDATE_APP_ORIGIN``: a header move must fail the loader copies (LAY-08) and
+the partner repositories (LAY-11, LAY-15) but leave the deployed image's copies
+alone, and an application-window move must fail LAY-06/07/09/10 instead.
 
 How it stays a single source and not a second one
 ------------------------------------------------
-No contract *value* is written here.  The header is read first and every other
-file is compared against it, so this tool never becomes a place to change the
-layout.  The only absolute it knows is the 64 KiB code-bank base ``0xFF0000``,
-which is a property of the chip and appears in every linked map of this tree, and
-the two relations the header documents itself (``MAX_IMAGE_BYTES`` is the window,
-``IMAGE_MIN_BYTES`` is the identity record end).
+No contract *value* is written here.  Each group is read from its own authority
+-- the header for the update contract, ``image_manifest.py`` for the deployed
+image -- and every other copy in that group is compared against it, so this
+tool never becomes a place to change a layout.  The only absolute it knows is
+the 64 KiB code-bank base ``0xFF0000``, a property of the chip that appears in
+every linked map of this tree, and the relations the header documents itself
+(``MAX_IMAGE_BYTES`` is the window, ``IMAGE_MIN_BYTES`` is the identity record
+end).  The settings page is not an absolute: it is read from
+``firmware/Inc/targets.h``.
 
 Every comparison is fail-closed: a missing file, an unparsable constant or an
 irreducible expression is a failure with the reason, never a skip.
@@ -51,6 +72,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 PROTOCOL_HEADER = Path("firmware/Inc/escupdate_protocol.h")
 MANIFEST_TOOL = Path("firmware/DirectApp/tools/image_manifest.py")
+SETTINGS_HEADER = Path("firmware/Inc/targets.h")
 LAYOUT_INCLUDE = Path("firmware/Bootloader/Inc/bootloader_layout.inc")
 BOOTAPP_STARTUP = Path("firmware/BootApp/START251.A51")
 BOOTAPP_PROJECT = Path("firmware/BootApp/AI8051U_BootApp.uvproj")
@@ -100,10 +122,13 @@ class Check:
 
 @dataclass(frozen=True)
 class Comparison:
-    """One file's constant that must agree with a header constant.
+    """One file's constant that must agree with another file's constant.
 
-    ``relative_to_bank`` compares against ``APP_ORIGIN - CODE_BANK`` instead of
-    the absolute address, which is the form A251 ``CSEG AT`` and C251
+    ``expected`` names the authority: ``("header", NAME)`` for the archived
+    update contract, ``("targets", NAME)`` for a chip/firmware property,
+    ``("manifest", NAME)`` for the deployed image window, or ``("bank", "")``
+    for the code-bank base itself.  ``relative_to_bank`` compares against
+    ``value - CODE_BANK``, which is the form A251 ``CSEG AT`` and C251
     ``INTVECTOR`` take.
     """
 
@@ -111,52 +136,55 @@ class Comparison:
     description: str
     source: str
     constant: str
-    header_constant: str
+    expected: tuple
     relative_to_bank: bool = False
 
 
 COMPARISONS = (
-    Comparison("LAY-06", "image_manifest.py APP_ORIGIN equals "
-               "ESCUPDATE_APP_ORIGIN", "manifest", "APP_ORIGIN",
-               "ESCUPDATE_APP_ORIGIN"),
-    Comparison("LAY-07", "image_manifest.py APP_LIMIT equals "
-               "ESCUPDATE_APP_LIMIT", "manifest", "APP_LIMIT",
-               "ESCUPDATE_APP_LIMIT"),
+    # The deployed application image: the code bank below the settings page.
+    Comparison("LAY-06", "image_manifest.py APP_ORIGIN is the code bank",
+               "manifest", "APP_ORIGIN", ("bank", "")),
+    Comparison("LAY-07", "image_manifest.py APP_LIMIT is the settings page "
+               "(EEPROM_START_ADD)", "manifest", "APP_LIMIT",
+               ("targets", "EEPROM_START_ADD")),
+    # The archived update contract: the loader's application origin.
     Comparison("LAY-08", "bootloader_layout.inc APP_ORIGIN_OFFSET is the "
-               "APP_ORIGIN bank offset", "layout", "APP_ORIGIN_OFFSET",
-               "ESCUPDATE_APP_ORIGIN", relative_to_bank=True),
-    Comparison("LAY-09", "BootApp START251.A51 reset CSEG AT is the APP_ORIGIN "
-               "bank offset", "startup", "CSEG_AT", "ESCUPDATE_APP_ORIGIN",
+               "ESCUPDATE_APP_ORIGIN bank offset", "layout",
+               "APP_ORIGIN_OFFSET", ("header", "ESCUPDATE_APP_ORIGIN"),
                relative_to_bank=True),
-    Comparison("LAY-10", "BootApp project INTVECTOR is the APP_ORIGIN bank "
-               "offset", "project", "INTVECTOR", "ESCUPDATE_APP_ORIGIN",
-               relative_to_bank=True),
+    Comparison("LAY-09", "BootApp START251.A51 reset CSEG AT is the "
+               "application origin bank offset", "startup", "CSEG_AT",
+               ("manifest", "APP_ORIGIN"), relative_to_bank=True),
+    Comparison("LAY-10", "BootApp project INTVECTOR is the application origin "
+               "bank offset", "project", "INTVECTOR",
+               ("manifest", "APP_ORIGIN"), relative_to_bank=True),
     Comparison("LAY-11", "FC UPDATE_APP_ORIGIN equals ESCUPDATE_APP_ORIGIN",
-               "fc", "UPDATE_APP_ORIGIN", "ESCUPDATE_APP_ORIGIN"),
+               "fc", "UPDATE_APP_ORIGIN", ("header", "ESCUPDATE_APP_ORIGIN")),
     Comparison("LAY-12", "FC UPDATE_MAX_IMAGE_LENGTH equals "
                "ESCUPDATE_MAX_IMAGE_BYTES", "fc", "UPDATE_MAX_IMAGE_LENGTH",
-               "ESCUPDATE_MAX_IMAGE_BYTES"),
+               ("header", "ESCUPDATE_MAX_IMAGE_BYTES")),
     Comparison("LAY-13", "FC UPDATE_MIN_IMAGE_LENGTH equals "
                "ESCUPDATE_IMAGE_MIN_BYTES", "fc", "UPDATE_MIN_IMAGE_LENGTH",
-               "ESCUPDATE_IMAGE_MIN_BYTES"),
+               ("header", "ESCUPDATE_IMAGE_MIN_BYTES")),
     Comparison("LAY-14", "FC UPDATE_IMAGE_ABI equals ESCUPDATE_IMAGE_ABI",
-               "fc", "UPDATE_IMAGE_ABI", "ESCUPDATE_IMAGE_ABI"),
+               "fc", "UPDATE_IMAGE_ABI", ("header", "ESCUPDATE_IMAGE_ABI")),
     Comparison("LAY-15", "uploader IMAGE_ORIGIN equals ESCUPDATE_APP_ORIGIN",
-               "uploader", "IMAGE_ORIGIN", "ESCUPDATE_APP_ORIGIN"),
+               "uploader", "IMAGE_ORIGIN", ("header", "ESCUPDATE_APP_ORIGIN")),
     Comparison("LAY-16", "uploader UPDATE_MAX_IMAGE_LENGTH equals "
                "ESCUPDATE_MAX_IMAGE_BYTES", "uploader",
-               "UPDATE_MAX_IMAGE_LENGTH", "ESCUPDATE_MAX_IMAGE_BYTES"),
+               "UPDATE_MAX_IMAGE_LENGTH", ("header",
+                                           "ESCUPDATE_MAX_IMAGE_BYTES")),
     Comparison("LAY-17", "uploader IMAGE_LENGTH_FLOOR equals "
                "ESCUPDATE_IMAGE_MIN_BYTES", "uploader", "IMAGE_LENGTH_FLOOR",
-               "ESCUPDATE_IMAGE_MIN_BYTES"),
+               ("header", "ESCUPDATE_IMAGE_MIN_BYTES")),
     Comparison("LAY-18", "uploader IDENTITY_OFFSET equals "
                "ESCUPDATE_IDENTITY_OFFSET", "uploader", "IDENTITY_OFFSET",
-               "ESCUPDATE_IDENTITY_OFFSET"),
+               ("header", "ESCUPDATE_IDENTITY_OFFSET")),
     Comparison("LAY-19", "uploader IDENTITY_RECORD_LEN equals "
                "ESCUPDATE_IDENTITY_LEN", "uploader", "IDENTITY_RECORD_LEN",
-               "ESCUPDATE_IDENTITY_LEN"),
+               ("header", "ESCUPDATE_IDENTITY_LEN")),
     Comparison("LAY-20", "uploader IMAGE_ABI equals ESCUPDATE_IMAGE_ABI",
-               "uploader", "IMAGE_ABI", "ESCUPDATE_IMAGE_ABI"),
+               "uploader", "IMAGE_ABI", ("header", "ESCUPDATE_IMAGE_ABI")),
 )
 
 
@@ -177,14 +205,21 @@ _IDENTIFIER_RE = re.compile(r"(?<![0-9A-Za-z_])[A-Za-z_]\w*")
 # C integer suffixes (``0x00FF1000ul``) are not part of the value; they are
 # removed before the identifier walk so a hex literal is never read as a name.
 _C_INTEGER_RE = re.compile(r"(0[xX][0-9A-Fa-f]+|\d+)(?:[uUlL]+)\b")
+# C casts are not part of the value either.  ``firmware/Inc/targets.h`` writes
+# ``EEPROM_START_ADD`` as ``(uint32_t)0xFFF800``, and the type name would
+# otherwise be read as an undefined constant.
+_C_CAST_RE = re.compile(
+    r"\(\s*(?:const\s+)?(?:unsigned\s+)?"
+    r"(?:u?int(?:8|16|32)_t|uint|uchar|char|int|long|ulong|size_t)\s*\)")
 
 
 def _evaluate(expression: str, values: dict[str, str],
               seen: tuple[str, ...] = ()) -> int:
     """Evaluate one constant expression against the other constants.
 
-    Only integer literals, parentheses and ``+ - * / << >> & |`` are accepted,
-    so a file cannot smuggle an arbitrary expression past the checker.
+    Only integer literals, casts, parentheses and ``+ - * / << >> & |`` are
+    accepted, so a file cannot smuggle an arbitrary expression past the
+    checker.
     """
     def substitute(match: re.Match[str]) -> str:
         name = match.group(0)
@@ -194,7 +229,8 @@ def _evaluate(expression: str, values: dict[str, str],
             raise LayoutConstantError("%s is not a constant in this file" % name)
         return "(%d)" % _evaluate(values[name], values, seen + (name,))
 
-    resolved = _C_INTEGER_RE.sub(r"\1", expression)
+    resolved = _C_CAST_RE.sub("", expression)
+    resolved = _C_INTEGER_RE.sub(r"\1", resolved)
     resolved = _IDENTIFIER_RE.sub(substitute, resolved)
     try:
         tree = ast.parse(resolved.strip(), mode="eval")
@@ -322,14 +358,16 @@ def check_layout_constants(repo: str | Path = REPO,
                            bootapp_startup: str | Path | None = None,
                            layout_include: str | Path | None = None,
                            manifest_tool: str | Path | None = None,
-                           protocol_header: str | Path | None = None
+                           protocol_header: str | Path | None = None,
+                           settings_header: str | Path | None = None
                            ) -> list[Check]:
     """Compare every hard-coded copy of the layout against the header.
 
     The optional ``bootapp_project``, ``bootapp_startup``, ``layout_include``,
-    ``manifest_tool`` and ``protocol_header`` arguments exist so the negative
-    tests can point one source at a mutated copy; the partner repositories are
-    read through ``fc`` and ``uploader``, which are repository roots.
+    ``manifest_tool``, ``protocol_header`` and ``settings_header`` arguments
+    exist so the negative tests can point one source at a mutated copy; the
+    partner repositories are read through ``fc`` and ``uploader``, which are
+    repository roots.
     """
     root = Path(repo)
     paths = {
@@ -337,6 +375,8 @@ def check_layout_constants(repo: str | Path = REPO,
         else root / PROTOCOL_HEADER,
         "manifest": Path(manifest_tool) if manifest_tool
         else root / MANIFEST_TOOL,
+        "targets": Path(settings_header) if settings_header
+        else root / SETTINGS_HEADER,
         "layout": Path(layout_include) if layout_include
         else root / LAYOUT_INCLUDE,
         "startup": Path(bootapp_startup) if bootapp_startup
@@ -352,6 +392,7 @@ def check_layout_constants(repo: str | Path = REPO,
     readers = {
         "header": _c_defines,
         "manifest": _python_constants,
+        "targets": _c_defines,
         "layout": _a251_equates,
         "startup": _a251_reset_offset,
         "project": _uvproj_intvector,
@@ -457,9 +498,16 @@ def check_layout_constants(repo: str | Path = REPO,
 
 
 def _comparison_check(comparison: Comparison, values, errors, paths, header):
-    """Build the closure that compares one file's constant with the header."""
+    """Build the closure that compares one file's constant with its authority."""
+    def expectation() -> tuple[int, str]:
+        source, name = comparison.expected
+        if source == "bank":
+            return CODE_BANK, "the code bank"
+        return (_value(values[source], errors[source], paths[source], name),
+                "%s %s" % (source, name))
+
     def run() -> str:
-        expected = header(comparison.header_constant)
+        expected, authority = expectation()
         relative = comparison.relative_to_bank
         if relative:
             expected -= CODE_BANK
@@ -468,10 +516,10 @@ def _comparison_check(comparison: Comparison, values, errors, paths, header):
         if actual != expected:
             raise LayoutConstantError(
                 "%s 0x%X but %s is 0x%X%s"
-                % (comparison.constant, actual, comparison.header_constant,
-                   expected, " (APP_ORIGIN - 0xFF0000)" if relative else ""))
+                % (comparison.constant, actual, authority, expected,
+                   " (application origin - 0xFF0000)" if relative else ""))
         return "%s 0x%X == %s 0x%X%s" % (
-            comparison.constant, actual, comparison.header_constant, expected,
+            comparison.constant, actual, authority, expected,
             " (bank offset)" if relative else "")
     return run
 

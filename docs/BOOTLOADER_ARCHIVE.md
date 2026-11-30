@@ -2,9 +2,11 @@
 
 The AI8051U ESC bootloader is **paused as a delivery mechanism**. The
 field-update chain was never completed on hardware, so the deployed firmware is
-built per node with a compile-time address and flashed over ISP. The loader
-stays in the image only as a boot shim. This note records what was proven, what
-was ruled out, and what a future attempt must not repeat.
+built per node with a compile-time address and flashed over ISP. The loader is
+no longer part of the deployed image at all: the application is the whole
+firmware at `0xFF0000` with the chip's EEPROM region set to 0 K (see
+`docs/FLASHING.md` §1.1). This note records what was proven, what was ruled
+out, and what a future attempt must not repeat.
 
 ## Status
 
@@ -63,16 +65,16 @@ the harness. A future attempt must add a counter or lamp state that separates
 
 ## What the deployed firmware is now
 
-- One image per node, built with `ESCBUS_FIXED_NODE=n` (commit `0fb7f0f`). The
-  node answers as `n` from reset and never reads the identity page.
-- Flashed per node over ISP. The `--node N` build also produces the merged
-  `install_nodeN.hex` with a committed manifest.
-- `BOOT_WINDOW_TIMEOUT_US = 2000000` (2 s), a boot-shim delay only. A committed
-  manifest hands control to the BootApp; a missing, pending or invalid one
-  keeps the node in the loader.
-- The loader is a boot shim, not a field-update path. The host updater's target
-  list is the hand-edited `tools/escupdate/node_map.json` in the escupdate-tools
-  repository; its upload path is retired.
+- One standalone image per node: `firmware/release/nodeN/bootapp_nodeN.hex`,
+  built with `ESCBUS_FIXED_NODE=n` (commit `0fb7f0f`) and linked at `0xFF0000`.
+  The node answers as `n` from reset and never reads the identity page.
+- Flashed per node over ISP with the chip configured for EEPROM region 0 K.
+- No loader, no boot window, no manifest page and no merged install image.
+  `build_release_images.py` no longer emits `bootloader_nodeN.hex` or
+  `install_nodeN.hex`, and `make_install_image.py` is archived, not called.
+- The host updater's target list is the hand-edited
+  `tools/escupdate/node_map.json` in the escupdate-tools repository; its upload
+  path is retired.
 
 ## How to resume
 
@@ -99,9 +101,10 @@ python3 -B firmware/DirectApp/tools/test_image_manifest.py
 
 Hard constraints:
 
-- The loader must stay below `0xFF5000` (the 20,480-byte loader window);
-  `build_release_images.py` rejects an image whose highest byte reaches the
-  application origin.
+- The archived loader must stay below `0xFF5000` (the 20,480-byte loader
+  window); the deployed image must stay below the settings page `0xFFF800`.
+  `build_release_images.py` enforces the second rule on the image it emits, and
+  the first rule is why the retired layout could not carry the application.
 - The C251 stack is fixed at 256 bytes (`?STACK = 0x100`). The loader links no
   startup of its own, so declaring a larger segment changes the map but not the
   image; keep every maintenance chain under that budget.

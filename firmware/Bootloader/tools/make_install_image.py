@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Merge the loader, a BootApp image and a committed manifest into one HEX.
+"""ARCHIVED: merge a loader, a BootApp image and a manifest into one HEX.
+
+Nothing calls this any more.  The 0xFF5000 layout it produces needs a 44 K
+EEPROM region, which leaves a 20 KiB code area, and the deployed firmware is
+now one standalone image at 0xFF0000 with the chip's EEPROM region set to 0 K
+(see docs/FLASHING.md §1.1).  The tool is kept, together with the complete
+loader, as archive material under tag ``archive/bootloader-2026-11``; do not
+wire it back into ``build_release_images.py``.
 
 STC-ISP writes the code area sequentially and cannot run the ESC Bus update
 protocol, so a board that has to *start* with a runnable application needs
@@ -17,7 +24,7 @@ origin to its highest byte inclusive (unprogrammed gaps read 0xFF).
 
     python3 firmware/Bootloader/tools/make_install_image.py \\
         --loader firmware/Bootloader/release/bootloader.hex \\
-        --app firmware/BootApp/release/bootapp_flight.hex \\
+        --app <a BootApp HEX linked at 0xFF5000> \\
         --out /tmp/install_flight.hex
 
 The output is written only after every check passes; an existing file is never

@@ -38,9 +38,9 @@ BOOTAPP_MAP_TEXT = """\
 INPUT MODULES INCLUDED:
   .\\Objects\\BootApp\\START251.obj (?C_START)
   .\\Objects\\BootApp\\escbus.obj (escbus)
-FF5000H   FF5002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
-FF5003H   FF638AH   001388H   BYTE   INSEG    CODE           ?PR?ESCBUS_FEED?_?ESCBUS
-FF638BH   FF6392H   000008H   BYTE   UNIT     CODE           ?C_C51STARTUP
+FF0000H   FF0002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
+FF0003H   FF138AH   001388H   BYTE   INSEG    CODE           ?PR?ESCBUS_FEED?_?ESCBUS
+FF138BH   FF1392H   000008H   BYTE   UNIT     CODE           ?C_C51STARTUP
 Program Size: data=8.0 edata+hdata=382 xdata=0 const=0 code=5011
 """
 
@@ -53,10 +53,10 @@ def hex_record(record_type, offset, data=b""):
 
 
 def valid_bootapp_hex():
-    """Minimal BootApp HEX: LJMP at FF5000 targets an explicit byte."""
+    """Minimal BootApp HEX: LJMP at FF0000 targets an explicit byte."""
     return "\n".join([
         hex_record(0x04, 0, b"\x00\xFF"),
-        hex_record(0x00, 0x5000, b"\x02\x50\x03\x22\x22"),
+        hex_record(0x00, 0x0000, b"\x02\x00\x03\x22\x22"),
         hex_record(0x01, 0),
     ]) + "\n"
 
@@ -73,9 +73,9 @@ INPUT MODULES INCLUDED:
   .\Objects\BootApp\boot_window.obj (boot_window)
 ACTIVE MEMORY CLASSES OF MODULE:  .\Objects\BootApp\AI8051U_BootApp (?C_START)
 MEMORY MAP OF MODULE:
-FF5000H   FF5002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
-FF5003H   FF500AH   000008H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
-FF500BH   FF500DH   000003H   ---    OFFS..   CODE           ?PR?IV?1
+FF0000H   FF0002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
+FF0003H   FF000AH   000008H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
+FF000BH   FF000DH   000003H   ---    OFFS..   CODE           ?PR?IV?1
 """
 
 
@@ -118,7 +118,7 @@ class StaticProfileTests(TempFileMixin):
     def test_missing_intvector_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "<MiscControls>INTVECTOR(0x5000)</MiscControls>",
+            "<MiscControls>INTVECTOR(0x0)</MiscControls>",
             "<MiscControls></MiscControls>",
         )
         results = vp.check_bootapp_project(path)
@@ -127,15 +127,15 @@ class StaticProfileTests(TempFileMixin):
     def test_wrong_intvector_offset_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "INTVECTOR(0x5000)",
-            "INTVECTOR(0x0800)",
+            "INTVECTOR(0x0)",
+            "INTVECTOR(0x1000)",
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-05"))
 
     def test_missing_code_base_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "<CodeBaseAddress>0xFF5000</CodeBaseAddress>",
+            "<CodeBaseAddress>0xFF0000</CodeBaseAddress>",
             "<CodeBaseAddress></CodeBaseAddress>",
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-06"))
@@ -143,16 +143,16 @@ class StaticProfileTests(TempFileMixin):
     def test_reserve_without_protected_tail_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "<ReserveString>0xFF0000-0xFF4FFF,0xFFF600-0xFFFFFF</ReserveString>",
-            "<ReserveString>0xFF0000-0xFF4FFF</ReserveString>",
+            "<ReserveString>0xFFF800-0xFFFFFF</ReserveString>",
+            "<ReserveString>0xFFF600-0xFFFFFF</ReserveString>",
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-07"))
 
-    def test_reserve_without_bootloader_gap_is_rejected(self):
+    def test_reserve_inside_the_image_window_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "<ReserveString>0xFF0000-0xFF4FFF,0xFFF600-0xFFFFFF</ReserveString>",
-            "<ReserveString>0xFFF600-0xFFFFFF</ReserveString>",
+            "<ReserveString>0xFFF800-0xFFFFFF</ReserveString>",
+            "<ReserveString>0xFF0000-0xFF4FFF,0xFFF800-0xFFFFFF</ReserveString>",
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-07"))
 
@@ -314,9 +314,10 @@ class StaticProfileTests(TempFileMixin):
 
     def test_stale_reset_segment_is_rejected(self):
         text = vp._read(vp.BOOTAPP_STARTUP)
-        self.assertIn("CSEG\tAT\t5000H", text)
-        path = self.write_text("START251.A51",
-                               text.replace("CSEG\tAT\t5000H", "CSEG\tAT\t0", 1))
+        self.assertIn("CSEG\tAT\t0000H", text)
+        path = self.write_text(
+            "START251.A51",
+            text.replace("CSEG\tAT\t0000H", "CSEG\tAT\t1000H", 1))
         results = vp.check_bootapp_project(startup_path=path)
         self.assertTrue(result_failed(results, "BP-15"))
 
@@ -337,7 +338,7 @@ class StaticProfileTests(TempFileMixin):
         path = self.mutate_project(
             DIRECTAPP_TEXT,
             "<ReserveString>0xFFF800-0xFFFFFF</ReserveString>",
-            "<ReserveString>0xFF0000-0xFF4FFF,0xFFF600-0xFFFFFF</ReserveString>",
+            "<ReserveString>0xFFF600-0xFFFFFF</ReserveString>",
         )
         self.assertTrue(result_failed(vp.check_directapp_project(path), "DP-04"))
 
@@ -353,7 +354,7 @@ class ArtifactTests(TempFileMixin):
 
     def test_map_without_interrupt_handler_passes(self):
         map_text = VALID_MAP.replace(
-            "FF500BH   FF500DH   000003H   ---    OFFS..   CODE           ?PR?IV?1\n",
+            "FF000BH   FF000DH   000003H   ---    OFFS..   CODE           ?PR?IV?1\n",
             "",
         )
         results = vp.check_bootapp_artifacts(
@@ -383,26 +384,29 @@ class ArtifactTests(TempFileMixin):
         )
         self.assertTrue(result_failed(results, "BH-08"))
 
-    def test_hex_below_app_origin_is_rejected_by_existing_validator(self):
+    def test_hex_over_the_settings_page_is_rejected_by_the_validator(self):
         text = valid_bootapp_hex().replace(
-            hex_record(0x00, 0x5000, b"\x02\x50\x03\x22\x22"),
-            hex_record(0x00, 0x0F00, b"\x02\x50\x03\x22\x22"),
+            hex_record(0x01, 0),
+            hex_record(0x00, 0xF800, b"\x22") + "\n" + hex_record(0x01, 0),
         )
         results = vp.check_bootapp_artifacts(*self.write_artifacts(text))
         failed = result("BH-01", results)
         self.assertFalse(failed.ok)
-        self.assertIn("outside the BootApp window", failed.detail)
+        self.assertIn("outside the application window", failed.detail)
 
-    def test_map_startup_below_origin_is_rejected(self):
-        map_text = VALID_MAP.replace("FF5000H   FF5002H", "FF0000H   FF0002H")
+    def test_map_section_over_the_settings_page_is_rejected(self):
+        map_text = VALID_MAP + (
+            "FFF800H   FFF80FH   000010H   BYTE   INSEG    CODE           "
+            "?PR?LAST?MAIN\n"
+        )
         results = vp.check_bootapp_artifacts(
             *self.write_artifacts(valid_bootapp_hex(), map_text)
         )
         self.assertTrue(result_failed(results, "BH-03"))
-        self.assertTrue(result_failed(results, "BH-06"))
+        self.assertTrue(result_failed(results, "BH-04"))
 
     def test_map_startup_above_origin_is_rejected(self):
-        map_text = VALID_MAP.replace("FF5000H   FF5002H", "FF5010H   FF5012H")
+        map_text = VALID_MAP.replace("FF0000H   FF0002H", "FF0010H   FF0012H")
         results = vp.check_bootapp_artifacts(
             *self.write_artifacts(valid_bootapp_hex(), map_text)
         )
@@ -417,9 +421,10 @@ class ArtifactTests(TempFileMixin):
         )
         self.assertTrue(result_failed(results, "BH-07"))
 
-    def test_map_application_over_manifest_page_is_rejected(self):
+    def test_map_application_over_settings_page_is_rejected(self):
         map_text = VALID_MAP + (
-            "FFF5F0H   FFF600H   000011H   BYTE   INSEG    CODE           ?PR?LAST?MAIN\n"
+            "FFF7F0H   FFF800H   000011H   BYTE   INSEG    CODE           "
+            "?PR?LAST?MAIN\n"
         )
         results = vp.check_bootapp_artifacts(
             *self.write_artifacts(valid_bootapp_hex(), map_text)
@@ -428,7 +433,7 @@ class ArtifactTests(TempFileMixin):
 
     def test_vector_outside_intvector_formula_is_rejected(self):
         map_text = VALID_MAP.replace(
-            "FF500BH   FF500DH", "FF600BH   FF600DH"
+            "FF000BH   FF000DH", "FF100BH   FF100DH"
         )
         results = vp.check_bootapp_artifacts(
             *self.write_artifacts(valid_bootapp_hex(), map_text)
@@ -440,13 +445,13 @@ class ArtifactTests(TempFileMixin):
         "no local no-flash BootApp build artifact",
     )
     def test_repository_build_places_reset_at_app_origin(self):
-        """The real no-flash build uses the local START251 reset at 0xFF5000."""
+        """The real no-flash build uses the local START251 reset at 0xFF0000."""
         results = vp.check_bootapp_artifacts()
         for check_id in ("BH-01", "BH-03", "BH-06", "BH-07", "BH-08"):
             item = result(check_id, results)
             self.assertTrue(item.ok, "%s: %s" % (check_id, item.detail))
         reset = result("BH-06", results)
-        self.assertIn("0xFF5000-0xFF5002", reset.detail)
+        self.assertIn("0xFF0000-0xFF0002", reset.detail)
         self.assertIn("?CO?START251?4", reset.detail)
         modules = result("BH-07", results)
         self.assertIn("local=yes", modules.detail)
@@ -499,8 +504,8 @@ class CapacityTests(TempFileMixin):
     def test_boundary_larger_than_the_window_fails_the_verdict(self):
         """0x5001 bytes of boundary cannot fit the 0x5000-byte window."""
         large = (BOOTAPP_MAP_TEXT
-                 .replace("FF5003H   FF638AH   001388H",
-                          "FF5003H   FFA003H   005001H")
+                 .replace("FF0003H   FF138AH   001388H",
+                          "FF0003H   FFA003H   005001H")
                  .replace("const=0 code=5011", "const=0 code=20481"))
         results = self.capacity(bootapp_map=self.write_text("large.map", large))
         verdict = result("BC-08", results)
@@ -519,7 +524,7 @@ class CapacityTests(TempFileMixin):
     def test_loader_section_above_the_window_is_rejected(self):
         text = LOADER_MAP_TEXT.replace(
             "FF010AH   FF0111H   000008H",
-            "FF5010H   FF5017H   000008H",
+            "FF0010H   FF5017H   000008H",
         )
         results = self.capacity(loader_map=self.write_text("high.map", text))
         self.assertTrue(result_failed(results, "BC-03"))
@@ -539,8 +544,8 @@ class CapacityTests(TempFileMixin):
 
     def test_boundary_section_outside_the_app_window_is_rejected(self):
         text = BOOTAPP_MAP_TEXT.replace(
-            "FF5003H   FF638AH   001388H",
-            "FFF5F0H   FFF7D7H   001388H",
+            "FF0003H   FF138AH   001388H",
+            "FFF7F0H   FFF800H   001388H",
         )
         results = self.capacity(
             bootapp_map=self.write_text("outside.map", text))
@@ -648,35 +653,35 @@ class CapacityTests(TempFileMixin):
         self.assertLessEqual(required, window)
         self.assertIn("FITS", verdict)
         self.assertIn("%d B to spare" % (window - required), verdict)
-        self.assertIn("adopted 0x%06X" % vp.APP_ORIGIN, verdict)
+        self.assertIn("adopted 0x%06X" % vp.LOADER_APP_ORIGIN, verdict)
 
 
-# The G6 v2 identity record escupdate_identity_encode(0x00FF5000, 1, ...)
+# The G6 v2 identity record escupdate_identity_encode(0x00FF0000, 1, ...)
 # produces, byte for byte: "ABIR", format 1, reserved 0, image ABI 1, the
-# 0x00FF5000 link origin and CRC32/ISO-HDLC 0x9852D8BD over the first 12 bytes.
+# 0x00FF0000 link origin and CRC32/ISO-HDLC 0xF4EEF60D over the first 12 bytes.
 IDENTITY_RECORD = bytes([
     0x41, 0x42, 0x49, 0x52,
     0x01, 0x00,
     0x01, 0x00,
-    0x00, 0x50, 0xFF, 0x00,
-    0xBD, 0xD8, 0x52, 0x98,
+    0x00, 0x00, 0xFF, 0x00,
+    0x0D, 0xF6, 0xEE, 0xF4,
 ])
 
-# Section rows of a relocated 0xFF5000 BootApp link, shaped exactly like the
-# measured C251 map (see firmware/Bootloader/FULL_TARGET_MEASUREMENT.md):
-# the local START251 reset at the origin, the interrupt entries at
-# APP_ORIGIN + 3 + 8n, and the identity record as its own absolute section.
+# Section rows of a 0xFF0000-linked application, shaped exactly like the
+# measured C251 map (see firmware/BootApp/release/bootapp.map): the local
+# START251 reset at the origin, the interrupt entries at APP_ORIGIN + 3 + 8n,
+# and the identity record as its own absolute section.
 IDENTITY_MAP = """\
 INPUT MODULES INCLUDED:
   .\\Objects\\BootApp\\START251.obj (?C_START)
   .\\Objects\\BootApp\\main.obj (main)
-FF5000H   FF5002H   000003H   ---    OFFS..   CODE           ?CO?START251?4
-FF5003H   FF500AH   000008H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
-FF500BH   FF500DH   000003H   ---    OFFS..   CODE           ?PR?IV?1
-FF50A3H   FF50A5H   000003H   ---    OFFS..   CODE           ?PR?IV?20
-FF50ABH   FF50ADH   000003H   ---    OFFS..   CODE           ?PR?IV?21
-FF5200H   FF520FH   000010H   BYTE   AT..     CODE           ?PR?BOOTAPPID
-FF5210H   FF52FFH   0000F0H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
+FF0000H   FF0002H   000003H   ---    OFFS..   CODE           ?CO?START251?4
+FF0003H   FF000AH   000008H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
+FF000BH   FF000DH   000003H   ---    OFFS..   CODE           ?PR?IV?1
+FF00A3H   FF00A5H   000003H   ---    OFFS..   CODE           ?PR?IV?20
+FF00ABH   FF00ADH   000003H   ---    OFFS..   CODE           ?PR?IV?21
+FF0200H   FF020FH   000010H   BYTE   AT..     CODE           ?PR?BOOTAPPID
+FF0210H   FF02FFH   0000F0H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
 Program Size: data=26.5 edata+hdata=1223 xdata=497 const=2744 code=23134
 """
 
@@ -685,8 +690,8 @@ def identity_hex(record=IDENTITY_RECORD, identity_offset=0x200):
     """Relocated HEX carrying the reset LJMP and one explicit identity record."""
     return "\n".join([
         hex_record(0x04, 0, b"\x00\xFF"),
-        hex_record(0x00, 0x5000, b"\x02\x50\x03"),
-        hex_record(0x00, 0x5000 + identity_offset, record),
+        hex_record(0x00, 0x0000, b"\x02\x00\x03"),
+        hex_record(0x00, identity_offset, record),
         hex_record(0x01, 0),
     ]) + "\n"
 
@@ -694,7 +699,7 @@ def identity_hex(record=IDENTITY_RECORD, identity_offset=0x200):
 class IdentityRecordTests(TempFileMixin):
     """BH-09..BH-13 must pass a real relocated link and fail every G8/G9 drift."""
 
-    def identity(self, map_text=IDENTITY_MAP, hex_text="", origin=0x00FF5000,
+    def identity(self, map_text=IDENTITY_MAP, hex_text="", origin=0x00FF0000,
                  **kwargs):
         return vp.check_bh09_identity_record(
             map_text, hex_text or identity_hex(), origin, **kwargs)
@@ -708,21 +713,21 @@ class IdentityRecordTests(TempFileMixin):
     def test_relocated_fixture_passes_every_identity_check(self):
         results = self.identity()
         self.assertEqual([item.check_id for item in results if not item.ok], [])
-        self.assertIn("0xFF5200-0xFF520F len=16 BYTE AT.. CODE",
+        self.assertIn("0xFF0200-0xFF020F len=16 BYTE AT.. CODE",
                       result("BH-09", results).detail)
-        self.assertIn("0xFF5000-0xFF5002", result("BH-10", results).detail)
-        self.assertIn("16/16 bytes explicit at 0xFF5200",
+        self.assertIn("0xFF0000-0xFF0002", result("BH-10", results).detail)
+        self.assertIn("16/16 bytes explicit at 0xFF0200",
                       result("BH-13", results).detail)
 
     def test_moved_identity_section_is_rejected(self):
-        text = IDENTITY_MAP.replace("FF5200H   FF520FH", "FF5300H   FF530FH")
+        text = IDENTITY_MAP.replace("FF0200H   FF020FH", "FF0300H   FF030FH")
         results = self.identity(map_text=text)
         self.assertTrue(result_failed(results, "BH-09"))
-        self.assertIn("0xFF5300-0xFF530F", result("BH-09", results).detail)
+        self.assertIn("0xFF0300-0xFF030F", result("BH-09", results).detail)
 
     def test_identity_length_is_rejected(self):
         text = (IDENTITY_MAP
-                .replace("FF5200H   FF520FH", "FF5200H   FF520EH")
+                .replace("FF0200H   FF020FH", "FF0200H   FF020EH")
                 .replace("000010H   BYTE   AT..", "00000FH   BYTE   AT.."))
         self.assertTrue(result_failed(self.identity(map_text=text), "BH-09"))
 
@@ -745,7 +750,7 @@ class IdentityRecordTests(TempFileMixin):
 
     def test_duplicate_identity_section_is_rejected(self):
         text = IDENTITY_MAP + (
-            "FF5400H   FF540FH   000010H   BYTE   AT..     CODE           "
+            "FF0400H   FF040FH   000010H   BYTE   AT..     CODE           "
             "?PR?BOOTAPPID\n"
         )
         results = self.identity(map_text=text)
@@ -755,7 +760,7 @@ class IdentityRecordTests(TempFileMixin):
 
     def test_missing_identity_section_is_rejected(self):
         text = IDENTITY_MAP.replace(
-            "FF5200H   FF520FH   000010H   BYTE   AT..     CODE           "
+            "FF0200H   FF020FH   000010H   BYTE   AT..     CODE           "
             "?PR?BOOTAPPID\n", "")
         results = self.identity(map_text=text)
         self.assertTrue(result_failed(results, "BH-09"))
@@ -763,15 +768,15 @@ class IdentityRecordTests(TempFileMixin):
                       result("BH-09", results).detail)
 
     def test_stale_startup_reset_is_rejected(self):
-        text = IDENTITY_MAP.replace("FF5000H   FF5002H", "FF4000H   FF4002H", 1)
+        text = IDENTITY_MAP.replace("FF0000H   FF0002H", "FF4000H   FF4002H", 1)
         results = self.identity(map_text=text)
         self.assertTrue(result_failed(results, "BH-10"))
-        self.assertIn("0xFF5000-0xFF5002", result("BH-10", results).detail)
+        self.assertIn("0xFF0000-0xFF0002", result("BH-10", results).detail)
 
     def test_startup_relocation_is_rejected(self):
         text = IDENTITY_MAP.replace(
-            "FF5000H   FF5002H   000003H   ---    OFFS..",
-            "FF5000H   FF5002H   000003H   ---    AT..  ")
+            "FF0000H   FF0002H   000003H   ---    OFFS..",
+            "FF0000H   FF0002H   000003H   ---    AT..  ")
         self.assertTrue(result_failed(self.identity(map_text=text), "BH-10"))
 
     def test_warning_l30_is_rejected(self):
@@ -791,7 +796,7 @@ class IdentityRecordTests(TempFileMixin):
     def test_overlap_is_rejected(self):
         text = IDENTITY_MAP + (
             "*** OVERLAP ***\n"
-            "FF5200H   FF520FH   000010H   BYTE   AT..     CODE           "
+            "FF0200H   FF020FH   000010H   BYTE   AT..     CODE           "
             "?PR?BOOTAPPID\n"
         )
         results = self.identity(map_text=text)
@@ -799,8 +804,8 @@ class IdentityRecordTests(TempFileMixin):
         self.assertIn("overlap=yes", result("BH-11", results).detail)
 
     def test_identity_inside_the_vector_window_is_rejected(self):
-        """0xFF5100 sits inside [0xFF5003, 0xFF5103), which the loader owns."""
-        text = IDENTITY_MAP.replace("FF5200H   FF520FH", "FF5100H   FF510FH")
+        """0xFF0100 sits inside [0xFF0003, 0xFF0103), the interrupt table."""
+        text = IDENTITY_MAP.replace("FF0200H   FF020FH", "FF0100H   FF010FH")
         results = self.identity(map_text=text, identity_offset=0x100,
                                 hex_text=identity_hex(identity_offset=0x100))
         self.assertTrue(result("BH-09", results).ok,
@@ -808,31 +813,31 @@ class IdentityRecordTests(TempFileMixin):
         self.assertTrue(result_failed(results, "BH-12"))
         self.assertIn("outside=no", result("BH-12", results).detail)
 
-    def test_identity_at_the_manifest_page_is_rejected(self):
-        text = IDENTITY_MAP.replace("FF5200H   FF520FH", "FFF600H   FFF60FH")
-        results = self.identity(map_text=text, identity_offset=0xA600,
-                                hex_text=identity_hex(identity_offset=0xA600))
+    def test_identity_at_the_settings_page_is_rejected(self):
+        text = IDENTITY_MAP.replace("FF0200H   FF020FH", "FFF800H   FFF80FH")
+        results = self.identity(map_text=text, identity_offset=0xF800,
+                                hex_text=identity_hex(identity_offset=0xF800))
         self.assertTrue(result_failed(results, "BH-12"))
-        self.assertIn("below_manifest_page=0xFFF600=no",
+        self.assertIn("below_settings_page=0xFFF800=no",
                       result("BH-12", results).detail)
 
     def test_missing_explicit_hex_byte_is_rejected(self):
         """A hole filled by the loader at run time is not an image record."""
         text = "\n".join([
             hex_record(0x04, 0, b"\x00\xFF"),
-            hex_record(0x00, 0x5000, b"\x02\x50\x03"),
-            hex_record(0x00, 0x5200, IDENTITY_RECORD[:8]),
-            hex_record(0x00, 0x5209, IDENTITY_RECORD[9:]),
+            hex_record(0x00, 0x0000, b"\x02\x00\x03"),
+            hex_record(0x00, 0x0200, IDENTITY_RECORD[:8]),
+            hex_record(0x00, 0x0209, IDENTITY_RECORD[9:]),
             hex_record(0x01, 0),
         ]) + "\n"
         results = self.identity(hex_text=text)
         self.assertTrue(result_failed(results, "BH-13"))
-        self.assertIn("missing 0xFF5208", result("BH-13", results).detail)
+        self.assertIn("missing 0xFF0208", result("BH-13", results).detail)
 
     def test_hex_with_a_bad_checksum_is_rejected(self):
         text = identity_hex().replace(
-            hex_record(0x00, 0x5200, IDENTITY_RECORD),
-            hex_record(0x00, 0x5200, IDENTITY_RECORD)[:-2] + "00",
+            hex_record(0x00, 0x0200, IDENTITY_RECORD),
+            hex_record(0x00, 0x0200, IDENTITY_RECORD)[:-2] + "00",
         )
         results = self.identity(hex_text=text)
         self.assertTrue(result_failed(results, "BH-13"))
@@ -844,14 +849,14 @@ class IdentityRecordTests(TempFileMixin):
         self.assertTrue(result_failed(stale, "BH-09"))
         self.assertTrue(result_failed(stale, "BH-10"))
         self.assertIn("0xFF1200-0xFF120F", result("BH-09", stale).detail)
-        restored = self.identity(origin=0x00FF5000)
+        restored = self.identity(origin=0x00FF0000)
         self.assertEqual(
             [item.check_id for item in restored if not item.ok], [])
 
     def test_record_size_disagreeing_with_the_map_row_is_rejected(self):
         """A 12-byte row is not the 16-byte record even at the right address."""
-        text = IDENTITY_MAP.replace("FF5200H   FF520FH   000010H",
-                                    "FF5200H   FF520BH   000010H")
+        text = IDENTITY_MAP.replace("FF0200H   FF020FH   000010H",
+                                    "FF0200H   FF020BH   000010H")
         results = self.identity(map_text=text, record_size=12)
         self.assertTrue(result_failed(results, "BH-09"))
         self.assertIn("len=12", result("BH-09", results).detail)

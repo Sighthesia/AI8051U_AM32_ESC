@@ -28,6 +28,8 @@ python3 tools/flash/stcgal_flash.py --list
 | `base` | **台架镜像**：10 % 油门、起转、闭环、永不停机。会真正驱动电桥 |
 | `base_diag` | 同上 + P3.1 每秒一行状态，用于起转失败排查 |
 | `directapp` | 默认安全镜像：永不使能驱动器，只有 P4.1 心跳灯 |
+| `release` | **通用部署镜像**：整机固件，节点地址来自 `0xFFFA00` 的 ESCN 记录 |
+| `node1` … `node6` | **按节点部署镜像**：整机固件，`ESCBUS_FIXED_NODE` 编译期固定地址 |
 
 ### 干跑（校验镜像并打印命令，不写芯片）
 
@@ -57,6 +59,51 @@ python3 tools/flash/stcgal_flash.py --image base --run --baud 57600   # 再不�
 ```fish
 python3 tools/flash/stcgal_flash.py --run
 ```
+
+### 烧录部署镜像
+
+```fish
+python3 tools/flash/stcgal_flash.py --image node3            # 干跑，校验镜像
+python3 tools/flash/stcgal_flash.py --image node3 --run      # 真正烧录第 3 号节点
+```
+
+节点镜像在 `firmware/release/nodeN/bootapp_nodeN.hex`，通用镜像在
+`firmware/BootApp/release/bootapp.hex`，两者都由
+`python3 firmware/Bootloader/tools/build_release_images.py [--node N]` 生成，
+同目录下的 `SHA256SUMS` / `provenance.json` 记录哈希与代码尺寸。
+
+---
+
+## 1.1 镜像布局：整机固件在 0xFF0000，EEPROM 区 0 K
+
+**部署镜像就是全部固件**：没有 loader、没有启动窗口、没有 manifest 页，
+也没有合并镜像。它链接在 `0xFF0000`，复位向量 `LJMP` 在 `0xFF0000`，
+中断向量从 `0xFF0003` 开始，最高字节必须低于设置页 `0xFFF800`。
+
+下载选项必须同时满足：
+
+| 选项 | 值 | 原因 |
+|---|---|---|
+| EEPROM 区 | **0 K** | 设置页是 `firmware/Inc/targets.h` 里的绝对地址 `0xFFF800`，只有「全部 64 KB 都是程序区」时 IAP 寻址才是绝对地址（§5） |
+| IRC 频率 | **40.000 MHz** | 固件按 40 MHz 算 PWM / 波特率 / 延时，并在启动时用 `CHIPID18/24` 校准到该频率 |
+| 代码区 | `0xFF0000` 起 | 与链接地址一致 |
+
+### 为什么 0xFF5000 布局没有了
+
+旧布局把应用当作「EEPROM 数据区里的镜像」放在 `0xFF5000`，loader 在前
+20 KiB。这个前提在这颗片子上不成立：
+
+- EEPROM 区设 44 K 时程序区只剩 **20 KiB**，芯片偏移 20480 就是边界；
+  `stcgal` 正好在第 20480 字节失败（20480/63000 = 32.5 %）。
+- 随仓库携带的 stcgal 模型写得很直接：`CODE starts at 0xFF0000, EEPROM
+  starts at 0xFE0000`。
+- 硬件表现：loader 跑起来了（灯亮），但从不交接；应用从不启动（没有 AM32
+  启动音，`firmware/Src/main.c` 里的 `playStartupTune()` 是无条件的），
+  也没有节点回应维护帧。
+
+所以 loader 从部署镜像里去掉：应用就是全部固件，EEPROM 区 0 K。loader 源码
+仍留在 `firmware/Bootloader/`（tag `archive/bootloader-2026-11`），不再构建、
+不再部署。
 
 ---
 
@@ -169,6 +216,8 @@ stcgal。**用 `tools/flash/stcgal_flash.py` 就不用管这个。**
 ### 5.4 烧录时的规则
 
 - **每次烧录带 `--skip-options`**（`stcgal_flash.py` 已内置），选项字节不被改写
+- `--skip-options` 只在芯片**本来就是**「EEPROM 区 0 K / IRC 40.000 MHz」时
+  有效：它不改选项字节，只是不碰它们
 - 烧前确认芯片的 EEPROM 区是 **0**；已分配过 EEPROM 区的芯片，先恢复为 0
 - 不要在烧录步骤里混淆两件事：`--skip-options` 是「不碰选项字节」，
   EEPROM 区 = 0 是「板子本来的配置」，两者互不替代

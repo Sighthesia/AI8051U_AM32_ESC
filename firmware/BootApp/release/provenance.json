@@ -1,50 +1,49 @@
 {
  "generated_by": "firmware/Bootloader/tools/build_release_images.py",
  "toolchain": "Keil C251 V5.60 (UV4 via Wine, WINEPREFIX ~/.local/share/c251-wine)",
- "kind": "flight",
+ "kind": "app",
  "layout": {
-  "app_origin": "0xFF5000",
-  "app_limit": "0xFFF600",
-  "max_image_bytes": "0xA600",
+  "app_origin": "0xFF0000",
+  "app_limit": "0xFFF800",
+  "max_image_bytes": "0xF800",
   "identity_offset": "0x200",
-  "identity_length": 16
+  "identity_length": 16,
+  "loader": "none (archived, tag archive/bootloader-2026-11)",
+  "manifest_page": "none"
  },
  "checks": {
-  "loader": [
+  "app": [
    "0 ERROR(S) in the map, no WARNING L30, no *** OVERLAP ***",
-   "highest byte below 0xFF5000",
-   "32 trampoline slots at 0xFF0000+3+8n jump to 0xFF5000+3+8n",
-   "bootloader_handoff_jump?_ is C2 AF 02 50 00",
-   "no ?PR?IV? section (the loader takes no interrupt)"
-  ],
-  "bootapp": [
-   "BH-09..BH-13 identity record at 0xFF5200",
-   "validate_bootapp_hex(required_explicit=(0xFF5200, 16))",
-   "highest byte below 0xFFF600"
+   "image starts at 0xFF0000 with an LJMP reset vector",
+   "highest byte below the settings page 0xFFF800",
+   "BH-09..BH-13 identity record at 0xFF0200",
+   "validate_bootapp_hex(required_explicit=(0xFF0200, 16))"
   ]
  },
  "universal_image": {
   "per_node_builds": false,
   "node_identity_page": "0x00FFFA00",
-  "note": "one HEX per profile; the ESC Bus address comes from the ESCN record at 0x00FFFA00, written by PROV_ASSIGN"
+  "note": "one HEX for every node; the ESC Bus address comes from the ESCN record at 0x00FFFA00, written by PROV_ASSIGN"
  },
  "images": [
   {
-   "hex": "bootapp_flight.hex",
-   "map": "bootapp_flight.map",
-   "target": "BootAppFlight",
-   "sha256": "a81ff0f44e5f9217b02792e2470fbd11defac021298d0d9261696914d6a56285",
-   "map_sha256": "2a250b32e839632171f8acbe377f75e1fd36d724e0d356d3f5aa48cdf15bd688",
+   "hex": "bootapp.hex",
+   "map": "bootapp.map",
+   "target": "BootApp",
+   "sha256": "d1a52256bb108d559fc817b1e8acd4486e8527bbf51a2b04bdd2d82b2f7a49dc",
+   "map_sha256": "a3ab682699b68effa2d0efe6303d8fa0b89643497fdbcbf9c87cebf928876df4",
    "program_size": "Program Size: data=26.5 edata+hdata=1371 xdata=497 const=2704 code=26139",
    "code": 26139,
    "const": 2704,
    "warnings": 174,
    "defines": "ESC_BUS_ENABLED=1,ESC_BUS_P16_RX=1,ESC_BUS_BOOTAPP_MAINT=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1",
-   "highest_address": "0xFFC0AA",
-   "entry_address": "0xFF8EF7",
+   "lowest_address": "0xFF0000",
+   "highest_address": "0xFF70AA",
    "image_bytes": 28843,
-   "identity_record": "41424952010001000050FF00BDD85298",
-   "sha256_of_hex": "a81ff0f44e5f9217b02792e2470fbd11defac021298d0d9261696914d6a56285"
+   "entry_address": "0xFF3EF7",
+   "settings_headroom_bytes": 34645,
+   "identity_record": "41424952010001000000FF000DF6EEF4",
+   "sha256_of_hex": "d1a52256bb108d559fc817b1e8acd4486e8527bbf51a2b04bdd2d82b2f7a49dc"
   }
  ]
 }
