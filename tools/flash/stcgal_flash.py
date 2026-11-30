@@ -349,8 +349,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--hex", type=Path, help="explicit HEX to flash")
     ap.add_argument("--port", default="/dev/ttyUSB0",
                     help="USB-serial device (default: /dev/ttyUSB0)")
-    ap.add_argument("--baud", type=int, default=115200,
-                    help="transfer baud rate (default: 115200)")
+    ap.add_argument("--baud", type=int, default=230400,
+                    help="transfer baud rate (default: 230400)")
     ap.add_argument("--probe-only", action="store_true",
                     help="only read the chip identity; writes nothing.  Note the "
                          "probe resets the chip afterwards, so a flash started "

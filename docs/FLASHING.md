@@ -67,7 +67,7 @@ python3 tools/flash/stcgal_flash.py --run
 python3 -m stcgal -P stc8d -D -p /dev/ttyUSB0 -t 24000
 
 # 烧录
-python3 -m stcgal -P stc8d -p /dev/ttyUSB0 -t 24000 -b 115200 --skip-options \
+python3 -m stcgal -P stc8d -p /dev/ttyUSB0 -t 24000 -b 230400 --skip-options \
     firmware/DirectApp/bench-variants/base/AI8051U_BenchRun_base.hex
 ```
 
