@@ -115,6 +115,11 @@ SETTINGS_PAGE = 0x00FFF800
 IDENTITY_OFFSET = 0x200
 IDENTITY_LEN = 16
 RESET_BYTES = 3
+# The interrupt table bootapp_vectors.a51 emits: slot n is eight bytes at
+# CODE_BASE + 3 + 8n, up to the last slot that fits below the identity record
+# (slot 62 ends at +0x1FA, slot 63 would start at +0x1FB and run over it).
+VECTOR_INTERVAL = 8
+VECTOR_SLOTS = (IDENTITY_OFFSET - RESET_BYTES) // VECTOR_INTERVAL
 
 # One image per run.  The name is the file stem; --node appends the node number.
 APP_BASE = "bootapp"
@@ -150,13 +155,19 @@ def image_base(node) -> str:
 
 # The application target is the DirectApp target's own source list plus the
 # running-application maintenance entry, the hand-off mailbox it calls and the
-# node identity module, and the local reset/vector startup.
+# node identity module, the local reset startup and the interrupt vector table.
+#
+# The vector table is its own file because the hardware fetches 0xFF0003 + 8n
+# for every interrupt and the standalone image has no loader in front of it to
+# supply those entries: `bootapp_vectors.a51` owns all of them, which is why
+# the C251 control below is NOINTVECTOR and not INTVECTOR.
 BOOTAPP_EXTRA_SOURCES = (
     ("bootapp_runtime_maint.c", "1", "..\\BootApp\\Src\\bootapp_runtime_maint.c"),
     ("bootloader_handoff_mailbox.c", "1",
      "..\\Bootloader\\Src\\bootloader_handoff_mailbox.c"),
     ("esc_node_config.c", "1", "..\\Src\\esc_node_config.c"),
     ("START251.A51", "2", "..\\BootApp\\START251.A51"),
+    ("bootapp_vectors.a51", "2", "..\\BootApp\\bootapp_vectors.a51"),
 )
 
 BOOTAPP_INCLUDES = ("..\\Inc;..\\BootApp\\Inc;..\\Bootloader\\Inc;"
@@ -320,8 +331,13 @@ def bootapp_project_text(node=None) -> str:
                          "BootApp output name")
     # The DirectApp target already links the toolchain default startup at
     # 0xFF0000 and reserves exactly the settings tail; the application image
-    # keeps both, and adds the local startup with its explicit INTVECTOR
-    # operand so the vector table is written down instead of inherited.
+    # keeps the reserve and the local startup, and hands the interrupt vector
+    # table to bootapp_vectors.a51 instead of to the compiler: NOINTVECTOR
+    # stops C251 emitting its own three-byte `?PR?IV?n` entry per
+    # INTERRUPT(n) function, and the assembly file emits eight bytes at every
+    # 0xFF0003 + 8n.  INTVECTOR is not kept next to it because C251 rejects the
+    # two controls together, and with vector generation off it would place
+    # nothing.
     text = _replace_once(
         text,
         "              <MiscControls></MiscControls>\n"
@@ -329,7 +345,7 @@ def bootapp_project_text(node=None) -> str:
         "              <Undefine></Undefine>\n"
         "              <IncludePath>..\\Inc;..\\Mcu\\8051u\\Inc;"
         "..\\AM32Core\\compat</IncludePath>\n",
-        "              <MiscControls>INTVECTOR(0x0)</MiscControls>\n"
+        "              <MiscControls>NOINTVECTOR</MiscControls>\n"
         "              <Define>%s</Define>\n"
         "              <Undefine></Undefine>\n"
         "              <IncludePath>%s</IncludePath>\n"
@@ -476,6 +492,12 @@ def check_standalone_image(hex_path: str, map_path: str, label: str) -> dict:
     results = vp.check_bh09_identity_record(map_text, hex_text, CODE_BASE,
                                             IDENTITY_OFFSET, IDENTITY_LEN,
                                             link_log="")
+    # BH-14..BH-17: the interrupt table itself.  Every slot at
+    # 0xFF0003 + 8n must start with an LJMP or a RETI, the reset LJMP must
+    # still land on image data and the identity record must be unchanged.
+    # The map is passed so an enabled vector can be compared against the
+    # address of the handler it claims to reach.
+    results += vp.check_vector_table(hex_text, CODE_BASE, map_text)
     failures = [item for item in results if not item.ok]
     if failures:
         raise BuildError("%s: %s" % (label, "; ".join(
@@ -546,6 +568,10 @@ def _layout_checks() -> dict:
             "highest byte below the settings page 0x%06X" % SETTINGS_PAGE,
             "BH-09..BH-13 identity record at 0x%06X"
             % (CODE_BASE + IDENTITY_OFFSET),
+            "BH-14..BH-17 interrupt table: %d slots of 8 bytes at "
+            "0x%06X + 3 + 8n, LJMP or RETI in every one, the enabled "
+            "interrupts on their handler"
+            % (VECTOR_SLOTS, CODE_BASE),
             "validate_bootapp_hex(required_explicit=(0x%06X, %d))"
             % (CODE_BASE + IDENTITY_OFFSET, IDENTITY_LEN),
         ],

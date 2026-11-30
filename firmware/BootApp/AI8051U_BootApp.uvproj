@@ -269,7 +269,7 @@
             <SizSpd>1</SizSpd>
             <AcaOpt>0</AcaOpt>
             <VariousControls>
-              <MiscControls>INTVECTOR(0x0)</MiscControls>
+              <MiscControls>NOINTVECTOR</MiscControls>
               <Define>ESC_BUS_ENABLED=1</Define>
               <Undefine></Undefine>
               <IncludePath>..\Inc;..\BootApp\Inc;..\Bootloader\Inc;..\Mcu\8051u\Inc;..\AM32Core\compat</IncludePath>
@@ -281,7 +281,7 @@
             <UseCase>0</UseCase>
             <UseMod51>0</UseMod51>
             <VariousControls>
-              <MiscControls></MiscControls>
+              <MiscControls>DEFINE(ESC_VECTOR_HANDLERS=0)</MiscControls>
               <Define></Define>
               <Undefine></Undefine>
               <IncludePath></IncludePath>
@@ -328,6 +328,11 @@
               <FileName>START251.A51</FileName>
               <FileType>2</FileType>
               <FilePath>START251.A51</FilePath>
+            </File>
+            <File>
+              <FileName>bootapp_vectors.a51</FileName>
+              <FileType>2</FileType>
+              <FilePath>bootapp_vectors.a51</FilePath>
             </File>
           </Files>
         </Group>

@@ -61,6 +61,15 @@ def valid_bootapp_hex():
     ]) + "\n"
 
 
+def vector_map_rows(count=None):
+    """The vector-table rows of a linked map, one 8-byte AT.. section per slot."""
+    count = vp.BOOTAPP_VECTOR_SLOTS if count is None else count
+    return "".join(
+        "FF%04XH   FF%04XH   000008H   BYTE   AT..     CODE           "
+        "?PR?IV?%d\n" % (3 + 8 * number, 0xA + 8 * number, number)
+        for number in range(count))
+
+
 VALID_MAP = r"""\
 INPUT MODULES INCLUDED:
   .\Objects\BootApp\START251.obj (?C_START)
@@ -71,11 +80,13 @@ INPUT MODULES INCLUDED:
   .\Objects\BootApp\escupdate_maint.obj (escupdate_maint)
   .\Objects\BootApp\escupdate_maint_adapter.obj (escupdate_maint_adapter)
   .\Objects\BootApp\boot_window.obj (boot_window)
+  .\Objects\BootApp\bootapp_vectors.obj (bootapp_vectors)
 ACTIVE MEMORY CLASSES OF MODULE:  .\Objects\BootApp\AI8051U_BootApp (?C_START)
 MEMORY MAP OF MODULE:
 FF0000H   FF0002H   000003H   ---    OFFS..   CODE           ?CO?start251?4
-FF0003H   FF000AH   000008H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
-FF000BH   FF000DH   000003H   ---    OFFS..   CODE           ?PR?IV?1
+""" + vector_map_rows() + r"""\
+FF0200H   FF020FH   000010H   BYTE   AT..     CODE           ?PR?BOOTAPPID
+FF0210H   FF0215H   000006H   BYTE   INSEG    CODE           ?PR?MAIN?MAIN
 """
 
 
@@ -105,8 +116,12 @@ class StaticProfileTests(TempFileMixin):
         results = vp.check_bootapp_project()
         self.assertEqual(
             [item.check_id for item in results],
-            ["BP-%02d" % number for number in range(1, 20)],
+            ["BP-%02d" % number for number in range(1, 21)],
         )
+
+    def test_project_checks_include_the_vector_table_source(self):
+        results = vp.validate_projects()
+        self.assertIn("BP-21", [item.check_id for item in results])
 
     def test_directapp_check_ids_are_stable(self):
         results = vp.check_directapp_project()
@@ -115,22 +130,42 @@ class StaticProfileTests(TempFileMixin):
             ["DP-%02d" % number for number in range(1, 5)],
         )
 
-    def test_missing_intvector_is_rejected(self):
+    def test_missing_nointvector_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "<MiscControls>INTVECTOR(0x0)</MiscControls>",
+            "<MiscControls>NOINTVECTOR</MiscControls>",
             "<MiscControls></MiscControls>",
         )
         results = vp.check_bootapp_project(path)
         self.assertTrue(result_failed(results, "BP-05"))
 
-    def test_wrong_intvector_offset_is_rejected(self):
+    def test_intvector_reintroduced_in_the_c251_controls_is_rejected(self):
         path = self.mutate_project(
             BOOTAPP_TEXT,
-            "INTVECTOR(0x0)",
-            "INTVECTOR(0x1000)",
+            "<MiscControls>NOINTVECTOR</MiscControls>",
+            "<MiscControls>NOINTVECTOR INTVECTOR(0x0)</MiscControls>",
         )
         self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-05"))
+
+    def test_intvector_on_another_tool_page_is_rejected(self):
+        # Any INTVECTOR control in the target, not only the C251 one: with
+        # NOINTVECTOR in effect it places nothing, so it would be a lie about
+        # who owns the table.
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<MiscControls>DEFINE(ESC_VECTOR_HANDLERS=0)</MiscControls>",
+            "<MiscControls>DEFINE(ESC_VECTOR_HANDLERS=0) INTVECTOR(0x1000)"
+            "</MiscControls>",
+        )
+        self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-05"))
+
+    def test_missing_handler_switch_on_the_stub_profile_is_rejected(self):
+        path = self.mutate_project(
+            BOOTAPP_TEXT,
+            "<MiscControls>DEFINE(ESC_VECTOR_HANDLERS=0)</MiscControls>",
+            "<MiscControls></MiscControls>",
+        )
+        self.assertTrue(result_failed(vp.check_bootapp_project(path), "BP-20"))
 
     def test_missing_code_base_is_rejected(self):
         path = self.mutate_project(
@@ -352,16 +387,29 @@ class ArtifactTests(TempFileMixin):
         results = vp.check_bootapp_artifacts(*self.write_artifacts(valid_bootapp_hex()))
         self.assertEqual([item.check_id for item in results if not item.ok], [])
 
-    def test_map_without_interrupt_handler_passes(self):
+    def test_map_without_the_vector_table_is_rejected(self):
+        map_text = VALID_MAP.replace(vector_map_rows(), "")
+        results = vp.check_bootapp_artifacts(
+            *self.write_artifacts(valid_bootapp_hex(), map_text)
+        )
+        self.assertTrue(result_failed(results, "BH-05"))
+        self.assertIn("no ?PR?IV? sections", result("BH-05", results).detail)
+
+    def test_compiler_generated_three_byte_vector_is_rejected(self):
+        # The shape the image had before bootapp_vectors.a51: a 3-byte OFFS..
+        # entry the C251 compiler placed.  It means NOINTVECTOR was not in
+        # effect and the slot is not the table's.
         map_text = VALID_MAP.replace(
-            "FF000BH   FF000DH   000003H   ---    OFFS..   CODE           ?PR?IV?1\n",
-            "",
+            "FF0003H   FF000AH   000008H   BYTE   AT..     CODE           "
+            "?PR?IV?0\n",
+            "FF0003H   FF0005H   000003H   ---    OFFS..   CODE           "
+            "?PR?IV?0\n",
         )
         results = vp.check_bootapp_artifacts(
             *self.write_artifacts(valid_bootapp_hex(), map_text)
         )
-        self.assertEqual([item.check_id for item in results if not item.ok], [])
-        self.assertIn("no ?PR?IV? sections", result("BH-05", results).detail)
+        self.assertTrue(result_failed(results, "BH-05"))
+        self.assertIn("BYTE AT..", result("BH-05", results).detail)
 
     def test_map_with_motor_object_is_rejected(self):
         map_text = VALID_MAP.replace(
@@ -431,9 +479,9 @@ class ArtifactTests(TempFileMixin):
         )
         self.assertTrue(result_failed(results, "BH-04"))
 
-    def test_vector_outside_intvector_formula_is_rejected(self):
+    def test_vector_outside_the_slot_formula_is_rejected(self):
         map_text = VALID_MAP.replace(
-            "FF000BH   FF000DH", "FF100BH   FF100DH"
+            "FF000BH   FF0012H", "FF100BH   FF1012H"
         )
         results = vp.check_bootapp_artifacts(
             *self.write_artifacts(valid_bootapp_hex(), map_text)
@@ -860,6 +908,228 @@ class IdentityRecordTests(TempFileMixin):
         results = self.identity(map_text=text, record_size=12)
         self.assertTrue(result_failed(results, "BH-09"))
         self.assertIn("len=12", result("BH-09", results).detail)
+
+
+# The G6 v2 identity record at 0x00FF0000: "ABIR", format 1, reserved 0,
+# image ABI 1, the link origin and CRC32/ISO-HDLC 0xF4EEF60D over the first
+# twelve bytes.  Repeated as a literal so a change to the encoder in the
+# validator cannot pass its own tests.
+G6_IDENTITY_RECORD = bytes([
+    0x41, 0x42, 0x49, 0x52,
+    0x01, 0x00,
+    0x01, 0x00,
+    0x00, 0x00, 0xFF, 0x00,
+    0x0D, 0xF6, 0xEE, 0xF4,
+])
+# A byte of ordinary code the slot LJMPs may target; any explicit byte inside
+# the application window satisfies BH-14.
+VECTOR_TARGET = 0x0300
+
+
+def handler_address(number):
+    """Where the map places the handler section of an enabled vector."""
+    return 0x0400 + 0x10 * number
+
+
+def vector_hex(slots=None, reset=b"\x02\x00\x03",
+               record=G6_IDENTITY_RECORD):
+    """A HEX with the reset LJMP, every vector slot and the identity record.
+
+    ``slots`` maps a vector number to the eight bytes of its slot, so a test can
+    break exactly one.  A slot that is not listed is an LJMP to the address the
+    map fixture puts that handler at (an enabled vector) or to a byte of
+    ordinary code (every other slot).
+    """
+    slots = dict(slots or {})
+    lines = [
+        hex_record(0x04, 0, b"\x00\xFF"),
+        hex_record(0x00, 0x0000, reset),
+        hex_record(0x00, VECTOR_TARGET, b"\x22"),
+        hex_record(0x00, vp.BOOTAPP_IDENTITY_OFFSET, record),
+    ]
+    for number in sorted(vp.BOOTAPP_ENABLED_VECTOR_HANDLERS):
+        lines.append(hex_record(0x00, handler_address(number), b"\x22"))
+    for number in range(vp.BOOTAPP_VECTOR_SLOTS):
+        data = slots.get(number)
+        if data is None:
+            target = (handler_address(number)
+                      if number in vp.BOOTAPP_ENABLED_VECTOR_HANDLERS
+                      else VECTOR_TARGET)
+            data = (bytes([vp.LJMP_OPCODE, (target >> 8) & 0xFF,
+                           target & 0xFF]) + b"\xFF" * 5)
+        lines.append(hex_record(0x00, vp.RESET_LJMP_BYTES + 8 * number, data))
+    lines.append(hex_record(0x01, 0))
+    return "\n".join(lines) + "\n"
+
+
+def vector_map(handlers=True):
+    """A map with one handler section per enabled vector, and the record."""
+    rows = ["INPUT MODULES INCLUDED:",
+            "  .\\Objects\\BootApp\\START251.obj (?C_START)"]
+    body = ["FF0000H   FF0002H   000003H   ---    OFFS..   CODE           "
+            "?CO?start251?4"]
+    body += vector_map_rows().rstrip("\n").splitlines()
+    if handlers:
+        for number, (handler, _what) in sorted(
+                vp.BOOTAPP_ENABLED_VECTOR_HANDLERS.items()):
+            address = handler_address(number)
+            body.append("FF%04XH   FF%04XH   000006H   BYTE   INSEG    CODE"
+                        "           ?PR?%s?_?MODULE"
+                        % (address, address + 5, handler))
+    body.append("FF0200H   FF020FH   000010H   BYTE   AT..     CODE           "
+                "?PR?BOOTAPPID")
+    return "\n".join(rows + body) + "\n"
+
+
+class VectorTableTests(TempFileMixin):
+    """BH-14..BH-17: every interrupt slot of a linked image is deterministic."""
+
+    def checks(self, text=None, map_text=""):
+        return vp.check_vector_table(text if text is not None else vector_hex(),
+                                     vp.APP_ORIGIN, map_text)
+
+    def test_repository_identity_record_matches_the_encoder(self):
+        self.assertEqual(vp._identity_record_bytes(vp.APP_ORIGIN),
+                         G6_IDENTITY_RECORD)
+
+    def test_valid_fixture_passes_every_vector_check(self):
+        results = self.checks()
+        self.assertEqual([item.check_id for item in results], 
+                         ["BH-14", "BH-15", "BH-16", "BH-17"])
+        self.assertEqual([item.check_id for item in results if not item.ok], [])
+
+    def test_valid_fixture_with_a_map_passes(self):
+        results = self.checks(map_text=vector_map())
+        self.assertEqual([item.check_id for item in results if not item.ok], [],
+                         result("BH-17", results).detail)
+
+    def test_slot_holding_arbitrary_code_is_rejected(self):
+        text = vector_hex({7: b"\x1F" + b"\xFF" * 7})
+        results = self.checks(text)
+        detail = result("BH-14", results).detail
+        self.assertFalse(result("BH-14", results).ok)
+        self.assertIn("slot 7 (0xFF003B)", detail)
+        self.assertIn("starts with 0x1F", detail)
+
+    def test_slot_missing_from_the_hex_is_rejected(self):
+        text = vector_hex()
+        line = hex_record(0x00, vp.RESET_LJMP_BYTES + 8 * 5,
+                          b"\x02\x03\x00" + b"\xFF" * 5)
+        self.assertIn(line, text)
+        results = self.checks(text.replace(line, ""))
+        self.assertFalse(result("BH-14", results).ok)
+        self.assertIn("slot 5 (0xFF002B)", result("BH-14", results).detail)
+        self.assertIn("not fully present", result("BH-14", results).detail)
+
+    def test_slot_ljmp_outside_the_image_is_rejected(self):
+        text = vector_hex({3: bytes([0x02, 0xF9, 0x00]) + b"\xFF" * 5})
+        results = self.checks(text)
+        self.assertFalse(result("BH-14", results).ok)
+        self.assertIn("slot 3 (0xFF001B)", result("BH-14", results).detail)
+        self.assertIn("outside [0xFF0000, 0xFFF800)", 
+                      result("BH-14", results).detail)
+
+    def test_slot_ljmp_to_a_hole_is_rejected(self):
+        # 0xFF0500 is inside the window but no record writes it, so the slot
+        # would jump into an erased byte.
+        text = vector_hex({3: bytes([0x02, 0x05, 0x00]) + b"\xFF" * 5})
+        results = self.checks(text)
+        self.assertFalse(result("BH-14", results).ok)
+        self.assertIn("not image data", result("BH-14", results).detail)
+
+    def test_reset_vector_outside_the_image_is_rejected(self):
+        results = self.checks(vector_hex(reset=b"\x02\xF9\x00"))
+        self.assertFalse(result("BH-15", results).ok)
+        self.assertIn("inside_window=no", result("BH-15", results).detail)
+
+    def test_reset_vector_that_is_not_an_ljmp_is_rejected(self):
+        results = self.checks(vector_hex(reset=b"\x22\x00\x03"))
+        self.assertFalse(result("BH-15", results).ok)
+        self.assertIn("entry byte 0xFF0000=0x22",
+                      result("BH-15", results).detail)
+
+    def test_changed_identity_record_byte_is_rejected(self):
+        record = bytearray(G6_IDENTITY_RECORD)
+        record[13] ^= 0x01
+        results = self.checks(vector_hex(record=bytes(record)))
+        self.assertFalse(result("BH-16", results).ok)
+        detail = result("BH-16", results).detail
+        self.assertIn("+0x0D", detail)
+
+    def test_identity_record_origin_drift_is_rejected(self):
+        record = bytearray(G6_IDENTITY_RECORD)
+        record[9] ^= 0x01
+        results = self.checks(vector_hex(record=bytes(record)))
+        self.assertFalse(result("BH-16", results).ok)
+        self.assertIn("+0x09", result("BH-16", results).detail)
+
+    def test_enabled_vector_holding_a_reti_stub_is_rejected(self):
+        results = self.checks(vector_hex({4: b"\x32" + b"\xFF" * 7}))
+        self.assertFalse(result("BH-17", results).ok)
+        detail = result("BH-17", results).detail
+        self.assertIn("vector 4", detail)
+        self.assertIn("instead of an LJMP", detail)
+
+    def test_enabled_vector_pointing_at_the_wrong_handler_is_rejected(self):
+        self.assertTrue(result("BH-17", self.checks(map_text=vector_map())).ok)
+        moved = vector_map().replace("FF%04XH   FF%04XH"
+                                     % (handler_address(1),
+                                        handler_address(1) + 5),
+                                     "FF0490H   FF0495H")
+        results = self.checks(map_text=moved)
+        self.assertFalse(result("BH-17", results).ok)
+        self.assertIn("vector 1 (TMR0_ISR) jumps to 0x%06X"
+                      % (vp.APP_ORIGIN + handler_address(1)),
+                      result("BH-17", results).detail)
+        self.assertIn("handler section starts at", 
+                      result("BH-17", results).detail)
+
+    def test_enabled_vector_without_a_handler_section_in_the_map_is_rejected(self):
+        results = self.checks(map_text=vector_map(handlers=False))
+        self.assertFalse(result("BH-17", results).ok)
+        self.assertIn("no ?PR?TMR0_ISR?_ section",
+                      result("BH-17", results).detail)
+
+    def test_hex_that_does_not_parse_fails_every_vector_check(self):
+        results = self.checks("not a hex file\n")
+        self.assertEqual([item.check_id for item in results],
+                         ["BH-14", "BH-15", "BH-16", "BH-17"])
+        self.assertEqual([item.check_id for item in results if item.ok], [])
+
+
+class VectorTableSourceTests(TempFileMixin):
+    """BP-21: the table source owns every slot and stops before the record."""
+
+    def test_repository_vector_table_passes(self):
+        self.assertTrue(vp.check_bootapp_vector_table().ok)
+
+    def test_missing_vector_table_is_rejected(self):
+        result_ = vp.check_bootapp_vector_table(
+            str(self.directory / "absent.a51"))
+        self.assertFalse(result_.ok)
+        self.assertIn("missing", result_.detail)
+
+    def test_vector_table_with_a_hole_is_rejected(self):
+        text = vp._read(vp.BOOTAPP_VECTORS).replace(
+            "?PR?IV?5      SEGMENT CODE AT 0FF002BH",
+            "?PR?IV?6      SEGMENT CODE AT 0FF002BH")
+        path = self.write_text("holes.a51", text)
+        self.assertIn("missing=", vp.check_bootapp_vector_table(path).detail)
+
+    def test_vector_table_with_a_moved_slot_is_rejected(self):
+        text = vp._read(vp.BOOTAPP_VECTORS).replace(
+            "SEGMENT CODE AT 0FF000BH", "SEGMENT CODE AT 0FF000CH")
+        path = self.write_text("moved.a51", text)
+        detail = vp.check_bootapp_vector_table(path).detail
+        self.assertIn("slot 1 at 0xFF000C", detail)
+
+    def test_vector_table_running_over_the_identity_record_is_rejected(self):
+        text = vp._read(vp.BOOTAPP_VECTORS).replace(
+            "BOOTAPP_VECTOR_TAIL SEGMENT CODE AT 0FF01FBH",
+            "?PR?IV?63     SEGMENT CODE AT 0FF01FBH")
+        path = self.write_text("toobig.a51", text)
+        detail = vp.check_bootapp_vector_table(path).detail
+        self.assertIn("extra=[63]", detail)
 
 
 def result(check_id, results):

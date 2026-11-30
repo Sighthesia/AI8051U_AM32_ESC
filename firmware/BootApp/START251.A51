@@ -25,17 +25,22 @@
 ;
 ;  This image is the whole firmware: the application is linked at the code-bank
 ;  base with no loader in front of it, so the reset vector belongs at
-;  0xFF0000 and the interrupt vectors at 0xFF0003 onward, exactly as the
-;  toolchain default startup emits them.  The two intentional changes from the
-;  template are the explicit reset segment and the identity record:
+;  0xFF0000 of this file and the interrupt slots at 0xFF0003 + 8n of
+;  bootapp_vectors.a51.  The two intentional changes from the template are the
+;  explicit reset segment and the identity record:
 ;
 ;    CSEG AT 0  ->  CSEG AT 0000H
 ;  Written with the H suffix (0 == 0H for A251) so
 ;  tools/escupdate/check_layout_constants.py can read the operand.  With
-;  CodeBaseAddress=0xFF0000 and INTVECTOR(0x0), that emits the reset LJMP at
-;  0xFF0000.  Interrupt vectors keep the C251 spacing (vector 1 at 0xFF000B,
-;  vector 20 at 0xFF00A3, vector 21 at 0xFF00AB) and the relocatable
-;  ?C_C51STARTUP runtime follows them.
+;  CodeBaseAddress=0xFF0000 that emits the reset LJMP at 0xFF0000.
+;
+;  The interrupt vectors are *not* emitted by the C251 compiler any more: the
+;  target compiles with NOINTVECTOR, and bootapp_vectors.a51 owns every slot at
+;  0xFF0003 + 8n (vector 1 at 0xFF000B, vector 4 at 0xFF0023, vector 20 at
+;  0xFF00A3, vector 21 at 0xFF00AB, up to vector 62 at 0xFF01F3).  The
+;  relocatable ?C_C51STARTUP runtime follows the table, after this file's
+;  identity record.  See bootapp_vectors.a51 for why the table is explicitly
+;  written down instead of left to the linker.
 ;
 ;    ?PR?BOOTAPPID SEGMENT CODE AT 0FF0200H
 ;  That is the 16-byte G6 v2 identity record at APP_ORIGIN + 0x200
@@ -48,7 +53,8 @@
 ;  The bytes are escupdate_identity_encode(0x00FF0000, ESCUPDATE_IMAGE_ABI)
 ;  verbatim; tools/escupdate/run_host_tests.py proves the encoder, and
 ;  firmware/Bootloader/tools/verify_boot_profiles.py `BH-09..BH-13` proves this
-;  image carries them.  CRC32/ISO-HDLC over the first 12 bytes is 0xF4EEF60D.
+;  image carries them, `BH-16` proves they are byte-for-byte unchanged.
+;  CRC32/ISO-HDLC over the first 12 bytes is 0xF4EEF60D.
 ;
 ;  All configuration EQUs below are unchanged from the template.
 ;------------------------------------------------------------------------------

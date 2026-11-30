@@ -20,7 +20,15 @@ bound.  Its copies are:
 
     firmware/DirectApp/tools/image_manifest.py the authority: the HEX validator
     firmware/BootApp/START251.A51              the application reset vector
-    firmware/BootApp/AI8051U_BootApp.uvproj    the C251 INTVECTOR base
+    firmware/BootApp/bootapp_vectors.a51       the interrupt table base
+
+The interrupt table used to be declared by the C251 ``INTVECTOR`` control in
+``firmware/BootApp/AI8051U_BootApp.uvproj``.  The table is now an assembly file
+(``bootapp_vectors.a51``) and the project carries ``NOINTVECTOR`` instead, so
+``LAY-10`` reads the base out of the file that actually places the slots: slot
+0 sits at ``0xFF0003``, and that operand minus the three reset bytes and the
+code bank is the application origin as a bank offset -- the same number the
+control used to carry.
 
 A change that moves the origin in one copy but not in, say, the A251 include
 still links, and the resulting image is wrong in a way no compiler diagnoses.
@@ -75,7 +83,7 @@ MANIFEST_TOOL = Path("firmware/DirectApp/tools/image_manifest.py")
 SETTINGS_HEADER = Path("firmware/Inc/targets.h")
 LAYOUT_INCLUDE = Path("firmware/Bootloader/Inc/bootloader_layout.inc")
 BOOTAPP_STARTUP = Path("firmware/BootApp/START251.A51")
-BOOTAPP_PROJECT = Path("firmware/BootApp/AI8051U_BootApp.uvproj")
+BOOTAPP_VECTORS = Path("firmware/BootApp/bootapp_vectors.a51")
 FC_UPDATE_SESSION = Path("libraries/AP_ESCBase/ESCBase_UpdateSession.h")
 UPLOADER_SCRIPT = Path("tools/escupdate/upload_serial_control.py")
 
@@ -155,8 +163,8 @@ COMPARISONS = (
     Comparison("LAY-09", "BootApp START251.A51 reset CSEG AT is the "
                "application origin bank offset", "startup", "CSEG_AT",
                ("manifest", "APP_ORIGIN"), relative_to_bank=True),
-    Comparison("LAY-10", "BootApp project INTVECTOR is the application origin "
-               "bank offset", "project", "INTVECTOR",
+    Comparison("LAY-10", "bootapp_vectors.a51 interrupt table base is the "
+               "application origin bank offset", "vectors", "VECTOR_BASE",
                ("manifest", "APP_ORIGIN"), relative_to_bank=True),
     Comparison("LAY-11", "FC UPDATE_APP_ORIGIN equals ESCUPDATE_APP_ORIGIN",
                "fc", "UPDATE_APP_ORIGIN", ("header", "ESCUPDATE_APP_ORIGIN")),
@@ -276,7 +284,11 @@ _A251_EQU_RE = re.compile(
     r"^[ \t]*([A-Za-z_]\w*)[ \t]+EQU[ \t]+([0-9A-Fa-f]+)H[ \t]*$", re.M | re.I)
 _A251_CSEG_RE = re.compile(
     r"^[ \t]*CSEG[ \t]+AT[ \t]+([0-9A-Fa-f]+)H[ \t]*$", re.M | re.I)
-_INTVECTOR_RE = re.compile(r"INTVECTOR\s*\(\s*0[xX]([0-9A-Fa-f]+)\s*\)", re.I)
+_A251_VECTOR_RE = re.compile(
+    r"^[ \t]*\?PR\?IV\?(\d+)[ \t]+SEGMENT[ \t]+CODE[ \t]+AT[ \t]+"
+    r"([0-9A-Fa-f]+)H[ \t]*$", re.M | re.I)
+# The hardware spacing of the interrupt slots: vector n at CODE_BANK + 3 + 8n.
+VECTOR_STRIDE = 8
 
 
 def _c_defines(path: Path) -> dict[str, str]:
@@ -325,13 +337,35 @@ def _a251_reset_offset(path: Path) -> dict[str, str]:
     return {"CSEG_AT": "0x%X" % found[0]}
 
 
-def _uvproj_intvector(path: Path) -> dict[str, str]:
-    matches = _INTVECTOR_RE.findall(_read(path))
-    if len(matches) != 1:
+def _a251_vector_base(path: Path) -> dict[str, str]:
+    """Return the bank offset of slot 0 of the interrupt vector table.
+
+    ``bootapp_vectors.a51`` declares every slot as ``?PR?IV?<n> SEGMENT CODE AT
+    <address>H``, and the hardware fetches slot n at ``APP_ORIGIN + 3 + 8n``.
+    The operand of slot 0 minus its three-byte LJMP slot and the code bank is
+    therefore the application origin as a bank offset.  The numbering and the
+    stride are checked as well: a table with a hole, or with one moved slot, has
+    no base that means anything.
+    """
+    slots = [(int(match.group(1)), int(match.group(2), 16))
+             for match in _A251_VECTOR_RE.finditer(_read(path))]
+    if not slots:
         raise LayoutConstantError(
-            "%s declares %d INTVECTOR controls, expected exactly 1"
-            % (path, len(matches)))
-    return {"INTVECTOR": "0x" + matches[0]}
+            "%s declares no ?PR?IV?n SEGMENT CODE AT slot" % path)
+    numbers = [number for number, _address in slots]
+    if numbers != list(range(len(numbers))):
+        raise LayoutConstantError(
+            "%s declares slots %s, expected 0..%d with no gap"
+            % (path, numbers, len(numbers) - 1))
+    base = slots[0][1] - 3 - CODE_BANK
+    for number, address in slots:
+        expected = CODE_BANK + 3 + base + VECTOR_STRIDE * number
+        if address != expected:
+            raise LayoutConstantError(
+                "slot %d at 0x%06X, expected 0x%06X (%d-byte stride from "
+                "0x%06X)" % (number, address, expected, VECTOR_STRIDE,
+                             CODE_BANK + 3 + base))
+    return {"VECTOR_BASE": "0x%X" % base}
 
 
 def _load(reader, path: Path, source: str) -> tuple[dict[str, str], str]:
@@ -354,7 +388,7 @@ def _value(values: dict[str, str], error: str, path: Path,
 def check_layout_constants(repo: str | Path = REPO,
                            fc: str | Path | None = None,
                            uploader: str | Path | None = None,
-                           bootapp_project: str | Path | None = None,
+                           bootapp_vectors: str | Path | None = None,
                            bootapp_startup: str | Path | None = None,
                            layout_include: str | Path | None = None,
                            manifest_tool: str | Path | None = None,
@@ -363,7 +397,7 @@ def check_layout_constants(repo: str | Path = REPO,
                            ) -> list[Check]:
     """Compare every hard-coded copy of the layout against the header.
 
-    The optional ``bootapp_project``, ``bootapp_startup``, ``layout_include``,
+    The optional ``bootapp_vectors``, ``bootapp_startup``, ``layout_include``,
     ``manifest_tool``, ``protocol_header`` and ``settings_header`` arguments
     exist so the negative tests can point one source at a mutated copy; the
     partner repositories are read through ``fc`` and ``uploader``, which are
@@ -381,8 +415,8 @@ def check_layout_constants(repo: str | Path = REPO,
         else root / LAYOUT_INCLUDE,
         "startup": Path(bootapp_startup) if bootapp_startup
         else root / BOOTAPP_STARTUP,
-        "project": Path(bootapp_project) if bootapp_project
-        else root / BOOTAPP_PROJECT,
+        "vectors": Path(bootapp_vectors) if bootapp_vectors
+        else root / BOOTAPP_VECTORS,
     }
     if fc is not None:
         paths["fc"] = Path(fc) / FC_UPDATE_SESSION
@@ -395,7 +429,7 @@ def check_layout_constants(repo: str | Path = REPO,
         "targets": _c_defines,
         "layout": _a251_equates,
         "startup": _a251_reset_offset,
-        "project": _uvproj_intvector,
+        "vectors": _a251_vector_base,
         "fc": _c_constexpr,
         "uploader": _python_constants,
     }
