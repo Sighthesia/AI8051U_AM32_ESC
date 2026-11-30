@@ -554,6 +554,14 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
 
     /* inputSet 表示“已确定输入类型”。收到合法 CTRL 就说明是 SERIAL_IN。 */
     inputSet = 1;
+#if ESCBUS_BENCH_ARM
+    /* Bench only: take CTRL.ARM as the arm decision instead of waiting for the
+     * zero-throttle handshake in tenKhzRoutine.  The compile-time motor gate is
+     * still required, and a release build never sets this. */
+    if (directAppMotorEnablePermitted() != 0u) {
+        armed = 1;
+    }
+#endif
 #if ESC_BUS_EXTERNAL_RX
     if (newinput != 0) {
         escbusAppArmingToneCancel();
@@ -737,6 +745,21 @@ static void escbusDiagLamp(void)
 
 void escbusAppTick(void)
 {
+#if ESC_BUS_EXTERNAL_RX
+    /* The arming handshake in tenKhzRoutine needs zero_input_count to have seen
+     * zero input for 30 samples, and the only code that maintains it lives in
+     * the ADC-input build that this port does not compile.  Without this the
+     * ESC decodes CTRL, sets inputSet, and still never arms - no arming tone,
+     * no commutation.  Mirror the ADC semantics here: count zero, reset on any
+     * non-zero request. */
+    if (newinput == 0) {
+        if (zero_input_count < 0xFFFFu) {
+            zero_input_count++;
+        }
+    } else {
+        zero_input_count = 0u;
+    }
+#endif
 #if ESC_BUS_RX_DIAG
     escbusDiagLamp();
 #endif

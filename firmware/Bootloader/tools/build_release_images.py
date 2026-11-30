@@ -172,6 +172,9 @@ BOOTAPP_ESC_DEFINES = (
     # Set to 1 only for a bench image that answers "is the receive path alive"
     # on the lamp; never in a release build.
     "ESC_BUS_RX_DIAG=0",
+    # 1 = bench image: CTRL.ARM arms the bridge without the zero-throttle
+    # handshake, so a motor test can spin one node at a time. Never in a release.
+    "ESCBUS_BENCH_ARM=0",
 )
 
 # The motor-path acknowledgements ``directAppMotorEnablePermitted()`` reads.
