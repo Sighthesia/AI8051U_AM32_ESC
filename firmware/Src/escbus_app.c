@@ -101,6 +101,15 @@ static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc
 #define ESCBUS_MAINT_TICK_US          ((uint32_t)(1000000ul / LOOP_FREQUENCY_HZ))
 
 static bootapp_runtime_maint_t escbusMaint;
+
+#if ESC_BUS_RX_DIAG
+/* Bench diagnostic only, never set in a release build: the lamp answers "is the
+ * receive path alive".  off = no byte has arrived, ~10 Hz = bytes arrive,
+ * ~33 Hz = a CTRL frame decoded.  The main loop runs at 20 kHz. */
+extern volatile uint8_t escbusDiagBytes;
+static volatile uint8_t escbusDiagCtrl;
+static uint16_t escbusDiagTick;
+#endif
 static uint8_t escbusMaintUid[7];
 
 /*
@@ -564,6 +573,9 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
 #if !ESC_BUS_COMPACT_CTRL
 static void escbusAppHandleCtrl(const escbus_frame_t *frame)
 {
+#if ESC_BUS_RX_DIAG
+    escbusDiagCtrl = 1u;
+#endif
     if (escbus_decode_ctrl(frame->payload, frame->len, &escbusCtrl) == 0u) {
         /* 长度不对或保留位非 0：丢弃，保持上一帧状态 */
         return;
@@ -693,8 +705,26 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
 /* --------------------------------------------------------------------------
  * 主环 tick
  * -------------------------------------------------------------------------- */
+#if ESC_BUS_RX_DIAG
+static void escbusDiagLamp(void)
+{
+    const uint16_t period = (escbusDiagCtrl != 0u) ? 300u
+                          : ((escbusDiagBytes != 0u) ? 1000u : 0u);
+    if (period == 0u) {
+        return;
+    }
+    if (++escbusDiagTick >= period) {
+        escbusDiagTick = 0u;
+        P41 = (P41 != 0) ? 0 : 1;
+    }
+}
+#endif
+
 void escbusAppTick(void)
 {
+#if ESC_BUS_RX_DIAG
+    escbusDiagLamp();
+#endif
 #if ESC_BUS_BOOTAPP_MAINT
     /*
      * 配发通道的时基与调度（文档 §6.5）：主环 20 kHz，一个 tick = 50 us，

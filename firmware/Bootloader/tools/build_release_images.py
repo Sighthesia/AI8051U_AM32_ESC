@@ -169,6 +169,9 @@ BOOTAPP_ESC_DEFINES = (
     "ESC_BUS_ENABLED=1",
     "ESC_BUS_P16_RX=1",
     "ESC_BUS_BOOTAPP_MAINT=1",
+    # Set to 1 only for a bench image that answers "is the receive path alive"
+    # on the lamp; never in a release build.
+    "ESC_BUS_RX_DIAG=0",
 )
 
 # The motor-path acknowledgements ``directAppMotorEnablePermitted()`` reads.

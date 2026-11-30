@@ -32,12 +32,22 @@ uint8_t escbusUartRxRead(uint8_t *byte)
     return escbus_ring_pop(&escbusUartRing, byte);
 }
 
+#if ESC_BUS_RX_DIAG
+/* Bench diagnostic: proves the ISR itself runs.  One byte is enough; the main
+ * loop turns this into a lamp rate.  ESC_BUS_RX_DIAG is never set in a release
+ * build. */
+volatile uint8_t escbusDiagBytes;
+#endif
+
 void escbusUartISR(void) INTERRUPT(UART1_VECTOR)
 {
     uint8_t byte;
     if (RI) {
         byte = SBUF;
         RI = 0;
+#if ESC_BUS_RX_DIAG
+        escbusDiagBytes = 1u;
+#endif
         escbus_ring_push(&escbusUartRing, byte);
     }
     if (TI) {
