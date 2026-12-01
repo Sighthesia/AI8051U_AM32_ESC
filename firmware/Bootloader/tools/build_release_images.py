@@ -186,6 +186,7 @@ BOOTAPP_ESC_DEFINES = (
     # 1 = bench image: CTRL.ARM arms the bridge without the zero-throttle
     # handshake, so a motor test can spin one node at a time. Never in a release.
     "ESCBUS_BENCH_ARM=0",
+    "ESCBUS_VALUE_DIAG=0",
 )
 
 # The motor-path acknowledgements ``directAppMotorEnablePermitted()`` reads.

@@ -156,6 +156,51 @@ void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len) {
 void loadEEpromSettings(void) {
 	read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
 
+#if ESC_BUS_ENABLED && !DIRECT_APP_BENCH_RUN
+	/* A blank part reads as 0xFF everywhere, and several fields are booleans or
+	 * small enums: bi_direction = 0xFF selects the bidirectional branch of
+	 * setInput(), motor_poles = 255 is not a pole count and the sine changeover
+	 * is out of range.  The bridge then never starts even though the node arms
+	 * and receives throttle.  Fill the RAM copy with the values the bench image
+	 * uses; nothing is written back to flash and any programmed part keeps its
+	 * own configuration. */
+	{
+		uint16_t blank_index;
+		uint8_t is_blank = 1u;
+		for (blank_index = 0u; blank_index < sizeof(eepromBuffer.buffer); blank_index++) {
+			if (eepromBuffer.buffer[blank_index] != 0xFFu) {
+				is_blank = 0u;
+				break;
+			}
+		}
+		if (is_blank != 0u) {
+			for (blank_index = 0u; blank_index < sizeof(eepromBuffer.buffer); blank_index++) {
+				eepromBuffer.buffer[blank_index] = 0x00u;
+			}
+			eepromBuffer.eeppack.bi_direction = 0;
+			eepromBuffer.eeppack.use_sine_start = 0;
+			eepromBuffer.eeppack.advance_level = 16;
+			eepromBuffer.eeppack.pwm_frequency = 24;
+			eepromBuffer.eeppack.startup_power = 60;
+			eepromBuffer.eeppack.motor_kv = 42;
+			eepromBuffer.eeppack.motor_poles = 14;
+			eepromBuffer.eeppack.beep_volume = 5;
+			eepromBuffer.eeppack.sine_mode_changeover_thottle_level = 5;
+			eepromBuffer.eeppack.sine_mode_power = 5;
+			eepromBuffer.eeppack.input_type = SERIAL_IN;
+			eepromBuffer.eeppack.name.v4.max_ramp = 160;
+			eepromBuffer.eeppack.name.v4.minimum_duty_cycle = 1;
+			eepromBuffer.eeppack.name.v4.absolute_voltage_cutoff = 10;
+			{
+				uint8_t tune_index;
+				for (tune_index = 0u; tune_index < sizeof(eepromBuffer.eeppack.tune); tune_index++) {
+					eepromBuffer.eeppack.tune[tune_index] = 0xFFu;
+				}
+			}
+		}
+	}
+#endif
+
 	if (eepromBuffer.eeppack.advance_level > 3) {
         eepromBuffer.eeppack.advance_level = 2;
     }

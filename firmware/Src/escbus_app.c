@@ -102,6 +102,21 @@ static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc
 
 static bootapp_runtime_maint_t escbusMaint;
 
+#if ESCBUS_VALUE_DIAG
+/* Bench diagnostic (never in a release build): report the three values that
+ * decide whether the bridge starts, as blink counts on P4.1.
+ *   phase 0: adjusted_input / 128      (0..15 blinks)
+ *   phase 1: running ? 2 : 1           blinks
+ *   phase 2: duty_cycle_setpoint / 128 (0..15 blinks)
+ * One blink is 200 ms on / 200 ms off; phases are separated by 1 s and cycles
+ * by 2 s.  Ticks are 50 us (20 kHz main loop). */
+static uint8_t diag_phase;
+static uint8_t diag_index;
+static uint8_t diag_count;
+static uint8_t diag_on;
+static uint16_t diag_ticks;
+#endif
+
 #if ESC_BUS_RX_DIAG
 /* Bench diagnostic only, never set in a release build: the lamp answers "is the
  * receive path alive".  off = no byte has arrived, ~10 Hz = bytes arrive,
@@ -756,8 +771,51 @@ static void escbusDiagLamp(void)
 }
 #endif
 
+#if ESCBUS_VALUE_DIAG
+static void escbusDiagValues(void)
+{
+    uint8_t want;
+
+    if (diag_ticks != 0u) {
+        diag_ticks--;
+        return;
+    }
+    if (diag_on != 0u) {
+        P41 = 0;
+        diag_on = 0u;
+        diag_ticks = 4000u;              /* 200 ms off */
+        return;
+    }
+    if (diag_index < diag_count) {
+        diag_index++;
+        P41 = 1;
+        diag_on = 1u;
+        diag_ticks = 4000u;              /* 200 ms on */
+        return;
+    }
+    diag_phase = (uint8_t)((diag_phase + 1u) % 3u);
+    diag_index = 0u;
+    switch (diag_phase) {
+    case 0:
+        want = (uint8_t)(adjusted_input / 128u); break;
+    case 1:
+        want = (uint8_t)((running != 0u) ? 2u : 1u); break;
+    default:
+        want = (uint8_t)(duty_cycle_setpoint / 128u); break;
+    }
+    diag_count = want;
+    diag_ticks = 20000u;                 /* 1 s between phases */
+    if (diag_phase == 0u) {
+        diag_ticks = 40000u;             /* 2 s between cycles */
+    }
+}
+#endif
+
 void escbusAppTick(void)
 {
+#if ESCBUS_VALUE_DIAG
+    escbusDiagValues();
+#endif
 #if ESC_BUS_EXTERNAL_RX
     /* The arming handshake in tenKhzRoutine needs zero_input_count to have seen
      * zero input for 30 samples, and the only code that maintains it lives in
