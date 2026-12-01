@@ -785,21 +785,13 @@ static uint8_t diag_phase;
 
 static void escbusDiagValues(void)
 {
-    diag_phase = (uint8_t)((diag_phase + 1u) % 20u);
-    P41 = (diag_phase < diag_duty) ? 1 : 0;
+    /* Steady level, not a code: on = armed, off = not armed.  Any clearing of
+     * armed shows up directly instead of being averaged into a brightness. */
+    P41 = (armed != 0u) ? 1 : 0;
 }
 
 static void escbusDiagUpdate(void)
 {
-    if (escbusHaveCtrl == 0u) {
-        diag_duty = 0u;
-    } else if (running == 0u) {
-        diag_duty = 5u;
-    } else if (duty_cycle_setpoint == 0u) {
-        diag_duty = 12u;
-    } else {
-        diag_duty = 20u;
-    }
 }
 #endif
 
