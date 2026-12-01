@@ -797,9 +797,9 @@ static uint8_t diag_phase;
 
 static void escbusDiagValues(void)
 {
-    /* Steady level, not a code: on = armed, off = not armed.  Any clearing of
+    /* Steady level, not a code: on = running, off = not running.  Any clearing of
      * armed shows up directly instead of being averaged into a brightness. */
-    P41 = (armed != 0u) ? 1 : 0;
+    P41 = (running != 0u) ? 1 : 0;
 }
 
 static void escbusDiagUpdate(void)
