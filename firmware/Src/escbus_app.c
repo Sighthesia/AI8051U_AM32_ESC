@@ -566,9 +566,22 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
     if (newinput != 0) {
         escbusAppArmingToneCancel();
     }
+#if ESC_BUS_EXTERNAL_RX
+    /* setInput() implements the servo pulse-width path: its dead band is
+     * centred on 1000 us, so a normalised zero (0) falls into the "below
+     * neutral" branch and produces a full-scale adjusted_input or a brake
+     * request.  That keeps adjusted_input away from zero, and the arming
+     * handshake in tenKhzRoutine requires exactly zero - which is why the node
+     * decoded CTRL and never armed.  The bus path is already normalised
+     * (0 = stop, 47..2047 = travel), so assign it directly. */
+    if (escbusTone.stage == 0u) {
+        adjusted_input = (newinput <= 0) ? 0 : newinput;
+    }
+#else
     if (!escbusTone.stage) {
         setInput();
     }
+#endif
     if (!armed) {
         if (newinput == 0) {
             if (zero_input_count < 65535u) {
