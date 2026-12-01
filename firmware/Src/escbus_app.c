@@ -772,49 +772,43 @@ static void escbusDiagLamp(void)
 #endif
 
 #if ESCBUS_VALUE_DIAG
+/* Bench diagnostic (never in a release build): a steady brightness on P4.1
+ * says how far the throttle path got.  Four levels, no counting:
+ *   off      no throttle has arrived
+ *   25 %     throttle arrived, running == 0
+ *   60 %     running == 1 but duty_cycle_setpoint == 0
+ *   100 %    running == 1 and duty_cycle_setpoint > 0
+ * The main loop runs at 20 kHz, so a 20-tick window gives a 1 kHz PWM that
+ * looks like a steady brightness. */
+static uint8_t diag_duty;
+static uint8_t diag_phase;
+
 static void escbusDiagValues(void)
 {
-    uint8_t want;
+    diag_phase = (uint8_t)((diag_phase + 1u) % 20u);
+    P41 = (diag_phase < diag_duty) ? 1 : 0;
+}
 
-    if (diag_ticks != 0u) {
-        diag_ticks--;
-        return;
-    }
-    if (diag_on != 0u) {
-        P41 = 0;
-        diag_on = 0u;
-        diag_ticks = 4000u;              /* 200 ms off */
-        return;
-    }
-    if (diag_index < diag_count) {
-        diag_index++;
-        P41 = 1;
-        diag_on = 1u;
-        diag_ticks = 4000u;              /* 200 ms on */
-        return;
-    }
-    diag_phase = (uint8_t)((diag_phase + 1u) % 3u);
-    diag_index = 0u;
-    switch (diag_phase) {
-    case 0:
-        want = (uint8_t)(adjusted_input / 128u); break;
-    case 1:
-        want = (uint8_t)((running != 0u) ? 2u : 1u); break;
-    default:
-        want = (uint8_t)(duty_cycle_setpoint / 128u); break;
-    }
-    diag_count = want;
-    diag_ticks = 20000u;                 /* 1 s between phases */
-    if (diag_phase == 0u) {
-        diag_ticks = 40000u;             /* 2 s between cycles */
+static void escbusDiagUpdate(void)
+{
+    if (escbusHaveCtrl == 0u) {
+        diag_duty = 0u;
+    } else if (running == 0u) {
+        diag_duty = 5u;
+    } else if (duty_cycle_setpoint == 0u) {
+        diag_duty = 12u;
+    } else {
+        diag_duty = 20u;
     }
 }
 #endif
+
 
 void escbusAppTick(void)
 {
 #if ESCBUS_VALUE_DIAG
     escbusDiagValues();
+    escbusDiagUpdate();
 #endif
 #if ESC_BUS_EXTERNAL_RX
     /* The arming handshake in tenKhzRoutine needs zero_input_count to have seen
