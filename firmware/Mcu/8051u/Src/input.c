@@ -116,6 +116,16 @@ void detectInput(void) {
 }
 
 void setInput(void)	{
+#if ESC_BUS_EXTERNAL_RX
+	/* The ESC bus carries a normalised throttle (0 = stop, 47..2047 = travel),
+	 * not a servo pulse width.  This function implements the servo path: its
+	 * dead band is centred on 1000 us, so a normalised zero falls into the
+	 * "below neutral" branch and yields a full-scale value or a brake request,
+	 * and it is called from the 20 kHz loop, which overwrote the value the
+	 * frame handler had just stored.  Take the bus value here. */
+	adjusted_input = (newinput <= 0) ? 0 : newinput;
+	return;
+#endif
 	if (eepromBuffer.eeppack.bi_direction) {
 		if (ushot == 0) {
 			if (eepromBuffer.eeppack.rc_car_reverse) {
