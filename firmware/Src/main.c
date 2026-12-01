@@ -1073,6 +1073,17 @@ void startMotor()
 #if 0
 void setInput()
 {
+#if ESC_BUS_EXTERNAL_RX
+    /* The ESC bus carries a normalised throttle (0 = stop, 47..2047 = travel),
+     * not a servo pulse width.  This function's whole body is the servo path -
+     * its dead band is centred on 1000 us, so a normalised zero lands in the
+     * "below neutral" branch and produces a full-scale value or a brake
+     * request.  It is called from the 20 kHz loop as well, so assigning
+     * adjusted_input once in the frame handler was overwritten thousands of
+     * times per second.  Take the bus value here instead. */
+    adjusted_input = (newinput <= 0) ? 0 : newinput;
+    return;
+#endif
     if (eepromBuffer.eeppack.bi_direction) {
         if (dshot == 0) {
             if (eepromBuffer.eeppack.rc_car_reverse) {
