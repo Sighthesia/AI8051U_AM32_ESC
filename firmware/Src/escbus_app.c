@@ -102,6 +102,15 @@ static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc
 
 static bootapp_runtime_maint_t escbusMaint;
 
+#if ESCBUS_BENCH_DRIVE
+/* Bench drive: mirror what directAppBenchTick() does for the fixed-throttle
+ * bench image, but take the throttle from the bus.  The AM32 input path in this
+ * port never keeps armed long enough to start the bridge on its own, so the
+ * three variables that decide it are owned here. */
+static uint8_t escbusCtrlArmed;
+static uint8_t escbusDriveDivider;
+#endif
+
 #if ESCBUS_VALUE_DIAG
 /* Bench diagnostic (never in a release build): report the three values that
  * decide whether the bridge starts, as blink counts on P4.1.
@@ -589,6 +598,9 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
      * handshake in tenKhzRoutine requires exactly zero - which is why the node
      * decoded CTRL and never armed.  The bus path is already normalised
      * (0 = stop, 47..2047 = travel), so assign it directly. */
+#if ESCBUS_BENCH_DRIVE
+    escbusCtrlArmed = armed_cmd;
+#endif
     if (escbusTone.stage == 0u) {
         adjusted_input = (newinput <= 0) ? 0 : newinput;
     }
@@ -796,8 +808,30 @@ static void escbusDiagUpdate(void)
 #endif
 
 
+#if ESCBUS_BENCH_DRIVE
+static void escbusBenchDrive(void)
+{
+    if (escbusHaveCtrl == 0u || escbusCtrlArmed == 0u) {
+        return;
+    }
+    newinput = (int16_t)adjusted_input;
+    armed = 1;
+    inputSet = 1;
+    signaltimeout = 0;
+    escbusDriveDivider++;
+    if (escbusDriveDivider >= 10u) {
+        escbusDriveDivider = 0u;
+        adjusted_input = (newinput <= 0) ? 0 : newinput;
+    }
+    input = adjusted_input;
+}
+#endif
+
 void escbusAppTick(void)
 {
+#if ESCBUS_BENCH_DRIVE
+    escbusBenchDrive();
+#endif
 #if ESCBUS_VALUE_DIAG
     escbusDiagValues();
     escbusDiagUpdate();

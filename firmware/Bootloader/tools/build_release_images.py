@@ -187,6 +187,7 @@ BOOTAPP_ESC_DEFINES = (
     # handshake, so a motor test can spin one node at a time. Never in a release.
     "ESCBUS_BENCH_ARM=0",
     "ESCBUS_VALUE_DIAG=0",
+    "ESCBUS_BENCH_DRIVE=0",
 )
 
 # The motor-path acknowledgements ``directAppMotorEnablePermitted()`` reads.
