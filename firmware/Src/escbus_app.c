@@ -516,6 +516,19 @@ static void escbusAppEnterTimeout(void)
 
     allOff();
     running = 0;
+    old_routine = 1;
+    zero_crosses = 0;
+    desync_check = 0;
+    bemf_timeout_happened = 0;
+    commutation_interval = 10000;
+    average_interval = 5000;
+    last_average_interval = 5000;
+    commutation_intervals[0] = 0;
+    commutation_intervals[1] = 0;
+    commutation_intervals[2] = 0;
+    commutation_intervals[3] = 0;
+    commutation_intervals[4] = 0;
+    commutation_intervals[5] = 0;
 
     /* Bus mode excludes the legacy main-loop pseudo-reset path. */
     signaltimeout = ESC_BUS_TIMEOUT_TICKS;
@@ -557,6 +570,19 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
         zero_input_count = armed_timeout_count = 0;
         allOff();
         running = 0;
+        old_routine = 1;
+        zero_crosses = 0;
+        desync_check = 0;
+        bemf_timeout_happened = 0;
+        commutation_interval = 10000;
+        average_interval = 5000;
+        last_average_interval = 5000;
+        commutation_intervals[0] = 0;
+        commutation_intervals[1] = 0;
+        commutation_intervals[2] = 0;
+        commutation_intervals[3] = 0;
+        commutation_intervals[4] = 0;
+        commutation_intervals[5] = 0;
 #endif
         return;
     }

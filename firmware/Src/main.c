@@ -299,6 +299,9 @@ uint16_t ramp_count;
 uint32_t process_time = 0;
 uint32_t start_process = 0;
 uint16_t one_khz_loop_counter = 0;
+#ifdef MCU_8051U
+static volatile uint8_t main_1khz_due = 0;
+#endif
 uint16_t target_e_com_time_high;
 uint16_t target_e_com_time_low;
 volatile uint8_t compute_dshot_flag = 0;
@@ -1567,6 +1570,9 @@ void tenKhzRoutine()
 #endif
         if (one_khz_loop_counter > PID_LOOP_DIVIDER) { // 1khz PID loop
             PROCESS_ADC_FLAG = 1; // set flag to do new adc read at lower priority
+#ifdef MCU_8051U
+            main_1khz_due = 1;
+#endif
             one_khz_loop_counter = 0;
             if (use_current_limit && running) {
                 use_current_limit_adjust -= (int16_t)(doPidCalculations(&currentPid, actual_current,
@@ -2239,7 +2245,7 @@ if(zero_crosses < 5){
         }
 #endif
 #ifdef MCU_8051U
-        {
+        if (desync_check || main_1khz_due) {
             uint8_t et4_saved;
             et4_saved = ET4;
             ET4 = 0;
@@ -2425,8 +2431,9 @@ if(zero_crosses < 5){
         if (stepper_sine == 0) {
 
 #ifdef MCU_8051U
-            {
+            if (main_1khz_due) {
                 uint8_t et4_saved;
+                main_1khz_due = 0;
                 et4_saved = ET4;
                 ET4 = 0;
                 e_rpm = (running && e_com_time > 0) ? (600000 / e_com_time) : 0;

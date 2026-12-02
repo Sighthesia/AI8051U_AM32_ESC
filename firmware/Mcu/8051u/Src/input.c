@@ -420,7 +420,11 @@ void setInput(void)	{
 			}
 		}
 		if (!prop_brake_active) {
-			if (input >= 47 && (zero_crosses < (uint32_t)((uint32_t)30 >> eepromBuffer.eeppack.stall_protection))) {
+			if (input >= 47 && (
+#if ESC_BUS_EXTERNAL_RX
+				old_routine ||
+#endif
+				(zero_crosses < (uint32_t)((uint32_t)30 >> eepromBuffer.eeppack.stall_protection)))) {
 				if (duty_cycle_setpoint < min_startup_duty) {
 					duty_cycle_setpoint = min_startup_duty;
 				}
