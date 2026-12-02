@@ -461,3 +461,47 @@ The measurement that settles both in under a minute: put the scope on the
 flight controller's ESC-bus TX pin and on the ESC's TX pin at the same time.  A
 constantly high TX pin means nobody is transmitting, which no amount of
 firmware reading will tell you.
+
+### Measuring a six-node bench: `ESC_TELEMETRY_1_TO_4` only carries ESC 1..4
+
+One full round of debugging concluded "nodes 5 and 6 never spin" from the flight
+controller's telemetry.  They were spinning; the readout was blind.  ArduPilot
+splits ESC telemetry into `ESC_TELEMETRY_1_TO_4` (11030) and
+`ESC_TELEMETRY_5_TO_8` (11031), and a script that requests only 11030 can never
+see nodes whose servo channel maps to ESC index 5 or 6.  Request both intervals
+before drawing any conclusion about a node being dead.
+
+The same round also showed that a single TEL sample is not a fault verdict:
+`DRV8320H` `nFAULT` and the startup BEMF timeout both pulse while the bridge
+switches, so `STALL` and `DRIVER_FAULT` are now published only after eight
+consecutive samples (~50 ms) and drop as soon as the condition clears.
+
+### Things that silently break the closed loop, in the order they bit
+
+1. **`AI8051U_32_MDU32.LIB` is not re-entrant.**  `?C?LIMUL` / `?C?SLDIV` write
+   shared SFRs and do not mask interrupts, so a multiplication in `while(1)`
+   that `TMR4` preempts corrupts both results.  Symptom: `average_interval`
+   garbage -> false `DESYNC` -> `running = 0`, plus wild `e_rpm` spikes and an
+   over-long comparator ISR (`BAD_CRC`).  Mask `ET4` around every foreground
+   multiply/divide, and do it at a 1 kHz tick rather than every pass: masking on
+   every pass costs ~60 % of the 20 kHz window and slows open-loop BEMF polling.
+2. **Per-byte UART interrupts at 500 kbaud** preempt the 20 kHz loop every 22 us.
+   The receive and transmit paths now use hardware `DMA_UR1R` / `DMA_UR1T` with
+   `ES = 0`, `UR1RIE = 0`, `UR1TIE = 0`, so the CPU takes zero UART interrupts.
+   Buffers must live in XDATA: the DMA address registers are 16 bit and the
+   buffers sit at `0x010000`-relative offsets.
+3. **Stale settings in `0xFFF800`.**  Bench images call `saveEEpromSettings()`, so
+   a board that was ever flashed with one keeps that block forever.  A leftover
+   `limits.current` or `limits.temperature` makes a correct release image report
+   `OVER_CURRENT` and refuse to spin.  Fixed-identity release images now apply
+   the verified production block unconditionally; the sector cannot change motor
+   behaviour.
+4. **Restarting without clearing commutation state.**  `ARM=0` and the link
+   timeout must also reset `old_routine`, `zero_crosses`, `desync_check`,
+   `commutation_interval`, `average_interval` and `commutation_intervals[]`.
+   Leaving them at the values from a previous closed-loop run makes the next
+   start skip the startup duty clamp and desync immediately.
+5. **The startup duty clamp must also cover open-loop polling.**  Clamp to
+   `startup_max_duty_cycle` while `old_routine` is set, not only while
+   `zero_crosses < 30`, otherwise an 18 %+ step command stalls the rotor before
+   the comparator path locks in.
