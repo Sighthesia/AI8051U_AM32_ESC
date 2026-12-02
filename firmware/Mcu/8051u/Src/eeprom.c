@@ -173,7 +173,17 @@ void loadEEpromSettings(void) {
 				break;
 			}
 		}
-		if (is_blank != 0u) {
+		/* Apply the verified production block unconditionally, not only when
+		 * the sector is blank.  These boards have had many bench images
+		 * flashed onto them over the project's life, and some of those wrote
+		 * their own settings page (bench_run.c calls saveEEpromSettings()).
+		 * A leftover limits.current / limits.temperature / brake strength from
+		 * any of them makes a node report OVER_CURRENT or DRIVER_FAULT and
+		 * refuse to spin, even though the image is correct.  A fixed-identity
+		 * release image is the whole configuration, so the sector must not be
+		 * able to change motor behaviour. */
+		(void)is_blank;
+		{
 			for (blank_index = 0u; blank_index < sizeof(eepromBuffer.buffer); blank_index++) {
 				eepromBuffer.buffer[blank_index] = 0x00u;
 			}
