@@ -97,6 +97,15 @@ static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc
 static uint8_t      escbusDesyncRecent;  /* 最近 1 s 内发生过真失步 (desync_happened) */
 static uint16_t     escbusDesyncWindow;
 static uint8_t      escbusDesyncSeen;
+/* TEL status debounce.  DRV8320H nFAULT and the startup BEMF timeout both
+ * pulse for a few hundred microseconds while the bridge switches, and a single
+ * sample would latch a FAULT bit that the flight controller then reports as a
+ * node failure even though the motor is running normally.  A bit is only
+ * published after it has been seen in ESCBUS_STATUS_DEBOUNCE consecutive TEL
+ * snapshots (~6 ms apart, so ~50 ms), and is dropped as soon as it clears. */
+#define ESCBUS_STATUS_DEBOUNCE 8u
+static uint8_t      escbusNfaultCount;
+static uint8_t      escbusStallCount;
 #if ESC_BUS_BOOTAPP_MAINT
 /*
  * 维护入口（ESC_BUS_BOOTAPP_MAINT）。判定规则全在
@@ -443,6 +452,8 @@ void escbusAppInit(void)
     escbusDesyncRecent = 0u;
     escbusDesyncWindow = 0u;
     escbusDesyncSeen = desync_happened;
+    escbusNfaultCount = 0u;
+    escbusStallCount = 0u;
 
     /* REN = 1：允许接收。UART1_Init 里 SCON = 0xD0 已含 REN，这里再置一次
      * 是为了在 ESC_BUS_ENABLED 打开但 UART1_Init 的帧格式被改动后仍然明确。 */
@@ -692,6 +703,13 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
         status |= ESCBUS_ST_LOW_VOLTAGE;
     }
     if (bemf_timeout_happened > bemf_timeout) {
+        if (escbusStallCount < ESCBUS_STATUS_DEBOUNCE) {
+            escbusStallCount++;
+        }
+    } else {
+        escbusStallCount = 0u;
+    }
+    if (escbusStallCount >= ESCBUS_STATUS_DEBOUNCE) {
         status |= ESCBUS_ST_STALL;
     }
     if (escbusDesyncRecent) {
@@ -701,6 +719,13 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
         status |= ESCBUS_ST_OVERCURRENT;
     }
     if (direct_app_nfault_asserted) {
+        if (escbusNfaultCount < ESCBUS_STATUS_DEBOUNCE) {
+            escbusNfaultCount++;
+        }
+    } else {
+        escbusNfaultCount = 0u;
+    }
+    if (escbusNfaultCount >= ESCBUS_STATUS_DEBOUNCE) {
         status |= ESCBUS_ST_DRIVER_FAULT;
     }
     /* 闸门本身也能挡住起转（编译期确认项、B1 探针构建）。闸门关着却报
