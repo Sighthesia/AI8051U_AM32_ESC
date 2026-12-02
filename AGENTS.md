@@ -833,3 +833,18 @@ one-second samples), not the 1 kHz its cadence is configured for; the limit is
 node still sees ≈643 throttle updates per second, which is ample.  Raising it
 needs a change on the flight-controller side; shrinking the constants there
 starves the vehicle loop.  See the sibling repository's `AGENTS.md`.
+
+### 仓库位置与配套仓库（2026-12 起）
+
+本仓固定检出在 `~/0_Files/Projects/Drone/AI8051U_AM32_ESC`（GitHub
+`Sighthesia/AI8051U_AM32_ESC`，私有）。配套的飞控仓是同级的
+`~/0_Files/Projects/Drone/ardupilot`（GitHub `Sighthesia/ardupilot`，fork）。
+
+- **两侧协议文件必须逐字节一致**：
+  `python3 tools/escbus/check_sync.py --other ~/0_Files/Projects/Drone/ardupilot`。
+  但飞控主仓常驻检出的是特性分支，它的副本落后是正常的——协议配套的是它的
+  **`master`**；要校验就临时 `git worktree add /tmp/ap-master master`，对着那里跑。
+- **不再有常驻 worktree**。需要并行开发时
+  `git worktree add ~/0_Files/Projects/Drone/worktrees/esc/<名字> <分支>`，用完删掉；
+  历史 worktree 的 SHA 与恢复命令见 `../worktrees/RETIRED.md`。
+- 电调侧全部踩过的坑（含测量陷阱）见 `docs/AI8051U_ESC_PITFALLS.md`。
