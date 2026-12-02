@@ -145,7 +145,7 @@ def check_ref_tree() -> None:
             digest, path = line.split(None, 1)
             expected[path.strip()] = digest
     actual = {}
-    for base, dirs, files in os.walk(os.path.join(REPO, "ref")):
+    for base, dirs, files in os.walk(os.path.join(REPO, "ref"), followlinks=True):
         dirs[:] = [d for d in dirs if d != ".git"]
         for name in files:
             full = os.path.join(base, name)
