@@ -49,6 +49,21 @@
 
 #if ESC_BUS_ENABLED
 
+/*
+ * 前台排空预算。
+ *
+ * 20 kHz tick 里的 escbus_poll() 用 ESCBUS_POLL_BUDGET（8 字节）：那是中断
+ * 上下文，每个字节的开销都要算进换相抖动。前台 escbusAppProcess() 跑在主
+ * while(1)，要处理的是 1 kHz 的 16 字节 CTRL 加上本节点自己 22 字节 TEL 的
+ * 回环（R30 把 A/B 桥起来），约 20 kB/s；64 字节的 ring 按 8 字节排空跟不上，
+ * 按 32 字节排空仍然有上界。
+ */
+#if ESC_BUS_EXTERNAL_RX
+#define ESCBUS_FOREGROUND_BUDGET 32u
+#else
+#define ESCBUS_FOREGROUND_BUDGET ESCBUS_POLL_BUDGET
+#endif
+
 static escbus_rx_t  escbusRx;
 #if !ESC_BUS_COMPACT_CTRL
 /* 紧凑模式下 legacy 解析结果没有消费方，声明留着会让 Keil 报未使用。 */
@@ -79,6 +94,18 @@ static uint16_t escbusAppBadCrc(void)
 static uint8_t      escbusCrcErrRecent;  /* 最近 1 s 内出现过 CRC 错 */
 static uint16_t     escbusCrcErrWindow;  /* 1 s = 20000 tick 的计时 */
 static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc */
+static uint8_t      escbusDesyncRecent;  /* 最近 1 s 内发生过真失步 (desync_happened) */
+static uint16_t     escbusDesyncWindow;
+static uint8_t      escbusDesyncSeen;
+/* TEL status debounce.  DRV8320H nFAULT and the startup BEMF timeout both
+ * pulse for a few hundred microseconds while the bridge switches, and a single
+ * sample would latch a FAULT bit that the flight controller then reports as a
+ * node failure even though the motor is running normally.  A bit is only
+ * published after it has been seen in ESCBUS_STATUS_DEBOUNCE consecutive TEL
+ * snapshots (~6 ms apart, so ~50 ms), and is dropped as soon as it clears. */
+#define ESCBUS_STATUS_DEBOUNCE 8u
+static uint8_t      escbusNfaultCount;
+static uint8_t      escbusStallCount;
 #if ESC_BUS_BOOTAPP_MAINT
 /*
  * 维护入口（ESC_BUS_BOOTAPP_MAINT）。判定规则全在
@@ -101,6 +128,15 @@ static uint16_t     escbusCrcErrSeen;    /* 上一次比较时的 frames_bad_crc
 #define ESCBUS_MAINT_TICK_US          ((uint32_t)(1000000ul / LOOP_FREQUENCY_HZ))
 
 static bootapp_runtime_maint_t escbusMaint;
+
+#if ESC_BUS_RX_DIAG
+/* Bench diagnostic only, never set in a release build: the lamp answers "is the
+ * receive path alive".  off = no byte has arrived, ~10 Hz = bytes arrive,
+ * ~33 Hz = a CTRL frame decoded.  The main loop runs at 20 kHz. */
+extern volatile uint8_t escbusDiagBytes;
+static volatile uint8_t escbusDiagCtrl;
+static uint16_t escbusDiagTick;
+#endif
 static uint8_t escbusMaintUid[7];
 
 /*
@@ -342,8 +378,13 @@ static uint8_t escbusMaintSaveNodeId(void *context, uint8_t node_id)
 #endif /* ESC_BUS_BOOTAPP_MAINT */
 #if ESC_BUS_EXTERNAL_RX
 static uint8_t escbusAppReady;
+static uint8_t escbusSetInputDiv;
 static escbus_tone_t escbusTone;
 static uint8_t escbusToneApplied;
+/* ARM=0 或 throttle=0（含 brake）的 CTRL 见过之后才置 1。飞控解锁的那一刻
+ * 就直接给非零油门，所以"见过静止"而不是"静止持续一秒"才是解锁前提。
+ * escbusAppInit() 与 escbusAppEnterTimeout() 都清 0。 */
+static uint8_t escbusSeenSafeZero;
 volatile uint32_t escbus_foreground_passes;
 volatile uint16_t escbus_arm_notifications;
 volatile uint16_t escbus_rx_overflows;
@@ -408,6 +449,11 @@ void escbusAppInit(void)
     escbusCrcErrRecent = 0u;
     escbusCrcErrWindow = 0u;
     escbusCrcErrSeen = 0u;
+    escbusDesyncRecent = 0u;
+    escbusDesyncWindow = 0u;
+    escbusDesyncSeen = desync_happened;
+    escbusNfaultCount = 0u;
+    escbusStallCount = 0u;
 
     /* REN = 1：允许接收。UART1_Init 里 SCON = 0xD0 已含 REN，这里再置一次
      * 是为了在 ESC_BUS_ENABLED 打开但 UART1_Init 的帧格式被改动后仍然明确。 */
@@ -416,7 +462,9 @@ void escbusAppInit(void)
     /* 清掉可能残留的接收标志，否则第一次 poll 会立刻读到垃圾。 */
     RI = 0;
 #if ESC_BUS_EXTERNAL_RX
+    escbusSetInputDiv = 0u;
     escbusAppReady = 1u;
+    escbusSeenSafeZero = 0u;
     escbusUartRxStart();
 #endif
 #if ESC_BUS_BOOTAPP_MAINT
@@ -440,6 +488,12 @@ void escbusAppInit(void)
         bootapp_runtime_maint_init(&escbusMaint, escbusMaintLocalNode,
                                    escbusMaintUid, &maintOps);
     }
+#endif
+#if ESC_BUS_RX_DIAG
+    /* Diagnostic build: state the interrupt enables explicitly instead of
+     * relying on whatever earlier init left behind. */
+    ES = 1;
+    EA = 1;
 #endif
 }
 
@@ -468,10 +522,24 @@ static void escbusAppEnterTimeout(void)
     input = 0;
     duty_cycle = duty_cycle_setpoint = 0;
     zero_input_count = armed_timeout_count = 0;
+    escbusSeenSafeZero = 0u;
 #endif
 
     allOff();
     running = 0;
+    old_routine = 1;
+    zero_crosses = 0;
+    desync_check = 0;
+    bemf_timeout_happened = 0;
+    commutation_interval = 10000;
+    average_interval = 5000;
+    last_average_interval = 5000;
+    commutation_intervals[0] = 0;
+    commutation_intervals[1] = 0;
+    commutation_intervals[2] = 0;
+    commutation_intervals[3] = 0;
+    commutation_intervals[4] = 0;
+    commutation_intervals[5] = 0;
 
     /* Bus mode excludes the legacy main-loop pseudo-reset path. */
     signaltimeout = ESC_BUS_TIMEOUT_TICKS;
@@ -492,14 +560,14 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
     escbusLinkAlive = 1u;
     escbusLastSeq = seq;
 
-    /* 解锁意图。注意：ARM=1 只表示“允许解锁”，真正的 armed 仍由既有的
-     * 握手（零油门持续 1 秒 + directAppMotorEnablePermitted）决定。
-     * 这里只在 ARM=0 时强制收回，绝不主动置 armed=1——那条路径必须经过
-     * direct_app.c 的安全闸门。 */
+    /* ARM=0：立刻收回解锁、停换相、油门归零。顺序是先屏蔽能重新启动换相
+     * 定时器的中断，再关使能，最后关输出。 */
     if (armed_cmd == 0u) {
 #if ESC_BUS_EXTERNAL_RX
         maskPhaseInterrupts();
         DISABLE_COM_TIMER_INT();
+        /* 静止状态确实出现过：下一次 ARM=1 可以立刻解锁。 */
+        escbusSeenSafeZero = 1u;
 #endif
         armed = 0;
         inputSet = 0;
@@ -513,6 +581,19 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
         zero_input_count = armed_timeout_count = 0;
         allOff();
         running = 0;
+        old_routine = 1;
+        zero_crosses = 0;
+        desync_check = 0;
+        bemf_timeout_happened = 0;
+        commutation_interval = 10000;
+        average_interval = 5000;
+        last_average_interval = 5000;
+        commutation_intervals[0] = 0;
+        commutation_intervals[1] = 0;
+        commutation_intervals[2] = 0;
+        commutation_intervals[3] = 0;
+        commutation_intervals[4] = 0;
+        commutation_intervals[5] = 0;
 #endif
         return;
     }
@@ -531,31 +612,35 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
 #endif
     }
 
-    /* 反转。既有的 setInput() 通过 forward 变量处理方向，这里只记录意图，
-     * 真正的换相方向由 setInput() 的 bi_direction 分支决定。 */
-
     /* 信号超时计数清零：链路活着，不该被 PWM 捕获的超时逻辑误判。 */
     signaltimeout = 0;
 
     /* inputSet 表示“已确定输入类型”。收到合法 CTRL 就说明是 SERIAL_IN。 */
     inputSet = 1;
+
 #if ESC_BUS_EXTERNAL_RX
+    /*
+     * 解锁（文档 §4.2）。飞控解锁的同一刻就发出 MOT_SPIN_ARM 对应的非零
+     * 油门，或者从 ARM=0/thr=0 直接切到 ARM=1/thr>0；它从不先发一秒零油门。
+     * 所以判据是"见过安全零值"而不是"零油门持续一秒"：
+     *   - ARM=0（上一个分支）或 throttle=0 或 brake 时记下安全零值
+     *   - ARM=1 时，见过安全零值且 directAppMotorEnablePermitted() 通过就
+     *     立刻置 armed；零油门时再补一声解锁音，非零油门直接起转
+     * 收回解锁的路径不经过这里：ARM=0 与 COMM_TIMEOUT 都立即停机。
+     * nFAULT 每帧实时采样，TEL 的 status 跟着变。
+     */
+    direct_app_nfault_asserted = (DRV_NFAULT_PIN == 0) ? 1u : 0u;
+    if (newinput == 0) {
+        escbusSeenSafeZero = 1u;
+    }
+    if (!armed && escbusSeenSafeZero != 0u &&
+        directAppMotorEnablePermitted() != 0u) {
+        armed = 1;
+    }
     if (newinput != 0) {
         escbusAppArmingToneCancel();
     }
-    if (!escbusTone.stage) {
-        setInput();
-    }
-    if (!armed) {
-        if (newinput == 0) {
-            if (zero_input_count < 65535u) {
-                zero_input_count++;
-            }
-        } else {
-            zero_input_count = armed_timeout_count = 0;
-        }
-    }
-#endif
+#endif /* ESC_BUS_EXTERNAL_RX */
 }
 
 /* --------------------------------------------------------------------------
@@ -564,6 +649,9 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
 #if !ESC_BUS_COMPACT_CTRL
 static void escbusAppHandleCtrl(const escbus_frame_t *frame)
 {
+#if ESC_BUS_RX_DIAG
+    escbusDiagCtrl = 1u;
+#endif
     if (escbus_decode_ctrl(frame->payload, frame->len, &escbusCtrl) == 0u) {
         /* 长度不对或保留位非 0：丢弃，保持上一帧状态 */
         return;
@@ -598,10 +686,14 @@ static void escbusAppHandleCompact(escbus_compact_ctrl_t *ctrl)
  * （firmware/DirectApp/README.md §6 B4），所以 current 只能当参考。
  * 但协议不负责标定，把原值发出去比不发有用。
  * -------------------------------------------------------------------------- */
-#if !ESC_BUS_EXTERNAL_RX
+#if !ESC_BUS_COMPACT_CTRL
 static void escbusAppBuildTel(escbus_tel_t *tel)
 {
     uint16_t status = 0u;
+
+    /* nFault 与解锁闸门每帧实时采样一次：这两个值决定了"能不能起转"，
+     * 用上电时的快照回传等于报旧状态。 */
+    direct_app_nfault_asserted = (DRV_NFAULT_PIN == 0) ? 1u : 0u;
 
     /* 位图。与文档 §4.3 的表一一对应。 */
     if (degrees_celsius > eepromBuffer.eeppack.limits.temperature) {
@@ -611,15 +703,34 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
         status |= ESCBUS_ST_LOW_VOLTAGE;
     }
     if (bemf_timeout_happened > bemf_timeout) {
+        if (escbusStallCount < ESCBUS_STATUS_DEBOUNCE) {
+            escbusStallCount++;
+        }
+    } else {
+        escbusStallCount = 0u;
+    }
+    if (escbusStallCount >= ESCBUS_STATUS_DEBOUNCE) {
         status |= ESCBUS_ST_STALL;
     }
-    if (desync_check) {
+    if (escbusDesyncRecent) {
         status |= ESCBUS_ST_DESYNC;
     }
     if (use_current_limit && (duty_cycle_setpoint > use_current_limit_adjust)) {
         status |= ESCBUS_ST_OVERCURRENT;
     }
     if (direct_app_nfault_asserted) {
+        if (escbusNfaultCount < ESCBUS_STATUS_DEBOUNCE) {
+            escbusNfaultCount++;
+        }
+    } else {
+        escbusNfaultCount = 0u;
+    }
+    if (escbusNfaultCount >= ESCBUS_STATUS_DEBOUNCE) {
+        status |= ESCBUS_ST_DRIVER_FAULT;
+    }
+    /* 闸门本身也能挡住起转（编译期确认项、B1 探针构建）。闸门关着却报
+     * ARMED/RUNNING 会让飞控以为电机在转，所以这一位必须一起回传。 */
+    if (directAppMotorEnablePermitted() == 0u) {
         status |= ESCBUS_ST_DRIVER_FAULT;
     }
     if (escbusLinkAlive == 0u) {
@@ -653,10 +764,13 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
      *   main.c:2463  e_rpm = 600 / step_delay                 电转速/100 量级
      * 协议要求“电转速/100”。正弦启动分支自己算，其余路径把 /10 转成 /100。
      */
+    /* AM32 e_rpm = running * (600000 / e_com_time) where e_com_time is in
+     * 10 us / 0.5 us scaled units = erpm/10 (verified on bench: 41600 / 10 =
+     * 4160 RPM).  Protocol TEL.erpm is erpm/100. */
     if (stepper_sine) {
         tel->erpm = e_rpm;
     } else {
-        tel->erpm = (uint16_t)(e_rpm * 10u);
+        tel->erpm = (uint16_t)(e_rpm / 10u);
     }
 
     /* current 单位：实际电流（1 = 10 mA）。am32 已经把 actual_current
@@ -688,25 +802,52 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
 
     tel->last_seq = escbusLastSeq;
 }
-#endif
+#endif /* !ESC_BUS_COMPACT_CTRL */
 
 /* --------------------------------------------------------------------------
  * 主环 tick
  * -------------------------------------------------------------------------- */
+#if ESC_BUS_RX_DIAG
+static void escbusDiagLamp(void)
+{
+    uint16_t period;
+    /* Backstop: poll the receive flag the way the loader does, so a byte is
+     * detected even when the UART interrupt is never taken.  Any single catch
+     * is enough to tell "the UART receives" from "the UART does not". */
+    if (RI != 0u) {
+        (void)SBUF;
+        RI = 0u;
+        escbusDiagBytes = 1u;
+    }
+    period = (escbusDiagCtrl != 0u) ? 300u
+           : ((escbusDiagBytes != 0u) ? 1000u : 0u);
+    if (period == 0u) {
+        return;
+    }
+    if (++escbusDiagTick >= period) {
+        escbusDiagTick = 0u;
+        P41 = (P41 != 0) ? 0 : 1;
+    }
+}
+#endif
+
 void escbusAppTick(void)
 {
+#if ESC_BUS_RX_DIAG
+    escbusDiagLamp();
+#endif
 #if ESC_BUS_BOOTAPP_MAINT
-    /*
-     * 配发通道的时基与调度（文档 §6.5）：主环 20 kHz，一个 tick = 50 us，
-     * 所以累加出来就是一个 1 us 时钟。推迟的 PROV_ANNOUNCE 与 10 Hz 闪烁都在
-     * bootapp_runtime_maint_tick() 里，它必须是每个 tick 都跑一次，包括一个字节
-     * 也没收到的那一种。
-     */
+    /* 20 kHz hot path: only advance the 1 us clock here.  In external-RX
+     * builds the maint tick and 1 s fault windows run in foreground
+     * escbusAppProcess() so tenKhzRoutine() stays well inside its 50 us
+     * budget and never starves open-loop BEMF polling or main(). */
     escbusMaintClockUs += ESCBUS_MAINT_TICK_US;
+#if !ESC_BUS_EXTERNAL_RX
     bootapp_runtime_maint_set_state(&escbusMaint,
                                     (uint8_t)(armed != 0 ? 1u : 0u),
                                     (uint8_t)(running != 0 ? 1u : 0u));
     bootapp_runtime_maint_tick(&escbusMaint, escbusMaintClockUs);
+#endif
 #endif
 #if !ESC_BUS_EXTERNAL_RX
     escbus_frame_t frame;
@@ -803,8 +944,19 @@ void escbusAppTick(void)
     if (!escbusAppReady) {
         return;
     }
+    /* Match ss15hold221 directAppBenchTick(): run setInput() every 10th 20 kHz
+     * tick (2 kHz) inside tenKhzRoutine() so startup/duty clamping is 100%
+     * synchronous with the 20 kHz loop and never races with foreground ET4=0. */
+    if (escbusHaveCtrl != 0u && escbusTone.stage == 0u) {
+        escbusSetInputDiv++;
+        if (escbusSetInputDiv >= 10u) {
+            escbusSetInputDiv = 0u;
+            setInput();
+        }
+    }
 #endif
 
+#if !ESC_BUS_EXTERNAL_RX
     /* CRC 错统计的 1 s 滑动窗口，给 status.BAD_CRC 用。 */
     if (escbusCrcErrWindow > 0u) {
         escbusCrcErrWindow--;
@@ -817,6 +969,21 @@ void escbusAppTick(void)
         escbusCrcErrRecent = 1u;
         escbusCrcErrWindow = LOOP_FREQUENCY_HZ;   /* 1 s */
     }
+
+    /* 真失步 1 s 滑动窗口：AM32 的 desync_check 每 6 次换相置 1 请求检查，
+     * 并非失步事件；desync_happened 自增才是真正发生了失步。 */
+    if (escbusDesyncWindow > 0u) {
+        escbusDesyncWindow--;
+        if (escbusDesyncWindow == 0u) {
+            escbusDesyncRecent = 0u;
+        }
+    }
+    if (desync_happened != escbusDesyncSeen) {
+        escbusDesyncSeen = desync_happened;
+        escbusDesyncRecent = 1u;
+        escbusDesyncWindow = LOOP_FREQUENCY_HZ;   /* 1 s */
+    }
+#endif
 
     /* 超时推进。只在收到帧时清零，所以 100 ms 无帧就会触发。 */
     if (escbusIdleTicks < 0xFFFFu) {
@@ -852,7 +1019,42 @@ void escbusAppProcess(void)
     if (!escbusAppReady) {
         return;
     }
+    escbusUartTxPoll();
     escbus_foreground_passes++;
+#if ESC_BUS_BOOTAPP_MAINT
+    if ((escbus_foreground_passes & 0x3Ful) == 0ul) {
+        uint32_t now_us;
+        timer_enabled = ET4;
+        ET4 = 0;
+        now_us = escbusMaintClockUs;
+        ET4 = timer_enabled;
+        bootapp_runtime_maint_set_state(&escbusMaint,
+                                        (uint8_t)(armed != 0 ? 1u : 0u),
+                                        (uint8_t)(running != 0 ? 1u : 0u));
+        bootapp_runtime_maint_tick(&escbusMaint, now_us);
+    }
+#endif
+    /* Foreground 1 s fault windows for TEL status (BAD_CRC / DESYNC). */
+    if (escbusAppBadCrc() != escbusCrcErrSeen) {
+        escbusCrcErrSeen = escbusAppBadCrc();
+        escbusCrcErrRecent = 1u;
+        escbusCrcErrWindow = 1000u;
+    } else if (escbusCrcErrWindow > 0u) {
+        escbusCrcErrWindow--;
+        if (escbusCrcErrWindow == 0u) {
+            escbusCrcErrRecent = 0u;
+        }
+    }
+    if (desync_happened != escbusDesyncSeen) {
+        escbusDesyncSeen = desync_happened;
+        escbusDesyncRecent = 1u;
+        escbusDesyncWindow = 1000u;
+    } else if (escbusDesyncWindow > 0u) {
+        escbusDesyncWindow--;
+        if (escbusDesyncWindow == 0u) {
+            escbusDesyncRecent = 0u;
+        }
+    }
     if (escbusUartRxOverflow()) {
         escbus_rx_overflows++;
 #if ESC_BUS_COMPACT_CTRL
@@ -862,7 +1064,7 @@ void escbusAppProcess(void)
 #endif
         return;
     }
-    for (budget = 0u; budget < ESCBUS_POLL_BUDGET; budget++) {
+    for (budget = 0u; budget < ESCBUS_FOREGROUND_BUDGET; budget++) {
         if (!escbusUartRxRead(&byte)) {
             break;
         }
@@ -904,12 +1106,39 @@ void escbusAppProcess(void)
                 return;
             }
 #endif
-            /* Exclude the 20 kHz arming/timeout task while changing its
-             * shared values. UART RX interrupts remain enabled. */
+            /* Exclude the 20 kHz TMR4 loop while updating shared state AND
+             * running setInput(): setInput() writes unclamped map() into
+             * duty_cycle_setpoint before clamping to startup_max_duty_cycle at
+             * the bottom, and starts commutation when running==0.  Masking only
+             * ET4 keeps TMR0/CMP/UART1 active while preventing TMR4 from seeing
+             * an unclamped intermediate duty spike. */
             timer_enabled = ET4;
             ET4 = 0;
             escbusAppHandleCtrl(&frame);
             ET4 = timer_enabled;
+
+            /*
+             * TEL 回传（文档 §9.3）：只有被 CTRL.poll 选中的节点才发。
+             * UART 还在发上一帧就跳过，下一个超帧再试。
+             * Keil C251 按 C90 编译，变量只能声明在块首，所以这里另起一块。
+             */
+            if (escbusCtrl.poll == escbusAppAddress() &&
+                escbusUartTxBusy() == 0u) {
+                escbus_tel_t tel;
+                /* escbusAppBuildTel() uses MDU32/TFPU; exclude TMR4 while
+                 * snapshotting so tenKhzRoutine() cannot clobber MDU32 SFRs. */
+                timer_enabled = ET4;
+                ET4 = 0;
+                escbusAppBuildTel(&tel);
+                ET4 = timer_enabled;
+                if (escbus_build_tel(&escbusTx, &tel, escbusAppAddress(),
+                                     escbusLastSeq) != 0u) {
+                    if (escbusUartTxStart(escbusTx.buf, escbusTx.len) != 0u) {
+                        escbusTx.seq++;
+                    }
+                    escbusTx.active = 0u;
+                }
+            }
         }
 #if ESC_BUS_BOOTAPP_MAINT
         /*

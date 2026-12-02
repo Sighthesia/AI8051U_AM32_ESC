@@ -28,11 +28,23 @@ What this script does NOT do
 It does not decide whether the image is safe to run.  ``base`` and
 ``base_diag`` are bench images: they enable the gate driver and spin the motor.
 Read firmware/DirectApp/BENCHRUN.md before flashing one.
+
+The deployed image is one standalone application per node
+(``firmware/release/nodeN/bootapp_nodeN.hex``, or the universal
+``firmware/BootApp/release/bootapp.hex``).  It is linked at ``0xFF0000`` and is
+the whole firmware: there is no loader and no merged install image.  That layout
+requires the chip's option bytes to hold **EEPROM region 0 K**, i.e. all 64 KiB
+is code flash below the settings page at ``0xFFF800`` -- the same configuration
+``docs/FLASHING.md`` §5 documents and the vendored ``AI8051U-34K64`` model
+assumes.  ``--skip-options`` never writes option bytes, so it is only valid on a
+chip that is *already* configured that way: on a chip with a non-zero EEPROM
+region the image still flashes and then cannot reach its own settings page.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -52,11 +64,29 @@ MCU = "AI8051U-34K64"
 PROTOCOL = "stc8d"
 TRIM_KHZ = 24000
 
+def _image_window() -> tuple[int, int]:
+    """Return ``(code_base, settings_base)`` from the image validator.
+
+    ``firmware/DirectApp/tools/image_manifest.py`` accepts an application HEX
+    and is the one definition of that window; reading it here instead of
+    keeping a second pair of constants means a flash tool can never accept an
+    image the build refuses, or the other way round.
+    """
+    spec = importlib.util.spec_from_file_location(
+        "image_manifest",
+        REPO / "firmware" / "DirectApp" / "tools" / "image_manifest.py")
+    if spec is None or spec.loader is None:
+        raise SystemExit("cannot load the image validator")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.APP_ORIGIN, module.APP_LIMIT
+
+
 # AM32 settings page: the last 512 B of the 64 KB code space.  The linker
 # reserves 0xFFF800-0xFFFFFF and firmware/Inc/targets.h pins EEPROM_START_ADD
-# to it, so an image must never reach into it.
-CODE_BASE = 0xFF0000
-SETTINGS_BASE = 0xFFF800
+# to it, so an image must never reach into it.  Both bounds come from the
+# validator rather than being repeated here.
+CODE_BASE, SETTINGS_BASE = _image_window()
 
 # name -> path relative to the repository root.
 def _discover_variants() -> dict:
@@ -78,16 +108,46 @@ def _discover_variants() -> dict:
     return found
 
 
+def _release_images() -> dict:
+    """The deployed images: one per node, plus the universal one.
+
+    ``firmware/release/nodeN/`` holds the image of one pinned node and
+    ``firmware/BootApp/release/`` the universal image that reads its address
+    from the identity page.  Discovering them instead of listing names keeps
+    this table from drifting the way ``_discover_variants`` documents.
+    """
+    found = {}
+    universal = REPO / "firmware" / "BootApp" / "release" / "bootapp.hex"
+    if universal.is_file():
+        found["release"] = universal
+    root = REPO / "firmware" / "release"
+    if root.is_dir():
+        for entry in sorted(root.iterdir()):
+            if not entry.is_dir():
+                continue
+            hexes = sorted(entry.glob("bootapp_node*.hex"))
+            if hexes:
+                found[entry.name] = hexes[0]
+    return found
+
+
 def images() -> dict:
     """name -> hex path, including the non-bench DirectApp safety image."""
     found = _discover_variants()
-    found["directapp"] = PROJ / "Objects" / "AI8051U_DirectApp.hex"
+    archived = PROJ / "bench-variants" / "directapp" / "AI8051U_DirectApp_directapp.hex"
+    found["directapp"] = archived if archived.is_file() else (
+        PROJ / "Objects" / "AI8051U_DirectApp.hex")
+    found.update(_release_images())
     return found
 
 
 # Every bench-variants image enables the gate driver and spins the motor.
 # `directapp` is the only image here that cannot.
 SAFE_IMAGES = {"directapp"}
+# The deployed images: the power stage is enabled, but arming needs a CTRL.ARM
+# frame plus one second of zero throttle from the ESC Bus, so they are neither
+# test images nor files that spin on their own.
+PRODUCT_IMAGES = {"release"} | {"node%d" % node for node in range(1, 7)}
 
 
 # --------------------------------------------------------------------------
@@ -168,13 +228,38 @@ def check_image(path: Path) -> list[tuple[str, bool, str]]:
     checks.append(("sha256", True, digest))
     size = None
     build_txt = path.parent / "build.txt"
-    if build_txt.is_file():
-        m = re.search(r"code=(\d+)", build_txt.read_text(encoding="utf-8",
-                                                          errors="replace"))
-        if m:
-            size = m.group(1)
-    checks.append(("code size", size is not None,
-                   ("%s bytes" % size) if size else "no code= in build.txt"))
+    prov_json = path.parent / "provenance.json"
+    prov_rec = None
+    if prov_json.is_file():
+        try:
+            prov = json.loads(prov_json.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            prov = {}
+        # Any record that names this file is better evidence than a build.txt
+        # beside it: the release tree keeps one provenance.json per directory
+        # and every image it lists was built and verified by one run.
+        if isinstance(prov, dict):
+            for item in prov.get("images", []):
+                if isinstance(item, dict) and item.get("hex") == path.name:
+                    prov_rec = item
+                    break
+            if prov_rec is not None and prov_rec.get("code") is not None:
+                size = str(prov_rec.get("code"))
+            checks.append(("code size", size is not None,
+                           ("%s bytes (provenance.json)" % size)
+                           if size else "no code size in provenance.json"))
+            ok = prov_rec is not None and prov_rec.get("sha256") == digest
+            checks.append(("provenance matches disk", ok,
+                           ("provenance says %s..." % str(prov_rec.get("sha256"))[:16])
+                           if prov_rec else "%s not listed in provenance.json" % path.name))
+    if prov_rec is None and not (prov_json.is_file() and size is not None):
+        if build_txt.is_file():
+            m = re.search(r"code=(\d+)", build_txt.read_text(encoding="utf-8",
+                                                             errors="replace"))
+            if m:
+                size = m.group(1)
+        checks.append(("code size", size is not None,
+                       ("%s bytes" % size) if size else "no code= in build.txt"))
 
     # Cross-check against bench-variants/manifest.json.  A mismatch means the
     # directory was edited without regenerating the manifest, which is exactly
@@ -272,13 +357,18 @@ def main(argv: list[str] | None = None) -> int:
                     help="only verify the vendored tool and the image map")
     ap.add_argument("--list", action="store_true", help="list known images")
     ap.add_argument("--image",
-                    help="image to flash: any bench-variants name, or "
-                         "directapp (default: probe only).  See --list.")
+                    help="image to flash: a release/node name, a "
+                         "bench-variants name, or directapp (default: probe "
+                         "only).  See --list.")
     ap.add_argument("--hex", type=Path, help="explicit HEX to flash")
     ap.add_argument("--port", default="/dev/ttyUSB0",
                     help="USB-serial device (default: /dev/ttyUSB0)")
-    ap.add_argument("--baud", type=int, default=115200,
-                    help="transfer baud rate (default: 115200)")
+    ap.add_argument("--baud", type=int, default=230400,
+                    help="transfer baud rate (default: 230400)")
+    ap.add_argument("--probe-only", action="store_true",
+                    help="only read the chip identity; writes nothing.  Note the "
+                         "probe resets the chip afterwards, so a flash started "
+                         "right after needs a second power-cycle.")
     ap.add_argument("--run", action="store_true",
                     help="execute (default: print the command only)")
     args = ap.parse_args(argv)
@@ -288,7 +378,12 @@ def main(argv: list[str] | None = None) -> int:
         for name in sorted(table):
             path = table[name]
             state = "present" if path.is_file() else "MISSING"
-            kind = "safe" if name in SAFE_IMAGES else "bench (spins the motor)"
+            if name in PRODUCT_IMAGES:
+                kind = "product (armed from the bus)"
+            elif name in SAFE_IMAGES:
+                kind = "safe"
+            else:
+                kind = "bench (spins the motor)"
             print("%-18s %-8s %-26s %s"
                   % (name, state, kind, _rel(path)))
         return 0
@@ -324,7 +419,8 @@ def main(argv: list[str] | None = None) -> int:
     print("\nThe board has no reset pin: start the command, wait for")
     print("  'Waiting for MCU, please cycle power'")
     print("then power-cycle the board.  ISP is entered on power-on reset only.")
-    if args.image is not None and args.image not in SAFE_IMAGES:
+    if args.image is not None and args.image not in PRODUCT_IMAGES \
+            and args.image not in SAFE_IMAGES:
         print("\n!! %s is a BENCH image: it enables the gate driver and spins"
               % args.image)
         print("!! the motor.  No propeller, motor free to turn, current-limited")

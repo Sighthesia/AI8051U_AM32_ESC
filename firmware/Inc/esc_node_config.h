@@ -38,6 +38,13 @@
  * Bootloader, announces itself from address 0x0E and is provisioned by
  * PROV_DISCOVER / PROV_IDENTIFY / PROV_ASSIGN.
  *
+ * The record is the universal image's path, and it stays.  A build may instead
+ * pin its address at compile time with ESCBUS_FIXED_NODE=n (see the node
+ * address block below): the loader and the BootApp then answer as node n from
+ * reset, never read this page, and need no provisioning handshake.  The
+ * runtime provisioning code is still linked and still answers PROV frames;
+ * nothing in a fixed-node image depends on ASSIGN having run.
+ *
  * The encode/decode/validate half is compiled for the strict host tests as
  * well, so the byte contract is asserted without an IAP register.  The flash
  * half exists only on the C251 target.
@@ -71,6 +78,23 @@
 #define ESC_NODE_LAST                6u
 
 /*
+ * Optional compile-time pin: an image built with ESCBUS_FIXED_NODE=n answers as
+ * node n from reset, with no PROV_ASSIGN and no identity-page read (see
+ * esc_node_config_load()).  It is one image per node, chosen by
+ * firmware/Bootloader/tools/build_release_images.py --node n; a build without
+ * the define keeps reading the identity page and is universal over 1..6.
+ *
+ * 0 is not a legal pin: ESC_NODE_UNASSIGNED is the absence of an identity, and
+ * a build that self-describes as unassigned could never be provisioned or
+ * addressed.
+ */
+#ifdef ESCBUS_FIXED_NODE
+#if (ESCBUS_FIXED_NODE < ESC_NODE_FIRST) || (ESCBUS_FIXED_NODE > ESC_NODE_LAST)
+#error "ESCBUS_FIXED_NODE must be 1..6 (see docs/ESC_BUS_PROTOCOL.md section 3.3)"
+#endif
+#endif
+
+/*
  * 1 only for a node id this record may carry (1..6).  Zero is refused here:
  * an unassigned node is the absence of a record, never a record that says so.
  */
@@ -100,12 +124,23 @@ uint8_t esc_node_config_decode(const uint8_t *record, uint8_t length,
  */
 uint8_t esc_node_config_page_range_ok(uint32_t address, uint32_t length);
 
-#ifndef ESC_NODE_CONFIG_HOST_TEST
+#ifdef ESCBUS_FIXED_NODE
+/*
+ * The node this image is pinned to.  A compile-time constant: the identity page
+ * is never read, so a pinned image needs no PROV_ASSIGN to become addressable.
+ * Compiled for the host tests as well, because the constant needs no IAP
+ * register.
+ */
+uint8_t esc_node_config_load(void);
+#elif !defined(ESC_NODE_CONFIG_HOST_TEST)
 /*
  * Read the record from flash and return its node id, or ESC_NODE_UNASSIGNED
  * when the page is blank or invalid.  Never writes.
  */
 uint8_t esc_node_config_load(void);
+#endif
+
+#ifndef ESC_NODE_CONFIG_HOST_TEST
 
 /*
  * Erase the node identity page, program a v1 record for `node_id`, then prove

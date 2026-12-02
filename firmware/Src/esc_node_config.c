@@ -7,7 +7,8 @@
  * Two halves, split by the host-test guard:
  *
  *   encode / decode / validate / range policy   compiled on both sides
- *   load / save over the IAP registers          C251 target only
+ *   pinned load() (ESCBUS_FIXED_NODE)            compiled on both sides
+ *   page-reading load() / save over the IAP      C251 target only
  *
  * The pure half is what the strict host tests assert byte for byte, so the
  * wire record cannot drift from the contract without a failing test.  The
@@ -178,6 +179,25 @@ uint8_t esc_node_config_decode(const uint8_t *record, uint8_t length,
 }
 
 /* --------------------------------------------------------------------------
+ * Session node
+ * -------------------------------------------------------------------------- */
+
+/*
+ * A pinned build answers from the constant and never touches flash: no record
+ * read, no IAP register, and no dependence on PROV_ASSIGN having run.  The
+ * constant is range-checked in esc_node_config.h before this is compiled.
+ *
+ * It lives here rather than in the flash half so the strict host tests can
+ * assert the value a pinned image reports without an MCU header.
+ */
+#ifdef ESCBUS_FIXED_NODE
+uint8_t esc_node_config_load(void)
+{
+    return (uint8_t)ESCBUS_FIXED_NODE;
+}
+#endif
+
+/* --------------------------------------------------------------------------
  * C251 flash half
  * -------------------------------------------------------------------------- */
 
@@ -319,6 +339,12 @@ static uint8_t esc_node_config_verify_page(const uint8_t *record)
     return 1u;
 }
 
+#ifndef ESCBUS_FIXED_NODE
+/*
+ * Universal image: the address is the ESCN record, so one HEX serves nodes 1..6.
+ * A blank or invalid page decodes to ESC_NODE_UNASSIGNED, which keeps the loader
+ * in loader mode and answers only broadcast provisioning frames.
+ */
 uint8_t esc_node_config_load(void)
 {
     uint8_t record[ESC_NODE_CONFIG_RECORD_LEN];
@@ -335,6 +361,7 @@ uint8_t esc_node_config_load(void)
     }
     return node_id;
 }
+#endif /* ESCBUS_FIXED_NODE */
 
 /* Which step the last save stopped at: 0 none/success, 1 encode, 2 erase,
  * 3 program, 4 verify.  A diagnostic read-out only; the boolean contract of

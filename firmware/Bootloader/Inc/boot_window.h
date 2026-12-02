@@ -9,6 +9,11 @@
  * the policy makes exactly one boot decision from a fresh committed-manifest
  * read and a complete declared-image CRC readback.
  *
+ * The ESC Bus field-update path is retired, so in the deployed firmware this
+ * window is no longer a maintenance rendezvous: it is only the boot-shim delay
+ * before that one decision.  A node with no valid committed manifest stays in
+ * the loader instead of booting.
+ *
  * This module contains no UART, byte parser, wire command ID, IAP register
  * access, reset, motor or hardware policy:
  *
@@ -92,10 +97,18 @@
 typedef uint32_t boot_window_us_t;
 
 /*
- * Initial startup window.  This is a host-testable policy constant, not a
- * hardware timing validation.  It is distinct from any active-session timeout.
+ * Boot-shim delay before the one-shot boot decision.  This is a host-testable
+ * policy constant, not a hardware timing validation.  It is distinct from any
+ * active-session timeout.
+ *
+ * The field-update path that needed a long window -- a ground station
+ * connecting and opening a maintenance session -- is retired, so the delay is
+ * now only the boot shim's pause before it hands control to a committed
+ * application.  Two seconds covers the manifest and image readback of the
+ * decision with margin.  Keep the value below 2^31 microseconds so the
+ * unsigned elapsed comparison stays unambiguous.
  */
-#define BOOT_WINDOW_TIMEOUT_US 120000000ul
+#define BOOT_WINDOW_TIMEOUT_US 2000000ul
 
 /* Manifest page origin from the approved memory map (Task 2 app limit). */
 #define BOOT_WINDOW_MANIFEST_ADDRESS ESCUPDATE_APP_LIMIT

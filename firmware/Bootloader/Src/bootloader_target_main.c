@@ -88,6 +88,11 @@ static bootloader_timer_t bootloaderTargetTimer;
  */
 static bootloader_runtime_t edata bootloaderTargetRuntime;
 
+/* Bench diagnostic only: set once any frame decodes, which separates "bytes
+ * arrive but nothing parses" from "a frame parsed, so the missing answer is a
+ * transmit fault".  Uninitialised, so it stays in EDATA and costs no HCONST. */
+static uint8_t diag_frame_seen;
+
 /*
  * Terminal safe state.  Reached when the loader cannot obtain a time source or
  * cannot read it coherently: it keeps re-forcing the non-driving output state
@@ -274,8 +279,10 @@ void main(void)
             byte = SBUF;
             RI = 0u;
             last_byte_us = now_us;
-            (void)bootloader_runtime_feed_byte(&bootloaderTargetRuntime, byte,
-                                              now_us);
+            if (bootloader_runtime_feed_byte(&bootloaderTargetRuntime, byte,
+                                             now_us) != 0u) {
+                diag_frame_seen = 1u;
+            }
             continue;
         }
         /* Everything below costs microseconds, so run it only every eighth
@@ -312,6 +319,16 @@ void main(void)
         }
         polled_us = now_us;
         (void)bootloader_runtime_poll(&bootloaderTargetRuntime, now_us);
+        /* Bench diagnostic only: steady lamp means no byte has ever arrived on
+         * the bus; a ~7.6 Hz blink means bytes are arriving and the RX path is
+         * alive, so a missing answer is a decode or a TX fault instead.  The
+         * phase comes straight from the microsecond counter, which keeps this
+         * inside the loader's remaining window without new variables. */
+        if (diag_frame_seen != 0u) {
+            P41 = (uint8_t)((now_us >> 14) & 1ul);
+        } else if (last_byte_us != 0ul) {
+            P41 = (uint8_t)((now_us >> 16) & 1ul);
+        }
         /* A refused or ignored maintenance frame is reported as a counted
          * blink: with the bus itself under test there is no other channel that
          * does not need the flight controller to relay it. */

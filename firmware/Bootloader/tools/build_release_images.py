@@ -1,43 +1,53 @@
 #!/usr/bin/env python3
-"""Build and verify the release images: one loader and two BootApps.
+"""Build and verify the release images: one standalone application image.
 
 What it produces
 ----------------
-    firmware/Bootloader/release/bootloader.hex            (+ .map)
-    firmware/Bootloader/release/bootloader_diag.hex       (+ .map, --diag)
-    firmware/BootApp/release/safe/bootapp_safe.hex        (+ .map)
-    firmware/BootApp/release/bench/bootapp_bench.hex      (+ .map)
+    firmware/BootApp/release/bootapp.hex                  (+ .map)
 
-Each directory also gets ``SHA256SUMS`` and ``provenance.json``.  These are
-**universal** images: one file per profile, flashed onto every node.  Nothing
-bakes a node address in at compile time.  The address lives in the 16-byte
-"ESCN" record at ``0x00FFFA00`` (``firmware/Src/esc_node_config.c``), which
-survives a full-chip ISP of the program area, so the same HEX turns into node
-1..6 through ``PROV_ASSIGN`` on the bench (``docs/ESC_BUS_PROTOCOL.md`` §6.5).
+    with --node N (one directory per node, nothing else is written):
+    firmware/release/node<N>/bootapp_node<N>.hex          (+ .map)
 
-* **loader** -- the complete C251 bootloader: the reset entry, the runtime, the
-  hardware and IAP backends, the validation/boot-window policy, the hand-off
-  mailbox and stub, the R2 trampoline table, the node-identity record and the
-  update stack (``escupdate_protocol.c``, ``escupdate_maint.c``,
-  ``escupdate_maint_adapter.c``, ``escbus.c``, ``esc_node_config.c``).
-* **safe BootApp** -- the full AM32 application relocated to
-  ``ESCUPDATE_APP_ORIGIN`` with the ESC Bus parser, the CN3.2 receive route and
-  the running-application maintenance entry, but with
-  ``DIRECT_APP_MOTOR_ENABLE_ACK`` left at its default 0, so ``main()`` stays in
-  ``directAppSafeIdleLoop()`` and never enables the bridge.
-* **bench BootApp** -- same, plus ``build_variants.py``'s ``BASE`` defines, so
-  the bench 10 % duty ceiling (``BENCH_DUTY_CEILING`` 200 in
-  ``firmware/Src/bench_run.c``) is preserved.  Nothing here raises it.
-* **diag loader** (``--diag`` only, never part of a default run) -- a
-  diagnostic-only reduction of the loader: ``bootloader_diag_main.c`` plus the
-  hardware backend, the validation clock/timer helpers, the node identity
-  module and the ESC Bus parser.  No runtime engine, no IAP backend, no boot
-  window, no update stack, no trampoline or hand-off stub; because there is no
-  REMOVEUNUSED, the identity module's flash writer is linked but unreachable.
-  It parses the byte stream and reports ``rx.state`` / ``frames_ok`` /
-  ``frames_bad_crc`` / ``bytes_dropped`` on P4.1 as a time-multiplexed duty
-  cycle, which is how the receive path is measured when the release loader's
-  20 480-byte window has no room for diagnostics.  It is not a product image.
+Each directory also gets ``SHA256SUMS`` and ``provenance.json``.
+
+The image is the whole firmware.  It is linked at the code-bank base
+``0xFF0000`` with the reset ``LJMP`` at ``0xFF0000`` and the C251 interrupt
+vectors from ``0xFF0003`` on, and it must end below the AM32 settings page at
+``0xFFF800``.  There is no loader in front of it, no boot window, no manifest
+page and no merged loader+app install image: the 0xFF5000 layout put the
+application in an "EEPROM data area" the part does not have there, so the
+application never landed where the loader looked for it.  See
+``docs/FLASHING.md``.
+
+Without ``--node`` the image is **universal**: one file, flashed onto every
+node, with the address taken from the 16-byte "ESCN" record at ``0x00FFFA00``
+(``firmware/Src/esc_node_config.c``), which survives a full-chip ISP of the
+program area, so the same HEX turns into node 1..6 through ``PROV_ASSIGN`` on
+the bench (``docs/ESC_BUS_PROTOCOL.md`` §6.5).
+
+``--node N`` is the other half of that choice: the application is compiled with
+``ESCBUS_FIXED_NODE=N``, so it answers as node N from reset and never reads the
+identity page (see ``firmware/Inc/esc_node_config.h``).  One image per node,
+selected by the operator, with no provisioning step at all.
+
+What the image contains
+-----------------------
+The full AM32 application with the ESC Bus parser, the CN3.2 receive route and
+the running-application maintenance entry.  The power stage is enabled and
+throttle/arming come from the ESC Bus CTRL frame (``firmware/Src/escbus_app.c``).
+There is no bench harness in the image -- no ``DIRECT_APP_BENCH_RUN``, no fixed
+throttle, no ``BENCH_DUTY_CEILING`` 10 % clamp.  ``DIRECT_APP_MOTOR_ENABLE_ACK=1``
+and the four ``*_CLOSED`` declarations are the acknowledgements
+``directAppMotorEnablePermitted()`` reads; ``main()`` still forces the disarmed
+state first, and ``armed`` follows the ESC Bus CTRL.ARM flag once a safe zero
+throttle has been seen (``firmware/Src/escbus_app.c``).
+
+Archived, not built here
+------------------------
+``make_install_image.py`` and the complete loader in ``firmware/Bootloader``
+stay in the tree as archive material (tag ``archive/bootloader-2026-11``).  This
+script no longer builds the loader, the diagnostic loader or a merged install
+image, and nothing it writes carries one.
 
 Why a /tmp build tree
 ---------------------
@@ -58,8 +68,7 @@ recorded in ``provenance.json``; the raw log is never written anywhere.
 Usage
 -----
     python3 firmware/Bootloader/tools/build_release_images.py
-    python3 firmware/Bootloader/tools/build_release_images.py --only safe
-    python3 firmware/Bootloader/tools/build_release_images.py --diag
+    python3 firmware/Bootloader/tools/build_release_images.py --node 3
 
 Host-only build script: no ISP, no serial port, no hardware and no flashing.
 """
@@ -81,12 +90,11 @@ BOOTLOADER_DIR = os.path.dirname(HERE)
 FW = os.path.dirname(BOOTLOADER_DIR)
 REPO = os.path.dirname(FW)
 
-BOOTLOADER_RELEASE = os.path.join(BOOTLOADER_DIR, "release")
-BOOTAPP_RELEASE = os.path.join(FW, "BootApp", "release")
-SAFE_RELEASE = os.path.join(BOOTAPP_RELEASE, "safe")
-BENCH_RELEASE = os.path.join(BOOTAPP_RELEASE, "bench")
+APP_RELEASE = os.path.join(FW, "BootApp", "release")
+# Per-node images get one directory each, so a --node run can never overwrite a
+# universal image or its SHA256SUMS/provenance.json.
+NODE_RELEASE_ROOT = os.path.join(FW, "release")
 
-LOADER_PROJECT = os.path.join(BOOTLOADER_DIR, "AI8051U_Bootloader.uvproj")
 DIRECTAPP_PROJECT = os.path.join(FW, "DirectApp", "AI8051U_DirectApp.uvproj")
 
 WINE_PREFIX = os.path.expanduser("~/.local/share/c251-wine")
@@ -98,114 +106,115 @@ TOOLCHAIN = "Keil C251 V5.60 (UV4 via Wine, WINEPREFIX ~/.local/share/c251-wine)
 BUILD_TIMEOUT_S = 900
 
 # ---- the measured layout (checked against the protocol header at run time) ---
-CODE_BANK = 0x00FF0000
-APP_ORIGIN = 0x00FF5000
-APP_LIMIT = 0x00FFF600
+# The image is the whole firmware, so it starts at the code-bank base and stops
+# below the settings page.  Neither value is a knob: CODE_BASE is the 64 KiB
+# code area's first byte and SETTINGS_PAGE is EEPROM_START_ADD from
+# firmware/Inc/targets.h.
+CODE_BASE = 0x00FF0000
+SETTINGS_PAGE = 0x00FFF800
 IDENTITY_OFFSET = 0x200
 IDENTITY_LEN = 16
-VECTOR_SLOTS = 32
 RESET_BYTES = 3
+# The interrupt table bootapp_vectors.a51 emits: slot n is eight bytes at
+# CODE_BASE + 3 + 8n, up to the last slot that fits below the identity record
+# (slot 62 ends at +0x1FA, slot 63 would start at +0x1FB and run over it).
+VECTOR_INTERVAL = 8
+VECTOR_SLOTS = (IDENTITY_OFFSET - RESET_BYTES) // VECTOR_INTERVAL
 
-# One image per profile.  The name is the file stem; nothing here is per-node.
-LOADER_BASE = "bootloader"
-SAFE_BASE = "bootapp_safe"
-BENCH_BASE = "bootapp_bench"
+# One image per run.  The name is the file stem; --node appends the node number.
+APP_BASE = "bootapp"
+
+# A pinned build answers as this node and never reads the identity page.  0 is
+# the "unassigned" state, never a pin; esc_node_config.h refuses anything
+# outside this range at compile time.
+NODE_FIRST = 1
+NODE_LAST = 6
+FIXED_NODE_DEFINE = "ESCBUS_FIXED_NODE"
+
 # Files this script used to emit and no longer does.  Removed before a build so
-# a stale per-node image cannot be mistaken for this profile.
-OBSOLETE_IMAGE_PATTERNS = re.compile(r"^(bootloader|bootapp_(?:safe|bench))"
-                                     r"(?:_node[1-6])?\.(?:hex|map)$")
+# a stale loader, a merged install image or a removed BootApp profile cannot be
+# mistaken for the single standalone image this script now produces.
+OBSOLETE_IMAGE_PATTERNS = re.compile(
+    r"^(?:bootloader(?:_node[1-6]|_diag)?"
+    r"|install_node[1-6]"
+    r"|bootapp_flight(?:_node[1-6])?"
+    r"|bootapp_(?:safe|bench)(?:_node[1-6])?)\.(?:hex|map)$")
 
-# ---- source sets -----------------------------------------------------------
 
-# The loader's C251 defines.  ESC_BUS_ENABLED=1 is required, not optional: the
-# MAINT decoders the update stack calls (escbus_maint_decode_hello/enter/erase/
-# data/token/empty) live inside that guard in firmware/Src/escbus.c, so without
-# it the adapter has unresolved externals.  The receive routes and the running
-# application's maintenance entry stay off: the loader owns UART1 itself.
+def node_release_dir(node: int) -> str:
+    """Directory holding the image of one pinned node."""
+    return os.path.join(NODE_RELEASE_ROOT, "node%d" % node)
+
+
+def image_base(node) -> str:
+    """File stem: universal, or per node with --node."""
+    return APP_BASE if node is None else "%s_node%d" % (APP_BASE, node)
+
+
+# ---- the source set --------------------------------------------------------
+
+# The application target is the DirectApp target's own source list plus the
+# running-application maintenance entry, the hand-off mailbox it calls and the
+# node identity module, the local reset startup and the interrupt vector table.
 #
-# There is deliberately no node define: this one image runs on node 1..6 and
-# reads its address from the identity page at 0x00FFFA00.
-LOADER_DEFINES = "ESC_BUS_ENABLED=1"
-
-# The complete loader.  Order matters only for readability: L251 sees one
-# object list.
-LOADER_SOURCES = (
-    ("bootloader_target_main.c", "1", "Src\\bootloader_target_main.c"),
-    ("bootloader_runtime.c", "1", "Src\\bootloader_runtime.c"),
-    ("bootloader_hw_c251.c", "1", "Src\\bootloader_hw_c251.c"),
-    ("bootloader_iap_c251.c", "1", "Src\\bootloader_iap_c251.c"),
-    ("bootloader_iap.c", "1", "Src\\bootloader_iap.c"),
-    ("bootloader_validation.c", "1", "Src\\bootloader_validation.c"),
-    ("boot_window.c", "1", "Src\\boot_window.c"),
-    ("bootloader_handoff_mailbox.c", "1", "Src\\bootloader_handoff_mailbox.c"),
-    ("bootloader_vectors.a51", "2", "Src\\bootloader_vectors.a51"),
-    ("bootloader_handoff.a51", "2", "Src\\bootloader_handoff.a51"),
-    ("escupdate_protocol.c", "1", "..\\Src\\escupdate_protocol.c"),
-    ("escupdate_maint.c", "1", "..\\Src\\escupdate_maint.c"),
-    ("escupdate_maint_adapter.c", "1", "..\\Src\\escupdate_maint_adapter.c"),
-    ("escbus.c", "1", "..\\Src\\escbus.c"),
-    ("esc_node_config.c", "1", "..\\Src\\esc_node_config.c"),
-)
-
-LOADER_INCLUDES = "Inc;..\\Inc;..\\Mcu\\8051u\\Inc"
-
-# The diagnostic image: the parser, the pins and the timer, and nothing that
-# could make a boot decision.  It shares the loader's window and its defines
-# (ESC_BUS_ENABLED=1 is what compiles escbus.c in), but not its sources: no
-# runtime engine, no IAP backend, no boot window, no update stack and no A251
-# source, so the 20 480-byte window the release loader fills is not a
-# constraint here.  Its entry is Src/bootloader_diag_main.c.
-DIAG_BASE = "bootloader_diag"
-DIAG_TARGET = "BootloaderDiag"
-DIAG_DEFINES = "ESC_BUS_ENABLED=1"
-DIAG_SOURCES = (
-    ("bootloader_diag_main.c", "1", "Src\\bootloader_diag_main.c"),
-    ("bootloader_hw_c251.c", "1", "Src\\bootloader_hw_c251.c"),
-    ("bootloader_validation.c", "1", "Src\\bootloader_validation.c"),
-    ("esc_node_config.c", "1", "..\\Src\\esc_node_config.c"),
-    ("escbus.c", "1", "..\\Src\\escbus.c"),
-)
-# Recorded in provenance.json for the diagnostic image instead of the trampoline
-# and hand-off checks, neither of which this image links.
-DIAG_CHECKS = [
-    "0 ERROR(S) in the map, no WARNING L30, no *** OVERLAP ***",
-    "highest byte below 0x%06X" % APP_ORIGIN,
-    "reset vector is an LJMP inside the loader window",
-]
-
-# The BootApp source set is the DirectApp target's own list plus the two
-# relocated-origin translation units and the local reset/identity startup.
+# The vector table is its own file because the hardware fetches 0xFF0003 + 8n
+# for every interrupt and the standalone image has no loader in front of it to
+# supply those entries: `bootapp_vectors.a51` owns all of them, which is why
+# the C251 control below is NOINTVECTOR and not INTVECTOR.
 BOOTAPP_EXTRA_SOURCES = (
     ("bootapp_runtime_maint.c", "1", "..\\BootApp\\Src\\bootapp_runtime_maint.c"),
     ("bootloader_handoff_mailbox.c", "1",
      "..\\Bootloader\\Src\\bootloader_handoff_mailbox.c"),
     ("esc_node_config.c", "1", "..\\Src\\esc_node_config.c"),
     ("START251.A51", "2", "..\\BootApp\\START251.A51"),
+    ("bootapp_vectors.a51", "2", "..\\BootApp\\bootapp_vectors.a51"),
 )
 
 BOOTAPP_INCLUDES = ("..\\Inc;..\\BootApp\\Inc;..\\Bootloader\\Inc;"
                     "..\\Mcu\\8051u\\Inc;..\\AM32Core\\compat")
 
-# ESC Bus contract for a product BootApp, per node.  COMPACT_CTRL stays off so
+# ESC Bus contract for the application, per node.  COMPACT_CTRL stays off so
 # the legacy parser (which is what dispatches MAINT requests) is the only
 # interpretation of the byte stream.
 BOOTAPP_ESC_DEFINES = (
     "ESC_BUS_ENABLED=1",
     "ESC_BUS_P16_RX=1",
     "ESC_BUS_BOOTAPP_MAINT=1",
+    # Set to 1 only for a bench image that answers "is the receive path alive"
+    # on the lamp; never in a release build.
+    "ESC_BUS_RX_DIAG=0",
 )
 
-# `build_variants.py`'s BASE: the bench shape.  It carries
-# DIRECT_APP_MOTOR_ENABLE_ACK=1 and the four closed blockers, and it does not
-# touch BENCH_DUTY_CEILING, so the 10 % cap in bench_run.c still applies.
-BENCH_BASE_DEFINES = [
-    "DIRECT_APP_BENCH_RUN=1",
+# The motor-path acknowledgements ``directAppMotorEnablePermitted()`` reads.
+# These are not bench switches: every one of them must be true for ``main()``
+# to leave ``directAppSafeIdleLoop()``, and each is a declaration about the
+# image, not a substitute for the runtime gate (the gate still runs).
+#   DIRECT_APP_MOTOR_ENABLE_ACK  master acknowledgement; without it the gate
+#                                refuses regardless of the four below.
+#   DIRECT_APP_B2_CLOCK_CLOSED   the firmware-programmed 40 MHz HIRC is the
+#                                clock this image runs on (24 kHz PWM, 500 kbaud
+#                                UART1, TMR3 delays).  It is a risk
+#                                acknowledgement: the frequency has not been
+#                                measured on hardware.
+#   DIRECT_APP_B3_INPUT_CLOSED   a throttle input exists.  In this image it is
+#                                the ESC Bus CTRL frame on CN3.2, not a PWM
+#                                capture pin.
+#   DIRECT_APP_B4_CURRENT_CLOSED current sense is not a calibrated protection.
+#                                Closing it accepts running without one; the
+#                                image does not enable the current limiter.
+#   DIRECT_APP_B5_CN3_CLOSED     the shared CN3 control protocol exists.  Here
+#                                it is ESC Bus: CTRL on P1.6, maintenance on
+#                                P1.7, parsed by ``escbus_app.c``.
+# There is deliberately no DIRECT_APP_BENCH_RUN here: that define pulls in
+# ``firmware/Src/bench_run.c``, which publishes a fixed throttle and clamps
+# the duty cycle to BENCH_DUTY_CEILING.
+BOOTAPP_FLIGHT_DEFINES = (
     "DIRECT_APP_MOTOR_ENABLE_ACK=1",
     "DIRECT_APP_B2_CLOCK_CLOSED=1",
     "DIRECT_APP_B3_INPUT_CLOSED=1",
     "DIRECT_APP_B4_CURRENT_CLOSED=1",
     "DIRECT_APP_B5_CN3_CLOSED=1",
-]
+)
 
 # Licence material must never be written to a file or echoed.  The patterns are
 # deliberately narrow: they only match the shapes a toolchain licence banner
@@ -217,7 +226,7 @@ _REDACTED = "<redacted: toolchain banner>"
 
 
 class BuildError(RuntimeError):
-    """Raised when a profile fails to build or fails its layout assertions."""
+    """Raised when the image fails to build or fails its layout assertions."""
 
 
 # --------------------------------------------------------------------------
@@ -252,7 +261,7 @@ def _assert_no_licence_material(text: str, where: str) -> None:
 def mirror_work_tree(work: str) -> str:
     """Mirror ``firmware/`` into ``work/fw`` with one symlink per entry.
 
-    The generated projects keep the repository's relative paths
+    The generated project keeps the repository's relative paths
     (``..\\Src\\main.c``, ``..\\Mcu\\8051u\\Inc``), so the mirror has to have the
     same shape.  Symlinks mean the compiler reads the real sources: no copy of
     any source file exists to drift from the repository.
@@ -284,20 +293,6 @@ def _replace_once(text: str, old: str, new: str, what: str) -> str:
     return text.replace(old, new)
 
 
-def _group_block(sources) -> str:
-    body = "".join(_file_block(*item) for item in sources)
-    return (
-        "      <Groups>\n"
-        "        <Group>\n"
-        "          <GroupName>Sources</GroupName>\n"
-        "          <Files>\n"
-        "%s"
-        "          </Files>\n"
-        "        </Group>\n"
-        "      </Groups>\n" % body
-    )
-
-
 def _first_target_only(text: str, next_target: str) -> str:
     """Truncate a two-target project text to its first ``<Target>`` block."""
     index = text.find(next_target)
@@ -310,105 +305,36 @@ def _first_target_only(text: str, next_target: str) -> str:
     return text[:start] + "  </Targets>\n\n</Project>\n"
 
 
-def _loader_shaped_project_text(target_name: str, defines: str, includes: str,
-                                sources, remove_unused: bool) -> str:
-    """A one-target project in the loader's own directory shape.
-
-    ``Src`` and ``Inc`` sit next to the project, so source paths stay
-    ``Src\\...`` and the include path keeps ``Inc`` first.  ``remove_unused``
-    selects L251's REMOVEUNUSED, which the release loader needs to fit its window
-    and the diagnostic image does not.
-    """
-    with open(LOADER_PROJECT, encoding="utf-8", errors="replace") as handle:
-        text = handle.read()
-    text = _replace_once(text, "<TargetName>BootloaderValidation</TargetName>",
-                         "<TargetName>%s</TargetName>" % target_name,
-                         "loader target")
-    text = _replace_once(text, "<OutputDirectory>.\\Objects\\Bootloader\\"
-                         "</OutputDirectory>",
-                         "<OutputDirectory>.\\Objects\\</OutputDirectory>",
-                         "loader output directory")
-    text = _replace_once(text, "<ListingPath>.\\Listings\\Bootloader\\"
-                         "</ListingPath>",
-                         "<ListingPath>.\\Listings\\</ListingPath>",
-                         "loader listing path")
-    text = _replace_once(text, "<OutputName>AI8051U_Bootloader</OutputName>",
-                         "<OutputName>AI8051U_%s</OutputName>" % target_name,
-                         "loader output name")
-    # One substitution for the whole C251 control block: the Ax51 block below it
-    # also has an empty <Define>, so patching the tag alone is ambiguous.
-    text = _replace_once(
-        text,
-        "              <MiscControls>CODE</MiscControls>\n"
-        "              <Define></Define>\n"
-        "              <Undefine></Undefine>\n"
-        "              <IncludePath>Inc;..\\Inc;..\\Mcu\\8051u\\Inc"
-        "</IncludePath>\n",
-        "              <MiscControls>CODE</MiscControls>\n"
-        "              <Define>%s</Define>\n"
-        "              <Undefine></Undefine>\n"
-        "              <IncludePath>%s</IncludePath>\n"
-        % (defines, includes),
-        "loader C251 controls")
-    start = text.find("      <Groups>")
-    end = text.rfind("      </Groups>") + len("      </Groups>\n")
-    if start < 0 or end <= start:
-        raise BuildError("cannot find the loader <Groups> block")
-    text = text[:start] + _group_block(sources) + text[end:]
-    if not remove_unused:
-        return text
-    # The loader window is 20,480 bytes and the complete loader (with the node
-    # identity page's own writer) crosses it without this: L251 can drop every
-    # segment nothing references.  The trampoline table and the hand-off stub
-    # are absolute CSEG segments with public labels and must survive --
-    # check_loader_artifacts() re-reads all 32 slots and the stub bytes from the
-    # linked HEX, so a removal that took them would fail the build.
-    return _replace_once(
-        text,
-        "            <OverlayString></OverlayString>\n"
-        "            <MiscControls></MiscControls>\n",
-        "            <OverlayString></OverlayString>\n"
-        "            <MiscControls>REMOVEUNUSED</MiscControls>\n",
-        "loader linker controls")
-
-
-def loader_project_text() -> str:
-    """The complete-loader project: one universal loader, no node define."""
-    return _loader_shaped_project_text("Bootloader", LOADER_DEFINES,
-                                       LOADER_INCLUDES, LOADER_SOURCES, True)
-
-
-def diag_project_text() -> str:
-    """The diagnostic project: the reduced source set, no boot decision."""
-    return _loader_shaped_project_text(DIAG_TARGET, DIAG_DEFINES,
-                                       LOADER_INCLUDES, DIAG_SOURCES, False)
-
-
-def bootapp_project_text(bench: bool) -> str:
-    """A product BootApp project: the DirectApp target relocated to 0xFF5000."""
+def bootapp_project_text(node=None) -> str:
+    """The application project: the DirectApp target at 0xFF0000, or pinned."""
     with open(DIRECTAPP_PROJECT, encoding="utf-8", errors="replace") as handle:
         text = handle.read()
     text = _first_target_only(text, "<TargetName>BenchRun</TargetName>")
 
-    name = "BootAppBench" if bench else "BootAppSafe"
-    # No ESC_BUS_NODE_ADDRESS either: the BootApp reads the identity page at
-    # 0x00FFFA00 (esc_node_config_load) and every node address it puts on the
-    # wire comes from there.
-    defines = list(BOOTAPP_ESC_DEFINES)
-    if bench:
-        defines = BENCH_BASE_DEFINES + defines
+    name = "BootApp"
+    # No ESC_BUS_NODE_ADDRESS either: the universal image reads the identity
+    # page at 0x00FFFA00 (esc_node_config_load) and every node address it puts
+    # on the wire comes from there.  With --node N that read returns N, because
+    # the same define is passed to this build and compiles the pinned half
+    # instead.
+    defines = list(BOOTAPP_ESC_DEFINES) + list(BOOTAPP_FLIGHT_DEFINES)
+    if node is not None:
+        defines.append("%s=%d" % (FIXED_NODE_DEFINE, node))
 
     text = _replace_once(text, "<TargetName>DirectApp</TargetName>",
                          "<TargetName>%s</TargetName>" % name, "BootApp target")
-    text = _replace_once(text, "<OutputDirectory>.\\Objects\\</OutputDirectory>",
-                         "<OutputDirectory>.\\Objects\\</OutputDirectory>",
-                         "BootApp output directory")
     text = _replace_once(text, "<OutputName>AI8051U_DirectApp</OutputName>",
                          "<OutputName>AI8051U_%s</OutputName>" % name,
                          "BootApp output name")
-    text = _replace_once(text, "<ListingPath>.\\Listings\\</ListingPath>",
-                         "<ListingPath>.\\Listings\\</ListingPath>",
-                         "BootApp listing path")
+    # The DirectApp target already links the toolchain default startup at
+    # 0xFF0000 and reserves exactly the settings tail; the application image
+    # keeps the reserve and the local startup, and hands the interrupt vector
+    # table to bootapp_vectors.a51 instead of to the compiler: NOINTVECTOR
+    # stops C251 emitting its own three-byte `?PR?IV?n` entry per
+    # INTERRUPT(n) function, and the assembly file emits eight bytes at every
+    # 0xFF0003 + 8n.  INTVECTOR is not kept next to it because C251 rejects the
+    # two controls together, and with vector generation off it would place
+    # nothing.
     text = _replace_once(
         text,
         "              <MiscControls></MiscControls>\n"
@@ -416,18 +342,21 @@ def bootapp_project_text(bench: bool) -> str:
         "              <Undefine></Undefine>\n"
         "              <IncludePath>..\\Inc;..\\Mcu\\8051u\\Inc;"
         "..\\AM32Core\\compat</IncludePath>\n",
-        "              <MiscControls>INTVECTOR(0x5000)</MiscControls>\n"
+        "              <MiscControls>NOINTVECTOR</MiscControls>\n"
         "              <Define>%s</Define>\n"
         "              <Undefine></Undefine>\n"
         "              <IncludePath>%s</IncludePath>\n"
         % (",".join(defines), BOOTAPP_INCLUDES),
         "BootApp C251 controls")
-    text = _replace_once(
-        text, "<ReserveString>0xFFF800-0xFFFFFF</ReserveString>",
-        "<ReserveString>0xFF0000-0xFF4FFF,0xFFF600-0xFFFFFF</ReserveString>",
-        "BootApp reserve")
+    # The DirectApp target already reserves exactly the settings tail and the
+    # application image keeps it.  Asserted instead of rewritten: a change to
+    # the source project must not silently widen the reserve over the code the
+    # application image is allowed to use.
+    if text.count("<ReserveString>0xFFF800-0xFFFFFF</ReserveString>") != 1:
+        raise BuildError("the DirectApp target does not reserve exactly "
+                         "0xFFF800-0xFFFFFF")
     text = _replace_once(text, "<CodeBaseAddress></CodeBaseAddress>",
-                         "<CodeBaseAddress>0xFF5000</CodeBaseAddress>",
+                         "<CodeBaseAddress>0xFF0000</CodeBaseAddress>",
                          "BootApp code base")
     # The extra translation units belong with the application sources.
     anchor = ("            <File>\n"
@@ -503,46 +432,41 @@ def check_build_log(log_text: str, label: str) -> dict:
 
 
 # --------------------------------------------------------------------------
-# artifact checks (reusing the two validators this tree already has)
+# artifact checks (reusing the validators this tree already has)
 # --------------------------------------------------------------------------
 def _load_helpers():
     sys.path.insert(0, os.path.join(FW, "DirectApp", "tools"))
     sys.path.insert(0, HERE)
+    import image_manifest
     from image_manifest import ImageValidationError, validate_bootapp_hex
     import verify_boot_profiles as vp
-    return ImageValidationError, validate_bootapp_hex, vp
+    return image_manifest, ImageValidationError, validate_bootapp_hex, vp
 
 
-def _handoff_address(map_text: str, label: str) -> int:
-    """Return the linked address of the public ``bootloader_handoff_jump?_``.
+def _read(path: str) -> str:
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        return handle.read()
 
-    L251 prints that name twice -- once in the module's symbol block in lower
-    case and once in the cross-reference table in upper case -- so the address
-    is taken from the set of distinct values, which must have exactly one
-    element.
+
+def check_standalone_image(hex_path: str, map_path: str, label: str) -> dict:
+    """Assert the standalone-image contract of one image from its map and HEX.
+
+    The image is the whole firmware, so the layout rule is: the first byte is
+    an ``LJMP`` at the code-bank base, and the highest used byte stays below
+    the settings page.  The retired rule -- "highest byte below the application
+    origin" -- described a 20 KiB loader window that this image does not have,
+    and it is replaced here rather than relaxed.
+
+    The HEX is accepted by ``image_manifest.validate_bootapp_hex()``, which owns
+    the window, the reset vector and the record's presence.  The extra checks
+    below exist so a drifted validator cannot silently accept an image this
+    build is not allowed to produce, and so the identity record's content is
+    read back from the image rather than assumed.
     """
-    addresses = set()
-    for line in map_text.splitlines():
-        if "bootloader_handoff_jump?_" not in line.lower():
-            continue
-        match = re.match(r"\s*([0-9A-Fa-f]{6,8})H\b", line)
-        if match is not None:
-            addresses.add(int(match.group(1), 16))
-    if len(addresses) != 1:
-        raise BuildError("%s: %d distinct bootloader_handoff_jump?_ address(es) "
-                         "in the map" % (label, len(addresses)))
-    return addresses.pop()
-
-
-def _linked_window(map_text: str, hex_text: str, label: str):
-    """Common assertions for an image linked at the code bank itself.
-
-    Returns ``(explicit_bytes, lowest, highest, reset_target)``.  Every image
-    that shares the loader window gets the same three link-quality checks, the
-    same window bound and the same reset-vector rule; what differs per image is
-    what else it must contain, and that is asserted by the caller.
-    """
-    _, _, vp = _load_helpers()
+    image_manifest, ImageValidationError, validate_bootapp_hex, vp = \
+        _load_helpers()
+    map_text = _read(map_path)
+    hex_text = _read(hex_path)
 
     if "0 ERROR(S)" not in map_text:
         raise BuildError("%s: map does not report 0 ERROR(S)" % label)
@@ -551,120 +475,26 @@ def _linked_window(map_text: str, hex_text: str, label: str):
     if "WARNING L30" in map_text:
         raise BuildError("%s: map reports WARNING L30" % label)
 
-    explicit = vp._hex_explicit_bytes(hex_text)
-    if not explicit:
-        raise BuildError("%s: HEX carries no data" % label)
-    lowest = min(explicit)
-    highest = max(explicit)
-    if lowest < CODE_BANK:
-        raise BuildError("%s: HEX starts at 0x%06X, below the code bank"
-                         % (label, lowest))
-    if highest >= APP_ORIGIN:
-        raise BuildError("%s: HEX reaches 0x%06X, not below 0x%06X"
-                         % (label, highest, APP_ORIGIN))
+    # The window the validator enforces must be this layout.  A validator that
+    # still says 0xFF5000 would reject every image below; one that says
+    # 0x1000000 would accept an image over the settings page.
+    window = (image_manifest.APP_ORIGIN, image_manifest.APP_LIMIT)
+    if window != (CODE_BASE, SETTINGS_PAGE):
+        raise BuildError(
+            "%s: image_manifest window is (0x%06X, 0x%06X), expected "
+            "(0x%06X, 0x%06X)" % (label, window[0], window[1], CODE_BASE,
+                                  SETTINGS_PAGE))
 
-    # Reset: an LJMP inside the loader window.
-    reset = [explicit.get(CODE_BANK + index) for index in range(RESET_BYTES)]
-    if None in reset or reset[0] != 0x02:
-        raise BuildError("%s: reset vector is %s, not an LJMP" % (label, reset))
-    reset_target = CODE_BANK | (reset[1] << 8) | reset[2]
-    if not CODE_BANK <= reset_target < APP_ORIGIN:
-        raise BuildError("%s: reset target 0x%06X is outside the loader window"
-                         % (label, reset_target))
-    return explicit, lowest, highest, reset_target
-
-
-def check_loader_artifacts(hex_path: str, map_path: str, label: str) -> dict:
-    """Assert the loader contract of one node from its own map and HEX."""
-    _, _, vp = _load_helpers()
-    with open(map_path, encoding="utf-8", errors="replace") as handle:
-        map_text = handle.read()
-    with open(hex_path, encoding="utf-8", errors="replace") as handle:
-        hex_text = handle.read()
-
-    explicit, lowest, highest, reset_target = _linked_window(
-        map_text, hex_text, label)
-
-    # All 32 R2 trampoline slots: opcode 02, operand APP_ORIGIN + 3 + 8n.
-    for index in range(VECTOR_SLOTS):
-        address = CODE_BANK + 3 + 8 * index
-        expected = APP_ORIGIN + 3 + 8 * index
-        got = [explicit.get(address + offset) for offset in range(3)]
-        want = [0x02, (expected >> 8) & 0xFF, expected & 0xFF]
-        if got != want:
-            raise BuildError(
-                "%s: trampoline slot %d at 0x%06X is %s, expected %s"
-                % (label, index, address, got, want))
-
-    # The hand-off stub: CLR EA / LJMP APP_ORIGIN, at whatever address the
-    # linker chose for the symbol.  The label is not the section symbol (the
-    # section is ?PR?BOOTLOADER_HANDOFF?BOOTLOADER_HANDOFF), so the address
-    # comes from the map's symbol list, which prints the public name itself.
-    handoff_address = _handoff_address(map_text, label)
-    got = [explicit.get(handoff_address + offset) for offset in range(5)]
-    want = [0xC2, 0xAF, 0x02, (APP_ORIGIN >> 8) & 0xFF, APP_ORIGIN & 0xFF]
-    if got != want:
-        raise BuildError("%s: hand-off bytes at 0x%06X are %s, expected %s"
-                         % (label, handoff_address, got, want))
-
-    rows = vp._parse_map_rows(map_text)
-    vectors = [row.symbol for row in rows
-               if re.search(r"\?PR\?IV\?\d+", row.symbol, re.I)]
-    if vectors:
-        raise BuildError("%s: loader links interrupt handlers: %s"
-                         % (label, vectors))
-
-    return {
-        "highest_address": "0x%06X" % highest,
-        "lowest_address": "0x%06X" % lowest,
-        "data_bytes": len(explicit),
-        # Bytes still free between the last used byte and the application
-        # origin.  The loader window is what the 32 trampoline slots live in,
-        # so this number is the loader's growth margin.
-        "headroom_bytes": APP_ORIGIN - (highest + 1),
-        "loader_window_bytes": APP_ORIGIN - CODE_BANK,
-        "reset_target": "0x%06X" % reset_target,
-        "handoff_address": "0x%06X" % handoff_address,
-    }
-
-
-def check_diag_artifacts(hex_path: str, map_path: str, label: str) -> dict:
-    """Assert the diagnostic image's contract from its own map and HEX.
-
-    The diagnostic image shares the loader window and must satisfy the same
-    link-quality, window and reset-vector rules, but it links neither the R2
-    trampoline table nor the hand-off stub, so those two checks of
-    check_loader_artifacts() do not apply.
-    """
-    with open(map_path, encoding="utf-8", errors="replace") as handle:
-        map_text = handle.read()
-    with open(hex_path, encoding="utf-8", errors="replace") as handle:
-        hex_text = handle.read()
-
-    explicit, lowest, highest, reset_target = _linked_window(
-        map_text, hex_text, label)
-    return {
-        "highest_address": "0x%06X" % highest,
-        "lowest_address": "0x%06X" % lowest,
-        "data_bytes": len(explicit),
-        "headroom_bytes": APP_ORIGIN - (highest + 1),
-        "loader_window_bytes": APP_ORIGIN - CODE_BANK,
-        "reset_target": "0x%06X" % reset_target,
-    }
-
-
-def check_bootapp_artifacts(hex_path: str, map_path: str, label: str) -> dict:
-    """Assert the relocated BootApp contract: identity record + layout."""
-    ImageValidationError, validate_bootapp_hex, vp = _load_helpers()
-    with open(map_path, encoding="utf-8", errors="replace") as handle:
-        map_text = handle.read()
-    with open(hex_path, encoding="utf-8", errors="replace") as handle:
-        hex_text = handle.read()
-
-    identity_address = APP_ORIGIN + IDENTITY_OFFSET
-    results = vp.check_bh09_identity_record(map_text, hex_text, APP_ORIGIN,
+    identity_address = CODE_BASE + IDENTITY_OFFSET
+    results = vp.check_bh09_identity_record(map_text, hex_text, CODE_BASE,
                                             IDENTITY_OFFSET, IDENTITY_LEN,
                                             link_log="")
+    # BH-14..BH-17: the interrupt table itself.  Every slot at
+    # 0xFF0003 + 8n must start with an LJMP or a RETI, the reset LJMP must
+    # still land on image data and the identity record must be unchanged.
+    # The map is passed so an enabled vector can be compared against the
+    # address of the handler it claims to reach.
+    results += vp.check_vector_table(hex_text, CODE_BASE, map_text)
     failures = [item for item in results if not item.ok]
     if failures:
         raise BuildError("%s: %s" % (label, "; ".join(
@@ -678,19 +508,26 @@ def check_bootapp_artifacts(hex_path: str, map_path: str, label: str) -> dict:
         raise BuildError("%s: %s" % (label, error)) from error
 
     explicit = vp._hex_explicit_bytes(hex_text)
+    lowest = min(explicit)
     highest = max(explicit)
-    if highest >= APP_LIMIT:
-        raise BuildError("%s: highest byte 0x%06X reaches the manifest page"
-                         % (label, highest))
+    if lowest != CODE_BASE:
+        raise BuildError("%s: HEX starts at 0x%06X, not at the code base "
+                         "0x%06X" % (label, lowest, CODE_BASE))
+    if highest >= SETTINGS_PAGE:
+        raise BuildError("%s: HEX reaches 0x%06X, not below the settings page "
+                         "0x%06X" % (label, highest, SETTINGS_PAGE))
+
     record = bytes(explicit[identity_address + offset]
                    for offset in range(IDENTITY_LEN))
-    if record[:4] != b"ABIR" or record[8:12] != (APP_ORIGIN & 0xFFFFFFFF).to_bytes(4, "little"):
+    if record[:4] != b"ABIR" or record[8:12] != CODE_BASE.to_bytes(4, "little"):
         raise BuildError("%s: identity record is %s" % (label, record.hex()))
 
     return {
+        "lowest_address": "0x%06X" % lowest,
         "highest_address": "0x%06X" % highest,
-        "entry_address": "0x%06X" % image.entry_address,
         "image_bytes": len(image.image_bytes),
+        "entry_address": "0x%06X" % image.entry_address,
+        "settings_headroom_bytes": SETTINGS_PAGE - (highest + 1),
         "identity_record": record.hex().upper(),
         "sha256_of_hex": image.raw_sha256,
     }
@@ -719,49 +556,51 @@ def write_sums(directory: str) -> None:
         handle.write("\n".join(lines) + "\n")
 
 
-def write_provenance(directory: str, kind: str, entries: list,
-                     extra_checks=None) -> None:
-    checks = {
-        "loader": [
+def _layout_checks() -> dict:
+    """The check list every provenance.json carries."""
+    return {
+        "app": [
             "0 ERROR(S) in the map, no WARNING L30, no *** OVERLAP ***",
-            "highest byte below 0x%06X" % APP_ORIGIN,
-            "32 trampoline slots at 0x%06X+3+8n jump to 0x%06X+3+8n"
-            % (CODE_BANK, APP_ORIGIN),
-            "bootloader_handoff_jump?_ is C2 AF 02 %02X %02X"
-            % ((APP_ORIGIN >> 8) & 0xFF, APP_ORIGIN & 0xFF),
-            "no ?PR?IV? section (the loader takes no interrupt)",
-        ],
-        "bootapp": [
+            "image starts at 0x%06X with an LJMP reset vector" % CODE_BASE,
+            "highest byte below the settings page 0x%06X" % SETTINGS_PAGE,
             "BH-09..BH-13 identity record at 0x%06X"
-            % (APP_ORIGIN + IDENTITY_OFFSET),
+            % (CODE_BASE + IDENTITY_OFFSET),
+            "BH-14..BH-17 interrupt table: %d slots of 8 bytes at "
+            "0x%06X + 3 + 8n, LJMP or RETI in every one, the enabled "
+            "interrupts on their handler"
+            % (VECTOR_SLOTS, CODE_BASE),
             "validate_bootapp_hex(required_explicit=(0x%06X, %d))"
-            % (APP_ORIGIN + IDENTITY_OFFSET, IDENTITY_LEN),
-            "highest byte below 0x%06X" % APP_LIMIT,
+            % (CODE_BASE + IDENTITY_OFFSET, IDENTITY_LEN),
         ],
     }
-    # Profiles that share one directory add their own check list here instead of
-    # overwriting the other profile's.
-    if extra_checks:
-        checks.update(extra_checks)
+
+
+def _layout_block() -> dict:
+    return {
+        "app_origin": "0x%06X" % CODE_BASE,
+        "app_limit": "0x%06X" % SETTINGS_PAGE,
+        "max_image_bytes": "0x%04X" % (SETTINGS_PAGE - CODE_BASE),
+        "identity_offset": "0x%03X" % IDENTITY_OFFSET,
+        "identity_length": IDENTITY_LEN,
+        "loader": "none (archived, tag archive/bootloader-2026-11)",
+        "manifest_page": "none",
+    }
+
+
+def write_provenance(directory: str, entry: dict) -> None:
     document = {
         "generated_by": "firmware/Bootloader/tools/build_release_images.py",
         "toolchain": TOOLCHAIN,
-        "kind": kind,
-        "layout": {
-            "app_origin": "0x%06X" % APP_ORIGIN,
-            "app_limit": "0x%06X" % APP_LIMIT,
-            "max_image_bytes": "0x%04X" % (APP_LIMIT - APP_ORIGIN),
-            "identity_offset": "0x%03X" % IDENTITY_OFFSET,
-            "identity_length": IDENTITY_LEN,
-        },
-        "checks": checks,
+        "kind": "app",
+        "layout": _layout_block(),
+        "checks": _layout_checks(),
         "universal_image": {
             "per_node_builds": False,
             "node_identity_page": "0x00FFFA00",
-            "note": ("one HEX per profile; the ESC Bus address comes from the "
-                     "ESCN record at 0x00FFFA00, written by PROV_ASSIGN"),
+            "note": ("one HEX for every node; the ESC Bus address comes from "
+                     "the ESCN record at 0x00FFFA00, written by PROV_ASSIGN"),
         },
-        "images": entries,
+        "images": [entry],
     }
     with open(os.path.join(directory, "provenance.json"), "w",
               encoding="utf-8") as handle:
@@ -769,75 +608,53 @@ def write_provenance(directory: str, kind: str, entries: list,
         handle.write("\n")
 
 
-def write_diag_provenance(directory: str, entry: dict) -> None:
-    """Add the diagnostic image to a directory's shared provenance.json.
+def write_node_provenance(directory: str, node: int, entry: dict) -> None:
+    """Write the provenance of one per-node directory.
 
-    The diagnostic image is written into the loader's own release directory, and
-    ``tools/flash/stcgal_flash.py`` cross-checks a HEX there against
-    ``provenance.json``: the recorded code size and SHA-256 of the entry whose
-    ``hex`` field matches the file.  Rewriting that file with only the
-    diagnostic entry would delete the loader's record and make the loader's own
-    dry run fail, so the loader entry is kept as it is and this image is added.
-
-    ``kind`` stays ``"loader"`` for the same reason: that is the kind the flash
-    tool cross-checks, and this image is a loader-window image with a reset
-    vector in the loader window.  The ``diag`` entry under ``checks`` is what
-    distinguishes it.
-
-    A later ``--only loader`` run rewrites this file with the loader's own
-    record alone (that is its existing behaviour, unchanged here), which removes
-    the diagnostic entry while ``bootloader_diag.hex`` stays on disk.  The flash
-    tool then refuses to flash it -- loudly, on the missing code size -- so
-    re-run ``--diag`` after rebuilding the loader if the diagnostic image is
-    still wanted.
+    ``kind`` is ``"node"``: this image is not interchangeable with the
+    universal one, and a flash tool that cross-checks by name must be able to
+    see which address the build was pinned to.
     """
-    entries = []
-    existing = os.path.join(directory, "provenance.json")
-    if os.path.isfile(existing):
-        try:
-            with open(existing, encoding="utf-8") as handle:
-                document = json.load(handle)
-        except (ValueError, OSError):
-            document = {}
-        for item in document.get("images", []):
-            if isinstance(item, dict) and item.get("hex") != entry["hex"]:
-                entries.append(item)
-    entries.append(entry)
-    write_provenance(directory, "loader", entries, {"diag": DIAG_CHECKS})
+    document = {
+        "generated_by": "firmware/Bootloader/tools/build_release_images.py",
+        "toolchain": TOOLCHAIN,
+        "kind": "node",
+        "node": node,
+        "layout": _layout_block(),
+        "checks": _layout_checks(),
+        "fixed_node": {
+            "define": "%s=%d" % (FIXED_NODE_DEFINE, node),
+            "note": ("compile-time address: the application answers as this "
+                     "node from reset; the identity page at 0x00FFFA00 is "
+                     "never read and no PROV_ASSIGN is needed"),
+        },
+        "images": [entry],
+    }
+    with open(os.path.join(directory, "provenance.json"), "w",
+              encoding="utf-8") as handle:
+        json.dump(document, handle, indent=1)
+        handle.write("\n")
 
 
 # --------------------------------------------------------------------------
-# one profile
+# the image
 # --------------------------------------------------------------------------
-def build_profile(work: str, kind: str, out_dir: str) -> dict:
-    """Generate one project, build it, verify it and copy the artifacts out."""
-    if kind in ("loader", "diag"):
-        diag = kind == "diag"
-        project_text = diag_project_text() if diag else loader_project_text()
-        target = DIAG_TARGET if diag else "Bootloader"
-        base = DIAG_BASE if diag else LOADER_BASE
-        output_name = "AI8051U_" + target
-    else:
-        bench = kind == "bench"
-        project_text = bootapp_project_text(bench)
-        target = "BootAppBench" if bench else "BootAppSafe"
-        base = BENCH_BASE if bench else SAFE_BASE
-        output_name = "AI8051U_" + target
+def build_image(work: str, out_dir: str, node=None) -> dict:
+    """Generate the project, build it, verify it and copy the artifacts out.
 
-    # One project directory per profile, one level below the mirrored
-    # ``firmware/``.  The BootApp projects reach their sources through
-    # ``..\\Src`` and ``..\\BootApp``; the loader project keeps the repository's
-    # own shape (``Src\\``, ``Inc\\``) because its two A251 sources say
-    # ``$INCLUDE (Inc\\bootloader_layout.inc)``, which A251 resolves relative to
-    # the directory UV4 runs it in.
-    project_dir = os.path.join(work, "fw", "proj_" + kind)
+    ``node`` pins the ESC Bus address at compile time (ESCBUS_FIXED_NODE);
+    ``None`` keeps the universal image that reads the identity page.
+    """
+    project_text = bootapp_project_text(node)
+    target = "BootApp"
+    base = image_base(node)
+    output_name = "AI8051U_" + target
+
+    # One project directory, one level below the mirrored ``firmware/``.  The
+    # project reaches its sources through ``..\\Src`` and ``..\\BootApp``.
+    project_dir = os.path.join(work, "fw", "proj_app")
     if not os.path.isdir(project_dir):
         os.makedirs(project_dir)
-    if kind in ("loader", "diag"):
-        for name in ("Src", "Inc"):
-            link = os.path.join(project_dir, name)
-            if not os.path.islink(link):
-                os.symlink(os.path.join("..", "Bootloader", name), link)
     project = os.path.join(project_dir, output_name + ".uvproj")
     with open(project, "w", encoding="utf-8") as handle:
         handle.write(project_text)
@@ -853,12 +670,7 @@ def build_profile(work: str, kind: str, out_dir: str) -> dict:
         if not os.path.isfile(path):
             raise BuildError("%s: UV4 produced no %s" % (base, path))
 
-    if kind == "loader":
-        detail = check_loader_artifacts(hex_path, map_path, base)
-    elif kind == "diag":
-        detail = check_diag_artifacts(hex_path, map_path, base)
-    else:
-        detail = check_bootapp_artifacts(hex_path, map_path, base)
+    detail = check_standalone_image(hex_path, map_path, base)
 
     hex_digest = _copy_artifact(hex_path, os.path.join(out_dir, base + ".hex"))
     map_digest = _copy_artifact(map_path, os.path.join(out_dir, base + ".map"))
@@ -875,6 +687,8 @@ def build_profile(work: str, kind: str, out_dir: str) -> dict:
         "warnings": bookkeeping["warnings"],
         "defines": _defines_of(project_text),
     }
+    if node is not None:
+        entry["node"] = node
     entry.update(detail)
     return entry
 
@@ -885,88 +699,91 @@ def _defines_of(project_text: str) -> str:
 
 
 def remove_obsolete_images(directory: str) -> list:
-    """Delete the per-node images this script used to emit.
+    """Delete the images the removed loader/merged layouts used to emit.
 
-    A stale ``bootloader_node3.hex`` next to the universal ``bootloader.hex``
-    is worse than no file at all: it invites flashing a baked-in address onto
-    the wrong board.  Only the two names this script owns are touched.
+    A stale ``install_node3.hex`` or ``bootloader_node3.hex`` next to the
+    current image is worse than no file at all: it invites flashing a loader
+    plus application pair onto a chip whose settings page is not reserved for
+    it.  Only names this script used to write are touched.
     """
     removed = []
     for name in sorted(os.listdir(directory)):
         if not OBSOLETE_IMAGE_PATTERNS.match(name):
             continue
-        if "_node" not in name:
-            continue   # the universal image is about to be written
         os.remove(os.path.join(directory, name))
         removed.append(name)
     return removed
 
 
-def build_all(only, keep_work: bool, diag: bool = False) -> int:
-    if diag:
-        # --diag is a single-image run: the diagnostic build must never rewrite
-        # the loader or a BootApp output.
-        profiles = ["diag"]
-    else:
-        profiles = [kind for kind in ("loader", "safe", "bench")
-                    if only is None or only == kind]
+def _prepare(directory: str) -> None:
+    if not os.path.isdir(directory):
+        os.makedirs(directory)
+    for name in remove_obsolete_images(directory):
+        print("removed obsolete %s"
+              % os.path.join(os.path.relpath(directory, REPO), name))
+
+
+def build_node(work: str, node: int) -> int:
+    """Build and verify the standalone image of one pinned node."""
+    out_dir = node_release_dir(node)
+    _prepare(out_dir)
+    print("building node %d ..." % node, end=" ", flush=True)
+    entry = build_image(work, out_dir, node)
+    print("ok  code=%d const=%d highest=%s"
+          % (entry["code"], entry["const"], entry["highest_address"]))
+    write_sums(out_dir)
+    write_node_provenance(out_dir, node, entry)
+    print("%s in %s" % (entry["hex"], os.path.relpath(out_dir, REPO)))
+    return 0
+
+
+def build_universal(work: str) -> int:
+    """Build and verify the universal (no fixed node) standalone image."""
+    _prepare(APP_RELEASE)
+    print("building universal image ...", end=" ", flush=True)
+    entry = build_image(work, APP_RELEASE)
+    print("ok  code=%d const=%d highest=%s"
+          % (entry["code"], entry["const"], entry["highest_address"]))
+    write_sums(APP_RELEASE)
+    write_provenance(APP_RELEASE, entry)
+    print("%s in %s" % (entry["hex"], os.path.relpath(APP_RELEASE, REPO)))
+    return 0
+
+
+def build_all(keep_work: bool, node=None) -> int:
+    """Build one image: universal by default, or the node named by --node."""
     work = tempfile.mkdtemp(prefix="esc_release_")
     print("work tree: %s" % work)
     try:
         mirror_work_tree(work)
-        for kind in profiles:
-            out_dir = {"loader": BOOTLOADER_RELEASE,
-                       "diag": BOOTLOADER_RELEASE,
-                       "safe": SAFE_RELEASE,
-                       "bench": BENCH_RELEASE}[kind]
-            if not os.path.isdir(out_dir):
-                os.makedirs(out_dir)
-            for name in remove_obsolete_images(out_dir):
-                print("removed obsolete %s" % os.path.join(
-                    os.path.relpath(out_dir, REPO), name))
-            print("building %s ..." % kind, end=" ", flush=True)
-            entry = build_profile(work, kind, out_dir)
-            print("ok  code=%d const=%d highest=%s"
-                  % (entry["code"], entry["const"],
-                     entry.get("highest_address", "?")))
-            write_sums(out_dir)
-            if kind == "diag":
-                write_diag_provenance(out_dir, entry)
-            else:
-                write_provenance(out_dir, kind, [entry])
-            print("%s: %s in %s"
-                  % (kind, entry["hex"],
-                     os.path.relpath(out_dir, REPO)))
+        if node is not None:
+            return build_node(work, node)
+        return build_universal(work)
     finally:
         if keep_work:
             print("kept work tree: %s" % work)
         else:
             shutil.rmtree(work, ignore_errors=True)
-    return 0
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--only", choices=("loader", "safe", "bench"),
-                        help="build one profile instead of all three")
-    parser.add_argument("--diag", action="store_true",
-                        help="build only the diagnostic image "
-                             "(release/bootloader_diag.hex); no product image "
-                             "is rebuilt")
+    parser.add_argument("--node", type=int, choices=range(NODE_FIRST, NODE_LAST + 1),
+                        metavar="{%d..%d}" % (NODE_FIRST, NODE_LAST),
+                        help="build one node's image with ESCBUS_FIXED_NODE=N, "
+                             "named bootapp_nodeN.hex in release/nodeN/ "
+                             "(default: the universal image that reads the "
+                             "identity page)")
     parser.add_argument("--keep-work", action="store_true",
                         help="keep the temporary build tree")
     args = parser.parse_args(argv)
-
-    if args.diag and args.only is not None:
-        parser.error("--diag builds only the diagnostic image; it cannot be "
-                     "combined with --only")
 
     if not os.path.isfile(UV4):
         print("no UV4 at %s; the Keil C251 toolchain is not installed"
               % UV4, file=sys.stderr)
         return 2
     try:
-        return build_all(args.only, args.keep_work, args.diag)
+        return build_all(args.keep_work, args.node)
     except BuildError as error:
         print("\nFAILED: %s" % error, file=sys.stderr)
         return 1

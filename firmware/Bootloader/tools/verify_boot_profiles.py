@@ -8,21 +8,25 @@ gate is open; passing these checks is not an authorization to install it.
 The checks cover two different questions:
 
 * ``validate_projects`` reads the BootApp and DirectApp ``.uvproj`` files and
-  proves that the configurations are separate: BootApp uses ``INTVECTOR`` and
-  the app code base, DirectApp keeps its original ``0xFF0000`` origin and
-  ``0xFFF800-0xFFFFFF`` reserve.  It also requires the BootApp-local
-  ``START251.A51`` assembly source (reset at ``CSEG AT 1000H``) instead of the
-  toolchain library startup.
+  proves that the configurations are separate: BootApp links the local
+  ``START251.A51`` and ``bootapp_vectors.a51``, compiles with ``NOINTVECTOR``
+  (the C251 compiler emits no vector of its own) and keeps no ``INTVECTOR``
+  control at all, while DirectApp keeps the toolchain default startup.  Both
+  keep the ``0xFF0000`` origin and the ``0xFFF800-0xFFFFFF`` settings-page
+  reserve.  ``BP-21`` reads the table source and proves it places exactly one
+  eight-byte slot per interrupt at ``0xFF0003 + 8n``, ending below the identity
+  record.
 * ``validate_artifacts`` reads an optional BootApp HEX/map pair produced by the
   documented no-flash UV4 build.  The HEX is parsed by the existing Task 2a
   ``image_manifest.validate_bootapp_hex``; this module does not implement a
   second Intel HEX parser.
 
-The map checks require the reset section at ``0xFF5000``, every interrupt
-vector that exists at the ``INTVECTOR(0x5000)`` slot, and the application below
-the manifest page.  A stale reset section below ``0xFF5000`` is a failure.
-The maintenance-only profile links no interrupt handler, so an empty vector
-table is expected; a vector that does appear must still match the formula.
+The map checks require the reset section at ``0xFF0000``, one ``BYTE AT..``
+``?PR?IV?n`` section of eight bytes per slot at ``APP_ORIGIN + 3 + 8n``, and the
+application below the settings page.  A CODE section outside the application
+window is a failure.  A three-byte ``OFFS..`` vector row is the shape the
+compiler emits without ``NOINTVECTOR``, so it fails even though it sits at the
+right address.
 
 The maintenance-boundary checks (``BP-16`` .. ``BP-19``, ``BH-08``) prove that
 the C251 compile input is exactly the non-host source set the host-tested
@@ -37,26 +41,38 @@ pair of *any* origin against the G8/G9 marker contract: the ``?PR?BOOTAPPID``
 record must be its own absolute ``BYTE AT..`` CODE section at
 ``APP_ORIGIN + 0x200``, the ``?CO?START251?4`` reset section must be the
 relocated startup at ``APP_ORIGIN``, the link must carry no ``WARNING L30`` and
-no ``*** OVERLAP ***``, the record must stay outside the 32-slot trampoline
-window the loader owns and below the manifest page, and the HEX must contain
-all 16 of those bytes explicitly.  They are not part of the default run: the
-current BootApp maintenance profile is not a product image and carries no
-identity record.  ``--identity-map``/``--identity-hex`` runs them against a
-measured pair; ``firmware/Bootloader/FULL_TARGET_MEASUREMENT.md`` records the
-``0xFF5000`` candidate they were proven against.
+no ``*** OVERLAP ***``, the record must stay outside the interrupt-vector window
+at the code base and below the settings page, and the HEX must contain all 16
+of those bytes explicitly.  They are not part of the default run: the
+maintenance-only BootApp profile carries no identity record.
+``--identity-map``/``--identity-hex`` runs them against a measured pair, and
+``build_release_images.py`` runs them on every image it emits.
 
-The capacity checks (``BC-01`` .. ``BC-08``) answer one further question: does
-the fixed loader window ``[0xFF0000, 0xFF5000)`` hold that boundary?  They
-measure the loader's own no-flash image and the BootApp maintenance image from
+The vector-table checks (``BH-14`` .. ``BH-17``) are what the deployed image
+needs and the archived loader used to provide: every slot at
+``APP_ORIGIN + 3 + 8n`` up to vector 62 begins with an ``LJMP`` or a ``RETI``,
+an ``LJMP`` lands on image data inside the window, the reset ``LJMP`` still
+points into the image, the 16 identity-record bytes are unchanged, and every
+interrupt this port enables holds an ``LJMP`` to its handler instead of a
+``RETI`` stub.  ``--vector-hex``/``--vector-origin`` runs them on any image;
+``build_release_images.py`` runs them, with the map, on every image it emits,
+so a slot the linker filled with ordinary code cannot be released.
+
+The capacity checks (``BC-01`` .. ``BC-08``) answer one further, historical
+question: did the fixed loader window ``[0xFF0000, 0xFF5000)`` hold that
+boundary?  The loader is archived and the deployed image is the whole firmware,
+so ``LOADER_APP_ORIGIN`` -- not ``APP_ORIGIN`` -- is the bound they measure.
+They measure the loader's own no-flash image and the BootApp maintenance image from
 their maps, prove the BootApp measurement excludes the loader-only sources and
 both hardware drivers, and then require the measured boundary to fit the whole
 window.  The verdict is fail-closed in both directions: missing or inconsistent
 evidence fails, and so does a boundary larger than the window.  The window was
 ``0xFF1000`` wide (4,096 B) and this check refused it; the measured complete
 loader (19,072 B, ``FULL_TARGET_MEASUREMENT.md``) is what moved the origin to
-``0xFF5000`` and turned the same arithmetic into a fit.  These checks never
-change ``ESCUPDATE_APP_ORIGIN``, the manifest page, the settings page or any
-project file.
+``0xFF5000`` and turned the same arithmetic into a fit.  They are kept as the
+measurement that bounded the retired layout; the deployed image no longer sits
+behind a loader window.  These checks never change ``ESCUPDATE_APP_ORIGIN``,
+the settings page or any project file.
 """
 
 from __future__ import annotations
@@ -66,6 +82,7 @@ import os
 import re
 import sys
 import xml.etree.ElementTree as ET
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.dirname(os.path.dirname(HERE))       # firmware/
@@ -104,6 +121,7 @@ UNLINKED_DRIVER_SOURCES = ("bootloader_iap.c", "uart.c", "eeprom.c")
 # adapter/gate and the loader boot window (linked for compile coverage only).
 BOOTAPP_EXPECTED_SOURCES = {
     "start251.a51",
+    "bootapp_vectors.a51",
     "src/bootapp_main.c",
     "src/bootapp_maintenance.c",
     "../src/escbus.c",
@@ -114,6 +132,7 @@ BOOTAPP_EXPECTED_SOURCES = {
 }
 BOOTAPP_EXPECTED_OBJECTS = {
     "start251",
+    "bootapp_vectors",
     "bootapp_main",
     "bootapp_maintenance",
     "escbus",
@@ -147,12 +166,36 @@ BOOTAPP_FORBIDDEN_IDENTIFIERS = (
     "DRV_ENABLE", "DRV_NFAULT",
 )
 
-APP_ORIGIN = 0x00FF5000
-APP_LIMIT = 0x00FFF600
-PROTECTED_ORIGIN = 0x00FFF600
+sys.path.insert(0, os.path.join(FW, "DirectApp", "tools"))
+# ``image_manifest`` is the one validator that accepts an application HEX; its
+# window is the deployed layout.  ``_parse_record`` is the Task 2a record-level
+# Intel HEX parser (checksum, declared length, hex digits); it is private but it
+# is the only parser in this tree, so reusing it keeps this module from growing
+# a second one.
+import image_manifest  # noqa: E402
+from image_manifest import (  # noqa: E402
+    ImageValidationError,
+    _parse_record,
+    validate_bootapp_hex,
+)
+
+# The deployed image is the whole firmware: it is linked at the code-bank base
+# and ends below the settings page.  The window is not duplicated here -- it is
+# read from the one artifact validator that accepts a HEX, so a moved layout
+# cannot pass this module while the build refuses the same image.
+APP_ORIGIN = image_manifest.APP_ORIGIN
+APP_LIMIT = image_manifest.APP_LIMIT
+PROTECTED_ORIGIN = APP_LIMIT
 PROTECTED_LIMIT = 0x01000000
-VECTOR_OFFSET = 0x5000
+# The archived loader's application origin: the update window that the
+# 0xFF5000 layout put behind a loader.  Only the capacity checks (BC-01..BC-08)
+# still measure against it, because they answer a question about that retired
+# layout; nothing in the deployed image uses it.
+LOADER_APP_ORIGIN = 0x00FF5000
 VECTOR_INTERVAL = 8
+# The C251 INTVECTOR operand and the local START251 ``CSEG AT`` are bank
+# offsets, so both are the application origin relative to the code bank.
+VECTOR_OFFSET = APP_ORIGIN - image_manifest.APP_BANK
 
 # The BootApp identity record of the G6 v2 image contract: 16 bytes of "ABIR"
 # magic, record format, image ABI, link origin and CRC32 at APP_ORIGIN + 0x200.
@@ -163,20 +206,36 @@ BOOTAPP_IDENTITY_OFFSET = 0x200
 BOOTAPP_IDENTITY_BYTES = 16
 BOOTAPP_IDENTITY_SYMBOL = "?PR?BOOTAPPID"
 BOOTAPP_STARTUP_SYMBOL = "?CO?START251?4"
-# C251 INTERRUPT(n) accepts n = 0..31, so the loader's trampoline table has 32
-# slots at APP_ORIGIN + 3 + 8n and the identity record must clear all of them.
-BOOTAPP_VECTOR_SLOTS = 32
 RESET_LJMP_BYTES = 3
 
-sys.path.insert(0, os.path.join(FW, "DirectApp", "tools"))
-# ``_parse_record`` is the Task 2a record-level Intel HEX parser (checksum,
-# declared length, hex digits).  It is private but it is the only parser in
-# this tree; reusing it keeps this module from growing a second one.
-from image_manifest import (  # noqa: E402
-    ImageValidationError,
-    _parse_record,
-    validate_bootapp_hex,
-)
+# The interrupt vector table is ``firmware/BootApp/bootapp_vectors.a51``: one
+# absolute CODE section per slot, named ``?PR?IV?<n>``, at APP_ORIGIN + 3 + 8n.
+# Slot n spans eight bytes, so slot 62 ends at APP_ORIGIN + 0x1FA and slot 63
+# would start at APP_ORIGIN + 0x1FB and run over the identity record at
+# APP_ORIGIN + 0x200; the table therefore stops at vector 62.  The C251
+# ``INTVECTOR`` control is gone: the compiler's vector generation is off
+# (``NOINTVECTOR``) and this file owns every slot, which is why the slot count
+# is derived from the record offset rather than from C251's 0..31 range.
+BOOTAPP_VECTOR_SLOTS = ((BOOTAPP_IDENTITY_OFFSET - RESET_LJMP_BYTES)
+                        // VECTOR_INTERVAL)
+LJMP_OPCODE = image_manifest.RESET_OPCODE
+RETI_OPCODE = 0x32
+# The four interrupts the deployed application image enables, with the C251
+# public symbol each handler is published under (a mixed-case C name carries a
+# ``?_`` suffix) and what the interrupt does.  bootapp_vectors.a51 must LJMP to
+# every one of them: a handler vector that still holds its RETI stub would
+# silently drop the UART receive path, the 10 kHz loop or the zero cross.
+BOOTAPP_ENABLED_VECTOR_HANDLERS = {
+    1: ("TMR0_ISR", "timer 0, PeriodElapsedCallback"),
+    4: ("ESCBUSUARTISR", "UART1, escbusUartISR (ESC Bus receive)"),
+    20: ("TMR4_ISR", "TMR4, the 10 kHz control loop"),
+    21: ("CMP_ISR", "the comparator zero cross"),
+}
+BOOTAPP_VECTORS = os.path.join(BOOTAPP_DIR, "bootapp_vectors.a51")
+_VECTOR_SEGMENT_RE = re.compile(
+    r"^[ \t]*\?PR\?IV\?(\d+)[ \t]+SEGMENT[ \t]+CODE[ \t]+AT[ \t]+"
+    r"([0-9A-F]+)H[ \t]*$", re.M | re.I)
+
 
 
 @dataclass(frozen=True)
@@ -344,35 +403,42 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ,
     ))
 
     controls = " ".join(_c251_controls(target))
+    nointvector = re.search(r"\bNOINTVECTOR\b|\bNOIV\b", controls, re.I)
+    # C251 refuses INTVECTOR together with NOINTVECTOR ("RESPECIFIED OR
+    # CONFLICTING CONTROL") and with vector generation off it would place
+    # nothing, so any INTVECTOR control left in this target is either a build
+    # error or a lie about who owns the table.
+    stale_intvector = re.search(r"\bINTVECTOR\s*\(", " ".join(
+        node.text or "" for node in target.iter("MiscControls")), re.I)
     results.append(Check(
         "BP-05",
-        "C251 INTVECTOR(0x5000) relocates the interrupt table",
-        re.search(r"\bINTVECTOR\s*\(\s*0x5000\s*\)", controls, re.I) is not None,
-        controls or "no C251 MiscControls",
+        "C251 vector generation is NOINTVECTOR and no INTVECTOR control remains",
+        nointvector is not None and stale_intvector is None,
+        "controls=%r stale_intvector=%s"
+        % (controls or "no C251 MiscControls",
+           "yes" if stale_intvector else "no"),
     ))
 
     code_base = _normalise_hex(_text(target, "CodeBaseAddress"))
     results.append(Check(
         "BP-06",
-        "C251 application code base is 0xFF5000",
-        code_base == "0XFF5000",
+        "C251 application code base is 0xFF0000",
+        code_base == "0XFF0000",
         code_base or "missing <CodeBaseAddress>",
     ))
 
     reserve_text = _text(target, "ReserveString")
     try:
         ranges = _parse_ranges(reserve_text)
-        reserve_ok = (
-            _covers(ranges, 0x00FF0000, APP_ORIGIN)
-            and _covers(ranges, PROTECTED_ORIGIN, PROTECTED_LIMIT)
-        )
+        reserve_ok = _covers_exactly(ranges, PROTECTED_ORIGIN, PROTECTED_LIMIT)
         reserve_detail = reserve_text
     except ValueError as error:
         reserve_ok = False
         reserve_detail = "%s: %s" % (reserve_text or "missing", error)
     results.append(Check(
         "BP-07",
-        "L251 reserve covers [0xFF0000,0xFF5000) and [0xFFF600,0x1000000)",
+        "L251 reserve is exactly [0x%06X,0x1000000), the settings page and tail"
+        % PROTECTED_ORIGIN,
         reserve_ok,
         reserve_detail,
     ))
@@ -491,7 +557,8 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ,
     if not os.path.isfile(startup_path):
         results.append(Check(
             "BP-15",
-            "local START251.A51 keeps the Keil provenance and reset at 5000H",
+            "local START251.A51 keeps the Keil provenance and reset at the "
+            "application origin",
             False,
             "missing %s" % os.path.relpath(startup_path, REPO),
         ))
@@ -510,10 +577,11 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ,
             and "Copyright KEIL ELEKTRONIK" in startup_text
             and "not copied from ref/" in startup_text
         )
-        reset_ok = cseg_at.count("5000") == 1 and "0" not in cseg_at
+        reset_ok = cseg_at.count("0000") == 1
         results.append(Check(
             "BP-15",
-            "local START251.A51 keeps the Keil provenance and reset at 5000H",
+            "local START251.A51 keeps the Keil provenance and reset at the "
+            "application origin",
             provenance_ok and reset_ok,
             "CSEG AT=%s provenance=%s"
             % (", ".join("0x%s" % value for value in cseg_at) or "none",
@@ -598,6 +666,23 @@ def check_bootapp_project(path: str = BOOTAPP_PROJ,
         not host_only_paths and not entry_includes,
         "project=%s includes=%s"
         % (host_only_paths or "none", entry_includes or "none"),
+    ))
+
+    # bootapp_vectors.a51 jumps to the handler of every interrupt this image
+    # enables.  This maintenance-only profile links no ISR source at all
+    # (BP-18 proves it enables no interrupt), so it has to ask the table for
+    # the all-RETI form; without the define the link fails on the four
+    # undefined handler symbols, which is the point of the switch.
+    assembler_controls = " ".join(
+        node.text or "" for node in target.iter("MiscControls"))
+    stub_table = re.search(
+        r"\bDEFINE\s*\(\s*ESC_VECTOR_HANDLERS\s*=\s*0\s*\)",
+        assembler_controls, re.I)
+    results.append(Check(
+        "BP-20",
+        "the handler-less maintenance profile assembles the all-RETI table",
+        stub_table is not None,
+        "A251 controls=%r" % (assembler_controls.strip() or "none"),
     ))
 
     return results
@@ -718,6 +803,223 @@ def _map_object_modules(text: str) -> set[str] | None:
             re.findall(r"([A-Za-z0-9_]+)\.obj", section, re.I)}
 
 
+def _vector_slots(table_text: str) -> list[tuple[int, int]]:
+    """Return ``(n, address)`` for every slot ``bootapp_vectors.a51`` declares."""
+    return [(int(match.group(1)), int(match.group(2), 16))
+            for match in _VECTOR_SEGMENT_RE.finditer(table_text)]
+
+
+def check_bootapp_vector_table(vectors_path: str = BOOTAPP_VECTORS) -> Check:
+    """Prove the table source declares the slot window the hardware fetches.
+
+    One question, answered from the source: does ``bootapp_vectors.a51`` place
+    exactly one slot per interrupt at ``APP_ORIGIN + 3 + 8n``, with no hole,
+    and does the table end below the identity record?  The linked image is
+    checked separately (``BH-14``) because a source that reads correctly can
+    still be assembled into the wrong place.
+    """
+    description = ("bootapp_vectors.a51 owns every interrupt slot at "
+                   "0xFF0003 + 8n, ending below the identity record")
+    if not os.path.isfile(vectors_path):
+        return Check("BP-21", description, False,
+                     "missing %s" % os.path.relpath(vectors_path, REPO))
+    slots = _vector_slots(_read(vectors_path))
+    numbers = [number for number, _address in slots]
+    expected_numbers = list(range(BOOTAPP_VECTOR_SLOTS))
+    expected_addresses = [image_manifest.APP_BANK + RESET_LJMP_BYTES
+                          + VECTOR_INTERVAL * number
+                          for number in expected_numbers]
+    addresses = [address for _number, address in slots]
+    duplicates = sorted({number for number in numbers
+                         if numbers.count(number) > 1})
+    last_byte = (max(addresses) + VECTOR_INTERVAL - 1) if addresses else -1
+    record_start = APP_ORIGIN + BOOTAPP_IDENTITY_OFFSET
+    ok = (numbers == expected_numbers and addresses == expected_addresses
+          and not duplicates and last_byte < record_start)
+    detail = ("%d slots from 0x%06X to 0x%06X (stride %d), last byte 0x%06X, "
+              "identity record at 0x%06X"
+              % (len(slots), addresses[0] if addresses else 0,
+                 addresses[-1] if addresses else 0, VECTOR_INTERVAL, last_byte,
+                 record_start))
+    if numbers != expected_numbers:
+        missing = sorted(set(expected_numbers) - set(numbers))
+        extra = sorted(set(numbers) - set(expected_numbers))
+        detail += "; missing=%s extra=%s" % (missing[:5] or "none",
+                                             extra[:5] or "none")
+    if addresses != expected_addresses:
+        wrong = ["slot %d at 0x%06X, expected 0x%06X" % (number, address,
+                                                        expected)
+                 for number, address, expected
+                 in zip(numbers, addresses, expected_addresses)
+                 if address != expected]
+        detail += "; %s" % "; ".join(wrong[:5])
+    if duplicates:
+        detail += "; duplicate=%s" % duplicates[:5]
+    if last_byte >= record_start:
+        detail += ("; the table runs over the identity record at 0x%06X"
+                   % record_start)
+    return Check("BP-21", description, ok, detail)
+
+
+def _identity_record_bytes(app_origin: int) -> bytes:
+    """Return the G6 v2 identity record ``escupdate_identity_encode`` produces.
+
+    Magic, format, reserved, image ABI, link origin, then CRC32/ISO-HDLC over
+    the first twelve bytes -- the header is the authority for the field layout
+    (``firmware/Inc/escupdate_protocol.h``); ``zlib.crc32`` is the same CRC the
+    firmware computes.  ``BH-16`` compares this against the image, so a record
+    that drifts in any byte fails with the byte named.
+    """
+    # magic, format 1, reserved 0, image ABI (ESCUPDATE_IMAGE_ABI = 1), origin
+    head = (b"ABIR" + bytes([1, 0]) + (1).to_bytes(2, "little")
+            + app_origin.to_bytes(4, "little"))
+    return head + zlib.crc32(head).to_bytes(4, "little")
+
+
+def _check_vector_slot(number: int, address: int,
+                       explicit: dict) -> str | None:
+    """Return None when slot ``number`` is deterministic, else the reason."""
+    slot = "slot %d (0x%06X)" % (number, address)
+    missing = [address + offset for offset in range(VECTOR_INTERVAL)
+               if address + offset not in explicit]
+    if missing:
+        return "%s is not fully present in the HEX: missing %s" % (
+            slot, ", ".join("0x%06X" % item for item in missing[:3]))
+    opcode = explicit[address]
+    if opcode not in (LJMP_OPCODE, RETI_OPCODE):
+        return ("%s starts with 0x%02X, expected 0x%02X LJMP or 0x%02X RETI"
+                % (slot, opcode, LJMP_OPCODE, RETI_OPCODE))
+    if opcode == LJMP_OPCODE:
+        target = image_manifest.APP_BANK | (explicit[address + 1] << 8) \
+            | explicit[address + 2]
+        if not APP_ORIGIN <= target < APP_LIMIT:
+            return ("%s is an LJMP to 0x%06X, outside [0x%06X, 0x%06X)"
+                    % (slot, target, APP_ORIGIN, APP_LIMIT))
+        if target not in explicit:
+            return ("%s is an LJMP to 0x%06X, which is not image data"
+                    % (slot, target))
+    return None
+
+
+def check_vector_table(hex_text: str, app_origin: int = APP_ORIGIN,
+                       map_text: str = "") -> list[Check]:
+    """Prove every interrupt slot of one linked image is deterministic.
+
+    Four questions, all answered from the image itself:
+
+    * ``BH-14`` every slot ``app_origin + 3 + 8n`` for n = 0..62 exists, fills
+      its eight bytes and starts with an ``LJMP`` or a ``RETI`` -- never with
+      whichever byte the linker happened to place there.  An ``LJMP`` must
+      also land on image data inside the window, so a slot cannot point at an
+      erased byte.  The detail names the first offending slot.
+    * ``BH-15`` the reset vector at ``app_origin`` is still an ``LJMP`` into the
+      image (the reset entry the hardware takes).
+    * ``BH-16`` the 16 identity-record bytes at ``app_origin + 0x200`` are the
+      ones ``escupdate_identity_encode`` produces for that origin.
+    * ``BH-17`` every interrupt this port enables holds an ``LJMP``, not a
+      ``RETI`` stub, and (when a map is given) that ``LJMP`` targets the
+      handler's own section.
+
+    ``map_text`` is optional: without it ``BH-17`` still refuses a stub on an
+    enabled vector, it just cannot name the handler's address.
+    """
+    descriptions = (
+        ("BH-14", "every interrupt slot at APP_ORIGIN + 3 + 8n starts with an "
+                  "LJMP or a RETI"),
+        ("BH-15", "the reset vector at APP_ORIGIN is an LJMP into the image"),
+        ("BH-16", "the identity record at APP_ORIGIN + 0x200 is unchanged"),
+        ("BH-17", "every enabled interrupt points at a handler, not at a RETI "
+                  "stub"),
+    )
+    try:
+        explicit = _hex_explicit_bytes(hex_text)
+    except ImageValidationError as error:
+        detail = "HEX does not parse: %s" % error
+        return [Check(check_id, description, False, detail)
+                for check_id, description in descriptions]
+
+    problems = []
+    for number in range(BOOTAPP_VECTOR_SLOTS):
+        address = app_origin + RESET_LJMP_BYTES + VECTOR_INTERVAL * number
+        reason = _check_vector_slot(number, address, explicit)
+        if reason is not None:
+            problems.append(reason)
+    detail = ("; ".join(problems[:5])
+              + ("; %d slot(s) wrong" % len(problems) if len(problems) > 5
+                 else "")) if problems else (
+        "%d slots 0x%06X..0x%06X, all LJMP or RETI"
+        % (BOOTAPP_VECTOR_SLOTS, app_origin + RESET_LJMP_BYTES,
+           app_origin + RESET_LJMP_BYTES
+           + VECTOR_INTERVAL * BOOTAPP_VECTOR_SLOTS - 1))
+    results = [Check("BH-14", descriptions[0][1], not problems, detail)]
+
+    reset = "entry byte 0x%06X" % app_origin
+    if app_origin not in explicit:
+        results.append(Check("BH-15", descriptions[1][1], False,
+                             "%s is not present in the HEX" % reset))
+    else:
+        opcode = explicit[app_origin]
+        target = image_manifest.APP_BANK | (explicit.get(app_origin + 1, 0) << 8) \
+            | explicit.get(app_origin + 2, 0)
+        inside = APP_ORIGIN <= target < APP_LIMIT
+        results.append(Check(
+            "BH-15", descriptions[1][1],
+            opcode == LJMP_OPCODE and inside and target in explicit,
+            "%s=0x%02X target=0x%06X inside_window=%s landing_on_image_data=%s"
+            % (reset, opcode, target, _yes(inside), _yes(target in explicit)),
+        ))
+
+    record_address = app_origin + BOOTAPP_IDENTITY_OFFSET
+    expected = _identity_record_bytes(app_origin)
+    actual = bytes(explicit.get(record_address + offset, 0xFF)
+                   for offset in range(BOOTAPP_IDENTITY_BYTES))
+    wrong = ["+0x%02X 0x%02X!=0x%02X" % (offset, actual[offset],
+                                         expected[offset])
+             for offset in range(BOOTAPP_IDENTITY_BYTES)
+             if actual[offset] != expected[offset]]
+    results.append(Check(
+        "BH-16", descriptions[2][1], not wrong,
+        "%s at 0x%06X; %s" % (actual.hex().upper(), record_address,
+                              "; ".join(wrong) or "all 16 bytes match"),
+    ))
+
+    stub_vectors = []
+    wrong_targets = []
+    for number, (handler, what) in sorted(
+            BOOTAPP_ENABLED_VECTOR_HANDLERS.items()):
+        address = app_origin + RESET_LJMP_BYTES + VECTOR_INTERVAL * number
+        opcode = explicit.get(address)
+        if opcode != LJMP_OPCODE:
+            stub_vectors.append(
+                "vector %d (%s) holds 0x%02X instead of an LJMP"
+                % (number, what, 0xFF if opcode is None else opcode))
+            continue
+        target = image_manifest.APP_BANK | (explicit.get(address + 1, 0) << 8) \
+            | explicit.get(address + 2, 0)
+        if not map_text:
+            continue
+        rows = [row for row in _parse_map_rows(map_text)
+                if row.symbol.upper().startswith("?PR?" + handler + "?_?")]
+        if not rows:
+            wrong_targets.append("vector %d: no ?PR?%s?_ section in the map"
+                                 % (number, handler))
+        elif rows[0].start != target:
+            wrong_targets.append(
+                "vector %d (%s) jumps to 0x%06X, handler section starts at "
+                "0x%06X" % (number, handler, target, rows[0].start))
+    handler_list = ", ".join("%d %s" % (number, handler) for number, (handler, _)
+                             in sorted(BOOTAPP_ENABLED_VECTOR_HANDLERS.items()))
+    enabled_ok = not stub_vectors and not wrong_targets
+    results.append(Check(
+        "BH-17", descriptions[3][1], enabled_ok,
+        ("%s: %s" % (handler_list,
+                     "; ".join(stub_vectors + wrong_targets) or "all LJMP "
+                     "and every target is the handler's own section")
+         + ("" if map_text else " (no map: target address not compared)")),
+    ))
+    return results
+
+
 def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
                             map_path: str = BOOTAPP_MAP) -> list[Check]:
     """Validate optional no-flash build evidence with the Task 2a parser."""
@@ -756,41 +1058,66 @@ def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
                          bool(segments), "%d sections" % len(segments)))
 
     startup = [item for item in segments if "?CO?START251" in item[2].upper()]
-    startup_below = [item for item in startup if item[0] < APP_ORIGIN]
+    outside_window = [item for item in segments
+                      if item[0] < APP_ORIGIN or item[1] >= APP_LIMIT]
     results.append(Check(
         "BH-03",
-        "reset/startup module is not linked below 0xFF5000",
-        bool(startup) and not startup_below,
-        "; ".join("0x%06X-0x%06X %s" % item for item in startup) or "no start251 section",
+        "every code section is inside [0x%06X, 0x%06X)"
+        % (APP_ORIGIN, APP_LIMIT),
+        bool(startup) and not outside_window,
+        "outside=%s; startup=%s"
+        % ("; ".join("0x%06X-0x%06X %s" % item for item in outside_window)
+           or "none",
+           "; ".join("0x%06X-0x%06X %s" % item for item in startup)
+           or "no start251 section"),
     ))
 
     app_sections = [item for item in segments if item[0] >= APP_ORIGIN]
     highest = max((item[1] for item in app_sections), default=0)
     results.append(Check(
         "BH-04",
-        "linked application ends below the manifest page 0xFFF600",
+        "linked application ends below the settings page 0x%06X" % APP_LIMIT,
         bool(app_sections) and highest < APP_LIMIT,
         "highest section end=0x%06X" % highest if highest else "no app section",
     ))
 
+    # The table is the assembly file's, so the map must show one absolute
+    # eight-byte ?PR?IV?n section per slot at APP_ORIGIN + 3 + 8n and nothing
+    # else in that window.  A section with OFFS.. relocation is the compiler's
+    # three-byte entry, which means NOINTVECTOR was not in effect.
     vector_rows = [
-        item for item in segments if re.search(r"\?PR\?IV\?\d+", item[2], re.I)
+        row for row in _parse_map_rows(text)
+        if re.search(r"\?PR\?IV\?\d+", row.symbol, re.I)
     ]
     invalid_vectors = []
-    for start, _end, symbol in vector_rows:
-        number = int(re.search(r"\?PR\?IV\?(\d+)", symbol, re.I).group(1))
-        # INTVECTOR(0x5000) is relative to the 0xFF0000 bank base.
-        expected = 0x00FF0000 + VECTOR_OFFSET + number * VECTOR_INTERVAL + 3
-        if start != expected or start < APP_ORIGIN:
-            invalid_vectors.append("%s at 0x%06X (expected 0x%06X)"
-                                   % (symbol, start, expected))
+    for row in vector_rows:
+        number = int(re.search(r"\?PR\?IV\?(\d+)", row.symbol, re.I).group(1))
+        # All absolute addresses of the image are the 0xFF0000 bank base plus
+        # the CODE class offset the table source writes.
+        expected = image_manifest.APP_BANK + VECTOR_OFFSET \
+            + number * VECTOR_INTERVAL + RESET_LJMP_BYTES
+        if (row.start != expected or row.start < APP_ORIGIN
+                or row.length != VECTOR_INTERVAL
+                or row.data_type.upper() != "BYTE"
+                or row.relocation.upper() != "AT.."):
+            invalid_vectors.append(
+                "%s at 0x%06X len=%d %s (expected 0x%06X len=%d BYTE AT..)"
+                % (row.symbol, row.start, row.length, row.relocation, expected,
+                   VECTOR_INTERVAL))
+    covered = {int(re.search(r"\?PR\?IV\?(\d+)", row.symbol, re.I).group(1))
+               for row in vector_rows}
+    missing_vectors = sorted(set(range(BOOTAPP_VECTOR_SLOTS)) - covered)
     results.append(Check(
         "BH-05",
-        "any interrupt vector uses INTVECTOR(0x5000), none below 0xFF5000",
-        not invalid_vectors,
+        "the map holds one 8-byte AT.. ?PR?IV?n section per slot at "
+        "APP_ORIGIN + 3 + 8n",
+        not invalid_vectors and not missing_vectors
+        and len(vector_rows) == BOOTAPP_VECTOR_SLOTS,
         "; ".join(invalid_vectors)
-        or ", ".join("0x%06X %s" % (item[0], item[2]) for item in vector_rows)
-        or "no ?PR?IV? sections (profile links no interrupt handler)",
+        or ("%d slots 0x%06X..0x%06X"
+            % (len(vector_rows), vector_rows[0].start, vector_rows[-1].end)
+            if vector_rows else "no ?PR?IV? sections")
+        + ("; missing slots %s" % missing_vectors[:5] if missing_vectors else ""),
     ))
 
     reset_rows = [
@@ -799,7 +1126,7 @@ def check_bootapp_artifacts(hex_path: str = BOOTAPP_HEX,
     ]
     results.append(Check(
         "BH-06",
-        "custom START251 reset section is linked at 0xFF5000",
+        "custom START251 reset section is linked at 0x%06X" % APP_ORIGIN,
         len(reset_rows) == 1,
         "; ".join("0x%06X-0x%06X %s" % item for item in reset_rows)
         or "; ".join("0x%06X-0x%06X %s" % item for item in startup)
@@ -837,8 +1164,8 @@ def _hex_explicit_bytes(hex_text: str) -> dict[int, int]:
     The record-level rules (checksum, declared length, hexadecimal digits) are
     the Task 2a ``image_manifest._parse_record``.  Only the base-address
     folding is local, and it has to be: ``validate_bootapp_hex`` is bound to
-    ``APP_ORIGIN = 0xFF5000`` and to its own reset-vector rule, so it cannot
-    read an image relocated to another origin.
+    the deployed application window and to its own reset-vector rule, so it
+    cannot read a synthetic fixture moved to another origin.
     """
     explicit: dict[int, int] = {}
     base = 0
@@ -877,8 +1204,8 @@ def check_bh09_identity_record(
       ``app_origin``, with ``OFFS..`` relocation and its three reset bytes;
     * ``BH-11`` the link ran without ``WARNING L30`` and without
       ``*** OVERLAP ***``;
-    * ``BH-12`` the record clears the 32-slot trampoline window the loader owns
-      and ends below the manifest page ``0xFFF600``;
+    * ``BH-12`` the record clears the 32-slot interrupt-vector window at the
+      code base and ends below the settings page;
     * ``BH-13`` the HEX contains every one of those bytes explicitly, so the
       record is image data and not something the loader could synthesize.
 
@@ -961,10 +1288,10 @@ def check_bh09_identity_record(
     below_manifest = record_end < APP_LIMIT
     results.append(Check(
         "BH-12",
-        "identity record clears the trampoline window and the manifest page",
+        "identity record clears the interrupt vectors and the settings page",
         outside_vectors and below_manifest,
         "record=0x%06X-0x%06X vector_window=0x%06X-0x%06X outside=%s "
-        "below_manifest_page=0x%06X=%s"
+        "below_settings_page=0x%06X=%s"
         % (identity_address, record_end, vector_window[0], vector_window[1] - 1,
            _yes(outside_vectors), APP_LIMIT, _yes(below_manifest)),
     ))
@@ -1149,17 +1476,22 @@ def check_loader_capacity(loader_proj: str = LOADER_PROJ,
                           bootapp_proj: str = BOOTAPP_PROJ,
                           bootapp_map: str = BOOTAPP_MAP,
                           header: str = PROTOCOL_HEADER) -> list[Check]:
-    """Prove the fixed loader window still cannot hold the update stack."""
+    """Measure the retired loader window against the maintenance boundary.
+
+    Historical evidence, not a gate on the deployed image: the loader is
+    archived, so ``LOADER_APP_ORIGIN`` is the window this measures.
+    """
     results: list[Check] = []
 
     app_origin, layout_detail = _loader_window_layout(loader_proj, header)
     window = app_origin - LOADER_ORIGIN if app_origin is not None else 0
     results.append(Check(
         "BC-01",
-        "loader window is still [0xFF0000, ESCUPDATE_APP_ORIGIN) below 0xFF5000",
-        app_origin == APP_ORIGIN and window > 0,
-        "%s; window=0x%X bytes=%d; expected app origin=0x%06X"
-        % (layout_detail, window, window, APP_ORIGIN),
+        "archived loader window is [0xFF0000, ESCUPDATE_APP_ORIGIN) below "
+        "0x%06X" % LOADER_APP_ORIGIN,
+        app_origin == LOADER_APP_ORIGIN and window > 0,
+        "%s; window=0x%X bytes=%d; expected loader app origin=0x%06X"
+        % (layout_detail, window, window, LOADER_APP_ORIGIN),
         always_detail=True,
     ))
 
@@ -1213,7 +1545,8 @@ def check_loader_capacity(loader_proj: str = LOADER_PROJ,
     required = bootapp.bytes_used if bootapp is not None else 0
     results.append(Check(
         "BC-05",
-        "maintenance boundary is measured inside [0xFF5000, 0xFFF600)",
+        "maintenance boundary is measured inside [0x%06X, 0x%06X)"
+        % (APP_ORIGIN, APP_LIMIT),
         bootapp is not None and bootapp_inside
         and bootapp.bytes_used == bootapp.program_bytes
         and bootapp.reset_start == APP_ORIGIN and bootapp.has_startup,
@@ -1259,7 +1592,8 @@ def check_loader_capacity(loader_proj: str = LOADER_PROJ,
         always_detail=True,
     ))
 
-    proven = app_origin == APP_ORIGIN and loader is not None and bootapp is not None
+    proven = (app_origin == LOADER_APP_ORIGIN and loader is not None
+              and bootapp is not None)
     fits = proven and 0 < required <= window
     minimum_origin = _page_aligned(LOADER_ORIGIN + required) if required else 0
     if fits:
@@ -1270,8 +1604,8 @@ def check_loader_capacity(loader_proj: str = LOADER_PROJ,
             "APP_ORIGIN for this boundary alone would be 0x%06X, and the "
             "adopted 0x%06X leaves %d B for the loader-only glue"
             % (required, window, LOADER_ORIGIN, app_origin, window - required,
-               loader_used, loader.highest, minimum_origin, APP_ORIGIN,
-               APP_ORIGIN - LOADER_ORIGIN - loader_used)
+               loader_used, loader.highest, minimum_origin, LOADER_APP_ORIGIN,
+               LOADER_APP_ORIGIN - LOADER_ORIGIN - loader_used)
         )
     elif proven:
         verdict = (
@@ -1281,7 +1615,7 @@ def check_loader_capacity(loader_proj: str = LOADER_PROJ,
             "this maintenance boundary alone would be 0x%06X against the "
             "implemented 0x%06X"
             % (required, window, required - window, required - loader_free,
-               loader_free, minimum_origin, APP_ORIGIN)
+               loader_free, minimum_origin, LOADER_APP_ORIGIN)
         )
     else:
         verdict = ("UNPROVEN: layout or map evidence is missing, so no capacity "
@@ -1297,8 +1631,11 @@ def check_loader_capacity(loader_proj: str = LOADER_PROJ,
 
 
 def validate_projects(bootapp_path: str = BOOTAPP_PROJ,
-                      directapp_path: str = DIRECTAPP_PROJ) -> list[Check]:
-    return check_bootapp_project(bootapp_path) + check_directapp_project(directapp_path)
+                      directapp_path: str = DIRECTAPP_PROJ,
+                      vectors_path: str = BOOTAPP_VECTORS) -> list[Check]:
+    return (check_bootapp_project(bootapp_path)
+            + check_directapp_project(directapp_path)
+            + [check_bootapp_vector_table(vectors_path)])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1313,9 +1650,16 @@ def main(argv: list[str] | None = None) -> int:
                              "carrier (BH-09..BH-13)")
     parser.add_argument("--identity-hex",
                         help="HEX belonging to --identity-map")
-    parser.add_argument("--identity-origin", default="0xFF5000",
+    parser.add_argument("--identity-origin", default="0x%06X" % APP_ORIGIN,
                         help="expected BootApp origin for --identity-map "
-                             "(default 0xFF5000)")
+                             "(default 0x%06X, the application window)"
+                             % APP_ORIGIN)
+    parser.add_argument("--vector-hex",
+                        help="HEX to check as an interrupt-vector-table image "
+                             "(BH-14..BH-17)")
+    parser.add_argument("--vector-origin", default="0x%06X" % APP_ORIGIN,
+                        help="origin of --vector-hex (default 0x%06X)"
+                             % APP_ORIGIN)
     args = parser.parse_args(argv)
 
     results = validate_projects()
@@ -1328,9 +1672,17 @@ def main(argv: list[str] | None = None) -> int:
         try:
             origin = int(args.identity_origin, 0)
         except ValueError:
-            parser.error("--identity-origin must be an integer, e.g. 0xFF5000")
+            parser.error("--identity-origin must be an integer, e.g. 0x%06X"
+                         % APP_ORIGIN)
         results += check_bh09_identity_record(
             _read(args.identity_map), _read(args.identity_hex), origin)
+    if args.vector_hex:
+        try:
+            vector_origin = int(args.vector_origin, 0)
+        except ValueError:
+            parser.error("--vector-origin must be an integer, e.g. 0x%06X"
+                         % APP_ORIGIN)
+        results += check_vector_table(_read(args.vector_hex), vector_origin)
 
     width = max(len(item.check_id) for item in results)
     for item in results:

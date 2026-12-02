@@ -97,15 +97,14 @@ void directAppHookEnableDriver(void)
 /* --------------------------------------------------------------------------
  * H5：H4 之后，把栅极引脚交还 PWMA
  *
- * 对应 main.c:470 的 directAppBenchReleasePwm()，仅 DIRECT_APP_BENCH_RUN 下
- * 存在。默认 Direct App 镜像留着 ENO=0、MOE=0、计数器停止，不交还 PWM 的话
- * 启动音是哑的，电机路径也永远不换相。
+ * 对应 main.c 里原来的 directAppBenchReleasePwm()，它以前只在
+ * DIRECT_APP_BENCH_RUN 下存在。flight 镜像没有台架模式，但同样需要把 PWM
+ * 交还给栅极：不交还的话 ENO=0、MOE=0、计数器停，启动音是哑的，电机路径也
+ * 永远不换相。调用点已经在 H2 的闸门之后，且 H4 已先唤醒 DRV8320H。
  * -------------------------------------------------------------------------- */
 void directAppHookReleasePwm(void)
 {
-#if DIRECT_APP_BENCH_RUN
-	directAppBenchReleasePwm();
-#endif
+	directAppEnablePwm();
 }
 
 /* --------------------------------------------------------------------------

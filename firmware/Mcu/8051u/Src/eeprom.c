@@ -156,6 +156,66 @@ void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len) {
 void loadEEpromSettings(void) {
 	read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
 
+#if ESC_BUS_ENABLED && !DIRECT_APP_BENCH_RUN
+	/* A blank part reads as 0xFF everywhere, and several fields are booleans or
+	 * small enums: bi_direction = 0xFF selects the bidirectional branch of
+	 * setInput(), motor_poles = 255 is not a pole count and the sine changeover
+	 * is out of range.  The bridge then never starts even though the node arms
+	 * and receives throttle.  Fill the RAM copy with the values the bench image
+	 * uses; nothing is written back to flash and any programmed part keeps its
+	 * own configuration. */
+	{
+		uint16_t blank_index;
+		uint8_t is_blank = 1u;
+		for (blank_index = 0u; blank_index < sizeof(eepromBuffer.buffer); blank_index++) {
+			if (eepromBuffer.buffer[blank_index] != 0xFFu) {
+				is_blank = 0u;
+				break;
+			}
+		}
+		/* Apply the verified production block unconditionally, not only when
+		 * the sector is blank.  These boards have had many bench images
+		 * flashed onto them over the project's life, and some of those wrote
+		 * their own settings page (bench_run.c calls saveEEpromSettings()).
+		 * A leftover limits.current / limits.temperature / brake strength from
+		 * any of them makes a node report OVER_CURRENT or DRIVER_FAULT and
+		 * refuse to spin, even though the image is correct.  A fixed-identity
+		 * release image is the whole configuration, so the sector must not be
+		 * able to change motor behaviour. */
+		(void)is_blank;
+		{
+			for (blank_index = 0u; blank_index < sizeof(eepromBuffer.buffer); blank_index++) {
+				eepromBuffer.buffer[blank_index] = 0x00u;
+			}
+			eepromBuffer.eeppack.eeprom_version = 2;
+			eepromBuffer.eeppack.bi_direction = 0;
+			eepromBuffer.eeppack.use_sine_start = 0;
+			eepromBuffer.eeppack.advance_level = 2;
+			eepromBuffer.eeppack.pwm_frequency = 24;
+			eepromBuffer.eeppack.startup_power = 60;
+			eepromBuffer.eeppack.motor_kv = 42;
+			eepromBuffer.eeppack.motor_poles = 14;
+			eepromBuffer.eeppack.beep_volume = 5;
+			eepromBuffer.eeppack.sine_mode_changeover_thottle_level = 5;
+			eepromBuffer.eeppack.sine_mode_power = 5;
+			eepromBuffer.eeppack.input_type = SERIAL_IN;
+			eepromBuffer.eeppack.drag_brake_strength = 10;
+			eepromBuffer.eeppack.driving_brake_strength = 10;
+			eepromBuffer.eeppack.limits.temperature = 140;
+			eepromBuffer.eeppack.limits.current = 0;
+			eepromBuffer.eeppack.name.v4.max_ramp = 160;
+			eepromBuffer.eeppack.name.v4.minimum_duty_cycle = 1;
+			eepromBuffer.eeppack.name.v4.absolute_voltage_cutoff = 10;
+			{
+				uint8_t tune_index;
+				for (tune_index = 0u; tune_index < sizeof(eepromBuffer.eeppack.tune); tune_index++) {
+					eepromBuffer.eeppack.tune[tune_index] = 0xFFu;
+				}
+			}
+		}
+	}
+#endif
+
 	if (eepromBuffer.eeppack.advance_level > 3) {
         eepromBuffer.eeppack.advance_level = 2;
     }
@@ -207,6 +267,13 @@ void loadEEpromSettings(void) {
 		min_startup_duty = 150;
 		minimum_duty_cycle = (min_startup_duty / 2) + 10;
 	}
+#if ESC_BUS_ENABLED && !DIRECT_APP_BENCH_RUN
+	/* Upstream AM32 2.21 raises startup_max_duty_cycle in its loadEEpromSettings()
+	 * (minimum_duty_cycle + 400); our 2.18 eeprom.c left it at the static 200
+	 * (10%), which bench_run.c measured as the rattle zone while 11.2..15%
+	 * (224..300) starts cleanly on the first try. */
+	startup_max_duty_cycle = 300;
+#endif
 
 	motor_kv = (eepromBuffer.eeppack.motor_kv * 40) + 20;
 #ifdef THREE_CELL_MAX

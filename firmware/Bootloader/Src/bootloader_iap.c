@@ -198,8 +198,14 @@ uint8_t bootloader_iap_armed(const bootloader_iap_t *iap)
 bootloader_iap_result_t bootloader_iap_manifest_invalidate(
     bootloader_iap_t *iap, const escupdate_manifest_t *pending)
 {
-    uint8_t pending_bytes[ESCUPDATE_MANIFEST_LEN];
-    uint8_t readback[ESCUPDATE_MANIFEST_LEN];
+    /* One record buffer, read back byte at a time.  Two 24-byte arrays plus a
+     * 20-byte decode structure in this frame pushed the ERASE path over the
+     * loader's fixed 256-byte stack; the overflow corrupts the maintenance
+     * adapter's file scope, after which every later maintenance frame is
+     * ignored and only a reboot recovers. */
+    uint8_t record[ESCUPDATE_MANIFEST_LEN];
+    uint8_t probe;
+    uint16_t index;
     escupdate_manifest_t decoded;
 
     if (iap == 0) {
@@ -217,7 +223,7 @@ bootloader_iap_result_t bootloader_iap_manifest_invalidate(
     }
     /* Encodes magic, ABI and the image-length bound; the generation and CRC
      * are accepted as given and the commit field becomes FF FF. */
-    if (escupdate_manifest_encode_pending(pending, pending_bytes,
+    if (escupdate_manifest_encode_pending(pending, record,
                                           ESCUPDATE_MANIFEST_LEN)
         != ESCUPDATE_OK) {
         return BOOTLOADER_IAP_ERR_MANIFEST;
@@ -236,38 +242,44 @@ bootloader_iap_result_t bootloader_iap_manifest_invalidate(
     if (bootloader_iap_last_flash_error != BOOTLOADER_IAP_STEP_OK) {
         return BOOTLOADER_IAP_ERR_IO;
     }
-    if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
-                                readback, ESCUPDATE_MANIFEST_LEN)
-        != BOOTLOADER_IAP_OK) {
-        return BOOTLOADER_IAP_ERR_READBACK;
-    }
-    /* The old record must be gone before the pending record is programmed;
-     * a page that did not erase would otherwise keep a committed image. */
-    if (bootloader_iap_bytes_erased(readback, ESCUPDATE_MANIFEST_LEN) == 0u) {
-        return BOOTLOADER_IAP_ERR_READBACK;
+    /* The old record must be gone before the pending record is programmed; a
+     * page that did not erase would otherwise keep a committed image. */
+    for (index = 0u; index < (uint16_t)ESCUPDATE_MANIFEST_LEN; index++) {
+        if (bootloader_iap_read_raw(iap,
+                                    BOOTLOADER_IAP_MANIFEST_ADDRESS
+                                        + (uint32_t)index,
+                                    &probe, 1u) != BOOTLOADER_IAP_OK) {
+            return BOOTLOADER_IAP_ERR_READBACK;
+        }
+        if (probe != 0xFFu) {
+            return BOOTLOADER_IAP_ERR_READBACK;
+        }
     }
 
     bootloader_iap_last_flash_error =
         iap->flash->program(iap->flash->context,
                             BOOTLOADER_IAP_MANIFEST_ADDRESS,
-                            pending_bytes, ESCUPDATE_MANIFEST_LEN);
+                            record, ESCUPDATE_MANIFEST_LEN);
     if (bootloader_iap_last_flash_error != BOOTLOADER_IAP_STEP_OK) {
         return BOOTLOADER_IAP_ERR_IO;
     }
-    if (bootloader_iap_read_raw(iap, BOOTLOADER_IAP_MANIFEST_ADDRESS,
-                                readback, ESCUPDATE_MANIFEST_LEN)
-        != BOOTLOADER_IAP_OK) {
-        bootloader_iap_record_error(BOOTLOADER_IAP_STEP_PROGRAM_READBACK);
-        return BOOTLOADER_IAP_ERR_READBACK;
-    }
-    if (bootloader_iap_bytes_equal(readback, pending_bytes,
-                                   ESCUPDATE_MANIFEST_LEN) == 0u) {
-        bootloader_iap_record_error(BOOTLOADER_IAP_STEP_PROGRAM_READBACK);
-        return BOOTLOADER_IAP_ERR_READBACK;
+    for (index = 0u; index < (uint16_t)ESCUPDATE_MANIFEST_LEN; index++) {
+        if (bootloader_iap_read_raw(iap,
+                                    BOOTLOADER_IAP_MANIFEST_ADDRESS
+                                        + (uint32_t)index,
+                                    &probe, 1u) != BOOTLOADER_IAP_OK) {
+            bootloader_iap_record_error(BOOTLOADER_IAP_STEP_PROGRAM_READBACK);
+            return BOOTLOADER_IAP_ERR_READBACK;
+        }
+        if (probe != record[index]) {
+            bootloader_iap_record_error(BOOTLOADER_IAP_STEP_PROGRAM_READBACK);
+            return BOOTLOADER_IAP_ERR_READBACK;
+        }
+        record[index] = probe;
     }
     /* A pending record must never decode as committed.  If it does, the
      * module refuses to arm rather than trust an unexpected commit marker. */
-    if (escupdate_manifest_decode(readback, ESCUPDATE_MANIFEST_LEN, &decoded)
+    if (escupdate_manifest_decode(record, ESCUPDATE_MANIFEST_LEN, &decoded)
         == ESCUPDATE_OK) {
         return BOOTLOADER_IAP_ERR_MANIFEST;
     }

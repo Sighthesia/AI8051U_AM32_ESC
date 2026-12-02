@@ -15,9 +15,10 @@ import check_layout_constants as lc
 
 PROTOCOL_HEADER_TEXT = lc._read(lc.REPO / lc.PROTOCOL_HEADER)
 MANIFEST_TOOL_TEXT = lc._read(lc.REPO / lc.MANIFEST_TOOL)
+SETTINGS_HEADER_TEXT = lc._read(lc.REPO / lc.SETTINGS_HEADER)
 LAYOUT_INCLUDE_TEXT = lc._read(lc.REPO / lc.LAYOUT_INCLUDE)
 BOOTAPP_STARTUP_TEXT = lc._read(lc.REPO / lc.BOOTAPP_STARTUP)
-BOOTAPP_PROJECT_TEXT = lc._read(lc.REPO / lc.BOOTAPP_PROJECT)
+BOOTAPP_VECTORS_TEXT = lc._read(lc.REPO / lc.BOOTAPP_VECTORS)
 
 
 def header(name):
@@ -141,17 +142,18 @@ class LayoutConstantTests(unittest.TestCase):
         self.assertIn("LAY-01", failed_ids(results))
         self.assertIn("ESCUPDATE_MANIFEST_ABI", results[0].detail)
 
-    def test_moved_header_origin_is_rejected_by_every_copy(self):
+    def test_moved_loader_origin_is_rejected_in_every_loader_copy(self):
         header_path = self.mutated(
             PROTOCOL_HEADER_TEXT, "0x00FF5000ul", "0x00FF2000ul", "h.h")
         results = self.layout(protocol_header=header_path)
-        # APP_LIMIT and the declared window did not move, so LAY-07, LAY-12 and
-        # LAY-16 still hold; LAY-02 now fails because the window no longer
-        # equals APP_LIMIT - APP_ORIGIN, and every copy of the origin fails.
+        # APP_LIMIT and the declared window did not move, so LAY-12 and LAY-16
+        # still hold; LAY-02 now fails because the window no longer equals
+        # APP_LIMIT - APP_ORIGIN, and every copy of the *loader* origin fails.
+        # The deployed image's own copies (LAY-06/07/09/10) do not follow the
+        # header any more: they are the whole code area below the settings page.
         self.assertEqual(
             failed_ids(results),
-            ["LAY-02", "LAY-06", "LAY-08", "LAY-09", "LAY-10", "LAY-11",
-             "LAY-15"])
+            ["LAY-02", "LAY-08", "LAY-11", "LAY-15"])
 
     def test_max_image_bytes_drift_is_rejected(self):
         header_path = self.mutated(
@@ -193,7 +195,13 @@ class LayoutConstantTests(unittest.TestCase):
 
     def test_unreadable_header_is_a_failure_not_an_error(self):
         results = self.layout(protocol_header=str(self.directory / "absent.h"))
-        self.assertEqual(len(failed_ids(results)), 20)
+        # LAY-01..05 and LAY-08 read the header; LAY-11..20 read the partner
+        # fixtures built from it.  LAY-06/07/09/10 read image_manifest.py,
+        # targets.h, START251.A51 and bootapp_vectors.a51, so they still pass.
+        self.assertEqual(
+            failed_ids(results),
+            ["LAY-01", "LAY-02", "LAY-03", "LAY-04", "LAY-05", "LAY-08"]
+            + ["LAY-%02d" % number for number in range(11, 21)])
         self.assertIn("cannot read", results[0].detail)
 
     def test_unevaluable_header_expression_is_rejected(self):
@@ -207,15 +215,25 @@ class LayoutConstantTests(unittest.TestCase):
     # ---- the ESC copies ----
 
     def test_manifest_APP_ORIGIN_drift_is_rejected(self):
-        path = self.mutated(MANIFEST_TOOL_TEXT, "APP_BANK + 0x5000",
-                            "APP_BANK + 0x6000", "m.py")
+        path = self.mutated(MANIFEST_TOOL_TEXT, "APP_ORIGIN = APP_BANK\n",
+                            "APP_ORIGIN = APP_BANK + 0x1000\n", "m.py")
         results = self.layout(manifest_tool=path)
-        self.assertEqual(failed_ids(results), ["LAY-06"])
+        # LAY-09/10 compare the startup and vector-table operands with
+        # APP_ORIGIN - CODE_BANK, so a moved manifest origin fails them too.
+        self.assertEqual(failed_ids(results), ["LAY-06", "LAY-09", "LAY-10"])
 
     def test_manifest_APP_LIMIT_drift_is_rejected(self):
-        path = self.mutated(MANIFEST_TOOL_TEXT, "APP_BANK + 0xF600",
-                            "APP_BANK + 0xF800", "m.py")
+        path = self.mutated(MANIFEST_TOOL_TEXT, "APP_LIMIT = APP_BANK + 0xF800",
+                            "APP_LIMIT = APP_BANK + 0xF000", "m.py")
         results = self.layout(manifest_tool=path)
+        self.assertEqual(failed_ids(results), ["LAY-07"])
+
+    def test_settings_page_drift_is_rejected(self):
+        path = self.mutated(SETTINGS_HEADER_TEXT,
+                            "#define EEPROM_START_ADD\t\t\t(uint32_t)0xFFF800",
+                            "#define EEPROM_START_ADD\t\t\t(uint32_t)0xFFFA00",
+                            "targets.h")
+        results = self.layout(settings_header=path)
         self.assertEqual(failed_ids(results), ["LAY-07"])
 
     def test_layout_include_offset_drift_is_rejected(self):
@@ -225,8 +243,8 @@ class LayoutConstantTests(unittest.TestCase):
         self.assertEqual(failed_ids(results), ["LAY-08"])
 
     def test_startup_cseg_drift_is_rejected(self):
-        path = self.mutated(BOOTAPP_STARTUP_TEXT, "CSEG\tAT\t5000H",
-                            "CSEG\tAT\t0", "s.A51")
+        path = self.mutated(BOOTAPP_STARTUP_TEXT, "CSEG\tAT\t0000H",
+                            "CSEG\tAT\t1000H", "s.A51")
         results = self.layout(bootapp_startup=path)
         self.assertEqual(failed_ids(results), ["LAY-09"])
 
@@ -237,18 +255,32 @@ class LayoutConstantTests(unittest.TestCase):
         self.assertEqual(failed_ids(results), ["LAY-09"])
         self.assertIn("expected exactly 1", results[8].detail)
 
-    def test_project_intvector_drift_is_rejected(self):
-        path = self.mutated(BOOTAPP_PROJECT_TEXT, "INTVECTOR(0x5000)",
-                            "INTVECTOR(0x6000)", "p.uvproj")
-        results = self.layout(bootapp_project=path)
+    def test_vector_table_base_drift_is_rejected(self):
+        path = self.mutated(BOOTAPP_VECTORS_TEXT, "AT 0FF0003H",
+                            "AT 0FF1003H", "v.a51")
+        results = self.layout(bootapp_vectors=path)
         self.assertEqual(failed_ids(results), ["LAY-10"])
 
-    def test_project_without_intvector_is_rejected(self):
-        path = self.mutated(BOOTAPP_PROJECT_TEXT, "INTVECTOR(0x5000)", "",
-                            "p.uvproj")
-        results = self.layout(bootapp_project=path)
+    def test_vector_table_without_slots_is_rejected(self):
+        path = self.write("empty.a51", "; no table here\n        END\n")
+        results = self.layout(bootapp_vectors=path)
         self.assertEqual(failed_ids(results), ["LAY-10"])
-        self.assertIn("expected exactly 1", results[9].detail)
+        self.assertIn("declares no ?PR?IV?n", results[9].detail)
+
+    def test_vector_table_with_a_moved_slot_is_rejected(self):
+        path = self.mutated(BOOTAPP_VECTORS_TEXT, "AT 0FF000BH",
+                            "AT 0FF0013H", "v.a51")
+        results = self.layout(bootapp_vectors=path)
+        self.assertEqual(failed_ids(results), ["LAY-10"])
+        self.assertIn("8-byte stride", results[9].detail)
+
+    def test_vector_table_with_a_missing_slot_is_rejected(self):
+        path = self.mutated(BOOTAPP_VECTORS_TEXT,
+                            "?PR?IV?5      SEGMENT CODE AT 0FF002BH",
+                            "?PR?IV?6      SEGMENT CODE AT 0FF002BH", "v.a51")
+        results = self.layout(bootapp_vectors=path)
+        self.assertEqual(failed_ids(results), ["LAY-10"])
+        self.assertIn("with no gap", results[9].detail)
 
     # ---- the partner repositories ----
 

@@ -146,6 +146,10 @@ extern uint8_t directAppMotorEnablePermitted(void);
 extern uint8_t directAppFaultPinAsserted(void);
 extern void directAppEnableDriver(void);
 extern void directAppDisableDriver(void);
+/* Hand the six gate pins back to PWMA after directAppSafeOutputs() released
+ * them.  Only the H5 hook calls it, and only once the runtime gate has let the
+ * motor path through and the DRV8320H is awake (H4 before H5). */
+extern void directAppEnablePwm(void);
 #if defined(AI8051U_DIRECT_APP) && DIRECT_APP_B1_COMPARATOR_CLOSED
 /* Only compiled when B1 is closed, and only called after the runtime gate has
  * let the motor path through.  Turns the comparator on (CMPEN=1) but leaves

@@ -116,6 +116,15 @@ void detectInput(void) {
 }
 
 void setInput(void)	{
+#if ESC_BUS_EXTERNAL_RX
+	/* The ESC bus carries a normalised throttle (0 = stop, 47..2047 = travel),
+	 * not a servo pulse width, so the dead band below - centred on 1000 us -
+	 * is skipped: a normalised zero would land in its "below neutral" branch.
+	 * Only the dead-band block is replaced.  Everything after it (stall and
+	 * sine handling, startMotor(), running, duty_cycle_setpoint, the brake on
+	 * stop path) is what actually drives the bridge and must stay. */
+	adjusted_input = (newinput <= 0) ? 0 : newinput;
+#else
 	if (eepromBuffer.eeppack.bi_direction) {
 		if (ushot == 0) {
 			if (eepromBuffer.eeppack.rc_car_reverse) {
@@ -232,6 +241,7 @@ void setInput(void)	{
 	} else {
 		adjusted_input = newinput;
 	}
+#endif /* !ESC_BUS_EXTERNAL_RX */
 #ifndef BRUSHED_MODE
     if ((bemf_timeout_happened > bemf_timeout) && eepromBuffer.eeppack.stuck_rotor_protection) {
         allOff();
@@ -410,7 +420,11 @@ void setInput(void)	{
 			}
 		}
 		if (!prop_brake_active) {
-			if (input >= 47 && (zero_crosses < (uint32_t)((uint32_t)30 >> eepromBuffer.eeppack.stall_protection))) {
+			if (input >= 47 && (
+#if ESC_BUS_EXTERNAL_RX
+				old_routine ||
+#endif
+				(zero_crosses < (uint32_t)((uint32_t)30 >> eepromBuffer.eeppack.stall_protection)))) {
 				if (duty_cycle_setpoint < min_startup_duty) {
 					duty_cycle_setpoint = min_startup_duty;
 				}

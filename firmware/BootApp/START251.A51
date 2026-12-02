@@ -20,27 +20,41 @@
 ;  BootApp profile note
 ;
 ;  This is a local copy of the installed Keil C251 template
-;  (C251\LIB\START251.A51), used only as build mechanics for the
-;  experimental BootApp profile.  It is not copied from ref/.
+;  (C251\LIB\START251.A51), used only as build mechanics for the application
+;  image.  It is not copied from ref/.
 ;
-;  The two intentional changes from the template are the reset segment
-;  address and the identity record:
+;  This image is the whole firmware: the application is linked at the code-bank
+;  base with no loader in front of it, so the reset vector belongs at
+;  0xFF0000 of this file and the interrupt slots at 0xFF0003 + 8n of
+;  bootapp_vectors.a51.  The two intentional changes from the template are the
+;  explicit reset segment and the identity record:
 ;
-;    CSEG AT 0  ->  CSEG AT 5000H
-;  With CodeBaseAddress=0xFF5000 and INTVECTOR(0x5000), that emits the
-;  reset LJMP at 0xFF5000 instead of 0xFF0000.  Interrupt vectors keep the
-;  C251 spacing (vector 1 at 0xFF500B, vector 20 at 0xFF50A3, vector 21 at
-;  0xFF50AB) and the relocatable ?C_C51STARTUP runtime follows them.
+;    CSEG AT 0  ->  CSEG AT 0000H
+;  Written with the H suffix (0 == 0H for A251) so
+;  tools/escupdate/check_layout_constants.py can read the operand.  With
+;  CodeBaseAddress=0xFF0000 that emits the reset LJMP at 0xFF0000.
 ;
-;    ?PR?BOOTAPPID SEGMENT CODE AT 0FF5200H
+;  The interrupt vectors are *not* emitted by the C251 compiler any more: the
+;  target compiles with NOINTVECTOR, and bootapp_vectors.a51 owns every slot at
+;  0xFF0003 + 8n (vector 1 at 0xFF000B, vector 4 at 0xFF0023, vector 20 at
+;  0xFF00A3, vector 21 at 0xFF00AB, up to vector 62 at 0xFF01F3).  The
+;  relocatable ?C_C51STARTUP runtime follows the table, after this file's
+;  identity record.  See bootapp_vectors.a51 for why the table is explicitly
+;  written down instead of left to the linker.
+;
+;    ?PR?BOOTAPPID SEGMENT CODE AT 0FF0200H
 ;  That is the 16-byte G6 v2 identity record at APP_ORIGIN + 0x200
-;  (ESCUPDATE_IDENTITY_OFFSET).  It is emitted right after the reset pair, at a
-;  full 24-bit absolute address, so the map row shows `BYTE AT..` and cannot be
-;  confused with the `OFFS..` reset/vector sections.  The bytes are
-;  escupdate_identity_encode(0x00FF5000, ESCUPDATE_IMAGE_ABI) verbatim;
-;  tools/escupdate/run_host_tests.py proves the encoder, and
+;  (ESCUPDATE_IDENTITY_OFFSET).  Nothing in this image reads it -- the loader
+;  that did is archived -- but it is a truthful self-description of the image
+;  it sits in (magic, format, image ABI, link origin, CRC) and costs 16 bytes
+;  of const, so it is kept rather than removed.  It is emitted right after the
+;  vector table, at a full 24-bit absolute address, so the map row shows
+;  `BYTE AT..` and cannot be confused with the `OFFS..` reset/vector sections.
+;  The bytes are escupdate_identity_encode(0x00FF0000, ESCUPDATE_IMAGE_ABI)
+;  verbatim; tools/escupdate/run_host_tests.py proves the encoder, and
 ;  firmware/Bootloader/tools/verify_boot_profiles.py `BH-09..BH-13` proves this
-;  image carries them.  CRC32/ISO-HDLC over the first 12 bytes is 0x9852D8BD.
+;  image carries them, `BH-16` proves they are byte-for-byte unchanged.
+;  CRC32/ISO-HDLC over the first 12 bytes is 0xF4EEF60D.
 ;
 ;  All configuration EQUs below are unchanged from the template.
 ;------------------------------------------------------------------------------
@@ -209,21 +223,21 @@ $ENDIF
 		PUBLIC	?C_STARTUP{Prefix}
 		PUBLIC	?C?STARTUP{Prefix}
 
-		CSEG	AT	5000H
+		CSEG	AT	0000H
 ?C?STARTUP{Prefix}:
 ?C_STARTUP{Prefix}:
 		LJMP	STARTUP1
 
 ;  G6 v2 identity record: "ABIR", format 1, reserved 0, image ABI 1, link
-;  origin 0x00FF5000 (little-endian), CRC32/ISO-HDLC 0x9852D8BD (little-endian)
+;  origin 0x00FF0000 (little-endian), CRC32/ISO-HDLC 0xF4EEF60D (little-endian)
 ;  over the preceding 12 bytes.
-?PR?BOOTAPPID	SEGMENT	CODE	AT 0FF5200H
+?PR?BOOTAPPID	SEGMENT	CODE	AT 0FF0200H
 		RSEG	?PR?BOOTAPPID
 		DB	41H, 42H, 49H, 52H
 		DB	01H, 00H
 		DB	01H, 00H
-		DB	00H, 50H, 0FFH, 00H
-		DB	0BDH, 0D8H, 52H, 98H
+		DB	00H, 00H, 0FFH, 00H
+		DB	0DH, 0F6H, 0EEH, 0F4H
 
 		RSEG	?C_C51STARTUP
 

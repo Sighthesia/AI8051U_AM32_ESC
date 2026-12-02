@@ -181,6 +181,24 @@ void directAppEnableDriver(void)
 	direct_app_nfault_asserted = directAppFaultPinAsserted();
 }
 
+void directAppEnablePwm(void)
+{
+	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
+
+	/* Hand the six gate pins back to PWMA.  This is the counterpart of the PWM
+	 * teardown in directAppSafeOutputs(), so it restores the same register set
+	 * the non-Direct-App branch of PWMA_Init() uses.  Only main()'s H5 hook
+	 * calls it, after directAppMotorEnablePermitted() returned true and after
+	 * directAppEnableDriver() woke the DRV8320H: PWM on a gate pin while the
+	 * driver is still in shutdown is the order this board must not use. */
+	SET_AUTO_RELOAD_PWM(PWM_AUTORELOAD);
+	SET_PRESCALER_PWM(0);
+	PWMA_ENO = 0x3F;
+	PWMA->BKR = 0x88;
+	PWMA->CR1 = 0x81;
+	PWMA->EGR = 0x01;
+}
+
 #if defined(AI8051U_DIRECT_APP) && DIRECT_APP_B1_COMPARATOR_CLOSED
 void directAppEnableComparatorZeroCross(void)
 {
