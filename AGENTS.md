@@ -505,3 +505,13 @@ consecutive samples (~50 ms) and drop as soon as the condition clears.
    `startup_max_duty_cycle` while `old_routine` is set, not only while
    `zero_crosses < 30`, otherwise an 18 %+ step command stalls the rotor before
    the comparator path locks in.
+
+### ESC Bus link rate, as measured from the flight controller
+
+The flight controller sustains **≈643 CTRL frames/s** (632–657 over repeated
+one-second samples), not the 1 kHz its cadence is configured for; the limit is
+`AP_ESCBase::thread()`'s per-iteration `delay_microseconds(100)`, not the wire
+(16 B at 500 kbaud 8-O-1 allows ≈2840 frames/s).  `CTRL` is broadcast, so every
+node still sees ≈643 throttle updates per second, which is ample.  Raising it
+needs a change on the flight-controller side; shrinking the constants there
+starves the vehicle loop.  See the sibling repository's `AGENTS.md`.
