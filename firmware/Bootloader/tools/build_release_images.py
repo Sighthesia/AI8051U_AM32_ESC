@@ -39,8 +39,8 @@ There is no bench harness in the image -- no ``DIRECT_APP_BENCH_RUN``, no fixed
 throttle, no ``BENCH_DUTY_CEILING`` 10 % clamp.  ``DIRECT_APP_MOTOR_ENABLE_ACK=1``
 and the four ``*_CLOSED`` declarations are the acknowledgements
 ``directAppMotorEnablePermitted()`` reads; ``main()`` still forces the disarmed
-state first, and ``armed`` is only set after one second of zero throttle from
-the bus.
+state first, and ``armed`` follows the ESC Bus CTRL.ARM flag once a safe zero
+throttle has been seen (``firmware/Src/escbus_app.c``).
 
 Archived, not built here
 ------------------------
@@ -183,11 +183,6 @@ BOOTAPP_ESC_DEFINES = (
     # Set to 1 only for a bench image that answers "is the receive path alive"
     # on the lamp; never in a release build.
     "ESC_BUS_RX_DIAG=0",
-    # 1 = bench image: CTRL.ARM arms the bridge without the zero-throttle
-    # handshake, so a motor test can spin one node at a time. Never in a release.
-    "ESCBUS_BENCH_ARM=0",
-    "ESCBUS_VALUE_DIAG=0",
-    "ESCBUS_BENCH_DRIVE=0",
 )
 
 # The motor-path acknowledgements ``directAppMotorEnablePermitted()`` reads.

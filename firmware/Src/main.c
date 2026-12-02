@@ -1057,15 +1057,7 @@ void startMotor()
         SET_INTERVAL_TIMER_COUNT(5000);
         running = 1;
     }
-#if ESC_BUS_EXTERNAL_RX
-    if (!old_routine) {
-        enableCompInterrupts();
-    } else {
-        maskPhaseInterrupts();
-    }
-#else
     enableCompInterrupts();
-#endif
 }
 #endif /* [bisect] startMotor 用原版 commutate.c */
 
@@ -1073,17 +1065,6 @@ void startMotor()
 #if 0
 void setInput()
 {
-#if ESC_BUS_EXTERNAL_RX
-    /* The ESC bus carries a normalised throttle (0 = stop, 47..2047 = travel),
-     * not a servo pulse width.  This function's whole body is the servo path -
-     * its dead band is centred on 1000 us, so a normalised zero lands in the
-     * "below neutral" branch and produces a full-scale value or a brake
-     * request.  It is called from the 20 kHz loop as well, so assigning
-     * adjusted_input once in the frame handler was overwritten thousands of
-     * times per second.  Take the bus value here instead. */
-    adjusted_input = (newinput <= 0) ? 0 : newinput;
-    return;
-#endif
     if (eepromBuffer.eeppack.bi_direction) {
         if (dshot == 0) {
             if (eepromBuffer.eeppack.rc_car_reverse) {
@@ -1452,7 +1433,9 @@ if (!stepper_sine && armed) {
 
 void tenKhzRoutine()
 { // 20khz as of 2.00 to be renamed
+#if !ESC_BUS_ENABLED
     int i; /* C90 */
+#endif
 
     /* [Direct App] H6：20 kHz 钩子，台架镜像里维持油门与 armed 状态。
      * 这是热路径，只做转发，不加任何判断。 */
@@ -1468,6 +1451,16 @@ void tenKhzRoutine()
     ledcounter++;
     ramp_count++;
     one_khz_loop_counter++;
+    /*
+     * 零油门 1 秒的解锁握手只在没有 ESC Bus 时运行。ESC Bus 下解锁由
+     * escbus_app.c 统一掌管：CTRL.ARM=0 立刻收回，CTRL.ARM=1 时若已经收到过
+     * 安全零值且 directAppMotorEnablePermitted() 通过就立刻置 armed。飞控解锁
+     * 的同一刻就输出 MOT_SPIN_ARM（非零油门），或从 thr=0 直接切到 thr>0，
+     * 从不先发一秒 thr=0，所以这段一秒死等在这里只会挡住起转。收回解锁的
+     * 安全语义没有丢：escbusAppApplyCtrl() 与 escbusAppEnterTimeout() 仍然
+     * 先 maskPhaseInterrupts()、再 DISABLE_COM_TIMER_INT()、最后 allOff()。
+     */
+#if !ESC_BUS_ENABLED
     if (!armed) {
         if (cell_count == 0) {
             if (inputSet) {
@@ -1528,6 +1521,7 @@ void tenKhzRoutine()
             }
         }
     }
+#endif /* !ESC_BUS_ENABLED */
 
 #if ESC_BUS_EXTERNAL_RX
     /* Keep UART reception and foreground parsing running during arming sound.
@@ -2244,12 +2238,23 @@ if(zero_crosses < 5){
             }
         }
 #endif
+#ifdef MCU_8051U
+        {
+            uint8_t et4_saved;
+            et4_saved = ET4;
+            ET4 = 0;
+            average_interval = e_com_time / 3;
+            ET4 = et4_saved;
+        }
+#else
         average_interval = e_com_time / 3;
-        if (desync_check && zero_crosses > 10) {
+#endif
+        if (desync_check && zero_crosses > 30) {
             if ((getAbsDif(last_average_interval, average_interval) > average_interval >> 1) && (average_interval < 2000)) { // throttle resitricted before zc 20.
                 zero_crosses = 0;
                 desync_happened++;
-                if ((!eepromBuffer.eeppack.bi_direction && (input > 47)) || commutation_interval > 1000) {
+                if (!eepromBuffer.eeppack.bi_direction && (input > 47) &&
+                    commutation_interval > 1000 && average_interval > 1000) {
                     running = 0;
                 }
                 old_routine = 1;
@@ -2419,6 +2424,42 @@ if(zero_crosses < 5){
         stuckcounter = 0;
         if (stepper_sine == 0) {
 
+#ifdef MCU_8051U
+            {
+                uint8_t et4_saved;
+                et4_saved = ET4;
+                ET4 = 0;
+                e_rpm = (running && e_com_time > 0) ? (600000 / e_com_time) : 0;
+                k_erpm = e_rpm / 10;
+                if (low_rpm_throttle_limit) {
+                    duty_cycle_maximum = map(k_erpm, low_rpm_level, high_rpm_level,
+                        throttle_max_at_low_rpm, throttle_max_at_high_rpm);
+                } else {
+                    duty_cycle_maximum = 2000;
+                }
+                if (degrees_celsius > eepromBuffer.eeppack.limits.temperature) {
+                    duty_cycle_maximum = map(degrees_celsius,
+                        eepromBuffer.eeppack.limits.temperature - 10,
+                        eepromBuffer.eeppack.limits.temperature + 10,
+                        throttle_max_at_high_rpm / 2, 1);
+                }
+                if (zero_crosses < 100 && commutation_interval > 500) {
+                    filter_level = 12;
+                } else {
+                    filter_level = map(average_interval, 100, 500, 3, 12);
+                }
+                if (commutation_interval < 50) {
+                    filter_level = 2;
+                }
+                if (filter_level > 12) {
+                    filter_level = 12;
+                }
+                if (eepromBuffer.eeppack.auto_advance) {
+                    auto_advance_level = map(duty_cycle, 100, 2000, 13, 23);
+                }
+                ET4 = et4_saved;
+            }
+#else
             e_rpm = running * (600000 / e_com_time); // in tens of rpm
             k_erpm = e_rpm / 10; // ecom time is time for one electrical revolution in microseconds
 
@@ -2450,6 +2491,7 @@ if(zero_crosses < 5){
             if (eepromBuffer.eeppack.auto_advance) {
               auto_advance_level = map(duty_cycle, 100, 2000, 13, 23);
             }
+#endif
 
             /**************** old routine*********************/
 #ifdef CUSTOM_RAMP

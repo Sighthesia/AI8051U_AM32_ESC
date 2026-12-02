@@ -177,9 +177,10 @@ void loadEEpromSettings(void) {
 			for (blank_index = 0u; blank_index < sizeof(eepromBuffer.buffer); blank_index++) {
 				eepromBuffer.buffer[blank_index] = 0x00u;
 			}
+			eepromBuffer.eeppack.eeprom_version = 2;
 			eepromBuffer.eeppack.bi_direction = 0;
 			eepromBuffer.eeppack.use_sine_start = 0;
-			eepromBuffer.eeppack.advance_level = 16;
+			eepromBuffer.eeppack.advance_level = 2;
 			eepromBuffer.eeppack.pwm_frequency = 24;
 			eepromBuffer.eeppack.startup_power = 60;
 			eepromBuffer.eeppack.motor_kv = 42;
@@ -188,6 +189,10 @@ void loadEEpromSettings(void) {
 			eepromBuffer.eeppack.sine_mode_changeover_thottle_level = 5;
 			eepromBuffer.eeppack.sine_mode_power = 5;
 			eepromBuffer.eeppack.input_type = SERIAL_IN;
+			eepromBuffer.eeppack.drag_brake_strength = 10;
+			eepromBuffer.eeppack.driving_brake_strength = 10;
+			eepromBuffer.eeppack.limits.temperature = 140;
+			eepromBuffer.eeppack.limits.current = 0;
 			eepromBuffer.eeppack.name.v4.max_ramp = 160;
 			eepromBuffer.eeppack.name.v4.minimum_duty_cycle = 1;
 			eepromBuffer.eeppack.name.v4.absolute_voltage_cutoff = 10;
@@ -252,6 +257,13 @@ void loadEEpromSettings(void) {
 		min_startup_duty = 150;
 		minimum_duty_cycle = (min_startup_duty / 2) + 10;
 	}
+#if ESC_BUS_ENABLED && !DIRECT_APP_BENCH_RUN
+	/* Upstream AM32 2.21 raises startup_max_duty_cycle in its loadEEpromSettings()
+	 * (minimum_duty_cycle + 400); our 2.18 eeprom.c left it at the static 200
+	 * (10%), which bench_run.c measured as the rattle zone while 11.2..15%
+	 * (224..300) starts cleanly on the first try. */
+	startup_max_duty_cycle = 300;
+#endif
 
 	motor_kv = (eepromBuffer.eeppack.motor_kv * 40) + 20;
 #ifdef THREE_CELL_MAX

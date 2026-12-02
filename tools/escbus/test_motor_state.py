@@ -118,7 +118,7 @@ int main(void) {
   setInput();
   assert(newinput==250 && input==250);
   assert(running && phase_enabled && phase_writes==(int)cycle+1);
-  assert(escbus_starts==(int)cycle+1 && comparator_enabled==0);
+  assert(escbus_starts==(int)cycle+1 && comparator_enabled==1);
   assert(duty_cycle_setpoint<=200);
   setInput();
   assert(phase_writes==(int)cycle+1); /* No repeated first-step kick. */

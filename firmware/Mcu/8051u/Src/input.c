@@ -118,14 +118,13 @@ void detectInput(void) {
 void setInput(void)	{
 #if ESC_BUS_EXTERNAL_RX
 	/* The ESC bus carries a normalised throttle (0 = stop, 47..2047 = travel),
-	 * not a servo pulse width.  This function implements the servo path: its
-	 * dead band is centred on 1000 us, so a normalised zero falls into the
-	 * "below neutral" branch and yields a full-scale value or a brake request,
-	 * and it is called from the 20 kHz loop, which overwrote the value the
-	 * frame handler had just stored.  Take the bus value here. */
+	 * not a servo pulse width, so the dead band below - centred on 1000 us -
+	 * is skipped: a normalised zero would land in its "below neutral" branch.
+	 * Only the dead-band block is replaced.  Everything after it (stall and
+	 * sine handling, startMotor(), running, duty_cycle_setpoint, the brake on
+	 * stop path) is what actually drives the bridge and must stay. */
 	adjusted_input = (newinput <= 0) ? 0 : newinput;
-	return;
-#endif
+#else
 	if (eepromBuffer.eeppack.bi_direction) {
 		if (ushot == 0) {
 			if (eepromBuffer.eeppack.rc_car_reverse) {
@@ -242,6 +241,7 @@ void setInput(void)	{
 	} else {
 		adjusted_input = newinput;
 	}
+#endif /* !ESC_BUS_EXTERNAL_RX */
 #ifndef BRUSHED_MODE
     if ((bemf_timeout_happened > bemf_timeout) && eepromBuffer.eeppack.stuck_rotor_protection) {
         allOff();
