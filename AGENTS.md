@@ -64,12 +64,16 @@ AM32 2.18 裁剪定制版，reset vector = `0xFF0000`、无 bootloader。
 `configure_parity(1)`，要么把电调改回 `SCON = 0x50` + `USARTCR2 = 0x00`。
 这一条没定之前不开关。
 
-**CN3 单向接收镜像**（电调只听、不发 TEL）：`ESC_BUS_P16_RX`（P1.6 / CN3.2，
-普通 8-O-1）与 `ESC_BUS_P17_RX_EXPERIMENT`（P1.7 / CN3.1，HDSEL，未证实）都
-默认 0，共用 `ESC_BUS_EXTERNAL_RX` 这条接收路径（ISR ring + 前台解析 +
-台架油门注入关闭 + SERIAL_IN）。构建见
-`python3 firmware/DirectApp/tools/build_escbus_rx.py --pin16`，说明见
-`docs/ESC_BUS_EXTERNAL_RX.md`。
+**CN3 接收镜像**：`ESC_BUS_P16_RX`（P1.6 / CN3.2，普通 8-O-1）与
+`ESC_BUS_P17_RX_EXPERIMENT`（P1.7 / CN3.1，HDSEL，未证实）都默认 0，共用
+`ESC_BUS_EXTERNAL_RX` 这条接收路径（ISR ring + 前台解析 + 台架油门注入关闭 +
+SERIAL_IN）。构建见 `python3 firmware/DirectApp/tools/build_escbus_rx.py
+--pin16`，说明见 `docs/ESC_BUS_EXTERNAL_RX.md`。
+
+**不给功能做镜像裁剪**：`ESC_BUS_TEL` 默认 1，TEL 快照与发送路径在每个镜像里
+都编进去，是否发射由飞控运行时用 `CTRL.poll` 决定（命中本节点才回）。TEL 走
+P1.7 开漏（发送点固定在 20 kHz tick，ISR 只置“上一字节已移出”标志）。因此
+同一个镜像可以先跑链路、之后再打开遥测，不需要为 TEL 单独重烧电调。
 
 **TEL 不用 TX 中断**，而是主环每 tick 写一个字节（一帧 22 字节跨 22 个
 tick = 1.1 ms，每 tick 开销约 0.5 µs）。回传延迟不重要，而中断会在换相

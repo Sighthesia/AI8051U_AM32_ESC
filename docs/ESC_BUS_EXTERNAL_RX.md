@@ -160,6 +160,24 @@ HEX hash for them: a hash here would describe an image that
 `bench-variants/manifest.json` cannot verify. Build one node at a time from a
 clean source commit and commit its archive together with `provenance.json`.
 
+## TEL on this route
+
+`ESC_BUS_TEL` defaults to 1, so the snapshot builder and the transmit path are
+compiled into every image; only the runtime poll decides whether a node
+answers. Legacy 16 byte CTRL is the only format with a poll field, so a node
+that must report telemetry is built without `ESC_BUS_COMPACT_CTRL`
+(`--node1-tel`..`--node6-tel`).
+
+P1.7 is the transmit pin and is driven open-drain with a high latch: it can sink
+but never push, and an idle pin is released (`AI8051U_ESC_PITFALLS` 2.4). The
+UART ISR only sets a byte-done flag; the next byte is written from the 20 kHz
+tick, so the send point keeps the commutation jitter bound and a 22 byte TEL
+frame spans 1.1 ms, well inside the 6 ms poll window.
+
+Nothing here has been bench verified: unlike the zero-throttle handshake, the
+TEL route needs a scope on CN3.1 and a flight controller with
+`SERVO_ESCB_POLL=1`.
+
 The receive path differs from v2 in what counts as motor control. Only the fixed
 12 byte compact CTRL (`B5 EC`, CRC-16 over SEQ..THR[5]) reaches
 `escbusAppApplyCtrl`; the legacy decoder chain and the TEL transmitter are not
