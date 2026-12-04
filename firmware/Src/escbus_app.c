@@ -56,6 +56,9 @@ static escbus_compact_rx_t escbusCompactRx;
 static escbus_compact_ctrl_t escbusCompactCtrl;
 #endif
 static escbus_tx_t  escbusTx;
+/* “上一个字节已移出”的一次性标志：UART ISR 置位，20 kHz tick 消费。
+ * 中断只置标志、不动发送状态，发送点仍固定在 tick 上（保持换相抖动上界）。 */
+static uint8_t      escbusTxByteReady;
 static uint8_t      escbusHaveCtrl;      /* 是否曾经收到过合法 CTRL */
 static uint16_t     escbusIdleTicks;     /* 距离上一帧合法 CTRL 的 tick 数 */
 static uint16_t     escbusTimeouts;      /* 超时发生次数（诊断） */
@@ -131,6 +134,7 @@ void escbusAppInit(void)
 {
     escbus_rx_reset(&escbusRx);
     escbus_tx_reset(&escbusTx);
+    escbusTxByteReady = 0u;
 #if ESC_BUS_COMPACT_CTRL
     escbus_compact_rx_reset(&escbusCompactRx);
 #endif
@@ -306,11 +310,14 @@ static void escbusAppHandleCompact(escbus_compact_ctrl_t *ctrl)
  * 只读既有全局量，不新增任何状态。每个字段的来源写在行后的注释里，
  * 改 AM32 代码时能直接找到对应关系。
  *
+ * 两条接收路径共用同一个快照构造：TEL 是否发出去由 CTRL.poll 在运行时
+ * 决定（飞控按需打开），不再由构建期裁剪，所以镜像功能是完整的。
+ *
  * 未标定的量：MILLIVOLT_PER_AMP / CURRENT_OFFSET 都未实测
  * （firmware/DirectApp/README.md §6 B4），所以 current 只能当参考。
  * 但协议不负责标定，把原值发出去比不发有用。
  * -------------------------------------------------------------------------- */
-#if !ESC_BUS_EXTERNAL_RX
+#if ESC_BUS_TEL
 static void escbusAppBuildTel(escbus_tel_t *tel)
 {
     uint16_t status = 0u;
@@ -457,6 +464,14 @@ void escbusAppTick(void)
     if (!escbusAppReady) {
         return;
     }
+    /* 外部接收路径（P1.6）的 TEL 发送推进放在同一个 20 kHz tick 上：
+     * 每个 tick 写一个字节，22 字节跨 1.1 ms，仍远小于 6 ms 轮询窗口。
+     * 字节完成标志由 UART ISR 置位，这里只消费，不等待。 */
+#if ESC_BUS_TEL
+    if (escbus_tx_tick_ready(&escbusTx, escbusTxByteReady) != 0u) {
+        escbusTxByteReady = 0u;
+    }
+#endif
 #endif
 
     /* CRC 错统计的 1 s 滑动窗口，给 status.BAD_CRC 用。 */
@@ -535,6 +550,17 @@ void escbusAppProcess(void)
             ET4 = 0;
             escbusAppHandleCtrl(&frame);
             ET4 = timer_enabled;
+#if ESC_BUS_TEL
+            /* 被 poll 选中且上一帧 TEL 已发完才回：与内部接收路径同一条件。
+             * 首字节由下一个 20 kHz tick 写进 SBUF，因此这里只装帧。 */
+            if (escbusCtrl.poll == escbusAppAddress() &&
+                escbus_tx_busy(&escbusTx) == 0u) {
+                escbus_tel_t tel;
+                escbusAppBuildTel(&tel);
+                (void)escbus_build_tel(&escbusTx, &tel, escbusAppAddress(),
+                                       escbusLastSeq);
+            }
+#endif
         }
 #endif /* ESC_BUS_COMPACT_CTRL */
     }
@@ -544,10 +570,23 @@ void escbusAppProcess(void)
 /* --------------------------------------------------------------------------
  * 查询
  * -------------------------------------------------------------------------- */
-uint8_t escbusAppAddress(void)
-{
+uint8_t escbusAppAddress(void){
     return (uint8_t)ESC_BUS_NODE_ADDRESS;
 }
+
+#if ESC_BUS_EXTERNAL_RX && ESC_BUS_TEL
+/*
+ * UART ISR 调用：上一个 TEL 字节已移出。
+ *
+ * 这里只置一个标志。下一个字节仍然在主环 tick 里写，保持“发送点固定
+ * 在 tick 同一位置”的性质；中断里写 SBUF 会把发送点随机插在换相比较
+ * 器中断之间（escbus_tx.h 的原始设计理由）。
+ */
+void escbusAppTxByteDone(void)
+{
+    escbusTxByteReady = 1u;
+}
+#endif
 
 uint8_t escbusAppLinkAlive(void)
 {

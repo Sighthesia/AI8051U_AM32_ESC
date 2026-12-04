@@ -82,18 +82,45 @@ def node_route(node):
             "arm %s, %s; 10%% cap, no TEL" % (node, node, arm, spin))
 
 
+def node_tel_route(node):
+    """(name, defines, description) for one fixed node image with telemetry.
+
+    Legacy 16-byte CTRL (it is the only format with a poll field, so it is the
+    only one that can ask for telemetry) plus the TEL transmit path compiled in.
+    Whether a node actually answers is a runtime decision made by the flight
+    controller through SERVO_ESCB_POLL; the image itself is never pruned.
+    """
+    if node not in NODE_ROUTES:
+        raise ValueError("node must be in 1..6")
+    arm, spin = NODE_ROUTES[node]
+    return ("escbus_p16_node%d_tel" % node,
+            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d" % node,
+            "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node %d -> motor %d, "
+            "arm %s, %s; TEL compiled in (answered only when polled); "
+            "10%% cap" % (node, node, arm, spin))
+
+
 def main(argv):
     force = None
     route = "pin16"
     selected = False
     node = None
     node_options = {"--node%d" % address: address for address in NODE_ROUTES}
+    tel_options = {"--node%d-tel" % address: address for address in NODE_ROUTES}
+    tel = False
     for arg in argv:
         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
             if selected:
                 print("select exactly one route")
                 return 2
             route = arg[2:]
+            selected = True
+        elif arg in tel_options:
+            if selected:
+                print("select exactly one route")
+                return 2
+            node = tel_options[arg]
+            tel = True
             selected = True
         elif arg.startswith("--node"):
             if selected:
@@ -107,13 +134,15 @@ def main(argv):
         elif arg.startswith("--force-archive="):
             force = arg.split("=", 1)[1]
         else:
-            print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|--pin16-v3-compact|--node1..--node6] "
+            print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|"
+                  "--pin16-v3-compact|--node1..--node6|--node1-tel..--node6-tel] "
                   "[--force-archive=<variant>]")
             return 2
 
     if node is not None:
         try:
-            name, define, description = node_route(node)
+            name, define, description = (node_tel_route(node) if tel
+                                         else node_route(node))
         except ValueError as exc:
             print(str(exc))
             return 2

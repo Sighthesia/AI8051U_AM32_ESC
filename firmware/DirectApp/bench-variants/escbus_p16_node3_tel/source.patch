@@ -1,0 +1,316 @@
+diff --git a/firmware/DirectApp/tools/build_escbus_rx.py b/firmware/DirectApp/tools/build_escbus_rx.py
+index 4309c8a..0686dd7 100644
+--- a/firmware/DirectApp/tools/build_escbus_rx.py
++++ b/firmware/DirectApp/tools/build_escbus_rx.py
+@@ -82,12 +82,32 @@ def node_route(node):
+             "arm %s, %s; 10%% cap, no TEL" % (node, node, arm, spin))
+ 
+ 
++def node_tel_route(node):
++    """(name, defines, description) for one fixed node image with telemetry.
++
++    Legacy 16-byte CTRL (it is the only format with a poll field, so it is the
++    only one that can ask for telemetry) plus the TEL transmit path compiled in.
++    Whether a node actually answers is a runtime decision made by the flight
++    controller through SERVO_ESCB_POLL; the image itself is never pruned.
++    """
++    if node not in NODE_ROUTES:
++        raise ValueError("node must be in 1..6")
++    arm, spin = NODE_ROUTES[node]
++    return ("escbus_p16_node%d_tel" % node,
++            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d" % node,
++            "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node %d -> motor %d, "
++            "arm %s, %s; TEL compiled in (answered only when polled); "
++            "10%% cap" % (node, node, arm, spin))
++
++
+ def main(argv):
+     force = None
+     route = "pin16"
+     selected = False
+     node = None
+     node_options = {"--node%d" % address: address for address in NODE_ROUTES}
++    tel_options = {"--node%d-tel" % address: address for address in NODE_ROUTES}
++    tel = False
+     for arg in argv:
+         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
+             if selected:
+@@ -95,6 +115,13 @@ def main(argv):
+                 return 2
+             route = arg[2:]
+             selected = True
++        elif arg in tel_options:
++            if selected:
++                print("select exactly one route")
++                return 2
++            node = tel_options[arg]
++            tel = True
++            selected = True
+         elif arg.startswith("--node"):
+             if selected:
+                 print("select exactly one route")
+@@ -107,13 +134,15 @@ def main(argv):
+         elif arg.startswith("--force-archive="):
+             force = arg.split("=", 1)[1]
+         else:
+-            print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|--pin16-v3-compact|--node1..--node6] "
++            print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|"
++                  "--pin16-v3-compact|--node1..--node6|--node1-tel..--node6-tel] "
+                   "[--force-archive=<variant>]")
+             return 2
+ 
+     if node is not None:
+         try:
+-            name, define, description = node_route(node)
++            name, define, description = (node_tel_route(node) if tel
++                                         else node_route(node))
+         except ValueError as exc:
+             print(str(exc))
+             return 2
+diff --git a/firmware/Inc/escbus_app.h b/firmware/Inc/escbus_app.h
+index bfca457..7d6cf99 100644
+--- a/firmware/Inc/escbus_app.h
++++ b/firmware/Inc/escbus_app.h
+@@ -38,6 +38,10 @@ void escbusAppTick(void);
+ #if ESC_BUS_EXTERNAL_RX
+ /* Bounded parsing outside the 20 kHz timer ISR; receive-only experiment. */
+ void escbusAppProcess(void);
++#if ESC_BUS_TEL
++/* UART ISR：上一个 TEL 字节已移出，通知主环 tick 写下一个。 */
++void escbusAppTxByteDone(void);
++#endif
+ void escbusAppArmingToneStart(void);
+ uint8_t escbusAppArmingToneTick(void);
+ void escbusAppArmingToneCancel(void);
+diff --git a/firmware/Inc/escbus_tx.h b/firmware/Inc/escbus_tx.h
+index 93972c9..2d1cf85 100644
+--- a/firmware/Inc/escbus_tx.h
++++ b/firmware/Inc/escbus_tx.h
+@@ -132,6 +132,12 @@ uint8_t escbus_tx_next(escbus_tx_t *tx, uint8_t can_write, uint8_t *out_byte);
+  */
+ #ifndef ESCBUS_HOST_TEST
+ uint8_t escbus_tx_tick(escbus_tx_t *tx);
++
++/*
++ * 外部接收路径（P1.6）的推进：字节完成标志由 UART ISR 提供。
++ * 中断里只置标志、不写 SBUF，发送点仍固定在 20 kHz tick 上。
++ */
++uint8_t escbus_tx_tick_ready(escbus_tx_t *tx, uint8_t byte_ready);
+ #endif
+ 
+ #endif /* ESC_BUS_ENABLED */
+diff --git a/firmware/Inc/targets.h b/firmware/Inc/targets.h
+index 1bbd756..03f6737 100644
+--- a/firmware/Inc/targets.h
++++ b/firmware/Inc/targets.h
+@@ -327,6 +327,19 @@
+ #ifndef ESC_BUS_NODE_ADDRESS
+ #define ESC_BUS_NODE_ADDRESS		1
+ #endif
++
++/*
++ * ESC_BUS_TEL: 编译进 TEL 回传能力，缺省打开。
++ *
++ * 功能不再按镜像裁剪：每个镜像都带着 TEL 代码，是否真的发送由飞控在运行时
++ * 用 CTRL.poll 决定（poll 命中本节点才回，否则总线会撞车）。这样同一个镜像
++ * 可以先把链路跑通、后续再由飞控按需打开遥测，不需要重烧电调。
++ *
++ * 置 0 只在需要证明“没有发送路径”时使用。
++ */
++#ifndef ESC_BUS_TEL
++#define ESC_BUS_TEL 1
++#endif
+ #if ESC_BUS_ENABLED
+ #if ESC_BUS_NODE_ADDRESS < 1 || ESC_BUS_NODE_ADDRESS > 6
+ #error "ESC_BUS_NODE_ADDRESS must be 1..6 (see docs/ESC_BUS_PROTOCOL.md section 3.3)"
+diff --git a/firmware/Mcu/8051u/Src/uart.c b/firmware/Mcu/8051u/Src/uart.c
+index 831cde8..ea9fb5c 100644
+--- a/firmware/Mcu/8051u/Src/uart.c
++++ b/firmware/Mcu/8051u/Src/uart.c
+@@ -2,6 +2,9 @@
+ #include "uart.h"
+ #if ESC_BUS_EXTERNAL_RX
+ #include "escbus_ring.h"
++#if ESC_BUS_TEL
++#include "escbus_app.h"   /* escbusAppTxByteDone */
++#endif
+ static escbus_ring_t xdata escbusUartRing;
+ 
+ void escbusUartRxStart(void)
+@@ -41,7 +44,12 @@ void escbusUartISR(void) INTERRUPT(UART1_VECTOR)
+         escbus_ring_push(&escbusUartRing, byte);
+     }
+     if (TI) {
++        /* TI 必须在这里清零，否则 UART 中断会立即重入。TEL 的推进留给
++         * 20 kHz tick，所以这里只置“上一字节已移出”的标志，不动 SBUF。 */
+         TI = 0;
++#if ESC_BUS_TEL
++        escbusAppTxByteDone();
++#endif
+     }
+ }
+ #endif
+@@ -62,14 +70,28 @@ void UART1_Init(void)
+      *   P1.6  ordinary UART receive, 8-O-1 (USARTCR2 stays 0x06, no HDSEL)
+      *   P1.7  HDSEL receive on TXD (USARTCR2 = 0x0E); the manual does not name
+      *         HDSEL's receive pin, so that route stays an unproven experiment
+-     * Neither route drives P1.7: the netlist ties it to CN3.1 through a BAT54
+-     * diode shared with the flight controller, so driving it fights the other
+-     * MCU.  Both pins are released as high-impedance inputs. */
++     *
++     * P1.7 is the transmit pin.  The netlist runs it through 33 ohm and a
++     * BAT54 to CN3.1, which is the line the flight controller reads, but that
++     * node is shared with the second MCU on the same board.  The line is
++     * therefore only ever driven open-drain (P1M1/P1M0 = 1/1, latch high), so
++     * the pin can sink but never push against the other driver; with the
++     * latch high an idle pin is released.  See AI8051U_ESC_PITFALLS 2.4. */
+     ES = 0;
+     P_SW1 = (P_SW1 & 0x3Fu) | 0x80u;
++#if ESC_BUS_TEL
++    /* P1.6 high-impedance input, P1.7 open-drain released by the high latch. */
++    P1 |= 0xC0u;
++    P1M0 &= ~0x40u;
++    P1M1 |= 0x40u;
++    P1M0 |= 0x80u;
++    P1M1 |= 0x80u;
++#else
++    /* No transmit path at all: both pins stay high-impedance inputs. */
+     P1M0 &= ~0xC0u;
+     P1M1 |= 0xC0u;
+     P1 |= 0xC0u;
++#endif
+ #if ESC_BUS_P17_RX_EXPERIMENT
+     USARTCR2 = 0x0Eu;
+ #endif
+diff --git a/firmware/Src/escbus_app.c b/firmware/Src/escbus_app.c
+index b128ff0..c63a01a 100644
+--- a/firmware/Src/escbus_app.c
++++ b/firmware/Src/escbus_app.c
+@@ -56,6 +56,9 @@ static escbus_compact_rx_t escbusCompactRx;
+ static escbus_compact_ctrl_t escbusCompactCtrl;
+ #endif
+ static escbus_tx_t  escbusTx;
++/* “上一个字节已移出”的一次性标志：UART ISR 置位，20 kHz tick 消费。
++ * 中断只置标志、不动发送状态，发送点仍固定在 tick 上（保持换相抖动上界）。 */
++static uint8_t      escbusTxByteReady;
+ static uint8_t      escbusHaveCtrl;      /* 是否曾经收到过合法 CTRL */
+ static uint16_t     escbusIdleTicks;     /* 距离上一帧合法 CTRL 的 tick 数 */
+ static uint16_t     escbusTimeouts;      /* 超时发生次数（诊断） */
+@@ -131,6 +134,7 @@ void escbusAppInit(void)
+ {
+     escbus_rx_reset(&escbusRx);
+     escbus_tx_reset(&escbusTx);
++    escbusTxByteReady = 0u;
+ #if ESC_BUS_COMPACT_CTRL
+     escbus_compact_rx_reset(&escbusCompactRx);
+ #endif
+@@ -306,11 +310,14 @@ static void escbusAppHandleCompact(escbus_compact_ctrl_t *ctrl)
+  * 只读既有全局量，不新增任何状态。每个字段的来源写在行后的注释里，
+  * 改 AM32 代码时能直接找到对应关系。
+  *
++ * 两条接收路径共用同一个快照构造：TEL 是否发出去由 CTRL.poll 在运行时
++ * 决定（飞控按需打开），不再由构建期裁剪，所以镜像功能是完整的。
++ *
+  * 未标定的量：MILLIVOLT_PER_AMP / CURRENT_OFFSET 都未实测
+  * （firmware/DirectApp/README.md §6 B4），所以 current 只能当参考。
+  * 但协议不负责标定，把原值发出去比不发有用。
+  * -------------------------------------------------------------------------- */
+-#if !ESC_BUS_EXTERNAL_RX
++#if ESC_BUS_TEL
+ static void escbusAppBuildTel(escbus_tel_t *tel)
+ {
+     uint16_t status = 0u;
+@@ -457,6 +464,14 @@ void escbusAppTick(void)
+     if (!escbusAppReady) {
+         return;
+     }
++    /* 外部接收路径（P1.6）的 TEL 发送推进放在同一个 20 kHz tick 上：
++     * 每个 tick 写一个字节，22 字节跨 1.1 ms，仍远小于 6 ms 轮询窗口。
++     * 字节完成标志由 UART ISR 置位，这里只消费，不等待。 */
++#if ESC_BUS_TEL
++    if (escbus_tx_tick_ready(&escbusTx, escbusTxByteReady) != 0u) {
++        escbusTxByteReady = 0u;
++    }
++#endif
+ #endif
+ 
+     /* CRC 错统计的 1 s 滑动窗口，给 status.BAD_CRC 用。 */
+@@ -535,6 +550,17 @@ void escbusAppProcess(void)
+             ET4 = 0;
+             escbusAppHandleCtrl(&frame);
+             ET4 = timer_enabled;
++#if ESC_BUS_TEL
++            /* 被 poll 选中且上一帧 TEL 已发完才回：与内部接收路径同一条件。
++             * 首字节由下一个 20 kHz tick 写进 SBUF，因此这里只装帧。 */
++            if (escbusCtrl.poll == escbusAppAddress() &&
++                escbus_tx_busy(&escbusTx) == 0u) {
++                escbus_tel_t tel;
++                escbusAppBuildTel(&tel);
++                (void)escbus_build_tel(&escbusTx, &tel, escbusAppAddress(),
++                                       escbusLastSeq);
++            }
++#endif
+         }
+ #endif /* ESC_BUS_COMPACT_CTRL */
+     }
+@@ -544,11 +570,24 @@ void escbusAppProcess(void)
+ /* --------------------------------------------------------------------------
+  * 查询
+  * -------------------------------------------------------------------------- */
+-uint8_t escbusAppAddress(void)
+-{
++uint8_t escbusAppAddress(void){
+     return (uint8_t)ESC_BUS_NODE_ADDRESS;
+ }
+ 
++#if ESC_BUS_EXTERNAL_RX && ESC_BUS_TEL
++/*
++ * UART ISR 调用：上一个 TEL 字节已移出。
++ *
++ * 这里只置一个标志。下一个字节仍然在主环 tick 里写，保持“发送点固定
++ * 在 tick 同一位置”的性质；中断里写 SBUF 会把发送点随机插在换相比较
++ * 器中断之间（escbus_tx.h 的原始设计理由）。
++ */
++void escbusAppTxByteDone(void)
++{
++    escbusTxByteReady = 1u;
++}
++#endif
++
+ uint8_t escbusAppLinkAlive(void)
+ {
+     return escbusLinkAlive;
+diff --git a/firmware/Src/escbus_tx.c b/firmware/Src/escbus_tx.c
+index 87b198b..8fc5faa 100644
+--- a/firmware/Src/escbus_tx.c
++++ b/firmware/Src/escbus_tx.c
+@@ -198,6 +198,29 @@ uint8_t escbus_tx_tick(escbus_tx_t *tx)
+     SBUF = byte;
+     return 1u;
+ }
++
++/*
++ * 外部接收路径（P1.6）专用：字节完成标志来自 UART ISR，而不是本函数
++ * 自己去查 TI。ISR 必须清 TI，否则中断会立即重入；所以“能写下一个字节”
++ * 这件事只能由 ISR 置位、这里消费。
++ *
++ * 首字节（pos == 0）不需要等标志。
++ */
++uint8_t escbus_tx_tick_ready(escbus_tx_t *tx, uint8_t byte_ready)
++{
++    uint8_t can_write;
++    uint8_t out_byte;
++
++    if (tx->active == 0u) {
++        return 0u;
++    }
++    can_write = (tx->pos == 0u) ? 1u : (byte_ready != 0u ? 1u : 0u);
++    if (escbus_tx_next(tx, can_write, &out_byte) == 0u) {
++        return 0u;
++    }
++    SBUF = out_byte;
++    return 1u;
++}
+ #endif /* !ESCBUS_HOST_TEST */
+ 
+ #endif /* ESC_BUS_ENABLED || ESCBUS_HOST_TEST */

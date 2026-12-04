@@ -132,6 +132,12 @@ uint8_t escbus_tx_next(escbus_tx_t *tx, uint8_t can_write, uint8_t *out_byte);
  */
 #ifndef ESCBUS_HOST_TEST
 uint8_t escbus_tx_tick(escbus_tx_t *tx);
+
+/*
+ * 外部接收路径（P1.6）的推进：字节完成标志由 UART ISR 提供。
+ * 中断里只置标志、不写 SBUF，发送点仍固定在 20 kHz tick 上。
+ */
+uint8_t escbus_tx_tick_ready(escbus_tx_t *tx, uint8_t byte_ready);
 #endif
 
 #endif /* ESC_BUS_ENABLED */

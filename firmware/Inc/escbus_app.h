@@ -38,6 +38,10 @@ void escbusAppTick(void);
 #if ESC_BUS_EXTERNAL_RX
 /* Bounded parsing outside the 20 kHz timer ISR; receive-only experiment. */
 void escbusAppProcess(void);
+#if ESC_BUS_TEL
+/* UART ISR：上一个 TEL 字节已移出，通知主环 tick 写下一个。 */
+void escbusAppTxByteDone(void);
+#endif
 void escbusAppArmingToneStart(void);
 uint8_t escbusAppArmingToneTick(void);
 void escbusAppArmingToneCancel(void);

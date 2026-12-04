@@ -2,6 +2,9 @@
 #include "uart.h"
 #if ESC_BUS_EXTERNAL_RX
 #include "escbus_ring.h"
+#if ESC_BUS_TEL
+#include "escbus_app.h"   /* escbusAppTxByteDone */
+#endif
 static escbus_ring_t xdata escbusUartRing;
 
 void escbusUartRxStart(void)
@@ -41,7 +44,12 @@ void escbusUartISR(void) INTERRUPT(UART1_VECTOR)
         escbus_ring_push(&escbusUartRing, byte);
     }
     if (TI) {
+        /* TI 必须在这里清零，否则 UART 中断会立即重入。TEL 的推进留给
+         * 20 kHz tick，所以这里只置“上一字节已移出”的标志，不动 SBUF。 */
         TI = 0;
+#if ESC_BUS_TEL
+        escbusAppTxByteDone();
+#endif
     }
 }
 #endif
@@ -62,14 +70,28 @@ void UART1_Init(void)
      *   P1.6  ordinary UART receive, 8-O-1 (USARTCR2 stays 0x06, no HDSEL)
      *   P1.7  HDSEL receive on TXD (USARTCR2 = 0x0E); the manual does not name
      *         HDSEL's receive pin, so that route stays an unproven experiment
-     * Neither route drives P1.7: the netlist ties it to CN3.1 through a BAT54
-     * diode shared with the flight controller, so driving it fights the other
-     * MCU.  Both pins are released as high-impedance inputs. */
+     *
+     * P1.7 is the transmit pin.  The netlist runs it through 33 ohm and a
+     * BAT54 to CN3.1, which is the line the flight controller reads, but that
+     * node is shared with the second MCU on the same board.  The line is
+     * therefore only ever driven open-drain (P1M1/P1M0 = 1/1, latch high), so
+     * the pin can sink but never push against the other driver; with the
+     * latch high an idle pin is released.  See AI8051U_ESC_PITFALLS 2.4. */
     ES = 0;
     P_SW1 = (P_SW1 & 0x3Fu) | 0x80u;
+#if ESC_BUS_TEL
+    /* P1.6 high-impedance input, P1.7 open-drain released by the high latch. */
+    P1 |= 0xC0u;
+    P1M0 &= ~0x40u;
+    P1M1 |= 0x40u;
+    P1M0 |= 0x80u;
+    P1M1 |= 0x80u;
+#else
+    /* No transmit path at all: both pins stay high-impedance inputs. */
     P1M0 &= ~0xC0u;
     P1M1 |= 0xC0u;
     P1 |= 0xC0u;
+#endif
 #if ESC_BUS_P17_RX_EXPERIMENT
     USARTCR2 = 0x0Eu;
 #endif

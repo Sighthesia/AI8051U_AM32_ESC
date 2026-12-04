@@ -327,6 +327,19 @@
 #ifndef ESC_BUS_NODE_ADDRESS
 #define ESC_BUS_NODE_ADDRESS		1
 #endif
+
+/*
+ * ESC_BUS_TEL: 编译进 TEL 回传能力，缺省打开。
+ *
+ * 功能不再按镜像裁剪：每个镜像都带着 TEL 代码，是否真的发送由飞控在运行时
+ * 用 CTRL.poll 决定（poll 命中本节点才回，否则总线会撞车）。这样同一个镜像
+ * 可以先把链路跑通、后续再由飞控按需打开遥测，不需要重烧电调。
+ *
+ * 置 0 只在需要证明“没有发送路径”时使用。
+ */
+#ifndef ESC_BUS_TEL
+#define ESC_BUS_TEL 1
+#endif
 #if ESC_BUS_ENABLED
 #if ESC_BUS_NODE_ADDRESS < 1 || ESC_BUS_NODE_ADDRESS > 6
 #error "ESC_BUS_NODE_ADDRESS must be 1..6 (see docs/ESC_BUS_PROTOCOL.md section 3.3)"

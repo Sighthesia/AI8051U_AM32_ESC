@@ -198,6 +198,29 @@ uint8_t escbus_tx_tick(escbus_tx_t *tx)
     SBUF = byte;
     return 1u;
 }
+
+/*
+ * 外部接收路径（P1.6）专用：字节完成标志来自 UART ISR，而不是本函数
+ * 自己去查 TI。ISR 必须清 TI，否则中断会立即重入；所以“能写下一个字节”
+ * 这件事只能由 ISR 置位、这里消费。
+ *
+ * 首字节（pos == 0）不需要等标志。
+ */
+uint8_t escbus_tx_tick_ready(escbus_tx_t *tx, uint8_t byte_ready)
+{
+    uint8_t can_write;
+    uint8_t out_byte;
+
+    if (tx->active == 0u) {
+        return 0u;
+    }
+    can_write = (tx->pos == 0u) ? 1u : (byte_ready != 0u ? 1u : 0u);
+    if (escbus_tx_next(tx, can_write, &out_byte) == 0u) {
+        return 0u;
+    }
+    SBUF = out_byte;
+    return 1u;
+}
 #endif /* !ESCBUS_HOST_TEST */
 
 #endif /* ESC_BUS_ENABLED || ESCBUS_HOST_TEST */
