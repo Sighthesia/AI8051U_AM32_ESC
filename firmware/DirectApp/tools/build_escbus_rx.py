@@ -100,6 +100,25 @@ def node_tel_route(node):
             "10%% cap" % (node, node, arm, spin))
 
 
+def node_tel_dma_route(node):
+    """(name, defines, description) for one fixed node image with DMA telemetry.
+
+    Same wire contract as node_tel_route, but the TEL frame leaves through
+    UART1's TX DMA channel instead of one byte per 20 kHz tick: 484 us instead
+    of 1.1 ms, so a reply fits back into a 1 ms superframe (docs, section
+    9.2).  A separate variant name, not a rebuild of the archived tick image:
+    the archive name has to keep saying which bytes it holds.
+    """
+    if node not in NODE_ROUTES:
+        raise ValueError("node must be in 1..6")
+    arm, spin = NODE_ROUTES[node]
+    return ("escbus_p16_node%d_tel_dma" % node,
+            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d" % node,
+            "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node %d -> motor %d, "
+            "arm %s, %s; TEL sent by UR1T_DMA (484 us, answered only when "
+            "polled); 10%% cap" % (node, node, arm, spin))
+
+
 def main(argv):
     force = None
     route = "pin16"
@@ -107,13 +126,22 @@ def main(argv):
     node = None
     node_options = {"--node%d" % address: address for address in NODE_ROUTES}
     tel_options = {"--node%d-tel" % address: address for address in NODE_ROUTES}
+    tel_dma_options = {"--node%d-tel-dma" % address: address for address in NODE_ROUTES}
     tel = False
+    tel_dma = False
     for arg in argv:
         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
             if selected:
                 print("select exactly one route")
                 return 2
             route = arg[2:]
+            selected = True
+        elif arg in tel_dma_options:
+            if selected:
+                print("select exactly one route")
+                return 2
+            node = tel_dma_options[arg]
+            tel_dma = True
             selected = True
         elif arg in tel_options:
             if selected:
@@ -135,14 +163,16 @@ def main(argv):
             force = arg.split("=", 1)[1]
         else:
             print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|"
-                  "--pin16-v3-compact|--node1..--node6|--node1-tel..--node6-tel] "
-                  "[--force-archive=<variant>]")
+                  "--pin16-v3-compact|--node1..--node6|--node1-tel..--node6-tel|"
+                  "--node1-tel-dma..--node6-tel-dma] [--force-archive=<variant>]")
             return 2
 
     if node is not None:
         try:
-            name, define, description = (node_tel_route(node) if tel
-                                         else node_route(node))
+            name, define, description = (
+                node_tel_dma_route(node) if tel_dma
+                else node_tel_route(node) if tel
+                else node_route(node))
         except ValueError as exc:
             print(str(exc))
             return 2

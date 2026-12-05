@@ -76,6 +76,8 @@ void escbus_tx_reset(escbus_tx_t *tx)
     tx->seq = 0u;
     tx->done_count_hi = 0u;
     tx->done_count_lo = 0u;
+    tx->wait_ticks = 0u;
+    tx->stalled = 0u;
 }
 
 /*
@@ -163,63 +165,90 @@ uint8_t escbus_tx_next(escbus_tx_t *tx, uint8_t can_write, uint8_t *out_byte)
 }
 
 /* --------------------------------------------------------------------------
- * 硬件包装（宿主机构建不提供）
+ * 硬件路径：UART1 TX DMA（宿主机构建不提供）
  *
- * TI 是"上一个字节发完"的标志，必须软件清零（手册 17.3.6）。不清就会
- * 永远停在第一个字节之后。这里在读到 TI=1 的同一个 tick 里清掉，并立刻
- * 写下一个字节——22 us 的字节时间对 50 us 的 tick，正常情况每 tick 一个。
- *
- * 若将来把波特率降到 115200（1 字节 87 us > 50 us），本函数自动退化成
- * 每两个 tick 写一个字节，一帧跨 44 个 tick = 2.2 ms。仍然正确。
+ * 手册 33.6 的字段语义（已核对）：
+ *   DMA_UR1T_CFG.B7     UR1TIE    中断使能；0 = 不用中断，主环轮询 STA
+ *   DMA_UR1T_CFG.B3:2   UR1TIP    中断优先级
+ *   DMA_UR1T_CFG.B1:0   UR1TPTY   总线访问优先级；0 = 最低，别抢换相
+ *   DMA_UR1T_CR.B7      ENUR1T    功能使能
+ *   DMA_UR1T_CR.B6      TRIG      写 1 启动本次发送（写 0 无效）
+ *   DMA_UR1T_STA.B0     UR1TIF    发送完成后硬件置 1，软件清零
+ *   DMA_UR1T_STA.B2     TXOVW     传输中又写 SBUF 导致失败
+ *   DMA_UR1T_AMT(H)     总字节数 - 1
+ *   DMA_UR1T_DONE(H)    已完成字节数
+ *   DMA_UR1T_TXA(H/L)   源地址，只有 16 位
+ *   DMA_UR1_ITV(H/L)    字节间插入的系统时钟数；0 = 紧跟 UART 节奏
  * -------------------------------------------------------------------------- */
 #ifndef ESCBUS_HOST_TEST
-uint8_t escbus_tx_tick(escbus_tx_t *tx)
+#define ESCBUS_UR1T_STA_IF     0x01u
+#define ESCBUS_UR1T_CR_START   0xC0u   /* ENUR1T | TRIG */
+
+void escbus_tx_dma_init(escbus_tx_t *tx)
 {
-    uint8_t can_write;
-    uint8_t byte;
+    const uint16_t addr = (uint16_t)tx->buf;
 
-    if (tx->active == 0u) {
-        return 0u;
-    }
+    DMA_UR1T_CR = 0x00u;                        /* 先停 */
+    DMA_UR1T_STA = 0x00u;                       /* 清 IF / TXOVW（写 0 之外的值才清）*/
+    DMA_UR1T_CFG = 0x00u;                       /* 不开中断；总线优先级最低 */
+    DMA_UR1_ITVH = 0x00u;
+    DMA_UR1_ITVL = 0x00u;                       /* 不加字节间隔 */
+    DMA_UR1T_TXAH = (uint8_t)(addr >> 8);
+    DMA_UR1T_TXAL = (uint8_t)(addr & 0xFFu);
+    DMA_UR1T_AMTH = (uint8_t)((ESCBUS_TEL_FRAME_LEN - 1u) >> 8);
+    DMA_UR1T_AMT = (uint8_t)((ESCBUS_TEL_FRAME_LEN - 1u) & 0xFFu);
+    DMA_UR1T_DONEH = 0x00u;
+    DMA_UR1T_DONE = 0x00u;
+}
 
-    if (tx->pos == 0u) {
-        can_write = 1u;         /* 起始：不需要等 */
-        TI = 0;                 /* 清掉可能残留的标志，避免误判 */
-    } else if (TI != 0) {
-        can_write = 1u;
-        TI = 0;                 /* 确认上一个字节已发完 */
-    } else {
-        can_write = 0u;
-    }
-
-    if (escbus_tx_next(tx, can_write, &byte) == 0u) {
-        return 0u;
-    }
-    SBUF = byte;
+uint8_t escbus_tx_start(escbus_tx_t *tx)
+{
+    /*
+     * 这里不能判 tx->active：escbus_build_tel() 在装帧时就把 active 置 1
+     * （“帧已就绪/忙”），宿主机的分段发送测试也按这个语义断言。
+     * 真正的“不覆盖在发的帧”由调用方的 escbus_tx_busy()==0 保证，而
+     * build→start 之间没有别的上下文能插入。
+     */
+    DMA_UR1T_STA = ESCBUS_UR1T_STA_IF;          /* 清上一帧的完成标志 */
+    DMA_UR1T_AMTH = (uint8_t)((ESCBUS_TEL_FRAME_LEN - 1u) >> 8);
+    DMA_UR1T_AMT = (uint8_t)((ESCBUS_TEL_FRAME_LEN - 1u) & 0xFFu);
+    tx->pos = ESCBUS_TEL_FRAME_LEN;             /* 整帧已交给硬件 */
+    tx->wait_ticks = 0u;
+    tx->active = 1u;
+    DMA_UR1T_CR = ESCBUS_UR1T_CR_START;
     return 1u;
 }
 
-/*
- * 外部接收路径（P1.6）专用：字节完成标志来自 UART ISR，而不是本函数
- * 自己去查 TI。ISR 必须清 TI，否则中断会立即重入；所以“能写下一个字节”
- * 这件事只能由 ISR 置位、这里消费。
- *
- * 首字节（pos == 0）不需要等标志。
- */
-uint8_t escbus_tx_tick_ready(escbus_tx_t *tx, uint8_t byte_ready)
+uint8_t escbus_tx_service(escbus_tx_t *tx)
 {
-    uint8_t can_write;
-    uint8_t out_byte;
-
     if (tx->active == 0u) {
         return 0u;
     }
-    can_write = (tx->pos == 0u) ? 1u : (byte_ready != 0u ? 1u : 0u);
-    if (escbus_tx_next(tx, can_write, &out_byte) == 0u) {
-        return 0u;
+    if ((DMA_UR1T_STA & ESCBUS_UR1T_STA_IF) != 0u) {
+        DMA_UR1T_STA = ESCBUS_UR1T_STA_IF;
+        tx->active = 0u;
+        tx->wait_ticks = 0u;
+        tx->seq++;
+        tx->done_count_lo++;
+        if (tx->done_count_lo == 0u) {
+            tx->done_count_hi++;
+        }
+        return 1u;
     }
-    SBUF = out_byte;
-    return 1u;
+    /* 484 us 的帧等不到 3 ms，说明 DMA 根本没动：UART 被别人写了 SBUF
+     * （TXOVW），或者源地址不在 16 位可寻址区。清掉 active，别让它永久
+     * 压住后续 poll；计数留给 status/诊断看。 */
+    if (tx->wait_ticks < 0xFFu) {
+        tx->wait_ticks++;
+    }
+    if (tx->wait_ticks > ESCBUS_TX_STALL_TICKS) {
+        DMA_UR1T_CR = 0x00u;
+        DMA_UR1T_STA = ESCBUS_UR1T_STA_IF;
+        tx->active = 0u;
+        tx->wait_ticks = 0u;
+        tx->stalled++;
+    }
+    return 0u;
 }
 #endif /* !ESCBUS_HOST_TEST */
 

@@ -1,0 +1,101 @@
+diff --git a/firmware/DirectApp/README.md b/firmware/DirectApp/README.md
+index 3c1573a..8474b1d 100644
+--- a/firmware/DirectApp/README.md
++++ b/firmware/DirectApp/README.md
+@@ -180,10 +180,12 @@ Windows 上可直接用 GUI；Linux 下用 Wine 前缀（见 §4.1.1）。
+    所以这几条路径**仍然关闭**，Direct App 默认不启动 ADC RX、UART RX DMA，
+    也不启动 KISS 遥测的 TX DMA。
+ 
+-   例外：ESC Bus 的 TEL 用 **UR1T_DMA** 发送，因为它的缓冲
+-   (`escbusTx`) 是普通静态变量、链接在 EDATA（`0x02xx`），16 位地址够得着；
+-   `verify_direct_app.py` 的 E-07 会在每个归档镜像的 `.map` 上复核这一点
+-   （读到 `escbusTx` 且地址 ≥0x10000 即失败）。帧长 22 字节、484 µs，
++   例外：ESC Bus 的 TEL 用 **UR1T_DMA** 发送，缓冲 `escbusTx` 显式声明成
++   `xdata`，落在 `0x0101CB`（01 段内，偏移 `0x01CB`）。DMA 读的是内部扩展
++   数据区 `01:0000-01:FFFF`，`TXA*` 装的是段内偏移，所以 xdata 才是对的位置；
++   放进 edata 时 DMA 会去读 `01:xxxx` 的未使用空间（实测：发满 22 字节、内容
++   全错、对端 CRC 错为 0）。`verify_direct_app.py` 的 E-07 在每个含 DMA 发送
++   代码的归档镜像 `.map` 上复核缓冲是否在 01 段。帧长 22 字节、484 µs，
+    这一条把“TEL 塞不进 1 ms 超帧”彻底解决（协议文档 §9.2）。
+ 4. **中断向量数量与来源**（对应 `tools/verify_direct_app.py` 的 `B1`/`AC-10` 检查）：
+    B1 已关闭，所以默认构建允许 `?PR?IV?1`(TMR0)、`?PR?IV?20`(TMR4) 与
+diff --git a/firmware/DirectApp/tools/verify_direct_app.py b/firmware/DirectApp/tools/verify_direct_app.py
+index 3f0afa3..02bcb98 100644
+--- a/firmware/DirectApp/tools/verify_direct_app.py
++++ b/firmware/DirectApp/tools/verify_direct_app.py
+@@ -821,17 +821,24 @@ def check_escbus() -> None:
+               and re.search(r"tx->stalled\+\+", tx_c) is not None,
+               "a wedged transfer would otherwise hold the poller off forever")
+ 
+-        # 16 位 DMA 地址寄存器只够到 0xFFFF：TEL 缓冲必须留在 EDATA。
++        # DMA 读的是内部扩展数据区（01:0000-01:FFFF，即 C251 的 xdata 段），
++        # UR1T_TXA 只有 16 位、装的是段内偏移。所以缓冲必须在 xdata 的 01 段里，
++        # 且偏移量落在 16 位范围内 —— 放进 edata（00:0xxx）DMA 读不到，
++        # 那正是“发满22字节但内容全错、CRC 错为0”的实测形态。
+         for name, path in archived_maps():
+             text = read(path)
++            if "ESCBUS_TX_DMA_INIT" not in text.upper():
++                continue        # image predates the DMA sender; its buffer layout
++                                # says nothing about this constraint
+             match = re.search(r"^\s*([0-9A-F]{8})H\b.*\bescbusTx\b", text, re.M)
+             if not match:
+                 continue
+             addr = int(match.group(1), 16)
+-            check("E-07", "%s: TEL buffer fits the 16 bit DMA address" % name,
+-                  None if addr >= 0x10000 else True,
+-                  "escbusTx at 0x%06X is %s 0x10000; UR1T_TXA registers hold 16 bit"
+-                  % (addr, "above" if addr >= 0x10000 else "below"))
++            in_xdata_bank = 0x010000 <= addr < 0x020000
++            check("E-07", "%s: TEL buffer sits in the DMA-visible xdata bank" % name,
++                  in_xdata_bank,
++                  "escbusTx at 0x%06X: UR1T_DMA reads 01:xxxx only, and TXA holds the "
++                  "16 bit offset inside that bank" % addr)
+ 
+         # last_seq 必须发 ctrl_seq，且 CRC 必须在覆盖之后算。
+         check("E-07", "last_seq carries the received CTRL seq",
+diff --git a/firmware/Inc/escbus_tx.h b/firmware/Inc/escbus_tx.h
+index f62bea3..f3cdff9 100644
+--- a/firmware/Inc/escbus_tx.h
++++ b/firmware/Inc/escbus_tx.h
+@@ -11,10 +11,14 @@
+  *   连续两帧的回帧会在 B 线上重叠（实测 53.7 次 CRC 错/秒、108.6 个丢弃
+  *   poll/秒）。DMA 把整帧压到 484 us，这个重叠就不存在了。
+  *
+- * DMA 源地址只有 16 位（DMA_UR1T_TXAH/TXAL），因此 tx->buf 必须落在
+- * 16 位可寻址区：escbusTx 是普通静态变量，链接进 EDATA（0x0000-0x07FF），
+- * 由 DirectApp/tools/verify_direct_app.py 的 AC-10 在 .map 里复核。
+- * 一旦它被挪进 XDATA（≥0x10000），DMA 会读过界 —— 那是静默错误。
++ * DMA 读的是**内部扩展数据区**（手册 10.2.12：01:0000-01:FFFF，即 C251 的
++ * xdata 段），而 DMA_UR1T_TXA 只有 16 位，装的是**段内偏移**。因此
++ * escbusTx 必须声明成 xdata（`static escbus_tx_t xdata escbusTx;`），
++ * (uint16_t)&buf 的低 16 位正好就是那个偏移。
++ *
++ * 实测反例：放成 edata 时 DMA 仍然发满 22 字节，但读的是 01:xxxx 那块没用过
++ * 的空间，飞控侧只看到“本节点没有任何可解析帧，CRC 错为 0”。
++ * DirectApp/tools/verify_direct_app.py 的 E-07 在每个归档镜像的 .map 上复核。
+  *
+  * 约束（文档 §9.3）：TEL 只能在被 CTRL.poll 选中时发送，否则会和别的
+  * 节点撞在 B 线上。发送由接收层在 poll 匹配时启动。
+diff --git a/firmware/Src/escbus_app.c b/firmware/Src/escbus_app.c
+index b7da912..137bb60 100644
+--- a/firmware/Src/escbus_app.c
++++ b/firmware/Src/escbus_app.c
+@@ -55,7 +55,17 @@ static escbus_ctrl_t escbusCtrl;
+ static escbus_compact_rx_t escbusCompactRx;
+ static escbus_compact_ctrl_t escbusCompactCtrl;
+ #endif
+-static escbus_tx_t  escbusTx;
++/*
++ * TEL 发送缓冲必须是 **xdata**（手册 10.2.12 的存储器映射：DMA 读的是
++ * 内部扩展数据区 01:0000-01:FFFF，也就是 C251 的 xdata 段；CPU 自己的
++ * edata 在 00:0xxx，DMA 够不到）。UR1T_TXA 只有 16 位，取的是 xdata 段内
++ * 的 **偏移**，即 (uint16_t)&buf 的低 16 位。
++ *
++ * 实测教训：把它放成 edata 静态变量时，DMA 照样发满 22 字节，但读的是
++ * 01:02CC 那块没用过的 xdata —— 飞控侧表现为“六个节点里只有本节点收不到，
++ * 且 CRC 错为 0”（字节里根本没有 0xB5 0xEB）。
++ */
++static escbus_tx_t  xdata escbusTx;
+ static uint8_t      escbusHaveCtrl;      /* 是否曾经收到过合法 CTRL */
+ static uint16_t     escbusIdleTicks;     /* 距离上一帧合法 CTRL 的 tick 数 */
+ static uint16_t     escbusTimeouts;      /* 超时发生次数（诊断） */

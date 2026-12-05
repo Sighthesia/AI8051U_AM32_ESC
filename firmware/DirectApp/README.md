@@ -173,8 +173,20 @@ Windows 上可直接用 GUI；Linux 下用 Wine 前缀（见 §4.1.1）。
    `0x10000-0x17FFF`，因此存在潜在地址映射冲突。
    **不能仅凭“buffer < 0x10000”作为已满足条件**：必须由 Keil C251 的 `.map`、
    C251 pointer/link map 与 STC DMA 手册共同确认地址模型和指针 ABI 后，才能恢复。
-   在此之前 Direct App 默认关闭 ADC RX、UART RX/TX DMA；
-   map 未确认前不得恢复这些路径。
+
+   现状（2026-12）：`.map` 显示 `EDATA 0000H-07FFH`、`XDATA 010000H` 起，
+   `aTxBuffer`/`adc_dma_buffer`/`dma_buffer` 都在 XDATA（≥0x10000），
+   而 `DMA_UR1T_TXA*`、`DMA_UR1R_RXA*`、`DMA_ADC_RXA*` 只有 16 位，
+   所以这几条路径**仍然关闭**，Direct App 默认不启动 ADC RX、UART RX DMA，
+   也不启动 KISS 遥测的 TX DMA。
+
+   例外：ESC Bus 的 TEL 用 **UR1T_DMA** 发送，缓冲 `escbusTx` 显式声明成
+   `xdata`，落在 `0x0101CB`（01 段内，偏移 `0x01CB`）。DMA 读的是内部扩展
+   数据区 `01:0000-01:FFFF`，`TXA*` 装的是段内偏移，所以 xdata 才是对的位置；
+   放进 edata 时 DMA 会去读 `01:xxxx` 的未使用空间（实测：发满 22 字节、内容
+   全错、对端 CRC 错为 0）。`verify_direct_app.py` 的 E-07 在每个含 DMA 发送
+   代码的归档镜像 `.map` 上复核缓冲是否在 01 段。帧长 22 字节、484 µs，
+   这一条把“TEL 塞不进 1 ms 超帧”彻底解决（协议文档 §9.2）。
 4. **中断向量数量与来源**（对应 `tools/verify_direct_app.py` 的 `B1`/`AC-10` 检查）：
    B1 已关闭，所以默认构建允许 `?PR?IV?1`(TMR0)、`?PR?IV?20`(TMR4) 与
    `?PR?IV?21`（比较器，位于 `FF00ABH`，必须伴随 `?PR?CMP_ISR?_?STC8051U_IT`）；

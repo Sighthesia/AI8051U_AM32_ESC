@@ -608,6 +608,10 @@ static void test_tx_segmented(void)
     int same = 1;
 
     escbus_tx_reset(&tx);
+    /* DMA 路径的两个计时字段必须被复位清掉：一个残留的 stall 计数会在
+     * 上电后第一次诊断里被误读成“DMA 没跑起来”。 */
+    eq_int(tx.stalled, 0, "reset 清 stalled");
+    eq_int(tx.wait_ticks, 0, "reset 清 wait_ticks");
     fill_nominal_tel(&tel);
     tx.seq = 0x20;
     (void)escbus_build_tel(&tx, &tel, 3, 0x10);

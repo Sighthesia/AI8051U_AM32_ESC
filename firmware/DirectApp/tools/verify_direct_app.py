@@ -644,6 +644,19 @@ def parse_hex(path: str) -> dict[int, int]:
     return data
 
 
+def archived_maps():
+    """(variant, map path) for every archived bench image that has a map."""
+    root = os.path.join(PROJ_DIR, "bench-variants")
+    if not os.path.isdir(root):
+        return []
+    out = []
+    for name in sorted(os.listdir(root)):
+        path = os.path.join(root, name, "firmware.map")
+        if os.path.isfile(path):
+            out.append((name, path))
+    return out
+
+
 def check_escbus() -> None:
     """ESC Bus 接收层的契约（docs/ESC_BUS_PROTOCOL.md）。
 
@@ -788,18 +801,44 @@ def check_escbus() -> None:
               and "ESCBUS_TEL_FRAME_LEN" in tx_h,
               "docs/ESC_BUS_PROTOCOL.md section 4.3")
 
-        # 分段发送的核心：一次 tick 只写一个字节。若这里出现循环写多个
-        # 字节、或等待 TI 的 while，主环就会被拖住（文档 §9.2）。
-        check("E-07", "one byte per tick, no blocking wait on TI",
-              re.search(r"while\s*\(\s*!?\s*TI\s*\)", tx_c) is None
-              and re.search(r"while\s*\(\s*(TI|!TI)\s*\)", tx_c) is None,
+        # 发送由 UR1T_DMA 整帧移出（484 us）。三条都不能松：一个 while(TI)
+        # 会拖住主环；自己在主环里写 SBUF 会与 DMA 冲突（STA.TXOVW）；
+        # 地址不是 16 位可达的话 DMA 读的是别的内存，属于静默错误。
+        check("E-07", "no blocking wait on TI",
+              re.search(r"while\s*\(\s*!?\s*TI\s*\)", tx_c) is None,
               "a TI polling loop would block the 20 kHz loop")
+        check("E-07", "the main loop never writes SBUF while DMA owns the port",
+              re.search(r"^\s*SBUF\s*=", tx_c, re.M) is None,
+              "writing SBUF during a UR1T_DMA transfer sets STA.TXOVW and truncates the frame")
+        check("E-07", "TEL is started and retired through UR1T_DMA",
+              re.search(r"DMA_UR1T_CR\s*=\s*ESCBUS_UR1T_CR_START", tx_c) is not None
+              and re.search(r"DMA_UR1T_STA\s*&\s*ESCBUS_UR1T_STA_IF", tx_c) is not None
+              and re.search(r"DMA_UR1T_TXAH", tx_c) is not None
+              and re.search(r"DMA_UR1T_AMTH", tx_c) is not None,
+              "manual section 33.6: EN|TRIG starts, STA.IF completes, AMT is length-1")
+        check("E-07", "a DMA address that does not fit 16 bit is not a silent stall",
+              "ESCBUS_TX_STALL_TICKS" in tx_h
+              and re.search(r"tx->stalled\+\+", tx_c) is not None,
+              "a wedged transfer would otherwise hold the poller off forever")
 
-        # can_write 必须被真正使用，否则会覆盖发送寄存器。
-        check("E-07", "transmit waits for can_write before reusing SBUF",
-              re.search(r"if\s*\(tx->pos\s*>\s*0u\s*&&\s*can_write\s*==\s*0u\)", tx_c)
-              is not None,
-              "writing SBUF while TI=0 discards the byte in flight")
+        # DMA 读的是内部扩展数据区（01:0000-01:FFFF，即 C251 的 xdata 段），
+        # UR1T_TXA 只有 16 位、装的是段内偏移。所以缓冲必须在 xdata 的 01 段里，
+        # 且偏移量落在 16 位范围内 —— 放进 edata（00:0xxx）DMA 读不到，
+        # 那正是“发满22字节但内容全错、CRC 错为0”的实测形态。
+        for name, path in archived_maps():
+            text = read(path)
+            if "ESCBUS_TX_DMA_INIT" not in text.upper():
+                continue        # image predates the DMA sender; its buffer layout
+                                # says nothing about this constraint
+            match = re.search(r"^\s*([0-9A-F]{8})H\b.*\bescbusTx\b", text, re.M)
+            if not match:
+                continue
+            addr = int(match.group(1), 16)
+            in_xdata_bank = 0x010000 <= addr < 0x020000
+            check("E-07", "%s: TEL buffer sits in the DMA-visible xdata bank" % name,
+                  in_xdata_bank,
+                  "escbusTx at 0x%06X: UR1T_DMA reads 01:xxxx only, and TXA holds the "
+                  "16 bit offset inside that bank" % addr)
 
         # last_seq 必须发 ctrl_seq，且 CRC 必须在覆盖之后算。
         check("E-07", "last_seq carries the received CTRL seq",
@@ -823,9 +862,11 @@ def check_escbus() -> None:
         check("E-07", "a busy transmitter is not overwritten",
               re.search(r"escbus_tx_busy\(&escbusTx\)\s*==\s*0u", app_c) is not None)
 
-        # 发送必须由主环 tick 推进，不能自己在中断里跑。
-        check("E-07", "transmit is advanced from the main loop tick",
-              re.search(r"escbus_tx_tick\(&escbusTx\)", app_c) is not None)
+        # 完成标志由主环 tick 轮询，不在中断里推进（不在中断里插入随机抖动）。
+        check("E-07", "transmit is retired from the main loop tick",
+              re.search(r"escbus_tx_service\(&escbusTx\)", app_c) is not None)
+        check("E-07", "a frame is started when the poll matches",
+              re.search(r"escbus_tx_start\(&escbusTx\)", app_c) is not None)
 
     # 宿主机测试必须存在且可跑。
     test_c = os.path.join(REPO, "tools", "escbus", "test_escbus.c")

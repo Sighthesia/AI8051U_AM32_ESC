@@ -1,27 +1,27 @@
 /*
  * escbus_tx.h
  *
- * ESC Bus v1 发送端：TEL 帧的组装与分段发送。
+ * ESC Bus v1 发送端：TEL 帧的组装与发送。
  *
- * 为什么分段而不是一次发完：
- *   当前帧格式下 22 字节 = 484 us（8-O-1），8N1 下 440 us。主环周期只有
- *   50 us，任何"等 UART 发完"的写法都会吃掉 9~10 个主环周期，换相必然
- *   被拖。所以 TX 走"每次主环 tick 只写一个字节，写满就返回"的模型：
+ * 发送用 UART1 的 TX DMA（UR1T_DMA），不是主环逐字节写 SBUF：
+ *   22 字节 = 484 us（8-O-1）。硬件按 22 us/字节整帧移出，CPU 零参与，
+ *   也不产生每字节一次的中断，所以换相比较器中断不会被随机插入。
  *
- *     - 每个 tick 的发送开销 = 1 次 SBUF 写 + 1 次标志检查（约 20 条指令）
- *     - TI 中断不用于推进，只用于清 TI；推进由主环 tick 做
- *     - 一帧 22 字节分散在 22 个 tick（1.1 ms）里发完
+ *   旧实现每 20 kHz tick 只写一个字节，一帧要 1.1 ms —— 比 1 ms 超帧还长，
+ *   连续两帧的回帧会在 B 线上重叠（实测 53.7 次 CRC 错/秒、108.6 个丢弃
+ *   poll/秒）。DMA 把整帧压到 484 us，这个重叠就不存在了。
  *
- * 用户已确认对回传延迟不敏感，1.1 ms 的跨度完全可以接受；换来的是主环
- * 每个 tick 的抖动上界从 484 us 降到约 0.5 us。
+ * DMA 读的是**内部扩展数据区**（手册 10.2.12：01:0000-01:FFFF，即 C251 的
+ * xdata 段），而 DMA_UR1T_TXA 只有 16 位，装的是**段内偏移**。因此
+ * escbusTx 必须声明成 xdata（`static escbus_tx_t xdata escbusTx;`），
+ * (uint16_t)&buf 的低 16 位正好就是那个偏移。
  *
- * 为什么不用 TX 中断推进：
- *   中断每 22 us 进一次，40 MHz 下每次进出约 0.5 us，占 2.3% CPU，本身
- *   不贵；但它会随机插在换相比较器中断之间，给换相时刻引入抖动。
- *   主环推进没有这个问题——发送点固定在 tick 的同一个位置。
+ * 实测反例：放成 edata 时 DMA 仍然发满 22 字节，但读的是 01:xxxx 那块没用过
+ * 的空间，飞控侧只看到“本节点没有任何可解析帧，CRC 错为 0”。
+ * DirectApp/tools/verify_direct_app.py 的 E-07 在每个归档镜像的 .map 上复核。
  *
  * 约束（文档 §9.3）：TEL 只能在被 CTRL.poll 选中时发送，否则会和别的
- * 节点撞在 B 线上。escbusTxStart() 由接收层在 poll 匹配时调用。
+ * 节点撞在 B 线上。发送由接收层在 poll 匹配时启动。
  */
 
 #ifndef ESCBUS_TX_H
@@ -83,13 +83,15 @@ typedef struct escbus_tel {
 } escbus_tel_t;
 
 typedef struct escbus_tx {
-    uint8_t buf[ESCBUS_TEL_FRAME_LEN];
+    uint8_t buf[ESCBUS_TEL_FRAME_LEN];  /* DMA 源缓冲，必须留在 EDATA */
     uint8_t len;
-    uint8_t pos;            /* 下一个要写入 SBUF 的下标 */
+    uint8_t pos;            /* 纯时序模型的进度；DMA 路径不用它 */
     uint8_t active;         /* 1 = 正在发送 */
     uint8_t seq;            /* 本节点 TEL 序号，每帧自增 */
     uint8_t done_count_hi;  /* 已发完帧数的高字节（诊断用，避免 8 位回绕）*/
     uint8_t done_count_lo;
+    uint8_t wait_ticks;     /* 本次传输已经等了多少个主环 tick */
+    uint8_t stalled;        /* 传输超时次数：DMA 没跑起来或 UART 被卡住 */
 } escbus_tx_t;
 
 /* 复位发送器。在上电初始化时调用一次。 */
@@ -123,21 +125,31 @@ uint8_t escbus_tx_busy(const escbus_tx_t *tx);
 uint8_t escbus_tx_next(escbus_tx_t *tx, uint8_t can_write, uint8_t *out_byte);
 
 /*
- * 硬件包装：查 TI、清 TI、写 SBUF。主环调用。
- *
- * 返回值 = 本 tick 是否真的写了一个字节。22 us 的字节时间对 50 us 的 tick，
- * 正常情况下每 tick 一个，一帧 22 字节 = 22 个 tick = 1.1 ms。
- *
- * 宿主机构建不提供这个函数（没有 SBUF/TI），测试只用 escbus_tx_next()。
+ * 硬件路径（DMA）。宿主机构建不提供这三个函数，测试只用 escbus_tx_next()。
  */
 #ifndef ESCBUS_HOST_TEST
-uint8_t escbus_tx_tick(escbus_tx_t *tx);
+/*
+ * 一次性配置 UR1T_DMA：源地址 = tx->buf，长度 = 一帧，不开中断（主环轮询
+ * STA）。必须在 UART1_Init() 之后调用。
+ */
+void escbus_tx_dma_init(escbus_tx_t *tx);
 
 /*
- * 外部接收路径（P1.6）的推进：字节完成标志由 UART ISR 提供。
- * 中断里只置标志、不写 SBUF，发送点仍固定在 20 kHz tick 上。
+ * 启动一帧。tx->buf 必须已由 escbus_build_tel() 填好。
+ * 返回 1 = 已启动；0 = 上一帧还在发。
  */
-uint8_t escbus_tx_tick_ready(escbus_tx_t *tx, uint8_t byte_ready);
+uint8_t escbus_tx_start(escbus_tx_t *tx);
+
+/*
+ * 主环调用：收尾已完成的传输。
+ * 返回 1 = 本次调用结束了一帧。传输超过 ESCBUS_TX_STALL_TICKS 仍未完成，
+ * 则认为 DMA 没跑起来（UART 被别的代码占用、地址错了），清掉 active 并计
+ * 一次 stalled —— 否则一个卡住的 active 会永久压住后续 poll。
+ */
+uint8_t escbus_tx_service(escbus_tx_t *tx);
+
+/* 3 ms 上限：22 字节在 500 kbaud 8-O-1 下是 484 us，留 6 倍余量。 */
+#define ESCBUS_TX_STALL_TICKS  60u
 #endif
 
 #endif /* ESC_BUS_ENABLED */

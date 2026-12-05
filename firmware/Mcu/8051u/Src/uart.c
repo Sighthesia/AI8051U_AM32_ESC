@@ -3,7 +3,7 @@
 #if ESC_BUS_EXTERNAL_RX
 #include "escbus_ring.h"
 #if ESC_BUS_TEL
-#include "escbus_app.h"   /* escbusAppTxByteDone */
+#include "escbus_app.h"
 #endif
 static escbus_ring_t xdata escbusUartRing;
 
@@ -44,12 +44,9 @@ void escbusUartISR(void) INTERRUPT(UART1_VECTOR)
         escbus_ring_push(&escbusUartRing, byte);
     }
     if (TI) {
-        /* TI 必须在这里清零，否则 UART 中断会立即重入。TEL 的推进留给
-         * 20 kHz tick，所以这里只置“上一字节已移出”的标志，不动 SBUF。 */
+        /* TI 必须在这里清零，否则 UART 中断会立即重入。
+         * TEL 由 UR1T_DMA 直接写 SBUF，这里不参与发送推进。 */
         TI = 0;
-#if ESC_BUS_TEL
-        escbusAppTxByteDone();
-#endif
     }
 }
 #endif
