@@ -48,6 +48,14 @@
   "description": "P1.6 RX only, 12-byte compact CTRL only, fixed Node 2 -> motor 2, arm E, CCW; 10% cap, no TEL"
  },
  {
+  "variant": "escbus_p16_node3_adc_dump",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_adc_dump.hex",
+  "code": "19632",
+  "bytes": 62969,
+  "sha256": "997336e6b900916e7601a851da17e443ec3948dde593ce224b837b4774ecfa29",
+  "description": "P1.6 RX, legacy CTRL with poll, Node 3; TEL payload is a sliding window of the ADC DMA buffer (33 blocks x 8 bytes) plus DMA_ADC_DONE - diagnostic only"
+ },
+ {
   "variant": "escbus_p16_node3_adc_probe",
   "hex": "AI8051U_BenchRun_escbus_p16_node3_adc_probe.hex",
   "code": "19497",

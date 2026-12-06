@@ -420,7 +420,43 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
 
     tel->last_seq = escbusLastSeq;
 
-#if ESC_BUS_TEL_RAW_ADC
+#if ESC_BUS_TEL_RAW_ADC >= 2
+    /*
+     * Buffer dump mode: the payload carries a sliding window of the ADC DMA
+     * buffer plus the DMA's own completion counter, so the real layout can be
+     * read out instead of assumed.  33 blocks of 8 bytes cover the 264 byte
+     * buffer (2 channels x 132).
+     *
+     *   status = byte offset   state = STA | (AMTH==0xFF ? 0x80 : 0)
+     *   erpm   = DMA_ADC_DONE  (completed scan cycles)
+     *   current/voltage/temp/duty/consumed = the 8 buffer bytes at that offset
+     */
+    {
+        static uint8_t dump_block;
+        const uint16_t offset = (uint16_t)((dump_block % 33u) * 8u);
+        /* Index the uint16_t array rather than casting a pointer to it: the
+         * buffer lives in xdata and a byte pointer would drag the memory space
+         * into the question.  Offsets are multiples of eight, so this is
+         * aligned and byte order inside each word is the storage order. */
+        const uint16_t word = (uint16_t)(offset >> 1);
+        const uint16_t w0 = adc_dma_buffer[word];
+        const uint16_t w1 = adc_dma_buffer[word + 1u];
+        const uint16_t w2 = adc_dma_buffer[word + 2u];
+        const uint16_t w3 = adc_dma_buffer[word + 3u];
+
+        dump_block++;
+        tel->status = offset;
+        tel->state = (uint8_t)((DMA_ADC_STA & 0x0Fu) | (DMA_ADC_AMTH == 0xFFu ? 0x80u : 0u));
+        tel->erpm = (uint16_t)(((uint16_t)DMA_ADC_DONEH << 8) | (uint16_t)DMA_ADC_DONE);
+        tel->current = w0;
+        tel->voltage = w1;
+        tel->temp = (int8_t)(uint8_t)(w2 & 0xFFu);
+        tel->duty = (uint8_t)(w2 >> 8);
+        tel->consumed = w3;
+        tel->last_seq = escbusLastSeq;
+        return;
+    }
+#elif ESC_BUS_TEL_RAW_ADC
     /*
      * Diagnostic build for the ADC path: the TEL payload carries the raw
      * numbers instead of engineering units, so one read of the flight

@@ -164,6 +164,26 @@ def node_adc_probe_route(node):
             "only, not for data collection" % node)
 
 
+def node_adc_dump_route(node):
+    """(name, defines, description) for the ADC buffer dump image.
+
+    Diagnostic only: the payload carries a sliding 8 byte window of the ADC DMA
+    buffer plus DMA_ADC_DONE, so the real layout of the buffer can be read out
+    instead of assumed.  Nothing in it is an engineering unit.
+    """
+    if node not in NODE_ROUTES:
+        raise ValueError("node must be in 1..6")
+    arm, spin = NODE_ROUTES[node]
+    return ("escbus_p16_node3_adc_dump" if node == 3 else "escbus_p16_node%d_adc_dump" % node,
+            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,"
+            "DIRECT_APP_ADC_ENABLE=1,ESC_BUS_TEL_RAW_ADC=2,"
+            "DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,"
+            "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000" % node,
+            "P1.6 RX, legacy CTRL with poll, Node %d; TEL payload is a sliding window "
+            "of the ADC DMA buffer (33 blocks x 8 bytes) plus DMA_ADC_DONE - "
+            "diagnostic only" % node)
+
+
 def main(argv):
     force = None
     route = "pin16"
@@ -174,16 +194,25 @@ def main(argv):
     tel_dma_options = {"--node%d-tel-dma" % address: address for address in NODE_ROUTES}
     tel_dma_high_options = {"--node%d-tel-dma-high" % address: address for address in NODE_ROUTES}
     adc_probe_options = {"--node%d-adc-probe" % address: address for address in NODE_ROUTES}
+    adc_dump_options = {"--node%d-adc-dump" % address: address for address in NODE_ROUTES}
     tel = False
     tel_dma = False
     tel_dma_high = False
     adc_probe = False
+    adc_dump = False
     for arg in argv:
         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
             if selected:
                 print("select exactly one route")
                 return 2
             route = arg[2:]
+            selected = True
+        elif arg in adc_dump_options:
+            if selected:
+                print("select exactly one route")
+                return 2
+            node = adc_dump_options[arg]
+            adc_dump = True
             selected = True
         elif arg in adc_probe_options:
             if selected:
@@ -234,7 +263,8 @@ def main(argv):
     if node is not None:
         try:
             name, define, description = (
-                node_adc_probe_route(node) if adc_probe
+                node_adc_dump_route(node) if adc_dump
+                else node_adc_probe_route(node) if adc_probe
                 else node_tel_dma_high_route(node) if tel_dma_high
                 else node_tel_dma_route(node) if tel_dma
                 else node_tel_route(node) if tel
