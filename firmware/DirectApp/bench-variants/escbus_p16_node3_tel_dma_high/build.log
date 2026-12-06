@@ -95,15 +95,15 @@ compiling input.c...
 ..\Mcu\8051u\Src\input.c(190): warning C173: '>=': signed/unsigned type mismatch
 ..\Mcu\8051u\Src\input.c(441): warning C46: storage class 'register' ignored
 compiling peripherals.c...
-..\Mcu\8051u\Src\peripherals.c(205): warning C46: storage class 'register' ignored
-..\Mcu\8051u\Src\peripherals.c(225): warning C209: 'constant': integral size mismatch
-..\Mcu\8051u\Src\peripherals.c(271): warning C46: storage class 'register' ignored
-..\Mcu\8051u\Src\peripherals.c(278): warning C46: storage class 'register' ignored
-..\Mcu\8051u\Src\peripherals.c(285): warning C46: storage class 'register' ignored
-..\Mcu\8051u\Src\peripherals.c(292): warning C46: storage class 'register' ignored
-..\Mcu\8051u\Src\peripherals.c(299): warning C46: storage class 'register' ignored
-..\Mcu\8051u\Src\peripherals.c(306): warning C46: storage class 'register' ignored
-..\Mcu\8051u\Src\peripherals.c(313): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(209): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(229): warning C209: 'constant': integral size mismatch
+..\Mcu\8051u\Src\peripherals.c(275): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(282): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(289): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(296): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(303): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(310): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(317): warning C46: storage class 'register' ignored
 compiling phaseouts.c...
 ..\Mcu\8051u\Src\phaseouts.c(29): warning C46: storage class 'register' ignored
 ..\Mcu\8051u\Src\phaseouts.c(44): warning C46: storage class 'register' ignored
@@ -249,9 +249,6 @@ linking...
     NAME:    TMR11_RELOAD?_/mcu
 
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
-    NAME:    ADC_Init?_/adc
-
-*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    Activate_ADC_DMA?_/adc
 
 *** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
@@ -308,7 +305,7 @@ linking...
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    FPCRW/AI8051U_32_TFPU
 
-Program Size: data=26.5 edata+hdata=1145 xdata=509 const=2744 code=19373
+Program Size: data=26.5 edata+hdata=1145 xdata=509 const=2744 code=19393
 creating hex file from ".\Objects\BenchRun\AI8051U_BenchRun"...
-".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 166 Warning(s).
-Build Time Elapsed:  00:00:08
+".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 165 Warning(s).
+Build Time Elapsed:  00:00:11

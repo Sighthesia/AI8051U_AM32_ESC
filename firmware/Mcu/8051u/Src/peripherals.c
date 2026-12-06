@@ -37,6 +37,10 @@ void initCorePeripherals(void) {
 	 * Other (reference) targets keep the original behaviour. */
 #ifndef AI8051U_DIRECT_APP
 	UN_UART_Init();
+#endif
+#if DIRECT_APP_ADC_ENABLE
+	/* Voltage and current sensing for the bench images. UN_UART_Init() stays
+	 * off: that DMA path shares UART1 with the ESC Bus. */
 	ADC_Init();
 #endif
 	EXIT3_Init();

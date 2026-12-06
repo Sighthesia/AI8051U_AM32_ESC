@@ -329,6 +329,18 @@
 #endif
 
 /*
+ * DIRECT_APP_ADC_ENABLE: 打开 VBUS/电流采样的 ADC_DMA 循环扫描。
+ *
+ * 缺省 0：飞行候选镜像不在未标定的传感器上做判断。台架镜像需要电压/电流
+ * 才把 TEL 填满，打开后 adc_dma_buffer 必须留在 xdata 段（01:xxxx），
+ * DMA_ADC_RXA 只有 16 位、装的是段内偏移（手册 33.4.6 + 10.2.12），
+ * 由 firmware/DirectApp/tools/verify_direct_app.py 在 .map 上复核。
+ */
+#ifndef DIRECT_APP_ADC_ENABLE
+#define DIRECT_APP_ADC_ENABLE 0
+#endif
+
+/*
  * ESC_BUS_TEL: 编译进 TEL 回传能力，缺省打开。
  *
  * 功能不再按镜像裁剪：每个镜像都带着 TEL 代码，是否真的发送由飞控在运行时

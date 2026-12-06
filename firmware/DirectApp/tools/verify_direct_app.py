@@ -830,15 +830,17 @@ def check_escbus() -> None:
             if "ESCBUS_TX_DMA_INIT" not in text.upper():
                 continue        # image predates the DMA sender; its buffer layout
                                 # says nothing about this constraint
-            match = re.search(r"^\s*([0-9A-F]{8})H\b.*\bescbusTx\b", text, re.M)
-            if not match:
-                continue
-            addr = int(match.group(1), 16)
-            in_xdata_bank = 0x010000 <= addr < 0x020000
-            check("E-07", "%s: TEL buffer sits in the DMA-visible xdata bank" % name,
-                  in_xdata_bank,
-                  "escbusTx at 0x%06X: UR1T_DMA reads 01:xxxx only, and TXA holds the "
-                  "16 bit offset inside that bank" % addr)
+            for symbol, why in (("escbusTx", "UR1T_DMA reads 01:xxxx only"),
+                                ("adc_dma_buffer", "ADC_DMA reads 01:xxxx only")):
+                match = re.search(r"^\s*([0-9A-F]{8})H\b.*\b%s\b" % symbol, text, re.M)
+                if not match:
+                    continue
+                addr = int(match.group(1), 16)
+                in_xdata_bank = 0x010000 <= addr < 0x020000
+                check("E-07", "%s: %s sits in the DMA-visible xdata bank" % (name, symbol),
+                      in_xdata_bank,
+                      "%s at 0x%06X: %s, and the address register holds the 16 bit "
+                      "offset inside that bank" % (symbol, addr, why))
 
         # last_seq 必须发 ctrl_seq，且 CRC 必须在覆盖之后算。
         check("E-07", "last_seq carries the received CTRL seq",
@@ -1979,14 +1981,28 @@ def check_dma() -> None:
         r"#ifndef\s+AI8051U_DIRECT_APP\s*\n(.*?)\n\s*#endif", periph_code, re.S))
     check("AC-09", "initCorePeripherals has Direct-App guards around DMA init",
           periph_code.count("#ifndef AI8051U_DIRECT_APP") >= 2)
-    for call in ("UN_UART_Init();", "ADC_Init();", "telem_UART_Init();"):
+    # ADC_Init() moved behind its own opt-in: a bench image needs voltage and
+    # current, a flight candidate must not run a sensor nobody calibrated. The
+    # call is still absent unless the macro is set, which is what is checked.
+    adc_gate = re.search(
+        r"#if\s+DIRECT_APP_ADC_ENABLE\s*\n(?:[^\n]*\n)*?\s*ADC_Init\(\);", periph_code)
+    check("AC-09", "Direct App starts ADC_Init() only under DIRECT_APP_ADC_ENABLE",
+          adc_gate is not None and "ADC_Init();" not in guarded,
+          "unguarded ADC_Init() would sense a sensor no bench has calibrated")
+    for call in ("UN_UART_Init();", "telem_UART_Init();"):
         check("AC-09", "Direct App initCorePeripherals skips %s" % call.rstrip(";"),
               call in guarded, "guarded block contains call" if call in guarded else "call not guarded")
 
     adc_text = read(ADC_C)
     adc_code = code_of(adc_text)
-    check("AC-06", "ADC DMA start is compiled out for Direct App",
-          "#ifndef AI8051U_DIRECT_APP" in adc_code and "DMA_ADC_CR" in adc_code)
+    check("AC-06", "ADC DMA start is gated by DIRECT_APP_ADC_ENABLE",
+          re.search(r"#if\s+DIRECT_APP_ADC_ENABLE", adc_code) is not None
+          and "DMA_ADC_CR" in adc_code,
+          "a start that is not gated runs in every image")
+    check("AC-06", "ADC DMA scans continuously instead of relying on a re-trigger",
+          re.search(r"DMA_ADC_AMTH\s*=\s*0xFF", adc_code) is not None
+          and re.search(r"DMA_ADC_AMT\s*=\s*0xFF", adc_code) is not None,
+          "Activate_ADC_DMA() has no caller, so a finite scan count freezes the buffer")
 
     ushot_text = read(USHOT_C)
     ushot_code = code_of(ushot_text)

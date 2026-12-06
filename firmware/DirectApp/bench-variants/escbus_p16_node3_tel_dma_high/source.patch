@@ -1,120 +1,182 @@
 diff --git a/firmware/DirectApp/tools/build_escbus_rx.py b/firmware/DirectApp/tools/build_escbus_rx.py
-index b4187f3..25fec62 100644
+index 25fec62..d920706 100644
 --- a/firmware/DirectApp/tools/build_escbus_rx.py
 +++ b/firmware/DirectApp/tools/build_escbus_rx.py
-@@ -119,6 +119,27 @@ def node_tel_dma_route(node):
-             "polled); 10%% cap" % (node, node, arm, spin))
+@@ -134,10 +134,12 @@ def node_tel_dma_high_route(node):
+     return ("escbus_p16_node%d_tel_dma_high" % node,
+             "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,"
+             "DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,"
+-            "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000" % node,
++            "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000,"
++            "DIRECT_APP_ADC_ENABLE=1" % node,
+             "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node %d -> motor %d, "
+-            "arm %s, %s; TEL by UR1T_DMA; bench duty ceiling 100%% for full-throttle "
+-            "measurement, no stall/desync/low-voltage protection" % (node, node, arm, spin))
++            "arm %s, %s; TEL by UR1T_DMA; ADC_DMA cyclic scan on for voltage/current; "
++            "bench duty ceiling 100%%, no stall/desync/low-voltage protection"
++            % (node, node, arm, spin))
  
  
-+def node_tel_dma_high_route(node):
-+    """(name, defines, description) for one node image with full throttle travel.
-+
-+    Same wire contract and DMA sender as node_tel_dma_route, but the bench duty
-+    ceiling is opened to 100 % so the motor can be measured at full throttle
-+    instead of only at the commutation floor.  A bench build keeps its stall,
-+    desync and low-voltage protections off, so the current-limited supply is the
-+    only thing between a mistake and a burnt winding: this image never flies.
-+    """
-+    if node not in NODE_ROUTES:
-+        raise ValueError("node must be in 1..6")
-+    arm, spin = NODE_ROUTES[node]
-+    return ("escbus_p16_node%d_tel_dma_high" % node,
-+            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,"
-+            "DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,"
-+            "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000" % node,
-+            "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node %d -> motor %d, "
-+            "arm %s, %s; TEL by UR1T_DMA; bench duty ceiling 100%% for full-throttle "
-+            "measurement, no stall/desync/low-voltage protection" % (node, node, arm, spin))
-+
-+
  def main(argv):
-     force = None
-     route = "pin16"
-@@ -127,8 +148,10 @@ def main(argv):
-     node_options = {"--node%d" % address: address for address in NODE_ROUTES}
-     tel_options = {"--node%d-tel" % address: address for address in NODE_ROUTES}
-     tel_dma_options = {"--node%d-tel-dma" % address: address for address in NODE_ROUTES}
-+    tel_dma_high_options = {"--node%d-tel-dma-high" % address: address for address in NODE_ROUTES}
-     tel = False
-     tel_dma = False
-+    tel_dma_high = False
-     for arg in argv:
-         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
-             if selected:
-@@ -136,6 +159,13 @@ def main(argv):
-                 return 2
-             route = arg[2:]
-             selected = True
-+        elif arg in tel_dma_high_options:
-+            if selected:
-+                print("select exactly one route")
-+                return 2
-+            node = tel_dma_high_options[arg]
-+            tel_dma_high = True
-+            selected = True
-         elif arg in tel_dma_options:
-             if selected:
-                 print("select exactly one route")
-@@ -164,13 +194,15 @@ def main(argv):
-         else:
-             print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|"
-                   "--pin16-v3-compact|--node1..--node6|--node1-tel..--node6-tel|"
--                  "--node1-tel-dma..--node6-tel-dma] [--force-archive=<variant>]")
-+                  "--node1-tel-dma..--node6-tel-dma|--node1-tel-dma-high.."
-+                  "--node6-tel-dma-high] [--force-archive=<variant>]")
-             return 2
+diff --git a/firmware/DirectApp/tools/verify_direct_app.py b/firmware/DirectApp/tools/verify_direct_app.py
+index 02bcb98..951e2aa 100644
+--- a/firmware/DirectApp/tools/verify_direct_app.py
++++ b/firmware/DirectApp/tools/verify_direct_app.py
+@@ -830,15 +830,20 @@ def check_escbus() -> None:
+             if "ESCBUS_TX_DMA_INIT" not in text.upper():
+                 continue        # image predates the DMA sender; its buffer layout
+                                 # says nothing about this constraint
+-            match = re.search(r"^\s*([0-9A-F]{8})H\b.*\bescbusTx\b", text, re.M)
+-            if not match:
+-                continue
+-            addr = int(match.group(1), 16)
+-            in_xdata_bank = 0x010000 <= addr < 0x020000
+-            check("E-07", "%s: TEL buffer sits in the DMA-visible xdata bank" % name,
+-                  in_xdata_bank,
+-                  "escbusTx at 0x%06X: UR1T_DMA reads 01:xxxx only, and TXA holds the "
+-                  "16 bit offset inside that bank" % addr)
++            for symbol, why in (("escbusTx", "UR1T_DMA reads 01:xxxx only"),
++                                ("adc_dma_buffer", "ADC_DMA reads 01:xxxx only")):
++                if symbol == "adc_dma_buffer" and "DIRECT_APP_ADC_ENABLE=1" not in text.upper() \
++                        and "DIRECT_APP_ADC_ENABLE" not in text.upper():
++                    continue
++                match = re.search(r"^\s*([0-9A-F]{8})H\b.*\b%s\b" % symbol, text, re.M)
++                if not match:
++                    continue
++                addr = int(match.group(1), 16)
++                in_xdata_bank = 0x010000 <= addr < 0x020000
++                check("E-07", "%s: %s sits in the DMA-visible xdata bank" % (name, symbol),
++                      in_xdata_bank,
++                      "%s at 0x%06X: %s, and the address register holds the 16 bit "
++                      "offset inside that bank" % (symbol, addr, why))
  
-     if node is not None:
-         try:
-             name, define, description = (
--                node_tel_dma_route(node) if tel_dma
-+                node_tel_dma_high_route(node) if tel_dma_high
-+                else node_tel_dma_route(node) if tel_dma
-                 else node_tel_route(node) if tel
-                 else node_route(node))
-         except ValueError as exc:
-diff --git a/firmware/Src/bench_run.c b/firmware/Src/bench_run.c
-index 8807ba2..567d6c7 100644
---- a/firmware/Src/bench_run.c
-+++ b/firmware/Src/bench_run.c
-@@ -192,6 +192,12 @@ static int32_t benchStartThrottle(void)
- #define DIRECT_APP_BENCH_ALLOW_OVER_10PCT 0
+         # last_seq 必须发 ctrl_seq，且 CRC 必须在覆盖之后算。
+         check("E-07", "last_seq carries the received CTRL seq",
+@@ -1979,14 +1984,28 @@ def check_dma() -> None:
+         r"#ifndef\s+AI8051U_DIRECT_APP\s*\n(.*?)\n\s*#endif", periph_code, re.S))
+     check("AC-09", "initCorePeripherals has Direct-App guards around DMA init",
+           periph_code.count("#ifndef AI8051U_DIRECT_APP") >= 2)
+-    for call in ("UN_UART_Init();", "ADC_Init();", "telem_UART_Init();"):
++    # ADC_Init() moved behind its own opt-in: a bench image needs voltage and
++    # current, a flight candidate must not run a sensor nobody calibrated. The
++    # call is still absent unless the macro is set, which is what is checked.
++    adc_gate = re.search(
++        r"#if\s+DIRECT_APP_ADC_ENABLE\s*\n(?:[^\n]*\n)*?\s*ADC_Init\(\);", periph_code)
++    check("AC-09", "Direct App starts ADC_Init() only under DIRECT_APP_ADC_ENABLE",
++          adc_gate is not None and "ADC_Init();" not in guarded,
++          "unguarded ADC_Init() would sense a sensor no bench has calibrated")
++    for call in ("UN_UART_Init();", "telem_UART_Init();"):
+         check("AC-09", "Direct App initCorePeripherals skips %s" % call.rstrip(";"),
+               call in guarded, "guarded block contains call" if call in guarded else "call not guarded")
+ 
+     adc_text = read(ADC_C)
+     adc_code = code_of(adc_text)
+-    check("AC-06", "ADC DMA start is compiled out for Direct App",
+-          "#ifndef AI8051U_DIRECT_APP" in adc_code and "DMA_ADC_CR" in adc_code)
++    check("AC-06", "ADC DMA start is gated by DIRECT_APP_ADC_ENABLE",
++          re.search(r"#if\s+DIRECT_APP_ADC_ENABLE", adc_code) is not None
++          and "DMA_ADC_CR" in adc_code,
++          "a start that is not gated runs in every image")
++    check("AC-06", "ADC DMA scans continuously instead of relying on a re-trigger",
++          re.search(r"DMA_ADC_AMTH\s*=\s*0xFF", adc_code) is not None
++          and re.search(r"DMA_ADC_AMT\s*=\s*0xFF", adc_code) is not None,
++          "Activate_ADC_DMA() has no caller, so a finite scan count freezes the buffer")
+ 
+     ushot_text = read(USHOT_C)
+     ushot_code = code_of(ushot_text)
+diff --git a/firmware/Inc/targets.h b/firmware/Inc/targets.h
+index 03f6737..b9cfd8e 100644
+--- a/firmware/Inc/targets.h
++++ b/firmware/Inc/targets.h
+@@ -328,6 +328,18 @@
+ #define ESC_BUS_NODE_ADDRESS		1
  #endif
  
-+/* Full-travel opt-in: ceiling up to 2000 (100 %) and throttle up to 2047.
-+ * Only meaningful together with DIRECT_APP_BENCH_ALLOW_OVER_10PCT. */
-+#ifndef DIRECT_APP_BENCH_ALLOW_HIGH_SPEED
-+#define DIRECT_APP_BENCH_ALLOW_HIGH_SPEED 0
++/*
++ * DIRECT_APP_ADC_ENABLE: 打开 VBUS/电流采样的 ADC_DMA 循环扫描。
++ *
++ * 缺省 0：飞行候选镜像不在未标定的传感器上做判断。台架镜像需要电压/电流
++ * 才把 TEL 填满，打开后 adc_dma_buffer 必须留在 xdata 段（01:xxxx），
++ * DMA_ADC_RXA 只有 16 位、装的是段内偏移（手册 33.4.6 + 10.2.12），
++ * 由 firmware/DirectApp/tools/verify_direct_app.py 在 .map 上复核。
++ */
++#ifndef DIRECT_APP_ADC_ENABLE
++#define DIRECT_APP_ADC_ENABLE 0
 +#endif
 +
- #if !DIRECT_APP_BENCH_ALLOW_OVER_10PCT
- #if DIRECT_APP_BENCH_THROTTLE < 47 || DIRECT_APP_BENCH_THROTTLE > 247
- #error "DIRECT_APP_BENCH_THROTTLE must stay within 47..247 (0..10 % travel) unless DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1"
-@@ -203,11 +209,25 @@ static int32_t benchStartThrottle(void)
- /* 20 % travel is 423: map(423, 47, 2047, 30, 2000) = 400/2000.  The hard stop
-  * is 20 %, not "whatever": the bench supply is the only protection on this
-  * board and the prop-less 12N14P motor already draws ~0.4 A at 10 %. */
-+#if !DIRECT_APP_BENCH_ALLOW_HIGH_SPEED
- #if DIRECT_APP_BENCH_THROTTLE < 47 || DIRECT_APP_BENCH_THROTTLE > 430
--#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..430 (0..20 % travel)"
-+#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..430 (0..20 % travel); full travel needs DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1"
- #endif
- #if BENCH_DUTY_CEILING > 400
--#error "BENCH_DUTY_CEILING must stay <= 400 (20 %)"
-+#error "BENCH_DUTY_CEILING must stay <= 400 (20 %); full travel needs DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1"
-+#endif
-+#else
-+/* Third and last opt-in: the whole 0..100 % travel, for measuring the motor at
-+ * full throttle.  Nothing else changes - the stall, desync and low-voltage
-+ * protections stay off in a bench build, so the supply's current limit is the
-+ * only thing standing between a mistake and a burnt winding.  A bench image
-+ * with this enabled is never a flight image. */
-+#if DIRECT_APP_BENCH_THROTTLE < 47 || DIRECT_APP_BENCH_THROTTLE > 2047
-+#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..2047 (0..100 % travel)"
-+#endif
-+#if BENCH_DUTY_CEILING > 2000
-+#error "BENCH_DUTY_CEILING must stay <= 2000 (100 %)"
-+#endif
- #endif
- #endif
+ /*
+  * ESC_BUS_TEL: 编译进 TEL 回传能力，缺省打开。
+  *
+diff --git a/firmware/Mcu/8051u/Inc/adc.h b/firmware/Mcu/8051u/Inc/adc.h
+index 48ba294..d58439b 100644
+--- a/firmware/Mcu/8051u/Inc/adc.h
++++ b/firmware/Mcu/8051u/Inc/adc.h
+@@ -29,7 +29,11 @@
+ #define ADC_STRIDE_WORDS     (ADC_TRANS_NUM + 2)      /* (2n + 4) / 2 */
+ #define ADC_CH_AVG_WORD(idx) ((uint16_t)(((idx) + 1) * ADC_STRIDE_WORDS - 1))
+ #define ADC_CH_NUM_WORD(idx) ((uint16_t)((idx) * ADC_STRIDE_WORDS + ADC_TRANS_NUM))
+-#define ADC_CH_NUM(idx)      ((uint8_t)(adc_dma_buffer[ADC_CH_NUM_WORD(idx)] >> 8))
++/* The channel-number byte sits at the low half of its word: byte 2n is the
++ * channel, byte 2n+1 the rounding remainder (manual 33.4.10). Reading the high
++ * byte here made the layout self-check compare remainders against channel
++ * numbers, so it could never pass. */
++#define ADC_CH_NUM(idx)      ((uint8_t)(adc_dma_buffer[ADC_CH_NUM_WORD(idx)] & 0xFFu))
  
+ #define ADC_DMA_IRQHandler(val)				ADC_DMA_ISR(val) INTERRUPT(DMA_ADC_VECTOR)
+ 
+diff --git a/firmware/Mcu/8051u/Src/adc.c b/firmware/Mcu/8051u/Src/adc.c
+index 1d9b675..ceb394d 100644
+--- a/firmware/Mcu/8051u/Src/adc.c
++++ b/firmware/Mcu/8051u/Src/adc.c
+@@ -40,20 +40,29 @@ void ADC_Init(void) {
+ 	DMA_ADC_CHSW0 = (uint8_t)(VOLTAGE_ADC_CHANNEL & 0xFF);
+ 	DMA_ADC_CHSW1 = (uint8_t)(CURRENT_ADC_CHANNEL & 0xFF);
+ 
+-	DMA_ADC_AMT = 0x00;
+-	DMA_ADC_AMTH = 0x00;    //设置ADC转换1次
++	/* 0xFFFF = 无限循环扫描（手册 33.4.4）：DMA 连续扫描两个通道，缓冲里
++	 * 始终是最新一次扫描的结果，所以没有谁需要再触发一次。有限次模式
++	 * (AMT=0, 1 次) 需要有人在每次扫描后调用 Activate_ADC_DMA()，本移植
++	 * 里那个调用点已经没有了 —— 这正是电压/电流恒为 0 的一半原因。 */
++	DMA_ADC_AMT = 0xFF;
++	DMA_ADC_AMTH = 0xFF;
+ 
+ 	DMA_ADC_ITVH = 0x00;
+ 	DMA_ADC_ITVL = 0x00;    //设置ADC速度
+ 
+ 	DMA_ADC_CFG = 0x00;       //DMA INTERRUPT DISABLE 最低优先级，数据最低优先级
+ 
+-	/* DMA start is intentionally compiled out for AI8051U_DIRECT_APP: the
+-	 * XDATA buffer address has not been confirmed to fit the 16-bit DMA
+-	 * address field.  Reference targets keep the original start. */
+-#ifndef AI8051U_DIRECT_APP
++	/* The DMA address field is 16 bit and refers to the internal extended data
++	 * area (01:xxxx), i.e. the xdata bank - the same rule the ESC Bus TEL
++	 * sender follows. adc_dma_buffer is xdata, so its low 16 bits address it,
++	 * and verify_direct_app.py checks that it still sits in that bank.
++	 *
++	 * Off unless DIRECT_APP_ADC_ENABLE=1: a bench image wants voltage and
++	 * current, a flight-image candidate must not guess at a sensor nobody has
++	 * calibrated. */
++#if DIRECT_APP_ADC_ENABLE
+ 	DMA_ADC_CR = 0x80;      //DMA_ADC ENABLE
+-	DMA_ADC_CR |= 0x40;      //DMA_ADC ENABLE
++	DMA_ADC_CR |= 0x40;      //start the cyclic scan
+ #endif
+ }
+ 
+diff --git a/firmware/Mcu/8051u/Src/peripherals.c b/firmware/Mcu/8051u/Src/peripherals.c
+index 49d4cda..cf7c6e3 100644
+--- a/firmware/Mcu/8051u/Src/peripherals.c
++++ b/firmware/Mcu/8051u/Src/peripherals.c
+@@ -37,6 +37,10 @@ void initCorePeripherals(void) {
+ 	 * Other (reference) targets keep the original behaviour. */
+ #ifndef AI8051U_DIRECT_APP
+ 	UN_UART_Init();
++#endif
++#if DIRECT_APP_ADC_ENABLE
++	/* Voltage and current sensing for the bench images. UN_UART_Init() stays
++	 * off: that DMA path shares UART1 with the ESC Bus. */
+ 	ADC_Init();
+ #endif
+ 	EXIT3_Init();

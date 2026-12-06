@@ -29,7 +29,11 @@
 #define ADC_STRIDE_WORDS     (ADC_TRANS_NUM + 2)      /* (2n + 4) / 2 */
 #define ADC_CH_AVG_WORD(idx) ((uint16_t)(((idx) + 1) * ADC_STRIDE_WORDS - 1))
 #define ADC_CH_NUM_WORD(idx) ((uint16_t)((idx) * ADC_STRIDE_WORDS + ADC_TRANS_NUM))
-#define ADC_CH_NUM(idx)      ((uint8_t)(adc_dma_buffer[ADC_CH_NUM_WORD(idx)] >> 8))
+/* The channel-number byte sits at the low half of its word: byte 2n is the
+ * channel, byte 2n+1 the rounding remainder (manual 33.4.10). Reading the high
+ * byte here made the layout self-check compare remainders against channel
+ * numbers, so it could never pass. */
+#define ADC_CH_NUM(idx)      ((uint8_t)(adc_dma_buffer[ADC_CH_NUM_WORD(idx)] & 0xFFu))
 
 #define ADC_DMA_IRQHandler(val)				ADC_DMA_ISR(val) INTERRUPT(DMA_ADC_VECTOR)
 

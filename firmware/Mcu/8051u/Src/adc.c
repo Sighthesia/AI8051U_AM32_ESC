@@ -40,20 +40,29 @@ void ADC_Init(void) {
 	DMA_ADC_CHSW0 = (uint8_t)(VOLTAGE_ADC_CHANNEL & 0xFF);
 	DMA_ADC_CHSW1 = (uint8_t)(CURRENT_ADC_CHANNEL & 0xFF);
 
-	DMA_ADC_AMT = 0x00;
-	DMA_ADC_AMTH = 0x00;    //设置ADC转换1次
+	/* 0xFFFF = 无限循环扫描（手册 33.4.4）：DMA 连续扫描两个通道，缓冲里
+	 * 始终是最新一次扫描的结果，所以没有谁需要再触发一次。有限次模式
+	 * (AMT=0, 1 次) 需要有人在每次扫描后调用 Activate_ADC_DMA()，本移植
+	 * 里那个调用点已经没有了 —— 这正是电压/电流恒为 0 的一半原因。 */
+	DMA_ADC_AMT = 0xFF;
+	DMA_ADC_AMTH = 0xFF;
 
 	DMA_ADC_ITVH = 0x00;
 	DMA_ADC_ITVL = 0x00;    //设置ADC速度
 
 	DMA_ADC_CFG = 0x00;       //DMA INTERRUPT DISABLE 最低优先级，数据最低优先级
 
-	/* DMA start is intentionally compiled out for AI8051U_DIRECT_APP: the
-	 * XDATA buffer address has not been confirmed to fit the 16-bit DMA
-	 * address field.  Reference targets keep the original start. */
-#ifndef AI8051U_DIRECT_APP
+	/* The DMA address field is 16 bit and refers to the internal extended data
+	 * area (01:xxxx), i.e. the xdata bank - the same rule the ESC Bus TEL
+	 * sender follows. adc_dma_buffer is xdata, so its low 16 bits address it,
+	 * and verify_direct_app.py checks that it still sits in that bank.
+	 *
+	 * Off unless DIRECT_APP_ADC_ENABLE=1: a bench image wants voltage and
+	 * current, a flight-image candidate must not guess at a sensor nobody has
+	 * calibrated. */
+#if DIRECT_APP_ADC_ENABLE
 	DMA_ADC_CR = 0x80;      //DMA_ADC ENABLE
-	DMA_ADC_CR |= 0x40;      //DMA_ADC ENABLE
+	DMA_ADC_CR |= 0x40;      //start the cyclic scan
 #endif
 }
 
