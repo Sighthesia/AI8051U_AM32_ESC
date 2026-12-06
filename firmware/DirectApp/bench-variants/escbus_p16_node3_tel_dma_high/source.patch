@@ -1,32 +1,117 @@
-diff --git a/firmware/DirectApp/tools/verify_direct_app.py b/firmware/DirectApp/tools/verify_direct_app.py
-index 948cf79..96391ca 100644
---- a/firmware/DirectApp/tools/verify_direct_app.py
-+++ b/firmware/DirectApp/tools/verify_direct_app.py
-@@ -881,6 +881,10 @@ def check_escbus() -> None:
-                   pos_last_seq >= 0 and pos_crc > pos_last_seq,
-                   "computing CRC first makes every frame fail the receiver's CRC")
+diff --git a/firmware/DirectApp/tools/build_escbus_rx.py b/firmware/DirectApp/tools/build_escbus_rx.py
+index 57497e5..5dfdda4 100644
+--- a/firmware/DirectApp/tools/build_escbus_rx.py
++++ b/firmware/DirectApp/tools/build_escbus_rx.py
+@@ -135,6 +135,7 @@ def node_tel_dma_high_route(node):
+             "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,"
+             "DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,"
+             "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000,"
++            "ESC_BUS_FINGERPRINT=2000,ESC_BUS_STARTUP_DUTY_CAP=2000,"
+             "DIRECT_APP_ADC_ENABLE=1" % node,
+             "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node %d -> motor %d, "
+             "arm %s, %s; TEL by UR1T_DMA; ADC_DMA cyclic scan on for voltage/current; "
+diff --git a/firmware/Inc/targets.h b/firmware/Inc/targets.h
+index a98c35b..cce0cfb 100644
+--- a/firmware/Inc/targets.h
++++ b/firmware/Inc/targets.h
+@@ -365,6 +365,32 @@
+ #define ESC_BUS_TEL_RAW_ADC 0
+ #endif
  
-+        check("E-07", "erpm is converted to the documented eRPM/100",
-+              "e_rpm / 10u" in app_c,
-+              "the field is a uint16: multiplying instead of dividing saturates "
-+              "it at 65535 and 20 % throttle then reports 936000 rpm")
-         # TEL 只在 poll 命中时发（文档 §9.3），且必须检查上一帧已发完。
-         check("E-07", "TEL is only sent when CTRL.poll selects this node",
-               re.search(r"escbusCtrl\.poll\s*==\s*escbusAppAddress\(\)", app_c)
++/*
++ * ESC_BUS_FINGERPRINT: 把本镜像的关键常量写进 TEL 的保留位，用它回答
++ * “烧进去的到底是哪一版”。台架镜像反复出现“以为烧了全行程版、实际还是
++ * 10% 版”的情况，而电调没有调试口，只能靠遥测自报。
++ *
++ * 编码：status 的 bit9..15 = 数值 / 100（例如上限 2000 -> 20）。
++ * 这些位在协议里保留、当前无定义，飞控也不会解读。
++ */
++#ifndef ESC_BUS_FINGERPRINT
++#define ESC_BUS_FINGERPRINT 0
++#endif
++
++/*
++ * ESC_BUS_STARTUP_DUTY_CAP: 0 = 不改；非 0 时把 AM32 的开环启动限幅
++ * (startup_max_duty_cycle) 抬到该值。
++ *
++ * 为什么需要：AM32 在 zero_crosses < 30 期间把 duty 限制在
++ * startup_max_duty_cycle（初值 200 = 10%），而台架镜像里负责抬这个值的代码
++ * 只在 directAppBenchArm() 里 —— 从 ESC 总线解锁时那条路径根本不会执行，
++ * 于是电机被按在 10% 占空比上起不来，反电动势判不出换相，反复 DESYNC。
++ * 实测：20% 与 60% 油门得到完全相同的 duty=25。
++ */
++#ifndef ESC_BUS_STARTUP_DUTY_CAP
++#define ESC_BUS_STARTUP_DUTY_CAP 0
++#endif
++
+ /*
+  * ESC_BUS_TEL: 编译进 TEL 回传能力，缺省打开。
+  *
 diff --git a/firmware/Src/escbus_app.c b/firmware/Src/escbus_app.c
-index 92a46ef..d2f794b 100644
+index d2f794b..7cf9c2e 100644
 --- a/firmware/Src/escbus_app.c
 +++ b/firmware/Src/escbus_app.c
-@@ -391,7 +391,11 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
-     if (stepper_sine) {
-         tel->erpm = e_rpm;
-     } else {
--        tel->erpm = (uint16_t)(e_rpm * 10u);
-+        /* eRPM/10 to the protocol's eRPM/100 is a division. This read *10 for
-+         * months: at 20 % throttle the field saturated at 65535 (a uint16) and
-+         * the flight controller reported 936000 rpm for a motor turning about
-+         * 9000, so every point above a few thousand rpm was unusable. */
-+        tel->erpm = (uint16_t)(e_rpm / 10u);
+@@ -145,6 +145,19 @@ uint8_t escbusAppArmingToneTick(void)
+  * -------------------------------------------------------------------------- */
+ void escbusAppInit(void)
+ {
++#if ESC_BUS_STARTUP_DUTY_CAP
++    {
++        /* Defined in eeprom.c as int32_t; raised here because a bus-armed bench
++         * never reaches directAppBenchArm(), which is where the bench build
++         * normally lifts it. */
++        extern int32_t startup_max_duty_cycle;
++
++        if (startup_max_duty_cycle < ESC_BUS_STARTUP_DUTY_CAP) {
++            startup_max_duty_cycle = ESC_BUS_STARTUP_DUTY_CAP;
++        }
++    }
++#endif
++
+     escbus_rx_reset(&escbusRx);
+     escbus_tx_reset(&escbusTx);
+ #if ESC_BUS_TEL
+@@ -425,6 +438,9 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
+         tel->consumed = (uint16_t)consumed_current;
      }
  
-     /* current 单位：实际电流（1 = 10 mA）。am32 已经把 actual_current
++    /* Self-identify in the reserved status bits (see ESC_BUS_FINGERPRINT). */
++    tel->status |= (uint16_t)(((ESC_BUS_FINGERPRINT / 100u) & 0x7Fu) << 9);
++
+     tel->last_seq = escbusLastSeq;
+ 
+ #if ESC_BUS_TEL_RAW_ADC >= 2
+@@ -460,7 +476,10 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
+         tel->temp = (int8_t)(uint8_t)(w2 & 0xFFu);
+         tel->duty = (uint8_t)(w2 >> 8);
+         tel->consumed = w3;
+-        tel->last_seq = escbusLastSeq;
++        /* Self-identify in the reserved status bits (see ESC_BUS_FINGERPRINT). */
++    tel->status |= (uint16_t)(((ESC_BUS_FINGERPRINT / 100u) & 0x7Fu) << 9);
++
++    tel->last_seq = escbusLastSeq;
+         return;
+     }
+ #elif ESC_BUS_TEL_RAW_ADC
+@@ -594,7 +613,20 @@ void escbusAppProcess(void)
+ #if ESC_BUS_COMPACT_CTRL
+         escbus_compact_rx_reset(&escbusCompactRx);
+ #else
+-        escbus_rx_reset(&escbusRx);
++    #if ESC_BUS_STARTUP_DUTY_CAP
++    {
++        /* Defined in eeprom.c as int32_t; raised here because a bus-armed bench
++         * never reaches directAppBenchArm(), which is where the bench build
++         * normally lifts it. */
++        extern int32_t startup_max_duty_cycle;
++
++        if (startup_max_duty_cycle < ESC_BUS_STARTUP_DUTY_CAP) {
++            startup_max_duty_cycle = ESC_BUS_STARTUP_DUTY_CAP;
++        }
++    }
++#endif
++
++    escbus_rx_reset(&escbusRx);
+ #endif
+         return;
+     }

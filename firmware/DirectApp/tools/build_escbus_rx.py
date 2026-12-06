@@ -135,6 +135,7 @@ def node_tel_dma_high_route(node):
             "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,"
             "DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,"
             "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000,"
+            "ESC_BUS_FINGERPRINT=2000,ESC_BUS_STARTUP_DUTY_CAP=2000,"
             "DIRECT_APP_ADC_ENABLE=1" % node,
             "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node %d -> motor %d, "
             "arm %s, %s; TEL by UR1T_DMA; ADC_DMA cyclic scan on for voltage/current; "

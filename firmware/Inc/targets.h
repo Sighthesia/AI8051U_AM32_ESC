@@ -366,6 +366,32 @@
 #endif
 
 /*
+ * ESC_BUS_FINGERPRINT: 把本镜像的关键常量写进 TEL 的保留位，用它回答
+ * “烧进去的到底是哪一版”。台架镜像反复出现“以为烧了全行程版、实际还是
+ * 10% 版”的情况，而电调没有调试口，只能靠遥测自报。
+ *
+ * 编码：status 的 bit9..15 = 数值 / 100（例如上限 2000 -> 20）。
+ * 这些位在协议里保留、当前无定义，飞控也不会解读。
+ */
+#ifndef ESC_BUS_FINGERPRINT
+#define ESC_BUS_FINGERPRINT 0
+#endif
+
+/*
+ * ESC_BUS_STARTUP_DUTY_CAP: 0 = 不改；非 0 时把 AM32 的开环启动限幅
+ * (startup_max_duty_cycle) 抬到该值。
+ *
+ * 为什么需要：AM32 在 zero_crosses < 30 期间把 duty 限制在
+ * startup_max_duty_cycle（初值 200 = 10%），而台架镜像里负责抬这个值的代码
+ * 只在 directAppBenchArm() 里 —— 从 ESC 总线解锁时那条路径根本不会执行，
+ * 于是电机被按在 10% 占空比上起不来，反电动势判不出换相，反复 DESYNC。
+ * 实测：20% 与 60% 油门得到完全相同的 duty=25。
+ */
+#ifndef ESC_BUS_STARTUP_DUTY_CAP
+#define ESC_BUS_STARTUP_DUTY_CAP 0
+#endif
+
+/*
  * ESC_BUS_TEL: 编译进 TEL 回传能力，缺省打开。
  *
  * 功能不再按镜像裁剪：每个镜像都带着 TEL 代码，是否真的发送由飞控在运行时

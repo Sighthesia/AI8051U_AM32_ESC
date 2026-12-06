@@ -145,6 +145,19 @@ uint8_t escbusAppArmingToneTick(void)
  * -------------------------------------------------------------------------- */
 void escbusAppInit(void)
 {
+#if ESC_BUS_STARTUP_DUTY_CAP
+    {
+        /* Defined in eeprom.c as int32_t; raised here because a bus-armed bench
+         * never reaches directAppBenchArm(), which is where the bench build
+         * normally lifts it. */
+        extern int32_t startup_max_duty_cycle;
+
+        if (startup_max_duty_cycle < ESC_BUS_STARTUP_DUTY_CAP) {
+            startup_max_duty_cycle = ESC_BUS_STARTUP_DUTY_CAP;
+        }
+    }
+#endif
+
     escbus_rx_reset(&escbusRx);
     escbus_tx_reset(&escbusTx);
 #if ESC_BUS_TEL
@@ -425,6 +438,9 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
         tel->consumed = (uint16_t)consumed_current;
     }
 
+    /* Self-identify in the reserved status bits (see ESC_BUS_FINGERPRINT). */
+    tel->status |= (uint16_t)(((ESC_BUS_FINGERPRINT / 100u) & 0x7Fu) << 9);
+
     tel->last_seq = escbusLastSeq;
 
 #if ESC_BUS_TEL_RAW_ADC >= 2
@@ -460,7 +476,10 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
         tel->temp = (int8_t)(uint8_t)(w2 & 0xFFu);
         tel->duty = (uint8_t)(w2 >> 8);
         tel->consumed = w3;
-        tel->last_seq = escbusLastSeq;
+        /* Self-identify in the reserved status bits (see ESC_BUS_FINGERPRINT). */
+    tel->status |= (uint16_t)(((ESC_BUS_FINGERPRINT / 100u) & 0x7Fu) << 9);
+
+    tel->last_seq = escbusLastSeq;
         return;
     }
 #elif ESC_BUS_TEL_RAW_ADC
@@ -594,7 +613,20 @@ void escbusAppProcess(void)
 #if ESC_BUS_COMPACT_CTRL
         escbus_compact_rx_reset(&escbusCompactRx);
 #else
-        escbus_rx_reset(&escbusRx);
+    #if ESC_BUS_STARTUP_DUTY_CAP
+    {
+        /* Defined in eeprom.c as int32_t; raised here because a bus-armed bench
+         * never reaches directAppBenchArm(), which is where the bench build
+         * normally lifts it. */
+        extern int32_t startup_max_duty_cycle;
+
+        if (startup_max_duty_cycle < ESC_BUS_STARTUP_DUTY_CAP) {
+            startup_max_duty_cycle = ESC_BUS_STARTUP_DUTY_CAP;
+        }
+    }
+#endif
+
+    escbus_rx_reset(&escbusRx);
 #endif
         return;
     }
