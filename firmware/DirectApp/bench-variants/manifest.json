@@ -48,6 +48,14 @@
   "description": "P1.6 RX only, 12-byte compact CTRL only, fixed Node 2 -> motor 2, arm E, CCW; 10% cap, no TEL"
  },
  {
+  "variant": "escbus_p16_node3_adc_probe",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_adc_probe.hex",
+  "code": "19497",
+  "bytes": 62595,
+  "sha256": "df166e8ae2bab54c1af4293512f981be8220f11957274cb4c6f7b3ca02b191e1",
+  "description": "P1.6 RX, legacy CTRL with poll, Node 3; TEL payload carries RAW ADC numbers (status=raw volts, state=layout ok, erpm=raw current, current/voltage=slot channel words, consumed=avg word) - diagnostic only, not for data collection"
+ },
+ {
   "variant": "escbus_p16_node3_compact",
   "hex": "AI8051U_BenchRun_escbus_p16_node3_compact.hex",
   "code": "18670",

@@ -1,0 +1,133 @@
+diff --git a/firmware/DirectApp/tools/build_escbus_rx.py b/firmware/DirectApp/tools/build_escbus_rx.py
+index d920706..ee55baf 100644
+--- a/firmware/DirectApp/tools/build_escbus_rx.py
++++ b/firmware/DirectApp/tools/build_escbus_rx.py
+@@ -142,6 +142,28 @@ def node_tel_dma_high_route(node):
+             % (node, node, arm, spin))
+ 
+ 
++def node_adc_probe_route(node):
++    """(name, defines, description) for one diagnostic image.
++
++    Same hardware as node_tel_dma_high, but the TEL payload is replaced by the
++    raw ADC numbers so a single read of the flight controller's node snapshot
++    says what the ESC sampled, with no scaling in between.  Not a data-collection
++    image: nothing in its payload is an engineering unit.
++    """
++    if node not in NODE_ROUTES:
++        raise ValueError("node must be in 1..6")
++    arm, spin = NODE_ROUTES[node]
++    return ("escbus_p16_node3_adc_probe" if node == 3 else "escbus_p16_node%d_adc_probe" % node,
++            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,"
++            "DIRECT_APP_ADC_ENABLE=1,ESC_BUS_TEL_RAW_ADC=1,"
++            "DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,"
++            "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000" % node,
++            "P1.6 RX, legacy CTRL with poll, Node %d; TEL payload carries RAW ADC "
++            "numbers (status=raw volts, state=layout ok, erpm=raw current, "
++            "current/voltage=slot channel words, consumed=avg word) - diagnostic "
++            "only, not for data collection" % node)
++
++
+ def main(argv):
+     force = None
+     route = "pin16"
+@@ -151,9 +173,11 @@ def main(argv):
+     tel_options = {"--node%d-tel" % address: address for address in NODE_ROUTES}
+     tel_dma_options = {"--node%d-tel-dma" % address: address for address in NODE_ROUTES}
+     tel_dma_high_options = {"--node%d-tel-dma-high" % address: address for address in NODE_ROUTES}
++    adc_probe_options = {"--node%d-adc-probe" % address: address for address in NODE_ROUTES}
+     tel = False
+     tel_dma = False
+     tel_dma_high = False
++    adc_probe = False
+     for arg in argv:
+         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
+             if selected:
+@@ -161,6 +185,13 @@ def main(argv):
+                 return 2
+             route = arg[2:]
+             selected = True
++        elif arg in adc_probe_options:
++            if selected:
++                print("select exactly one route")
++                return 2
++            node = adc_probe_options[arg]
++            adc_probe = True
++            selected = True
+         elif arg in tel_dma_high_options:
+             if selected:
+                 print("select exactly one route")
+@@ -203,7 +234,8 @@ def main(argv):
+     if node is not None:
+         try:
+             name, define, description = (
+-                node_tel_dma_high_route(node) if tel_dma_high
++                node_adc_probe_route(node) if adc_probe
++                else node_tel_dma_high_route(node) if tel_dma_high
+                 else node_tel_dma_route(node) if tel_dma
+                 else node_tel_route(node) if tel
+                 else node_route(node))
+diff --git a/firmware/Inc/targets.h b/firmware/Inc/targets.h
+index b9cfd8e..e3fcac2 100644
+--- a/firmware/Inc/targets.h
++++ b/firmware/Inc/targets.h
+@@ -340,6 +340,17 @@
+ #define DIRECT_APP_ADC_ENABLE 0
+ #endif
+ 
++/*
++ * ESC_BUS_TEL_RAW_ADC: 诊断用，把 TEL 载荷换成 ADC 原始值而不是工程单位。
++ *
++ * 只用来定位“电压/电流读数不对”到底是采样、布局还是换算的问题：原始值
++ * 通过飞控的 escbase_payload_by_node 直接读出来，不经过任何换算。
++ * 这个宏打开的镜像不能用于台架数据采集。
++ */
++#ifndef ESC_BUS_TEL_RAW_ADC
++#define ESC_BUS_TEL_RAW_ADC 0
++#endif
++
+ /*
+  * ESC_BUS_TEL: 编译进 TEL 回传能力，缺省打开。
+  *
+diff --git a/firmware/Src/escbus_app.c b/firmware/Src/escbus_app.c
+index 137bb60..7f7556c 100644
+--- a/firmware/Src/escbus_app.c
++++ b/firmware/Src/escbus_app.c
+@@ -36,6 +36,9 @@
+ #include "phaseouts.h"   /* allOff */
+ #include "eeprom.h"      /* LOW_VOLTAGE_CUTOFF / use_current_limit / limits */
+ #include "direct_app.h"  /* direct_app_nfault_asserted */
++#if ESC_BUS_TEL_RAW_ADC
++#include "adc.h"         /* raw samples, diagnostic builds only */
++#endif
+ #if ESC_BUS_EXTERNAL_RX
+ #include "escbus_tone.h"
+ #include "sounds.h"
+@@ -416,6 +419,27 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
+     }
+ 
+     tel->last_seq = escbusLastSeq;
++
++#if ESC_BUS_TEL_RAW_ADC
++    /*
++     * Diagnostic build for the ADC path: the TEL payload carries the raw
++     * numbers instead of engineering units, so one read of the flight
++     * controller's escbase_payload_by_node settles what the ESC actually
++     * sampled without a scaling question in the way.
++     *
++     *   status  = ADC_raw_volts            state = adc_layout_ok
++     *   erpm    = ADC_raw_current          current = slot0 channel | remainder<<8
++     *   voltage = slice of the buffer      consumed = slot1 channel | remainder<<8
++     */
++    tel->status = ADC_raw_volts;
++    tel->state = adc_layout_ok;
++    tel->erpm = ADC_raw_current;
++    tel->current = (uint16_t)(adc_dma_buffer[ADC_CH_NUM_WORD(VOLTAGE_ADC_INDEX)] & 0xFFFFu);
++    tel->voltage = (uint16_t)(adc_dma_buffer[ADC_CH_NUM_WORD(CURRENT_ADC_INDEX)] & 0xFFFFu);
++    tel->consumed = (uint16_t)(adc_dma_buffer[ADC_CH_AVG_WORD(VOLTAGE_ADC_INDEX)] & 0xFFFFu);
++    tel->temp = 0;
++    tel->duty = 0;
++#endif
+ }
+ #endif
+ 

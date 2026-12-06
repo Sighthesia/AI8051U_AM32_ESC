@@ -36,6 +36,9 @@
 #include "phaseouts.h"   /* allOff */
 #include "eeprom.h"      /* LOW_VOLTAGE_CUTOFF / use_current_limit / limits */
 #include "direct_app.h"  /* direct_app_nfault_asserted */
+#if ESC_BUS_TEL_RAW_ADC
+#include "adc.h"         /* raw samples, diagnostic builds only */
+#endif
 #if ESC_BUS_EXTERNAL_RX
 #include "escbus_tone.h"
 #include "sounds.h"
@@ -416,6 +419,27 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
     }
 
     tel->last_seq = escbusLastSeq;
+
+#if ESC_BUS_TEL_RAW_ADC
+    /*
+     * Diagnostic build for the ADC path: the TEL payload carries the raw
+     * numbers instead of engineering units, so one read of the flight
+     * controller's escbase_payload_by_node settles what the ESC actually
+     * sampled without a scaling question in the way.
+     *
+     *   status  = ADC_raw_volts            state = adc_layout_ok
+     *   erpm    = ADC_raw_current          current = slot0 channel | remainder<<8
+     *   voltage = slice of the buffer      consumed = slot1 channel | remainder<<8
+     */
+    tel->status = ADC_raw_volts;
+    tel->state = adc_layout_ok;
+    tel->erpm = ADC_raw_current;
+    tel->current = (uint16_t)(adc_dma_buffer[ADC_CH_NUM_WORD(VOLTAGE_ADC_INDEX)] & 0xFFFFu);
+    tel->voltage = (uint16_t)(adc_dma_buffer[ADC_CH_NUM_WORD(CURRENT_ADC_INDEX)] & 0xFFFFu);
+    tel->consumed = (uint16_t)(adc_dma_buffer[ADC_CH_AVG_WORD(VOLTAGE_ADC_INDEX)] & 0xFFFFu);
+    tel->temp = 0;
+    tel->duty = 0;
+#endif
 }
 #endif
 

@@ -341,6 +341,17 @@
 #endif
 
 /*
+ * ESC_BUS_TEL_RAW_ADC: 诊断用，把 TEL 载荷换成 ADC 原始值而不是工程单位。
+ *
+ * 只用来定位“电压/电流读数不对”到底是采样、布局还是换算的问题：原始值
+ * 通过飞控的 escbase_payload_by_node 直接读出来，不经过任何换算。
+ * 这个宏打开的镜像不能用于台架数据采集。
+ */
+#ifndef ESC_BUS_TEL_RAW_ADC
+#define ESC_BUS_TEL_RAW_ADC 0
+#endif
+
+/*
  * ESC_BUS_TEL: 编译进 TEL 回传能力，缺省打开。
  *
  * 功能不再按镜像裁剪：每个镜像都带着 TEL 代码，是否真的发送由飞控在运行时

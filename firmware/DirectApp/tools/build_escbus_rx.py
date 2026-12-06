@@ -142,6 +142,28 @@ def node_tel_dma_high_route(node):
             % (node, node, arm, spin))
 
 
+def node_adc_probe_route(node):
+    """(name, defines, description) for one diagnostic image.
+
+    Same hardware as node_tel_dma_high, but the TEL payload is replaced by the
+    raw ADC numbers so a single read of the flight controller's node snapshot
+    says what the ESC sampled, with no scaling in between.  Not a data-collection
+    image: nothing in its payload is an engineering unit.
+    """
+    if node not in NODE_ROUTES:
+        raise ValueError("node must be in 1..6")
+    arm, spin = NODE_ROUTES[node]
+    return ("escbus_p16_node3_adc_probe" if node == 3 else "escbus_p16_node%d_adc_probe" % node,
+            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,"
+            "DIRECT_APP_ADC_ENABLE=1,ESC_BUS_TEL_RAW_ADC=1,"
+            "DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,"
+            "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000" % node,
+            "P1.6 RX, legacy CTRL with poll, Node %d; TEL payload carries RAW ADC "
+            "numbers (status=raw volts, state=layout ok, erpm=raw current, "
+            "current/voltage=slot channel words, consumed=avg word) - diagnostic "
+            "only, not for data collection" % node)
+
+
 def main(argv):
     force = None
     route = "pin16"
@@ -151,15 +173,24 @@ def main(argv):
     tel_options = {"--node%d-tel" % address: address for address in NODE_ROUTES}
     tel_dma_options = {"--node%d-tel-dma" % address: address for address in NODE_ROUTES}
     tel_dma_high_options = {"--node%d-tel-dma-high" % address: address for address in NODE_ROUTES}
+    adc_probe_options = {"--node%d-adc-probe" % address: address for address in NODE_ROUTES}
     tel = False
     tel_dma = False
     tel_dma_high = False
+    adc_probe = False
     for arg in argv:
         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
             if selected:
                 print("select exactly one route")
                 return 2
             route = arg[2:]
+            selected = True
+        elif arg in adc_probe_options:
+            if selected:
+                print("select exactly one route")
+                return 2
+            node = adc_probe_options[arg]
+            adc_probe = True
             selected = True
         elif arg in tel_dma_high_options:
             if selected:
@@ -203,7 +234,8 @@ def main(argv):
     if node is not None:
         try:
             name, define, description = (
-                node_tel_dma_high_route(node) if tel_dma_high
+                node_adc_probe_route(node) if adc_probe
+                else node_tel_dma_high_route(node) if tel_dma_high
                 else node_tel_dma_route(node) if tel_dma
                 else node_tel_route(node) if tel
                 else node_route(node))
