@@ -83,7 +83,7 @@
     "firmware/Src/direct_app.c": "ef9cb6ced172c73bffa93cdfd02bf67a2a290d1c81544b7a4eb0ab76c701e199",
     "firmware/Src/direct_app_hooks.c": "d58000a6cbde803f64e6108485ce8c70dcc6db76f6ee4ed3d4623ce49d6fde5b",
     "firmware/Src/escbus.c": "b2931177eb9ec8415913d5177ec4f579477cae75ac6ee40fa588786f4deab1ed",
-    "firmware/Src/escbus_app.c": "8c832011ba3ef0a8f4c9821c77f5bbca93d5d43ce9cdc42139ebaf910e26c4f5",
+    "firmware/Src/escbus_app.c": "3a69dcedee205e97e08e694ae4ca5be5024b634f8ee88c176e4a7227765eea64",
     "firmware/Src/escbus_tx.c": "7fb52ec730a0aff0cab00f5244368e32ee4dfb81b96a556a138038a31a3fbb15",
     "firmware/Src/functions.c": "c59b5582b0ee82a645bb4221a73ace80489dc4669e607a85e7df749b0fcdaeeb",
     "firmware/Src/kiss_telemetry.c": "1e53a77a05cf64444e61c245e5a789c8d25c6a1e9277b274828b65bb8de424fe",
@@ -99,10 +99,10 @@
     "tools/escbus/test_ring.c": "1b1b2d55c0aa921e1fc12a68ad2850d0be87cb1dfaf2cb6e3f69ad8ee515c097"
   },
   "variant": "escbus_p16_node3_adc_probe",
-  "source_commit": "d1027498042be3659b278ae1e32e9f832be2d660",
-  "source_patch_sha256": "e5e59369ed2305631f61c676a6f813b463c88a339de52e47d81195eb169e9f45",
+  "source_commit": "b4bc31337ccb8c9d522e1ee54e6f04bc9317f44b",
+  "source_patch_sha256": "2e6646455575a7f33a93feb7432a5ae2b99873ff8c0c03c585f7a5be460bd39d",
   "hex": "AI8051U_BenchRun_escbus_p16_node3_adc_probe.hex",
-  "sha256": "fc508cf7c43c013289c206bb839d531b84afeed610d473a6c712c1ad6fa9789d",
+  "sha256": "b2bad678065657453bb2c38f302a9600208a1676ebd8bdd9ffeb907df02a0459",
   "defines": "DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,ESC_BUS_ENABLED=1,ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=3,DIRECT_APP_ADC_ENABLE=1,ESC_BUS_TEL_RAW_ADC=1,DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000",
   "protocol_header": {
     "path": "firmware/Inc/escbus.h",

@@ -1,104 +1,76 @@
-diff --git a/firmware/Mcu/8051u/Inc/adc.h b/firmware/Mcu/8051u/Inc/adc.h
-index f9eb3c3..8694ba8 100644
---- a/firmware/Mcu/8051u/Inc/adc.h
-+++ b/firmware/Mcu/8051u/Inc/adc.h
-@@ -47,6 +47,9 @@ extern uint8_t ADC_timeouts;
- extern uint16_t adc_callback_runs;
- 
- extern void ADC_Init(void);
-+/* One explicit conversion on `channel` (0..15), 0..4095. Exposed so diagnostic
-+ * builds can sweep every input instead of trusting the header's pin mapping. */
-+extern uint16_t ADC_readChannel(uint8_t channel);
- extern void ADC_DMA_Callback(void);
- 
- #endif // !ADC_H
-diff --git a/firmware/Mcu/8051u/Src/adc.c b/firmware/Mcu/8051u/Src/adc.c
-index e80458c..607f9e2 100644
---- a/firmware/Mcu/8051u/Src/adc.c
-+++ b/firmware/Mcu/8051u/Src/adc.c
-@@ -9,7 +9,7 @@ uint8_t adc_layout_ok = 0;
- uint8_t ADC_timeouts = 0;   /* conversions that missed their completion flag */
- uint16_t adc_callback_runs = 0;   /* how often the sampling path ran at all */
- 
--static uint16_t ADC_readChannel(uint8_t channel);
-+uint16_t ADC_readChannel(uint8_t channel);
- 
- /*
-  * Voltage and current sensing.
-@@ -63,7 +63,7 @@ void ADC_Init(void) {
-  * microseconds, and a missing flag must not turn into a stall in the 1 kHz
-  * path. A timeout returns the value sampled so far.
-  */
--static uint16_t ADC_readChannel(uint8_t channel)
-+uint16_t ADC_readChannel(uint8_t channel)
- {
- 	uint16_t guard;
- 
 diff --git a/firmware/Src/escbus_app.c b/firmware/Src/escbus_app.c
-index 14e2ed0..3ff76d7 100644
+index 3ff76d7..f587027 100644
 --- a/firmware/Src/escbus_app.c
 +++ b/firmware/Src/escbus_app.c
-@@ -461,23 +461,48 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
+@@ -461,47 +461,35 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
      }
  #elif ESC_BUS_TEL_RAW_ADC
      /*
--     * Diagnostic payload: the numbers that say WHICH STAGE of the sampling path
--     * is dead, because "0 V" is what a working converter reads on an unpowered
--     * pin and also what a converter that never runs reads.
-+     * Diagnostic payload: which ADC input actually sees a voltage.
+-     * Diagnostic payload: which ADC input actually sees a voltage.
++     * Whole-converter dump: eight channels per frame, two frames, one byte each
++     * (value >> 4). Enough resolution to find a 2.5 V divider against a 0 V pin.
       *
--     *   status = ADC_raw_volts        state  = adc_layout_ok
--     *   erpm   = ADC_raw_current      current= callback runs
--     *   voltage= battery_voltage      temp   = ADC_timeouts
--     *   duty   = PROCESS_ADC_FLAG     consumed = ADC_CONTR read back
-+     * Every enabled analog channel is converted and the strongest one is
-+     * reported, together with the internal 1.19 V reference on channel 15,
-+     * which proves the converter itself independently of any pin. If the
-+     * 3.14 V a 25.2 V pack should put on the divider shows up on a different
-+     * channel than ADC_VBUS_CHANNEL_NUM, the netlist-to-header mapping is what
-+     * is wrong, not the sampling.
-+     *
-+     *   status = strongest channel value   state = strongest channel number
-+     *   erpm   = channel 15 (1.19 V bandgap)  current = callback runs
-+     *   voltage= battery_voltage          temp  = ADC_timeouts
-+     *   duty   = adc_layout_ok            consumed = ADC_CONTR read back
+-     * Every enabled analog channel is converted and the strongest one is
+-     * reported, together with the internal 1.19 V reference on channel 15,
+-     * which proves the converter itself independently of any pin. If the
+-     * 3.14 V a 25.2 V pack should put on the divider shows up on a different
+-     * channel than ADC_VBUS_CHANNEL_NUM, the netlist-to-header mapping is what
+-     * is wrong, not the sampling.
+-     *
+-     *   status = strongest channel value   state = strongest channel number
+-     *   erpm   = channel 15 (1.19 V bandgap)  current = callback runs
+-     *   voltage= battery_voltage          temp  = ADC_timeouts
+-     *   duty   = adc_layout_ok            consumed = ADC_CONTR read back
++     *   status  = frame index (0 = CH0..7, 1 = CH8..15)
++     *   state   = channel 15 (1.19 V reference) >> 4   -> AVcc
++     *   erpm    = sampling callback runs
++     *   current = CH[0+8f] | CH[1+8f] << 8
++     *   voltage = CH[2+8f] | CH[3+8f] << 8
++     *   consumed= CH[4+8f] | CH[5+8f] << 8
++     *   temp    = CH[6+8f]      duty = CH[7+8f]
       */
--    tel->status = ADC_raw_volts;
--    tel->state = adc_layout_ok;
--    tel->erpm = ADC_raw_current;
--    tel->current = adc_callback_runs;
--    tel->voltage = battery_voltage;
--    tel->temp = (int8_t)ADC_timeouts;
--    tel->duty = PROCESS_ADC_FLAG;
--    tel->consumed = (uint16_t)ADC_CONTR;
-+    {
-+        uint8_t channel;
-+        uint8_t best_channel = 0xFFu;
-+        uint16_t best_value = 0u;
-+        uint16_t bandgap;
-+
-+        for (channel = 0u; channel < 16u; channel++) {
-+            uint16_t value = ADC_readChannel(channel);
-+
-+            if (channel == ADC_VBUS_CHANNEL_NUM || channel == ADC_CURRENT_CHANNEL_NUM) {
-+                continue;   /* those two are reported through their own path */
-+            }
-+            if (value > best_value) {
-+                best_value = value;
-+                best_channel = channel;
-+            }
-+        }
-+        bandgap = ADC_readChannel(15u);
-+
-+        tel->status = best_value;
-+        tel->state = best_channel;
-+        tel->erpm = bandgap;
-+        tel->current = adc_callback_runs;
-+        tel->voltage = battery_voltage;
-+        tel->temp = (int8_t)ADC_timeouts;
-+        tel->duty = adc_layout_ok;
-+        tel->consumed = (uint16_t)ADC_CONTR;
-+    }
+     {
+-        uint8_t channel;
+-        uint8_t best_channel = 0xFFu;
+-        uint16_t best_value = 0u;
+-        uint16_t bandgap;
+-
+-        for (channel = 0u; channel < 16u; channel++) {
+-            uint16_t value = ADC_readChannel(channel);
++        static uint8_t sweep_frame;
++        uint8_t values[8];
++        uint8_t index;
++        const uint8_t base = (sweep_frame & 1u) ? 8u : 0u;
+ 
+-            if (channel == ADC_VBUS_CHANNEL_NUM || channel == ADC_CURRENT_CHANNEL_NUM) {
+-                continue;   /* those two are reported through their own path */
+-            }
+-            if (value > best_value) {
+-                best_value = value;
+-                best_channel = channel;
+-            }
++        for (index = 0u; index < 8u; index++) {
++            values[index] = (uint8_t)(ADC_readChannel((uint8_t)(base + index)) >> 4);
+         }
+-        bandgap = ADC_readChannel(15u);
+-
+-        tel->status = best_value;
+-        tel->state = best_channel;
+-        tel->erpm = bandgap;
+-        tel->current = adc_callback_runs;
+-        tel->voltage = battery_voltage;
+-        tel->temp = (int8_t)ADC_timeouts;
+-        tel->duty = adc_layout_ok;
+-        tel->consumed = (uint16_t)ADC_CONTR;
++        tel->status = base;
++        tel->state = (uint8_t)(ADC_readChannel(15u) >> 4);
++        tel->erpm = adc_callback_runs;
++        tel->current = (uint16_t)((uint16_t)values[0] | ((uint16_t)values[1] << 8));
++        tel->voltage = (uint16_t)((uint16_t)values[2] | ((uint16_t)values[3] << 8));
++        tel->consumed = (uint16_t)((uint16_t)values[4] | ((uint16_t)values[5] << 8));
++        tel->temp = (int8_t)values[6];
++        tel->duty = values[7];
++        sweep_frame++;
+     }
  #endif
  }
- #endif

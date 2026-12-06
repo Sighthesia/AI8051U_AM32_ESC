@@ -461,47 +461,35 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
     }
 #elif ESC_BUS_TEL_RAW_ADC
     /*
-     * Diagnostic payload: which ADC input actually sees a voltage.
+     * Whole-converter dump: eight channels per frame, two frames, one byte each
+     * (value >> 4). Enough resolution to find a 2.5 V divider against a 0 V pin.
      *
-     * Every enabled analog channel is converted and the strongest one is
-     * reported, together with the internal 1.19 V reference on channel 15,
-     * which proves the converter itself independently of any pin. If the
-     * 3.14 V a 25.2 V pack should put on the divider shows up on a different
-     * channel than ADC_VBUS_CHANNEL_NUM, the netlist-to-header mapping is what
-     * is wrong, not the sampling.
-     *
-     *   status = strongest channel value   state = strongest channel number
-     *   erpm   = channel 15 (1.19 V bandgap)  current = callback runs
-     *   voltage= battery_voltage          temp  = ADC_timeouts
-     *   duty   = adc_layout_ok            consumed = ADC_CONTR read back
+     *   status  = frame index (0 = CH0..7, 1 = CH8..15)
+     *   state   = channel 15 (1.19 V reference) >> 4   -> AVcc
+     *   erpm    = sampling callback runs
+     *   current = CH[0+8f] | CH[1+8f] << 8
+     *   voltage = CH[2+8f] | CH[3+8f] << 8
+     *   consumed= CH[4+8f] | CH[5+8f] << 8
+     *   temp    = CH[6+8f]      duty = CH[7+8f]
      */
     {
-        uint8_t channel;
-        uint8_t best_channel = 0xFFu;
-        uint16_t best_value = 0u;
-        uint16_t bandgap;
+        static uint8_t sweep_frame;
+        uint8_t values[8];
+        uint8_t index;
+        const uint8_t base = (sweep_frame & 1u) ? 8u : 0u;
 
-        for (channel = 0u; channel < 16u; channel++) {
-            uint16_t value = ADC_readChannel(channel);
-
-            if (channel == ADC_VBUS_CHANNEL_NUM || channel == ADC_CURRENT_CHANNEL_NUM) {
-                continue;   /* those two are reported through their own path */
-            }
-            if (value > best_value) {
-                best_value = value;
-                best_channel = channel;
-            }
+        for (index = 0u; index < 8u; index++) {
+            values[index] = (uint8_t)(ADC_readChannel((uint8_t)(base + index)) >> 4);
         }
-        bandgap = ADC_readChannel(15u);
-
-        tel->status = best_value;
-        tel->state = best_channel;
-        tel->erpm = bandgap;
-        tel->current = adc_callback_runs;
-        tel->voltage = battery_voltage;
-        tel->temp = (int8_t)ADC_timeouts;
-        tel->duty = adc_layout_ok;
-        tel->consumed = (uint16_t)ADC_CONTR;
+        tel->status = base;
+        tel->state = (uint8_t)(ADC_readChannel(15u) >> 4);
+        tel->erpm = adc_callback_runs;
+        tel->current = (uint16_t)((uint16_t)values[0] | ((uint16_t)values[1] << 8));
+        tel->voltage = (uint16_t)((uint16_t)values[2] | ((uint16_t)values[3] << 8));
+        tel->consumed = (uint16_t)((uint16_t)values[4] | ((uint16_t)values[5] << 8));
+        tel->temp = (int8_t)values[6];
+        tel->duty = values[7];
+        sweep_frame++;
     }
 #endif
 }
