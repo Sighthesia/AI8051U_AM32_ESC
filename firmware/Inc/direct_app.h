@@ -70,6 +70,19 @@
 #define DIRECT_APP_MOTOR_ENABLE_ACK 0
 #endif
 
+/* Release builds write production settings on a blank part (protections on,
+ * ESC bus input, no bench cap). Off by default. */
+#ifndef DIRECT_APP_RELEASE_DEFAULTS
+#define DIRECT_APP_RELEASE_DEFAULTS 0
+#endif
+#ifndef RELEASE_PWM_FREQUENCY
+#define RELEASE_PWM_FREQUENCY 24
+#endif
+
+#if DIRECT_APP_RELEASE_DEFAULTS
+void directAppReleaseSettingsIfBlank(void);
+#endif
+
 /* Runtime blocker report, also used for diagnostics. */
 #define DIRECT_APP_BLOCKER_B1 0x01
 #define DIRECT_APP_BLOCKER_B2 0x02

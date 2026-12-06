@@ -185,6 +185,37 @@ def node_adc_dump_route(node):
             "diagnostic only" % node)
 
 
+# A release build must not inherit BASE: DIRECT_APP_BENCH_RUN pulls in
+# bench_run.c, whose settings block turns stall protection, the current limit and
+# the low-voltage cutoff off and caps the duty.  A release keeps every blocker
+# acknowledgement and drops the bench.
+RELEASE_BASE = ("DIRECT_APP_MOTOR_ENABLE_ACK=1,"
+                "DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,"
+                "DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1")
+
+
+def node_release_route(node):
+    """(name, defines, description) for the release image of one node.
+
+    No bench scaffolding at all: ESC bus input, telemetry, current/voltage
+    sensing, AM32's own protections and its own startup sequence, and production
+    settings written on a blank part. The Direct-App blockers are closed because
+    each has been verified on this board (clock, input, current sense, CN3 bus).
+    """
+    if node not in NODE_ROUTES:
+        raise ValueError("node must be in 1..6")
+    arm, spin = NODE_ROUTES[node]
+    return ("escbus_p16_node%d_release" % node,
+            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=1,"
+            "ESC_BUS_FINGERPRINT=0,"
+            "DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,"
+            "DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,"
+            "DIRECT_APP_B5_CN3_CLOSED=1,DIRECT_APP_RELEASE_DEFAULTS=1" % node,
+            "release build, Node %d -> motor %d, arm %s, %s; ESC bus input and "
+            "telemetry, ADC sensing, protections on (stall 5, 3.30 V/cell, 120 C, "
+            "7 A), no bench cap" % (node, node, arm, spin))
+
+
 def main(argv):
     force = None
     route = "pin16"
@@ -196,17 +227,26 @@ def main(argv):
     tel_dma_high_options = {"--node%d-tel-dma-high" % address: address for address in NODE_ROUTES}
     adc_probe_options = {"--node%d-adc-probe" % address: address for address in NODE_ROUTES}
     adc_dump_options = {"--node%d-adc-dump" % address: address for address in NODE_ROUTES}
+    release_options = {"--node%d-release" % address: address for address in NODE_ROUTES}
     tel = False
     tel_dma = False
     tel_dma_high = False
     adc_probe = False
     adc_dump = False
+    release = False
     for arg in argv:
         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
             if selected:
                 print("select exactly one route")
                 return 2
             route = arg[2:]
+            selected = True
+        elif arg in release_options:
+            if selected:
+                print("select exactly one route")
+                return 2
+            node = release_options[arg]
+            release = True
             selected = True
         elif arg in adc_dump_options:
             if selected:
@@ -264,7 +304,8 @@ def main(argv):
     if node is not None:
         try:
             name, define, description = (
-                node_adc_dump_route(node) if adc_dump
+                node_release_route(node) if release
+                else node_adc_dump_route(node) if adc_dump
                 else node_adc_probe_route(node) if adc_probe
                 else node_tel_dma_high_route(node) if tel_dma_high
                 else node_tel_dma_route(node) if tel_dma
@@ -296,7 +337,8 @@ def main(argv):
     extra = "ESC_BUS_ENABLED=1," + define
     original = variants.read_defines()
     try:
-        if not variants.build(name, extra, description):
+        if not variants.build(name, extra, description,
+                              base=RELEASE_BASE if release else None):
             return 1
     finally:
         variants.set_defines(original)
@@ -327,7 +369,8 @@ def main(argv):
     provenance = {
         "source_files_sha256": source_hashes,
         "variant": name, "source_commit": commit, "source_patch_sha256": hashlib.sha256(diff).hexdigest(),
-        "hex": image.name, "sha256": digest, "defines": variants.BASE + "," + extra,
+        "hex": image.name, "sha256": digest,
+        "defines": (RELEASE_BASE if release else variants.BASE) + "," + extra,
         # The wire contract lives in the protocol header; record it explicitly so
         # an image can be matched to the frame format it was built against.
         "protocol_header": {

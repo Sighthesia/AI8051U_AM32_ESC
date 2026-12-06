@@ -11,6 +11,11 @@
 #include "kiss_telemetry.h"
 #include "main.h"
 #include "peripherals.h"
+#if DIRECT_APP_RELEASE_DEFAULTS
+#include "eeprom.h"
+#include "targets.h"
+#include "version.h"      /* EEPROM_VERSION */
+#endif
 
 /* The six DRV8320H gate driver inputs: P0.0..P0.5 (PWMA channels 1..3). */
 #define DIRECT_APP_GATE_PINS (GPIO_ModePin_0 | GPIO_ModePin_1 | GPIO_ModePin_2 | \
@@ -57,6 +62,111 @@ void directAppDisableDriver(void)
 	gpio_mode_set(DRV_ENABLE_PORT, DRV_ENABLE_MODE_PIN, GPIO_Mode_Out_FAST);
 	gpio_clear(DRV_ENABLE_PORT, DRV_ENABLE_PIN);
 }
+
+#if DIRECT_APP_RELEASE_DEFAULTS
+/*
+ * Production settings for a release image.
+ *
+ * A blank part must come up as a motor controller, not as safe idle, and the
+ * settings have to be the flight ones: protections on, no bench cap, and the
+ * ESC bus as the input.  Nothing here is a bench helper - the bench image's
+ * own defaults (stall off, current limit off, low voltage off) must never be
+ * inherited by a release build.
+ *
+ * Values chosen for this airframe; change them here or through the parameter
+ * channel once it exists:
+ *   motor_poles 14        12N14P
+ *   motor_kv    43        (1750 - 20) / 40, and the bench motor measures 1750
+ *   startup_power 60      AM32 reference value
+ *   stall_protection 5    AM32 default: 30 >> 5 zero crosses
+ *   low voltage  3.30 V/cell, per-cell mode
+ *   limits      120 C, 7 A (the bench supply is limited to 8 A)
+ *   comp_pwm 1            complementary PWM, AM32's flight default
+ */
+static void directAppWriteReleaseSettings(void)
+{
+	register uint16_t i;
+	uint8_t *p = eepromBuffer.buffer;
+
+	for (i = 0; i < sizeof(eepromBuffer.buffer); i++) {
+		p[i] = 0x00;
+	}
+	eepromBuffer.eeppack.eeprom_version = EEPROM_VERSION;
+	eepromBuffer.eeppack.version.major = VERSION_MAJOR;
+	eepromBuffer.eeppack.version.minor = VERSION_MINOR;
+	eepromBuffer.eeppack.name.firmware_name[0] = 'A';
+	eepromBuffer.eeppack.name.firmware_name[1] = 'R';
+	eepromBuffer.eeppack.name.firmware_name[2] = 'D';
+	eepromBuffer.eeppack.name.firmware_name[3] = 'U';
+	eepromBuffer.eeppack.dir_reversed = 0;
+	/* bi_direction = 0: setInput() copies newinput through, which is what the
+	 * ESC bus throttle has to become. */
+	eepromBuffer.eeppack.bi_direction = 0;
+	eepromBuffer.eeppack.use_sine_start = 0;
+	eepromBuffer.eeppack.comp_pwm = 1;
+	eepromBuffer.eeppack.variable_pwm = 0;
+	eepromBuffer.eeppack.stuck_rotor_protection = 0;
+	eepromBuffer.eeppack.advance_level = 2;
+	eepromBuffer.eeppack.auto_advance = 0;
+	eepromBuffer.eeppack.pwm_frequency = RELEASE_PWM_FREQUENCY;
+	eepromBuffer.eeppack.startup_power = 60;
+	eepromBuffer.eeppack.motor_kv = 43;
+	eepromBuffer.eeppack.motor_poles = 14;
+	eepromBuffer.eeppack.brake_on_stop = 0;
+	eepromBuffer.eeppack.stall_protection = 5;
+	eepromBuffer.eeppack.beep_volume = 0;
+	eepromBuffer.eeppack.telemetry_on_interval = 0;
+	eepromBuffer.eeppack.servo.low_threshold = 0;
+	eepromBuffer.eeppack.servo.high_threshold = 0;
+	eepromBuffer.eeppack.servo.neutral = 0;
+	eepromBuffer.eeppack.servo.dead_band = 0;
+	eepromBuffer.eeppack.low_voltage_cut_off = 1;      /* per cell */
+	eepromBuffer.eeppack.low_cell_volt_cutoff = 330;   /* 3.30 V per cell */
+	eepromBuffer.eeppack.rc_car_reverse = 0;
+	eepromBuffer.eeppack.use_hall_sensors = 0;
+	eepromBuffer.eeppack.sine_mode_changeover_thottle_level = 2;
+	eepromBuffer.eeppack.drag_brake_strength = 0;
+	eepromBuffer.eeppack.driving_brake_strength = 0;
+	eepromBuffer.eeppack.limits.temperature = 120;
+	eepromBuffer.eeppack.limits.current = 7;
+	eepromBuffer.eeppack.sine_mode_power = 5;
+	eepromBuffer.eeppack.input_type = SERIAL_IN;
+
+	for (i = 0; i < sizeof(eepromBuffer.eeppack.tune); i++) {
+		eepromBuffer.eeppack.tune[i] = 0xFF;
+	}
+	saveEEpromSettings();
+}
+
+void directAppReleaseSettingsIfBlank(void)
+{
+	uint8_t replace = 1;
+	uint16_t i;
+
+	read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
+
+	/* A block written by the bench image is not a release configuration: it has
+	 * the stall protection, the current limit and the low-voltage cutoff turned
+	 * off.  Recognise it by the name it stamps and overwrite it, otherwise this
+	 * image would inherit exactly the settings a release must not have. */
+	if (eepromBuffer.eeppack.name.firmware_name[0] == 'A' &&
+	    eepromBuffer.eeppack.name.firmware_name[1] == 'R' &&
+	    eepromBuffer.eeppack.name.firmware_name[2] == 'D' &&
+	    eepromBuffer.eeppack.name.firmware_name[3] == 'U') {
+		replace = 0;      /* already ours */
+	}
+	for (i = 0; i < sizeof(eepromBuffer.buffer) && !replace; i++) {
+		if (eepromBuffer.buffer[i] != 0xFF) {
+			break;
+		}
+	}
+
+	if (replace) {
+		directAppWriteReleaseSettings();
+		read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
+	}
+}
+#endif
 
 void directAppInit(void)
 {

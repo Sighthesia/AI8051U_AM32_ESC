@@ -1931,6 +1931,13 @@ int main(void)
     loadEEpromSettings();
 #endif
 
+#if DIRECT_APP_RELEASE_DEFAULTS
+    /* 发布镜像：空白芯片写入生产设置（保护全开、输入走 ESC 总线），
+     * 而不是被 blank-EEPROM 规则判成 disarmed。 */
+    directAppReleaseSettingsIfBlank();
+    loadEEpromSettings();
+#endif
+
     /* [Direct App] H2：强制 disarmed，然后判定电机路径是否放行。
      * 任一阻断项仍打开时返回 0，进入安全空闲循环（不返回）。 */
     if (!directAppHookPostSettings()) {

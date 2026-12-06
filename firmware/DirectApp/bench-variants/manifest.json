@@ -72,6 +72,14 @@
   "description": "P1.6 RX only, 12-byte compact CTRL only, fixed Node 3 -> motor 3, arm F, CW; 10% cap, no TEL"
  },
  {
+  "variant": "escbus_p16_node3_release",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_release.hex",
+  "code": "18725",
+  "bytes": 60330,
+  "sha256": "534e9c6ea9fe31529e087f0e481176472e65a87dae3ef5d021a19b3e95aed403",
+  "description": "release build, Node 3 -> motor 3, arm F, CW; ESC bus input and telemetry, ADC sensing, protections on (stall 5, 3.30 V/cell, 120 C, 7 A), no bench cap"
+ },
+ {
   "variant": "escbus_p16_node3_tel",
   "hex": "AI8051U_BenchRun_escbus_p16_node3_tel.hex",
   "code": "19189",
