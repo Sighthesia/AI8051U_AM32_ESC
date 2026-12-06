@@ -1999,6 +1999,10 @@ def check_dma() -> None:
           re.search(r"#if\s+DIRECT_APP_ADC_ENABLE", adc_code) is not None
           and "DMA_ADC_CR" in adc_code,
           "a start that is not gated runs in every image")
+    check("AC-06", "ADC averages are read in the DMA's byte order",
+          "adcAverageOf" in adc_code and "((raw & 0x00FFu) << 8)" in adc_code,
+          "manual 33.4.10 stores each average high byte first; a plain uint16_t "
+          "read swaps it and a stopped motor then reports hundreds of amps")
     check("AC-06", "ADC DMA scans continuously instead of relying on a re-trigger",
           re.search(r"DMA_ADC_AMTH\s*=\s*0xFF", adc_code) is not None
           and re.search(r"DMA_ADC_AMT\s*=\s*0xFF", adc_code) is not None,

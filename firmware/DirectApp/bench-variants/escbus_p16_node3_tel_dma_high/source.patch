@@ -1,182 +1,65 @@
-diff --git a/firmware/DirectApp/tools/build_escbus_rx.py b/firmware/DirectApp/tools/build_escbus_rx.py
-index 25fec62..d920706 100644
---- a/firmware/DirectApp/tools/build_escbus_rx.py
-+++ b/firmware/DirectApp/tools/build_escbus_rx.py
-@@ -134,10 +134,12 @@ def node_tel_dma_high_route(node):
-     return ("escbus_p16_node%d_tel_dma_high" % node,
-             "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,"
-             "DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,"
--            "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000" % node,
-+            "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000,"
-+            "DIRECT_APP_ADC_ENABLE=1" % node,
-             "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node %d -> motor %d, "
--            "arm %s, %s; TEL by UR1T_DMA; bench duty ceiling 100%% for full-throttle "
--            "measurement, no stall/desync/low-voltage protection" % (node, node, arm, spin))
-+            "arm %s, %s; TEL by UR1T_DMA; ADC_DMA cyclic scan on for voltage/current; "
-+            "bench duty ceiling 100%%, no stall/desync/low-voltage protection"
-+            % (node, node, arm, spin))
- 
- 
- def main(argv):
 diff --git a/firmware/DirectApp/tools/verify_direct_app.py b/firmware/DirectApp/tools/verify_direct_app.py
-index 02bcb98..951e2aa 100644
+index 925cbd5..ebba492 100644
 --- a/firmware/DirectApp/tools/verify_direct_app.py
 +++ b/firmware/DirectApp/tools/verify_direct_app.py
-@@ -830,15 +830,20 @@ def check_escbus() -> None:
-             if "ESCBUS_TX_DMA_INIT" not in text.upper():
-                 continue        # image predates the DMA sender; its buffer layout
-                                 # says nothing about this constraint
--            match = re.search(r"^\s*([0-9A-F]{8})H\b.*\bescbusTx\b", text, re.M)
--            if not match:
--                continue
--            addr = int(match.group(1), 16)
--            in_xdata_bank = 0x010000 <= addr < 0x020000
--            check("E-07", "%s: TEL buffer sits in the DMA-visible xdata bank" % name,
--                  in_xdata_bank,
--                  "escbusTx at 0x%06X: UR1T_DMA reads 01:xxxx only, and TXA holds the "
--                  "16 bit offset inside that bank" % addr)
-+            for symbol, why in (("escbusTx", "UR1T_DMA reads 01:xxxx only"),
-+                                ("adc_dma_buffer", "ADC_DMA reads 01:xxxx only")):
-+                if symbol == "adc_dma_buffer" and "DIRECT_APP_ADC_ENABLE=1" not in text.upper() \
-+                        and "DIRECT_APP_ADC_ENABLE" not in text.upper():
-+                    continue
-+                match = re.search(r"^\s*([0-9A-F]{8})H\b.*\b%s\b" % symbol, text, re.M)
-+                if not match:
-+                    continue
-+                addr = int(match.group(1), 16)
-+                in_xdata_bank = 0x010000 <= addr < 0x020000
-+                check("E-07", "%s: %s sits in the DMA-visible xdata bank" % (name, symbol),
-+                      in_xdata_bank,
-+                      "%s at 0x%06X: %s, and the address register holds the 16 bit "
-+                      "offset inside that bank" % (symbol, addr, why))
- 
-         # last_seq 必须发 ctrl_seq，且 CRC 必须在覆盖之后算。
-         check("E-07", "last_seq carries the received CTRL seq",
-@@ -1979,14 +1984,28 @@ def check_dma() -> None:
-         r"#ifndef\s+AI8051U_DIRECT_APP\s*\n(.*?)\n\s*#endif", periph_code, re.S))
-     check("AC-09", "initCorePeripherals has Direct-App guards around DMA init",
-           periph_code.count("#ifndef AI8051U_DIRECT_APP") >= 2)
--    for call in ("UN_UART_Init();", "ADC_Init();", "telem_UART_Init();"):
-+    # ADC_Init() moved behind its own opt-in: a bench image needs voltage and
-+    # current, a flight candidate must not run a sensor nobody calibrated. The
-+    # call is still absent unless the macro is set, which is what is checked.
-+    adc_gate = re.search(
-+        r"#if\s+DIRECT_APP_ADC_ENABLE\s*\n(?:[^\n]*\n)*?\s*ADC_Init\(\);", periph_code)
-+    check("AC-09", "Direct App starts ADC_Init() only under DIRECT_APP_ADC_ENABLE",
-+          adc_gate is not None and "ADC_Init();" not in guarded,
-+          "unguarded ADC_Init() would sense a sensor no bench has calibrated")
-+    for call in ("UN_UART_Init();", "telem_UART_Init();"):
-         check("AC-09", "Direct App initCorePeripherals skips %s" % call.rstrip(";"),
-               call in guarded, "guarded block contains call" if call in guarded else "call not guarded")
- 
-     adc_text = read(ADC_C)
-     adc_code = code_of(adc_text)
--    check("AC-06", "ADC DMA start is compiled out for Direct App",
--          "#ifndef AI8051U_DIRECT_APP" in adc_code and "DMA_ADC_CR" in adc_code)
-+    check("AC-06", "ADC DMA start is gated by DIRECT_APP_ADC_ENABLE",
-+          re.search(r"#if\s+DIRECT_APP_ADC_ENABLE", adc_code) is not None
-+          and "DMA_ADC_CR" in adc_code,
-+          "a start that is not gated runs in every image")
-+    check("AC-06", "ADC DMA scans continuously instead of relying on a re-trigger",
-+          re.search(r"DMA_ADC_AMTH\s*=\s*0xFF", adc_code) is not None
-+          and re.search(r"DMA_ADC_AMT\s*=\s*0xFF", adc_code) is not None,
-+          "Activate_ADC_DMA() has no caller, so a finite scan count freezes the buffer")
- 
-     ushot_text = read(USHOT_C)
-     ushot_code = code_of(ushot_text)
-diff --git a/firmware/Inc/targets.h b/firmware/Inc/targets.h
-index 03f6737..b9cfd8e 100644
---- a/firmware/Inc/targets.h
-+++ b/firmware/Inc/targets.h
-@@ -328,6 +328,18 @@
- #define ESC_BUS_NODE_ADDRESS		1
- #endif
- 
-+/*
-+ * DIRECT_APP_ADC_ENABLE: 打开 VBUS/电流采样的 ADC_DMA 循环扫描。
-+ *
-+ * 缺省 0：飞行候选镜像不在未标定的传感器上做判断。台架镜像需要电压/电流
-+ * 才把 TEL 填满，打开后 adc_dma_buffer 必须留在 xdata 段（01:xxxx），
-+ * DMA_ADC_RXA 只有 16 位、装的是段内偏移（手册 33.4.6 + 10.2.12），
-+ * 由 firmware/DirectApp/tools/verify_direct_app.py 在 .map 上复核。
-+ */
-+#ifndef DIRECT_APP_ADC_ENABLE
-+#define DIRECT_APP_ADC_ENABLE 0
-+#endif
-+
- /*
-  * ESC_BUS_TEL: 编译进 TEL 回传能力，缺省打开。
-  *
-diff --git a/firmware/Mcu/8051u/Inc/adc.h b/firmware/Mcu/8051u/Inc/adc.h
-index 48ba294..d58439b 100644
---- a/firmware/Mcu/8051u/Inc/adc.h
-+++ b/firmware/Mcu/8051u/Inc/adc.h
-@@ -29,7 +29,11 @@
- #define ADC_STRIDE_WORDS     (ADC_TRANS_NUM + 2)      /* (2n + 4) / 2 */
- #define ADC_CH_AVG_WORD(idx) ((uint16_t)(((idx) + 1) * ADC_STRIDE_WORDS - 1))
- #define ADC_CH_NUM_WORD(idx) ((uint16_t)((idx) * ADC_STRIDE_WORDS + ADC_TRANS_NUM))
--#define ADC_CH_NUM(idx)      ((uint8_t)(adc_dma_buffer[ADC_CH_NUM_WORD(idx)] >> 8))
-+/* The channel-number byte sits at the low half of its word: byte 2n is the
-+ * channel, byte 2n+1 the rounding remainder (manual 33.4.10). Reading the high
-+ * byte here made the layout self-check compare remainders against channel
-+ * numbers, so it could never pass. */
-+#define ADC_CH_NUM(idx)      ((uint8_t)(adc_dma_buffer[ADC_CH_NUM_WORD(idx)] & 0xFFu))
- 
- #define ADC_DMA_IRQHandler(val)				ADC_DMA_ISR(val) INTERRUPT(DMA_ADC_VECTOR)
- 
+@@ -1999,6 +1999,10 @@ def check_dma() -> None:
+           re.search(r"#if\s+DIRECT_APP_ADC_ENABLE", adc_code) is not None
+           and "DMA_ADC_CR" in adc_code,
+           "a start that is not gated runs in every image")
++    check("AC-06", "ADC averages are read in the DMA's byte order",
++          "adcAverageOf" in adc_code and "((raw & 0x00FFu) << 8)" in adc_code,
++          "manual 33.4.10 stores each average high byte first; a plain uint16_t "
++          "read swaps it and a stopped motor then reports hundreds of amps")
+     check("AC-06", "ADC DMA scans continuously instead of relying on a re-trigger",
+           re.search(r"DMA_ADC_AMTH\s*=\s*0xFF", adc_code) is not None
+           and re.search(r"DMA_ADC_AMT\s*=\s*0xFF", adc_code) is not None,
 diff --git a/firmware/Mcu/8051u/Src/adc.c b/firmware/Mcu/8051u/Src/adc.c
-index 1d9b675..ceb394d 100644
+index ceb394d..3069b7f 100644
 --- a/firmware/Mcu/8051u/Src/adc.c
 +++ b/firmware/Mcu/8051u/Src/adc.c
-@@ -40,20 +40,29 @@ void ADC_Init(void) {
- 	DMA_ADC_CHSW0 = (uint8_t)(VOLTAGE_ADC_CHANNEL & 0xFF);
- 	DMA_ADC_CHSW1 = (uint8_t)(CURRENT_ADC_CHANNEL & 0xFF);
- 
--	DMA_ADC_AMT = 0x00;
--	DMA_ADC_AMTH = 0x00;    //设置ADC转换1次
-+	/* 0xFFFF = 无限循环扫描（手册 33.4.4）：DMA 连续扫描两个通道，缓冲里
-+	 * 始终是最新一次扫描的结果，所以没有谁需要再触发一次。有限次模式
-+	 * (AMT=0, 1 次) 需要有人在每次扫描后调用 Activate_ADC_DMA()，本移植
-+	 * 里那个调用点已经没有了 —— 这正是电压/电流恒为 0 的一半原因。 */
-+	DMA_ADC_AMT = 0xFF;
-+	DMA_ADC_AMTH = 0xFF;
- 
- 	DMA_ADC_ITVH = 0x00;
- 	DMA_ADC_ITVL = 0x00;    //设置ADC速度
- 
- 	DMA_ADC_CFG = 0x00;       //DMA INTERRUPT DISABLE 最低优先级，数据最低优先级
- 
--	/* DMA start is intentionally compiled out for AI8051U_DIRECT_APP: the
--	 * XDATA buffer address has not been confirmed to fit the 16-bit DMA
--	 * address field.  Reference targets keep the original start. */
--#ifndef AI8051U_DIRECT_APP
-+	/* The DMA address field is 16 bit and refers to the internal extended data
-+	 * area (01:xxxx), i.e. the xdata bank - the same rule the ESC Bus TEL
-+	 * sender follows. adc_dma_buffer is xdata, so its low 16 bits address it,
-+	 * and verify_direct_app.py checks that it still sits in that bank.
-+	 *
-+	 * Off unless DIRECT_APP_ADC_ENABLE=1: a bench image wants voltage and
-+	 * current, a flight-image candidate must not guess at a sensor nobody has
-+	 * calibrated. */
-+#if DIRECT_APP_ADC_ENABLE
- 	DMA_ADC_CR = 0x80;      //DMA_ADC ENABLE
--	DMA_ADC_CR |= 0x40;      //DMA_ADC ENABLE
-+	DMA_ADC_CR |= 0x40;      //start the cyclic scan
+@@ -66,13 +66,42 @@ void ADC_Init(void) {
  #endif
  }
  
-diff --git a/firmware/Mcu/8051u/Src/peripherals.c b/firmware/Mcu/8051u/Src/peripherals.c
-index 49d4cda..cf7c6e3 100644
---- a/firmware/Mcu/8051u/Src/peripherals.c
-+++ b/firmware/Mcu/8051u/Src/peripherals.c
-@@ -37,6 +37,10 @@ void initCorePeripherals(void) {
- 	 * Other (reference) targets keep the original behaviour. */
- #ifndef AI8051U_DIRECT_APP
- 	UN_UART_Init();
-+#endif
-+#if DIRECT_APP_ADC_ENABLE
-+	/* Voltage and current sensing for the bench images. UN_UART_Init() stays
-+	 * off: that DMA path shares UART1 with the ESC Bus. */
- 	ADC_Init();
- #endif
- 	EXIT3_Init();
++/*
++ * One channel's average, read in the byte order the DMA writes it.
++ *
++ * Manual 33.4.10: each channel block ends with the channel number, the
++ * remainder of the averaging, then the average itself as a HIGH byte followed
++ * by a LOW byte. Reading the buffer as a uint16_t therefore swaps every value -
++ * measured on the bench as a stopped motor reporting hundreds of amps and a
++ * pack reporting 4 V. Swap at the arithmetic level instead of casting the
++ * pointer, so the xdata space of the buffer is never in question.
++ */
++static uint16_t adcAverageOf(uint16_t word_index)
++{
++	const uint16_t raw = adc_dma_buffer[word_index];
++
++	return (uint16_t)(((raw & 0x00FFu) << 8) | ((raw & 0xFF00u) >> 8));
++}
++
+ void ADC_DMA_Callback(void)
+ {
+ 	uint8_t voltage_slot;
+ 	uint8_t current_slot;
+-
+-	ADC_raw_volts = adc_dma_buffer[ADC_CH_AVG_WORD(VOLTAGE_ADC_INDEX)];
+-	ADC_raw_current = adc_dma_buffer[ADC_CH_AVG_WORD(CURRENT_ADC_INDEX)];
++	uint16_t volts;
++	uint16_t amps;
++
++	volts = adcAverageOf(ADC_CH_AVG_WORD(VOLTAGE_ADC_INDEX));
++	amps = adcAverageOf(ADC_CH_AVG_WORD(CURRENT_ADC_INDEX));
++
++	/* 12-bit ADC: anything wider is a mis-ordered read, not a measurement. Keep
++	 * the previous value rather than feeding garbage into the voltage cut-off
++	 * and the current limit. */
++	if (volts <= 4095u) {
++		ADC_raw_volts = volts;
++	}
++	if (amps <= 4095u) {
++		ADC_raw_current = amps;
++	}
+ 
+ 	/* The DMA writes the channel number of every slot: use it to prove that
+ 	 * the slot order still matches the target mapping before the values are

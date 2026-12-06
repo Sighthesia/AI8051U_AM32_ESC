@@ -66,13 +66,42 @@ void ADC_Init(void) {
 #endif
 }
 
+/*
+ * One channel's average, read in the byte order the DMA writes it.
+ *
+ * Manual 33.4.10: each channel block ends with the channel number, the
+ * remainder of the averaging, then the average itself as a HIGH byte followed
+ * by a LOW byte. Reading the buffer as a uint16_t therefore swaps every value -
+ * measured on the bench as a stopped motor reporting hundreds of amps and a
+ * pack reporting 4 V. Swap at the arithmetic level instead of casting the
+ * pointer, so the xdata space of the buffer is never in question.
+ */
+static uint16_t adcAverageOf(uint16_t word_index)
+{
+	const uint16_t raw = adc_dma_buffer[word_index];
+
+	return (uint16_t)(((raw & 0x00FFu) << 8) | ((raw & 0xFF00u) >> 8));
+}
+
 void ADC_DMA_Callback(void)
 {
 	uint8_t voltage_slot;
 	uint8_t current_slot;
+	uint16_t volts;
+	uint16_t amps;
 
-	ADC_raw_volts = adc_dma_buffer[ADC_CH_AVG_WORD(VOLTAGE_ADC_INDEX)];
-	ADC_raw_current = adc_dma_buffer[ADC_CH_AVG_WORD(CURRENT_ADC_INDEX)];
+	volts = adcAverageOf(ADC_CH_AVG_WORD(VOLTAGE_ADC_INDEX));
+	amps = adcAverageOf(ADC_CH_AVG_WORD(CURRENT_ADC_INDEX));
+
+	/* 12-bit ADC: anything wider is a mis-ordered read, not a measurement. Keep
+	 * the previous value rather than feeding garbage into the voltage cut-off
+	 * and the current limit. */
+	if (volts <= 4095u) {
+		ADC_raw_volts = volts;
+	}
+	if (amps <= 4095u) {
+		ADC_raw_current = amps;
+	}
 
 	/* The DMA writes the channel number of every slot: use it to prove that
 	 * the slot order still matches the target mapping before the values are

@@ -2,5 +2,5 @@ variant: escbus_p16_node3_tel_dma_high
 description: P1.6 RX, legacy 16-byte CTRL with poll, fixed Node 3 -> motor 3, arm F, CW; TEL by UR1T_DMA; ADC_DMA cyclic scan on for voltage/current; bench duty ceiling 100%, no stall/desync/low-voltage protection
 defines: DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,ESC_BUS_ENABLED=1,ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=3,DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000,DIRECT_APP_ADC_ENABLE=1
 edata_stack_start: 0x000394
-Program Size: data=26.5 edata+hdata=1145 xdata=509 const=2744 code=19393
+Program Size: data=26.5 edata+hdata=1145 xdata=509 const=2744 code=19435
 ".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 165 Warning(s).
