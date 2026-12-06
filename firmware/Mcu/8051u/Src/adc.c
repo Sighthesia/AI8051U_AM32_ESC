@@ -6,6 +6,9 @@ uint16_t xdata adc_dma_buffer[ADC_CHANNEL_NUM * ADC_STRIDE_WORDS] = {0};
 uint16_t ADC_raw_volts;
 uint16_t ADC_raw_current;
 uint8_t adc_layout_ok = 0;
+uint8_t ADC_timeouts = 0;   /* last conversion missed its completion flag */
+
+static uint16_t ADC_readChannel(uint8_t channel);
 
 /*
  * Voltage and current sensing.
@@ -34,12 +37,22 @@ void ADC_Init(void) {
 	gpio_mode_set(P1, GPIO_ModePin_0, GPIO_Mode_AIN);
 	gpio_mode_set(P0, GPIO_ModePin_6, GPIO_Mode_AIN);
 
-	ADC_POWER = 1;            //ADC POWER ON
-	delayMillis(5);           //ADC POWER-UP DELAY
-	RESFMT = 1;               //RESFMT(1):RIGHT-JUSTIFIED
+	/*
+	 * Whole-register access only. ADC_CONTR (0xBC) and ADCCFG (0xDE) are not
+	 * bit-addressable SFRs, so the header's sbit names for ADC_POWER/ADC_START/
+	 * ADC_FLAG/RESFMT are not guaranteed to reach the right bit; with them the
+	 * converter never started and both channels read a clean zero at 25.2 V.
+	 */
+	ADC_CONTR = 0x80u;              /* power on, channel 0, START=0 */
+	delayMillis(5);                 /* the manual asks for ~1 ms */
 
-	ADCCFG &= ~0x0f;		//SPEED(0)
-	ADCTIM = 0x38;			//CSSETUP(0), CSHOLD(1), SMPDUTY(24)
+	ADCCFG = (uint8_t)(0x20u | 0x00u);   /* RESFMT=1 right justified, SPEED=0 */
+	ADCTIM = 0x3Fu;                 /* CSSETUP 0, CSHOLD 1, SMPDUTY 31 (manual) */
+
+	/* Throw the first conversions away: the sample-and-hold needs a couple of
+	 * cycles to settle after the channel is selected. */
+	(void)ADC_readChannel(ADC_VBUS_CHANNEL_NUM);
+	(void)ADC_readChannel(ADC_CURRENT_CHANNEL_NUM);
 }
 
 /*
@@ -53,14 +66,17 @@ static uint16_t ADC_readChannel(uint8_t channel)
 {
 	uint16_t guard;
 
-	ADC_CONTR = (uint8_t)(0x80u | (channel & 0x0Fu));   /* POWER kept on, select */
-	ADC_START = 1;
+	ADC_CONTR = (uint8_t)(0x80u | (channel & 0x0Fu));   /* power on, channel, START=0 */
+	ADC_CONTR = (uint8_t)(ADC_CONTR | 0x40u);           /* ADC_START = 1 */
 	for (guard = 0u; guard < 200u; guard++) {
-		if (ADC_FLAG) {
+		if ((ADC_CONTR & 0x20u) != 0u) {                /* ADC_FLAG */
 			break;
 		}
 	}
-	ADC_FLAG = 0;
+	ADC_CONTR = (uint8_t)(ADC_CONTR & ~0x20u);          /* clear ADC_FLAG */
+	if (guard >= 200u && ADC_timeouts < 0xFFu) {
+		ADC_timeouts++;      /* sticky: a timeout is a fault, not a sample */
+	}
 
 	return (uint16_t)(((uint16_t)(ADC_RES & 0x0Fu) << 8) | (uint16_t)ADC_RESL);
 }

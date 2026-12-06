@@ -43,6 +43,7 @@ extern uint16_t ADC_raw_current;
 /* Set by ADC_DMA_Callback() when the slot/channel layout matches the target
  * mapping.  If it stays 0 the sampled values must not be trusted. */
 extern uint8_t adc_layout_ok;
+extern uint8_t ADC_timeouts;
 
 extern void ADC_Init(void);
 extern void ADC_DMA_Callback(void);

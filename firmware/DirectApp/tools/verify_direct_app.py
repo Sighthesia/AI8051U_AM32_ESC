@@ -591,6 +591,15 @@ def check_adc() -> None:
           re.search(r"ADC_readChannel\(ADC_VBUS_CHANNEL_NUM\)", c_code) is not None
           and re.search(r"ADC_readChannel\(ADC_CURRENT_CHANNEL_NUM\)", c_code) is not None,
           "channel numbers must come from targets.h, not from buffer offsets")
+    check("AC-06", "ADC_CONTR is driven with whole-register writes",
+          re.search(r"ADC_CONTR\s*=\s*\(uint8_t\)\(ADC_CONTR\s*\|\s*0x40u\)", c_code) is not None
+          and "ADC_START = 1" not in c_code and "ADC_POWER = 1" not in c_code,
+          "ADC_CONTR (0xBC) and ADCCFG (0xDE) are not bit-addressable, so the "
+          "header's sbit names do not reliably reach the bit and the converter "
+          "never starts")
+    check("AC-06", "a missed completion flag is counted",
+          "ADC_timeouts" in c_code and "ADC_timeouts++" in c_code,
+          "without a counter a stuck converter looks like a genuine 0 V input")
     check("AC-06", "the conversion spin is bounded",
           re.search(r"guard\s*<\s*\d+u", c_code) is not None,
           "an unbounded wait for ADC_FLAG would stall the 1 kHz path")

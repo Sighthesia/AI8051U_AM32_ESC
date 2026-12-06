@@ -302,7 +302,7 @@ linking...
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    FPCRW/AI8051U_32_TFPU
 
-Program Size: data=26.5 edata+hdata=1145 xdata=509 const=2744 code=19308
+Program Size: data=26.5 edata+hdata=1146 xdata=509 const=2749 code=19342
 creating hex file from ".\Objects\BenchRun\AI8051U_BenchRun"...
 ".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 164 Warning(s).
-Build Time Elapsed:  00:00:10
+Build Time Elapsed:  00:00:09

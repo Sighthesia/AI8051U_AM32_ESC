@@ -90,9 +90,9 @@
  {
   "variant": "escbus_p16_node3_tel_dma_high",
   "hex": "AI8051U_BenchRun_escbus_p16_node3_tel_dma_high.hex",
-  "code": "19308",
-  "bytes": 62061,
-  "sha256": "7a3fbcd5406233fc168d5eb99e9e1ed25308b2f6f81ff76530315eae1af62fc1",
+  "code": "19342",
+  "bytes": 62165,
+  "sha256": "e0e345de6a71b1eaa58d5dfbb0c53f734c171c70a54022ed3b08e271a5231d73",
   "description": "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node 3 -> motor 3, arm F, CW; TEL by UR1T_DMA; ADC_DMA cyclic scan on for voltage/current; bench duty ceiling 100%, no stall/desync/low-voltage protection"
  },
  {
