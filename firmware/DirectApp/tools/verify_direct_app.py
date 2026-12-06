@@ -606,6 +606,11 @@ def check_adc() -> None:
     check("AC-06", "a missed completion flag is counted",
           "ADC_timeouts" in c_code and "ADC_timeouts++" in c_code,
           "without a counter a stuck converter looks like a genuine 0 V input")
+    check("AC-06", "the first conversion after a channel switch is discarded",
+          re.search(r"\(void\)ADC_convertSelected\(\);", c_code) is not None,
+          "the sample-and-hold keeps the previous channel's charge; without the "
+          "discard, VBUS converted right after the 0 V current channel read 4.0 V "
+          "for a 25.2 V pack")
     check("AC-06", "the conversion spin is bounded",
           re.search(r"guard\s*<\s*\d+u", c_code) is not None,
           "an unbounded wait for ADC_FLAG would stall the 1 kHz path")

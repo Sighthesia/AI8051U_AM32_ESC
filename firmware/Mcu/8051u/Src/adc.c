@@ -50,8 +50,8 @@ void ADC_Init(void) {
 	ADCCFG = (uint8_t)(0x20u | 0x00u);   /* RESFMT=1 right justified, SPEED=0 */
 	ADCTIM = 0x3Fu;                 /* CSSETUP 0, CSHOLD 1, SMPDUTY 31 (manual) */
 
-	/* Throw the first conversions away: the sample-and-hold needs a couple of
-	 * cycles to settle after the channel is selected. */
+	/* Prime both channels once so the first real sample is not the first
+	 * conversion after a power-up channel change. */
 	(void)ADC_readChannel(ADC_VBUS_CHANNEL_NUM);
 	(void)ADC_readChannel(ADC_CURRENT_CHANNEL_NUM);
 }
@@ -59,15 +59,21 @@ void ADC_Init(void) {
 /*
  * One conversion on `channel`. Returns 0..4095.
  *
+ * The first conversion after the channel changes is discarded: the
+ * sample-and-hold capacitor still holds the previous channel's charge, and with
+ * the divider's ~4 kOhm source impedance the settle is visible in the result.
+ * Measured as 4.0 V reported for a 25.2 V pack when VBUS was converted straight
+ * after the current channel (0 V), while the same pin read correctly when
+ * converted after the internal reference.
+ *
  * The spin is bounded: with SMPDUTY 24 a conversion completes in a few
  * microseconds, and a missing flag must not turn into a stall in the 1 kHz
  * path. A timeout returns the value sampled so far.
  */
-uint16_t ADC_readChannel(uint8_t channel)
+static uint16_t ADC_convertSelected(void)
 {
 	uint16_t guard;
 
-	ADC_CONTR = (uint8_t)(0x80u | (channel & 0x0Fu));   /* power on, channel, START=0 */
 	ADC_CONTR = (uint8_t)(ADC_CONTR | 0x40u);           /* ADC_START = 1 */
 	for (guard = 0u; guard < 200u; guard++) {
 		if ((ADC_CONTR & 0x20u) != 0u) {                /* ADC_FLAG */
@@ -80,6 +86,13 @@ uint16_t ADC_readChannel(uint8_t channel)
 	}
 
 	return (uint16_t)(((uint16_t)(ADC_RES & 0x0Fu) << 8) | (uint16_t)ADC_RESL);
+}
+
+uint16_t ADC_readChannel(uint8_t channel)
+{
+	ADC_CONTR = (uint8_t)(0x80u | (channel & 0x0Fu));   /* power on, channel, START=0 */
+	(void)ADC_convertSelected();                        /* discard: wrong channel's charge */
+	return ADC_convertSelected();
 }
 
 void ADC_DMA_Callback(void)
