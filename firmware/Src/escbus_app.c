@@ -461,23 +461,48 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
     }
 #elif ESC_BUS_TEL_RAW_ADC
     /*
-     * Diagnostic payload: the numbers that say WHICH STAGE of the sampling path
-     * is dead, because "0 V" is what a working converter reads on an unpowered
-     * pin and also what a converter that never runs reads.
+     * Diagnostic payload: which ADC input actually sees a voltage.
      *
-     *   status = ADC_raw_volts        state  = adc_layout_ok
-     *   erpm   = ADC_raw_current      current= callback runs
-     *   voltage= battery_voltage      temp   = ADC_timeouts
-     *   duty   = PROCESS_ADC_FLAG     consumed = ADC_CONTR read back
+     * Every enabled analog channel is converted and the strongest one is
+     * reported, together with the internal 1.19 V reference on channel 15,
+     * which proves the converter itself independently of any pin. If the
+     * 3.14 V a 25.2 V pack should put on the divider shows up on a different
+     * channel than ADC_VBUS_CHANNEL_NUM, the netlist-to-header mapping is what
+     * is wrong, not the sampling.
+     *
+     *   status = strongest channel value   state = strongest channel number
+     *   erpm   = channel 15 (1.19 V bandgap)  current = callback runs
+     *   voltage= battery_voltage          temp  = ADC_timeouts
+     *   duty   = adc_layout_ok            consumed = ADC_CONTR read back
      */
-    tel->status = ADC_raw_volts;
-    tel->state = adc_layout_ok;
-    tel->erpm = ADC_raw_current;
-    tel->current = adc_callback_runs;
-    tel->voltage = battery_voltage;
-    tel->temp = (int8_t)ADC_timeouts;
-    tel->duty = PROCESS_ADC_FLAG;
-    tel->consumed = (uint16_t)ADC_CONTR;
+    {
+        uint8_t channel;
+        uint8_t best_channel = 0xFFu;
+        uint16_t best_value = 0u;
+        uint16_t bandgap;
+
+        for (channel = 0u; channel < 16u; channel++) {
+            uint16_t value = ADC_readChannel(channel);
+
+            if (channel == ADC_VBUS_CHANNEL_NUM || channel == ADC_CURRENT_CHANNEL_NUM) {
+                continue;   /* those two are reported through their own path */
+            }
+            if (value > best_value) {
+                best_value = value;
+                best_channel = channel;
+            }
+        }
+        bandgap = ADC_readChannel(15u);
+
+        tel->status = best_value;
+        tel->state = best_channel;
+        tel->erpm = bandgap;
+        tel->current = adc_callback_runs;
+        tel->voltage = battery_voltage;
+        tel->temp = (int8_t)ADC_timeouts;
+        tel->duty = adc_layout_ok;
+        tel->consumed = (uint16_t)ADC_CONTR;
+    }
 #endif
 }
 #endif

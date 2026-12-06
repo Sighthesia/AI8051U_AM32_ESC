@@ -9,7 +9,7 @@ uint8_t adc_layout_ok = 0;
 uint8_t ADC_timeouts = 0;   /* conversions that missed their completion flag */
 uint16_t adc_callback_runs = 0;   /* how often the sampling path ran at all */
 
-static uint16_t ADC_readChannel(uint8_t channel);
+uint16_t ADC_readChannel(uint8_t channel);
 
 /*
  * Voltage and current sensing.
@@ -63,7 +63,7 @@ void ADC_Init(void) {
  * microseconds, and a missing flag must not turn into a stall in the 1 kHz
  * path. A timeout returns the value sampled so far.
  */
-static uint16_t ADC_readChannel(uint8_t channel)
+uint16_t ADC_readChannel(uint8_t channel)
 {
 	uint16_t guard;
 

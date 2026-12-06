@@ -47,6 +47,9 @@ extern uint8_t ADC_timeouts;
 extern uint16_t adc_callback_runs;
 
 extern void ADC_Init(void);
+/* One explicit conversion on `channel` (0..15), 0..4095. Exposed so diagnostic
+ * builds can sweep every input instead of trusting the header's pin mapping. */
+extern uint16_t ADC_readChannel(uint8_t channel);
 extern void ADC_DMA_Callback(void);
 
 #endif // !ADC_H

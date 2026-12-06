@@ -58,9 +58,9 @@
  {
   "variant": "escbus_p16_node3_adc_probe",
   "hex": "AI8051U_BenchRun_escbus_p16_node3_adc_probe.hex",
-  "code": "19421",
-  "bytes": 62400,
-  "sha256": "4ee8d33521f66bd76856cc4294b0c6d4d5b1bb2c07d62cdb3418d1742b2c6f85",
+  "code": "19502",
+  "bytes": 62640,
+  "sha256": "fc508cf7c43c013289c206bb839d531b84afeed610d473a6c712c1ad6fa9789d",
   "description": "P1.6 RX, legacy CTRL with poll, Node 3; TEL payload carries RAW ADC numbers (status=raw volts, state=layout ok, erpm=raw current, current/voltage=slot channel words, consumed=avg word) - diagnostic only, not for data collection"
  },
  {
