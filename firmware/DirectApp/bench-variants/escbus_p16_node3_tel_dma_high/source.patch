@@ -1,69 +1,40 @@
 diff --git a/firmware/DirectApp/tools/verify_direct_app.py b/firmware/DirectApp/tools/verify_direct_app.py
-index 914bb58..f11ebca 100644
+index f11ebca..948cf79 100644
 --- a/firmware/DirectApp/tools/verify_direct_app.py
 +++ b/firmware/DirectApp/tools/verify_direct_app.py
-@@ -606,6 +606,11 @@ def check_adc() -> None:
-     check("AC-06", "a missed completion flag is counted",
-           "ADC_timeouts" in c_code and "ADC_timeouts++" in c_code,
-           "without a counter a stuck converter looks like a genuine 0 V input")
-+    check("AC-06", "the first conversion after a channel switch is discarded",
-+          re.search(r"\(void\)ADC_convertSelected\(\);", c_code) is not None,
-+          "the sample-and-hold keeps the previous channel's charge; without the "
-+          "discard, VBUS converted right after the 0 V current channel read 4.0 V "
-+          "for a 25.2 V pack")
-     check("AC-06", "the conversion spin is bounded",
-           re.search(r"guard\s*<\s*\d+u", c_code) is not None,
-           "an unbounded wait for ADC_FLAG would stall the 1 kHz path")
-diff --git a/firmware/Mcu/8051u/Src/adc.c b/firmware/Mcu/8051u/Src/adc.c
-index 607f9e2..723fbff 100644
---- a/firmware/Mcu/8051u/Src/adc.c
-+++ b/firmware/Mcu/8051u/Src/adc.c
-@@ -50,8 +50,8 @@ void ADC_Init(void) {
- 	ADCCFG = (uint8_t)(0x20u | 0x00u);   /* RESFMT=1 right justified, SPEED=0 */
- 	ADCTIM = 0x3Fu;                 /* CSSETUP 0, CSHOLD 1, SMPDUTY 31 (manual) */
- 
--	/* Throw the first conversions away: the sample-and-hold needs a couple of
--	 * cycles to settle after the channel is selected. */
-+	/* Prime both channels once so the first real sample is not the first
-+	 * conversion after a power-up channel change. */
- 	(void)ADC_readChannel(ADC_VBUS_CHANNEL_NUM);
- 	(void)ADC_readChannel(ADC_CURRENT_CHANNEL_NUM);
- }
-@@ -59,15 +59,21 @@ void ADC_Init(void) {
- /*
-  * One conversion on `channel`. Returns 0..4095.
-  *
-+ * The first conversion after the channel changes is discarded: the
-+ * sample-and-hold capacitor still holds the previous channel's charge, and with
-+ * the divider's ~4 kOhm source impedance the settle is visible in the result.
-+ * Measured as 4.0 V reported for a 25.2 V pack when VBUS was converted straight
-+ * after the current channel (0 V), while the same pin read correctly when
-+ * converted after the internal reference.
-+ *
-  * The spin is bounded: with SMPDUTY 24 a conversion completes in a few
-  * microseconds, and a missing flag must not turn into a stall in the 1 kHz
-  * path. A timeout returns the value sampled so far.
-  */
--uint16_t ADC_readChannel(uint8_t channel)
-+static uint16_t ADC_convertSelected(void)
- {
- 	uint16_t guard;
- 
--	ADC_CONTR = (uint8_t)(0x80u | (channel & 0x0Fu));   /* power on, channel, START=0 */
- 	ADC_CONTR = (uint8_t)(ADC_CONTR | 0x40u);           /* ADC_START = 1 */
- 	for (guard = 0u; guard < 200u; guard++) {
- 		if ((ADC_CONTR & 0x20u) != 0u) {                /* ADC_FLAG */
-@@ -82,6 +88,13 @@ uint16_t ADC_readChannel(uint8_t channel)
- 	return (uint16_t)(((uint16_t)(ADC_RES & 0x0Fu) << 8) | (uint16_t)ADC_RESL);
- }
- 
-+uint16_t ADC_readChannel(uint8_t channel)
-+{
-+	ADC_CONTR = (uint8_t)(0x80u | (channel & 0x0Fu));   /* power on, channel, START=0 */
-+	(void)ADC_convertSelected();                        /* discard: wrong channel's charge */
-+	return ADC_convertSelected();
-+}
-+
- void ADC_DMA_Callback(void)
- {
- 	if (adc_callback_runs < 0xFFFFu) {
+@@ -584,6 +584,11 @@ def check_adc() -> None:
+     # The DMA path is no longer used for sensing: single conversions replaced it
+     # after the averaging layout could not be matched against the bench readout.
+     main_code = code_of(read(MAIN_C))
++    check("AC-06", "ADC scaling widens to 32 bit before multiplying",
++          "int32_t)ADC_raw_volts * AVCC_MV" in main_code
++          and "int32_t)smoothed_raw_current * AVCC_MV" in main_code,
++          "C251's int is 16 bit: 2592 raw * 5080 mV is 13 million and wraps, which "
++          "reported 0.05 V for a 25.8 V pack")
+     check("AC-06", "voltage and current use the measured ADC reference",
+           re.search(r"ADC_raw_volts \* AVCC_MV / 4095", main_code) is not None
+           and re.search(r"smoothed_raw_current \* AVCC_MV / 41", main_code) is not None,
+diff --git a/firmware/Src/main.c b/firmware/Src/main.c
+index 4295f8c..646b2f1 100644
+--- a/firmware/Src/main.c
++++ b/firmware/Src/main.c
+@@ -2347,14 +2347,16 @@ if(zero_crosses < 5){
+ 	        degrees_celsius = converted_degrees;
+ #ifdef NXP
+             //MCXA has 16-bit ADC data
+-            battery_voltage = ((7 * battery_voltage) + ((ADC_raw_volts * AVCC_MV / 65535 * VOLTAGE_DIVIDER) / 100)) / 8;
++            battery_voltage = ((7 * (int32_t)battery_voltage) + (((int32_t)ADC_raw_volts * AVCC_MV / 65535 * VOLTAGE_DIVIDER) / 100)) / 8;
+             smoothed_raw_current = getSmoothedCurrent();
+             //Actual current is in 10mA, so 1 = 10mA
+             actual_current = (((smoothed_raw_current * 3300 / 65535) - CURRENT_OFFSET) * 100) / (MILLIVOLT_PER_AMP);
+ #else
+-            battery_voltage = ((7 * battery_voltage) + ((ADC_raw_volts * AVCC_MV / 4095 * VOLTAGE_DIVIDER) / 100)) >> 3;
++            /* C251 has a 16-bit int: 2592 raw * 5080 mV is 13 million and wraps,
++             * which reported 0.05 V for a 25.8 V pack. Widen before multiplying. */
++            battery_voltage = ((7 * (int32_t)battery_voltage) + (((int32_t)ADC_raw_volts * AVCC_MV / 4095 * VOLTAGE_DIVIDER) / 100)) >> 3;
+             smoothed_raw_current = getSmoothedCurrent();
+-            actual_current = ((smoothed_raw_current * AVCC_MV / 41) - (CURRENT_OFFSET * 100)) / (MILLIVOLT_PER_AMP);
++            actual_current = ((((int32_t)smoothed_raw_current * AVCC_MV / 41) - (CURRENT_OFFSET * 100))) / (MILLIVOLT_PER_AMP);
+ #endif
+             if (actual_current < 0) {
+                 actual_current = 0;

@@ -22,12 +22,12 @@ compiling main.c...
 ..\Src\main.c(2043): warning C140: 'MX_IWDG_Init' undefined; assuming 'extern int MX_IWDG_Init()'
 ..\Src\main.c(2056): warning C140: 'receiveDshotDma' undefined; assuming 'extern int receiveDshotDma()'
 ..\Src\main.c(2205): warning C208: '<<': shift factor out of range, truncated
-..\Src\main.c(2468): warning C138: expression with possibly no effect
-..\Src\main.c(2538): warning C209: 'constant': integral size mismatch
-..\Src\main.c(2562): warning C188: 'parameter 1': value truncated
-..\Src\main.c(2584): warning C322: 'DRONECAN_SUPPORT': unknown identifier
+..\Src\main.c(2470): warning C138: expression with possibly no effect
+..\Src\main.c(2540): warning C209: 'constant': integral size mismatch
+..\Src\main.c(2564): warning C188: 'parameter 1': value truncated
+..\Src\main.c(2586): warning C322: 'DRONECAN_SUPPORT': unknown identifier
 ..\Src\main.c(1904): warning C47: 'i': unreferenced local variable
-..\Src\main.c(2644): warning C138: expression with possibly no effect
+..\Src\main.c(2646): warning C138: expression with possibly no effect
 compiling direct_app.c...
 ..\Src\direct_app.c(97): warning C46: storage class 'register' ignored
 ..\Src\direct_app.c(151): warning C177: unreachable code
@@ -302,7 +302,7 @@ linking...
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    FPCRW/AI8051U_32_TFPU
 
-Program Size: data=26.5 edata+hdata=1148 xdata=509 const=2755 code=19364
+Program Size: data=26.5 edata+hdata=1148 xdata=509 const=2755 code=19375
 creating hex file from ".\Objects\BenchRun\AI8051U_BenchRun"...
 ".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 164 Warning(s).
 Build Time Elapsed:  00:00:09

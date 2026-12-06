@@ -584,6 +584,11 @@ def check_adc() -> None:
     # The DMA path is no longer used for sensing: single conversions replaced it
     # after the averaging layout could not be matched against the bench readout.
     main_code = code_of(read(MAIN_C))
+    check("AC-06", "ADC scaling widens to 32 bit before multiplying",
+          "int32_t)ADC_raw_volts * AVCC_MV" in main_code
+          and "int32_t)smoothed_raw_current * AVCC_MV" in main_code,
+          "C251's int is 16 bit: 2592 raw * 5080 mV is 13 million and wraps, which "
+          "reported 0.05 V for a 25.8 V pack")
     check("AC-06", "voltage and current use the measured ADC reference",
           re.search(r"ADC_raw_volts \* AVCC_MV / 4095", main_code) is not None
           and re.search(r"smoothed_raw_current \* AVCC_MV / 41", main_code) is not None,
