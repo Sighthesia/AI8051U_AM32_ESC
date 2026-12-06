@@ -881,6 +881,10 @@ def check_escbus() -> None:
                   pos_last_seq >= 0 and pos_crc > pos_last_seq,
                   "computing CRC first makes every frame fail the receiver's CRC")
 
+        check("E-07", "erpm is converted to the documented eRPM/100",
+              "e_rpm / 10u" in app_c,
+              "the field is a uint16: multiplying instead of dividing saturates "
+              "it at 65535 and 20 % throttle then reports 936000 rpm")
         # TEL 只在 poll 命中时发（文档 §9.3），且必须检查上一帧已发完。
         check("E-07", "TEL is only sent when CTRL.poll selects this node",
               re.search(r"escbusCtrl\.poll\s*==\s*escbusAppAddress\(\)", app_c)

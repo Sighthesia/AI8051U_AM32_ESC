@@ -391,7 +391,11 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
     if (stepper_sine) {
         tel->erpm = e_rpm;
     } else {
-        tel->erpm = (uint16_t)(e_rpm * 10u);
+        /* eRPM/10 to the protocol's eRPM/100 is a division. This read *10 for
+         * months: at 20 % throttle the field saturated at 65535 (a uint16) and
+         * the flight controller reported 936000 rpm for a motor turning about
+         * 9000, so every point above a few thousand rpm was unusable. */
+        tel->erpm = (uint16_t)(e_rpm / 10u);
     }
 
     /* current 单位：实际电流（1 = 10 mA）。am32 已经把 actual_current

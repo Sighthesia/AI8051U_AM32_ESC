@@ -1,4 +1,4 @@
-L251 LINKER/LOCATER V4.66.93.0                                                          12/06/2026  17:04:30  PAGE 1
+L251 LINKER/LOCATER V4.66.93.0                                                          12/06/2026  17:42:03  PAGE 1
 
 
 L251 LINKER/LOCATER V4.66.93.0, INVOKED BY:
@@ -67,7 +67,7 @@ INPUT MODULES INCLUDED:
   ..\Mcu\8051u\Lib\AI8051U_32_MDU32.LIB (AI8051U_32_MDU32)
          COMMENT TYPE 0: A251 V4.69.13.0
   ..\Mcu\8051u\Lib\AI8051U_32_TFPU.LIB (AI8051U_32_TFPU)
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 2
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 2
 
 
          COMMENT TYPE 0: A251 V4.69.13.0
@@ -135,7 +135,7 @@ START     STOP      LENGTH    ALIGN  RELOC    MEMORY CLASS   SEGMENT NAME
 000497H   00FFFFH   00FB69H   ---    ---      **GAP**
 010000H   010107H   000108H   BYTE   INSEG    XDATA          ?XD?ADC
 010108H   010187H   000080H   BYTE   INSEG    XDATA          ?XD?INPUT
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 3
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 3
 
 
 010188H   0101CAH   000043H   BYTE   INSEG    XDATA          ?XD?UART
@@ -203,7 +203,7 @@ FF3859H   FF38B9H   000061H   BYTE   INSEG    CODE           ?PR?GETSMOOTHEDCURR
 FF38BAH   FF3917H   00005EH   BYTE   INSEG    CODE           ?PR?DIRECTAPPINIT?_?DIRECT_APP
 FF3918H   FF3971H   00005AH   BYTE   INSEG    CODE           ?PR?PLAYINPUTTUNE2?_?SOUNDS
 FF3972H   FF39C8H   000057H   BYTE   INSEG    CODE           ?PR?PLAYINPUTTUNE?_?SOUNDS
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 4
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 4
 
 
 FF39C9H   FF3A1FH   000057H   BYTE   INSEG    CODE           ?PR?ESCBUSAPPENTERTIMEOUT?_?ESCBUS_APP
@@ -271,7 +271,7 @@ FF4689H   FF46AAH   000022H   BYTE   INSEG    CODE           ?PR?RESETINPUTCAPTU
 FF46ABH   FF46CBH   000021H   BYTE   INSEG    CODE           ?PR?DIRECTAPPFAULTPINASSERTED?_?DIRECT_APP
 FF46CCH   FF46ECH   000021H   BYTE   INSEG    CODE           ?PR?TMR1_INIT?_?PERIPHERALS
 FF46EDH   FF470DH   000021H   BYTE   INSEG    CODE           ?PR?TWOCHANNELREVERSE?_?PHASEOUTS
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 5
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 5
 
 
 FF470EH   FF472DH   000020H   BYTE   INSEG    CODE           ?PR?ESCBUSUARTRXOVERFLOW?_?UART
@@ -339,7 +339,7 @@ FF4B1EH   FF4B23H   000006H   BYTE   UNIT     CODE           ?PR?FPCRR?AI8051U_3
 FF4B24H   FF4B29H   000006H   BYTE   UNIT     CODE           ?PR?FPCRW?AI8051U_32_TFPU
 FF4B2AH   FF4B2EH   000005H   BYTE   INSEG    CODE           ?PR?ESCBUSAPPFRAMESOK?_?ESCBUS_APP
 FF4B2FH   FF4B33H   000005H   BYTE   INSEG    CODE           ?PR?ESCBUSAPPFRAMESBADCRC?_?ESCBUS_APP
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 6
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 6
 
 
 FF4B34H   FF4B38H   000005H   BYTE   INSEG    CODE           ?PR?ESCBUSAPPFRAMESSELF?_?ESCBUS_APP
@@ -407,7 +407,7 @@ TMR0_RELOAD?_/mcu                             ----- -----  ----- -----
 
 *** NEW ROOT ********************************
 
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 7
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 7
 
 
 TMR4_ISR?_/stc8051u_it                        ----- -----  ----- -----
@@ -475,7 +475,7 @@ directAppMotorEnablePermitted?_/direct_a+     ----- -----  ----- -----
 escbusAppArmingToneStart?_/escbus_app         ----- -----  ----- -----
   +--> escbus_tone_start?_/escbus_app
 
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 8
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 8
 
 
 escbus_tone_start?_/escbus_app                ----- -----  ----- -----
@@ -543,7 +543,7 @@ escbus_ring_push?_/uart                       ----- -----  ----- -----
 
 *** NEW ROOT ********************************
 
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 9
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 9
 
 
 ?C_C51STARTUP                                 ----- -----  ----- -----
@@ -611,7 +611,7 @@ directAppGatePinsLow?_/direct_app             ----- -----  ----- -----
 directAppFaultPinAsserted?_/direct_app        ----- -----  ----- -----
 
 initAfterJump?_/am32_221_contract             ----- -----  ----- -----
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 10
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 10
 
 
 
@@ -679,7 +679,7 @@ ADC_convertSelected?_/adc                     ----- -----  ----- -----
 
 EXIT3_Init?_/peripherals                      ----- -----  ----- -----
 
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 11
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 11
 
 
 enableCorePeripherals?_/am32_221_contrac+     ----- -----  ----- -----
@@ -747,7 +747,7 @@ directAppSafeIdleLoop?_/direct_app            ----- -----  ----- -----
   +--> delayMicros?_/functions
 
 IWDG_Init?_/peripherals                       ----- -----  ----- -----
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 12
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 12
 
 
 
@@ -815,7 +815,7 @@ receiveDshotDma?_/main                        ----- -----  ----- -----
 escbusAppInit?_/escbus_app                    ----- -----  ----- -----
   +--> escbus_rx_reset?_/escbus
   +--> escbus_tx_reset?_/escbus_tx
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 13
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 13
 
 
   +--> escbus_tx_dma_init?_/escbus_tx
@@ -883,7 +883,7 @@ escbusAppApplyCtrl?_/escbus_app               ----- -----  ----- -----
 
 ULIDIV/AI8051U_32_MDU32                       ----- -----  ----- -----
 
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 14
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 14
 
 
 setInput?_/input                              ----- -----  ----- -----
@@ -951,7 +951,7 @@ escbusAppBuildTel?_/escbus_app                ----- -----  ----- -----
   +--> CASTF/AI8051U_32_TFPU
 
 escbus_build_tel?_/escbus_tx                  ----- -----  ----- -----
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 15
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 15
 
 
   +--> escbus_encode_tel?_/escbus_tx
@@ -1019,7 +1019,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4B5DH   CODE     ---       ?C?FPSUB
       00FF31AAH   CODE     ---       ?C?INITEDATA
       00FF54C2H   HCONST   WORD      ?C?INITEDATA_END
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 16
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 16
 
 
       00FF31D3H   CODE     ---       ?C?INITHDATA
@@ -1087,7 +1087,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000002F4H   EDATA    BYTE      changeover_step
       00FF4411H   CODE     ---       checkServo?_
       00FF45F2H   CODE     ---       checkUshot?_
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 17
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 17
 
 
 *SFR* 000000EAH   DATA     BYTE      CKCON
@@ -1155,7 +1155,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
 *SFR* 000000E7H.6 DATA     BIT       DISFLT
       00010108H   XDATA    ---       dma_buffer
 *SFR* 000000EDH   DATA     BYTE      DMAIR
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 18
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 18
 
 
       00000020H.6 BIT      BIT       do_once_sinemode
@@ -1223,7 +1223,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF44E1H   CODE     ---       escbusUartISR?_
       00FF470EH   CODE     ---       escbusUartRxOverflow?_
       00FF4A89H   CODE     ---       escbusUartRxRead?_
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 19
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 19
 
 
       00FF4880H   CODE     ---       escbusUartRxStart?_
@@ -1291,7 +1291,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00000301H   EDATA    WORD      last_average_interval
       00000370H   EDATA    BYTE      last_command
       00000311H   EDATA    WORD      last_commutation_interval
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 20
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 20
 
 
       00000120H   EDATA    BYTE      last_dshot_command
@@ -1359,7 +1359,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
 *SFR* 000000C0H.1 DATA     BIT       P41
 *SFR* 000000B4H   DATA     BYTE      P4M0
 *SFR* 000000B3H   DATA     BYTE      P4M1
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 21
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 21
 
 
 *SFR* 000000C8H   DATA     BYTE      P5
@@ -1427,7 +1427,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00000128H   EDATA    ---       readings
       00000344H   EDATA    ---       receiveDmaBuffer
       00FF4B92H   CODE     ---       receiveDshotDma?_
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 22
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 22
 
 
 *SFR* 00000098H.4 DATA     BIT       REN
@@ -1495,7 +1495,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
 *SFR* 000000EFH.1 DATA     BIT       T3IF
 *SFR* 000000D5H   DATA     BYTE      T3L
 *SFR* 000000DDH.3 DATA     BIT       T3R
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 23
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 23
 
 
 *SFR* 000000D2H   DATA     BYTE      T4H
@@ -1563,7 +1563,7 @@ PUBLIC SYMBOLS OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000000C2H   EDATA    INT       use_current_limit_adjust
       00000021H.5 BIT      BIT       USE_HALL_SENSOR
       00000028H   EDATA    BYTE      use_speed_control_loop
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 24
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 24
 
 
       00000021H.0 BIT      BIT       ushot
@@ -1631,7 +1631,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000000C4H   PUBLIC    EDATA    BYTE      degrees_celsius
       000000C5H   PUBLIC    EDATA    FLOAT     stall_protection_adjust
       000000C9H   PUBLIC    EDATA    WORD      stall_protect_target_interval
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 25
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 25
 
 
       000000CBH   PUBLIC    EDATA    WORD      telem_ms_count
@@ -1699,7 +1699,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF5671H   PUBLIC    HCONST   BYTE      numReadings
       000000FFH   SFRSYM    DATA     BYTE      RSTCFG
       000000FDH   SFRSYM    DATA     BYTE      S4CON
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 26
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 26
 
 
       000000F8H   SFRSYM    DATA     BYTE      P7
@@ -1767,7 +1767,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF3894H   LINE      CODE     ---       #837
       00FF38A5H   LINE      CODE     ---       #838
       00FF38AAH   LINE      CODE     ---       #839
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 27
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 27
 
 
       00FF38AAH   LINE      CODE     ---       #840
@@ -1835,7 +1835,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF33ACH   BLOCK     CODE     ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 28
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 28
 
 
       00FF33ACH   LINE      CODE     ---       #981
@@ -1903,7 +1903,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF0F9BH   LINE      CODE     ---       #1456
       00FF0FA5H   LINE      CODE     ---       #1457
       00FF0FAFH   LINE      CODE     ---       #1458
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 29
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 29
 
 
       00FF0FB9H   LINE      CODE     ---       #1459
@@ -1971,7 +1971,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF1108H   LINE      CODE     ---       #1574
       00FF1110H   LINE      CODE     ---       #1575
       00FF1110H   LINE      CODE     ---       #1577
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 30
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 30
 
 
       00FF111CH   LINE      CODE     ---       #1579
@@ -2039,7 +2039,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF12F0H   LINE      CODE     ---       #1660
       00FF12F5H   LINE      CODE     ---       #1661
       00FF12F5H   LINE      CODE     ---       #1662
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 31
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 31
 
 
       00FF12FBH   LINE      CODE     ---       #1663
@@ -2107,7 +2107,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF1EEAH   LINE      CODE     ---       #1755
       00FF1EF0H   LINE      CODE     ---       #1756
       00FF1EF8H   LINE      CODE     ---       #1757
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 32
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 32
 
 
       00FF1EF8H   LINE      CODE     ---       #1758
@@ -2175,7 +2175,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF08ADH   LINE      CODE     ---       #1962
       00FF08ADH   LINE      CODE     ---       #1963
       00FF08B5H   LINE      CODE     ---       #1964
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 33
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 33
 
 
       00FF08BBH   LINE      CODE     ---       #1965
@@ -2243,7 +2243,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF0A54H   LINE      CODE     ---       #2208
       00FF0A59H   LINE      CODE     ---       #2209
       00FF0A59H   LINE      CODE     ---       #2214
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 34
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 34
 
 
       00FF0A6BH   LINE      CODE     ---       #2215
@@ -2311,7 +2311,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF0C42H   LINE      CODE     ---       #2384
       00FF0C48H   LINE      CODE     ---       #2385
       00FF0C4BH   LINE      CODE     ---       #2386
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 35
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 35
 
 
       00FF0C51H   LINE      CODE     ---       #2387
@@ -2379,7 +2379,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF0E7FH   LINE      CODE     ---       #2527
       00FF0E89H   LINE      CODE     ---       #2528
       00FF0E8FH   LINE      CODE     ---       #2529
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 36
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 36
 
 
       00FF0E97H   LINE      CODE     ---       #2530
@@ -2447,7 +2447,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
 
       00FF4B8CH   BLOCK     CODE     ---       LVL=0
       00FF4B8CH   LINE      CODE     ---       #2646
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 37
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 37
 
 
       ---         BLOCKEND  ---      ---       LVL=0
@@ -2515,7 +2515,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000000B0H   SFRSYM    DATA     BYTE      P3
       000000AFH   SFRSYM    DATA     BYTE      IE2
       000000ACH   SFRSYM    DATA     BYTE      S3CON
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 38
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 38
 
 
       000000ABH   SFRSYM    DATA     BYTE      WKTCH
@@ -2583,7 +2583,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF40FCH   LINE      CODE     ---       #58
       00FF40FEH   LINE      CODE     ---       #59
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 39
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 39
 
 
 
@@ -2651,7 +2651,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
 
       00FF3B61H   BLOCK     CODE     ---       LVL=0
       00FF3B61H   LINE      CODE     ---       #163
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 40
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 40
 
 
       00FF3B61H   LINE      CODE     ---       #165
@@ -2719,7 +2719,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000000E6H   SFRSYM    DATA     BYTE      CMPCR1
       000000DFH   SFRSYM    DATA     BYTE      IP3
       000000DEH   SFRSYM    DATA     BYTE      ADCCFG
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 41
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 41
 
 
       000000DDH   SFRSYM    DATA     BYTE      T4T3M
@@ -2787,7 +2787,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4B9EH   LINE      CODE     ---       #92
       00FF4B9EH   LINE      CODE     ---       #94
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 42
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 42
 
 
 
@@ -2855,7 +2855,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00000090H   SFRSYM    DATA     BYTE      P1
       0000008FH   SFRSYM    DATA     BYTE      INTCLKO
       0000008EH   SFRSYM    DATA     BYTE      AUXR
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 43
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 43
 
 
       00000089H   SFRSYM    DATA     BYTE      TMOD
@@ -2923,7 +2923,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4742H   LINE      CODE     ---       #373
       00FF4744H   LINE      CODE     ---       #374
       00FF474AH   LINE      CODE     ---       #376
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 44
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 44
 
 
       00FF474CH   LINE      CODE     ---       #377
@@ -2991,7 +2991,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF1E24H   LINE      CODE     ---       #454
       00FF1E29H   LINE      CODE     ---       #455
       00FF1E2FH   LINE      CODE     ---       #456
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 45
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 45
 
 
       00FF1E35H   LINE      CODE     ---       #460
@@ -3059,7 +3059,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF487FH   LINE      CODE     ---       #629
       00FF487FH   LINE      CODE     ---       #643
       00FF487FH   LINE      CODE     ---       #645
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 46
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 46
 
 
       00FF487FH   LINE      CODE     ---       #650
@@ -3127,7 +3127,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
 
       00FF3ECCH   BLOCK     CODE     ---       LVL=0
       DR28        REGSYM    ---      LONG      x
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 47
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 47
 
 
       DR24        REGSYM    ---      LONG      in_min
@@ -3195,7 +3195,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF3E1AH   LINE      CODE     ---       #69
       00FF3E1DH   LINE      CODE     ---       #70
       00FF3E24H   LINE      CODE     ---       #71
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 48
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 48
 
 
       00FF3E27H   LINE      CODE     ---       #72
@@ -3263,7 +3263,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4959H   PUBLIC    CODE     ---       UN_PWMB_Init?_
       00FF478AH   PUBLIC    CODE     ---       servoDmaBuffer?_
       00FF1984H   PUBLIC    CODE     ---       computeServoInput?_
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 49
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 49
 
 
       00FF4411H   PUBLIC    CODE     ---       checkServo?_
@@ -3331,7 +3331,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4959H   LINE      CODE     ---       #20
       00FF4959H   LINE      CODE     ---       #21
       00FF495DH   LINE      CODE     ---       #31
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 50
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 50
 
 
       00FF4962H   LINE      CODE     ---       #32
@@ -3399,7 +3399,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF1B3CH   LINE      CODE     ---       #113
       00FF1B42H   LINE      CODE     ---       #114
       00FF1B48H   LINE      CODE     ---       #115
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 51
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 51
 
 
       00FF1B48H   LINE      CODE     ---       #117
@@ -3467,7 +3467,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000000C0H   SFRSYM    DATA     BYTE      P4
       000000BFH   SFRSYM    DATA     BYTE      P_SW4
       000000BCH   SFRSYM    DATA     BYTE      ADC_CONTR
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 52
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 52
 
 
       000000BBH   SFRSYM    DATA     BYTE      P_SW3
@@ -3535,7 +3535,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF3DC9H   LINE      CODE     ---       #41
       00FF3DD0H   LINE      CODE     ---       #42
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 53
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 53
 
 
 
@@ -3603,7 +3603,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF3849H   LINE      CODE     ---       #104
       00FF384FH   LINE      CODE     ---       #105
       00FF384FH   LINE      CODE     ---       #107
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 54
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 54
 
 
       00FF3856H   LINE      CODE     ---       #108
@@ -3671,7 +3671,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF392EH   LINE      CODE     ---       #165
       00FF3934H   LINE      CODE     ---       #166
       00FF393BH   LINE      CODE     ---       #167
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 55
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 55
 
 
       00FF3942H   LINE      CODE     ---       #168
@@ -3739,7 +3739,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF3D49H   LINE      CODE     ---       #225
       ---         BLOCKEND  ---      ---       LVL=0
 
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 56
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 56
 
 
       00FF3692H   BLOCK     CODE     ---       LVL=0
@@ -3807,7 +3807,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       0000009DH   SFRSYM    DATA     BYTE      IRCBAND
       0000009AH   SFRSYM    DATA     BYTE      S2CON
       00000098H   SFRSYM    DATA     BYTE      SCON
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 57
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 57
 
 
       00000097H   SFRSYM    DATA     BYTE      AUXR2
@@ -3875,7 +3875,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4A38H   PUBLIC    CODE     ---       ushotDmaBuffer?_
       00FF1718H   PUBLIC    CODE     ---       computeUshotDMA?_
       00FF45F2H   PUBLIC    CODE     ---       checkUshot?_
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 58
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 58
 
 
       00000022H.3 PUBLIC    BIT      BIT       EDT_ARM_ENABLE
@@ -3943,7 +3943,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4899H   LINE      CODE     ---       #22
       00FF4899H   LINE      CODE     ---       #24
       00FF48AFH   LINE      CODE     ---       #42
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 59
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 59
 
 
       ---         BLOCKEND  ---      ---       LVL=0
@@ -4011,7 +4011,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF1850H   LINE      CODE     ---       #108
       00FF1859H   LINE      CODE     ---       #109
       00FF1861H   LINE      CODE     ---       #110
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 60
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 60
 
 
       00FF1866H   LINE      CODE     ---       #111
@@ -4079,7 +4079,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       REG=1       REGSYM    ---      ---       PWMB
       00FF45F2H   LINE      CODE     ---       #186
       00FF45F2H   LINE      CODE     ---       #187
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 61
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 61
 
 
       00FF45F6H   LINE      CODE     ---       #188
@@ -4147,7 +4147,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00000089H   SFRSYM    DATA     BYTE      TMOD
       00000088H   SFRSYM    DATA     BYTE      TCON
       00000087H   SFRSYM    DATA     BYTE      PCON
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 62
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 62
 
 
       00000080H   SFRSYM    DATA     BYTE      P0
@@ -4215,7 +4215,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       FFFFFFFEH   STKSYM    ---      BYTE      len
       ---         BLOCKEND  ---      ---       LVL=1
       00FF2376H   LINE      CODE     ---       #109
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 63
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 63
 
 
       00FF2382H   LINE      CODE     ---       #111
@@ -4283,7 +4283,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF2191H   LINE      CODE     ---       #191
       00FF219FH   LINE      CODE     ---       #192
       00FF21ACH   LINE      CODE     ---       #193
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 64
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 64
 
 
       00FF21B5H   LINE      CODE     ---       #194
@@ -4351,7 +4351,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       REG=6       REGSYM    ---      ---       payload
       R7          REGSYM    ---      BYTE      len
       REG=7       REGSYM    ---      ---       out
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 65
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 65
 
 
       00FF329CH   BLOCK     CODE     NEAR LAB  LVL=1
@@ -4419,7 +4419,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4304H   LINE      CODE     ---       #329
       ---         BLOCKEND  ---      ---       LVL=0
 
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 66
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 66
 
 
       00FF25C1H   BLOCK     CODE     ---       LVL=0
@@ -4487,7 +4487,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF2DE8H   LINE      CODE     ---       #397
       00FF2DEEH   LINE      CODE     ---       #398
       00FF2DEEH   LINE      CODE     ---       #399
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 67
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 67
 
 
       00FF2DF0H   LINE      CODE     ---       #400
@@ -4555,7 +4555,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000000C1H   SFRSYM    DATA     BYTE      WDT_CONTR
       000000C0H   SFRSYM    DATA     BYTE      P4
       000000BFH   SFRSYM    DATA     BYTE      P_SW4
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 68
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 68
 
 
       000000BCH   SFRSYM    DATA     BYTE      ADC_CONTR
@@ -4623,7 +4623,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4A6FH   LINE      CODE     ---       #20
       00FF4A71H   LINE      CODE     ---       #22
       00FF4A76H   LINE      CODE     ---       #23
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 69
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 69
 
 
       00FF4A7BH   LINE      CODE     ---       #24
@@ -4691,7 +4691,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF3768H   LINE      CODE     ---       #132
       00FF376BH   LINE      CODE     ---       #133
       00FF3771H   LINE      CODE     ---       #134
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 70
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 70
 
 
       00FF3775H   LINE      CODE     ---       #135
@@ -4759,7 +4759,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF2C26H   LINE      CODE     ---       #240
       00FF2C2AH   LINE      CODE     ---       #242
       00FF2C2DH   LINE      CODE     ---       #243
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 71
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 71
 
 
       00FF2C31H   LINE      CODE     ---       #244
@@ -4827,7 +4827,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF200DH   LINE      CODE     ---       #354
       00FF2020H   LINE      CODE     ---       #355
       00FF2023H   LINE      CODE     ---       #356
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 72
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 72
 
 
       00FF2023H   LINE      CODE     ---       #357
@@ -4856,57 +4856,57 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF2072H   LINE      CODE     ---       #391
       00FF2078H   LINE      CODE     ---       #392
       00FF207CH   LINE      CODE     ---       #393
-      00FF207EH   LINE      CODE     ---       #394
-      00FF208CH   LINE      CODE     ---       #395
+      00FF207EH   LINE      CODE     ---       #398
       00FF208CH   LINE      CODE     ---       #399
-      00FF20A2H   LINE      CODE     ---       #402
-      00FF20AAH   LINE      CODE     ---       #404
-      00FF20B2H   LINE      CODE     ---       #407
-      00FF20BCH   LINE      CODE     ---       #408
-      00FF20BDH   LINE      CODE     ---       #409
-      00FF20C5H   LINE      CODE     ---       #410
-      00FF20CBH   LINE      CODE     ---       #411
-      00FF20CDH   LINE      CODE     ---       #412
-      00FF20DFH   LINE      CODE     ---       #413
-      00FF20DFH   LINE      CODE     ---       #416
-      00FF20ECH   LINE      CODE     ---       #417
-      00FF20EEH   LINE      CODE     ---       #418
-      00FF20FFH   LINE      CODE     ---       #419
-      00FF2103H   LINE      CODE     ---       #420
-      00FF2105H   LINE      CODE     ---       #421
-      00FF210EH   LINE      CODE     ---       #422
-      00FF210EH   LINE      CODE     ---       #424
-      00FF2116H   LINE      CODE     ---       #485
+      00FF208CH   LINE      CODE     ---       #403
+      00FF20A2H   LINE      CODE     ---       #406
+      00FF20AAH   LINE      CODE     ---       #408
+      00FF20B2H   LINE      CODE     ---       #411
+      00FF20BCH   LINE      CODE     ---       #412
+      00FF20BDH   LINE      CODE     ---       #413
+      00FF20C5H   LINE      CODE     ---       #414
+      00FF20CBH   LINE      CODE     ---       #415
+      00FF20CDH   LINE      CODE     ---       #416
+      00FF20DFH   LINE      CODE     ---       #417
+      00FF20DFH   LINE      CODE     ---       #420
+      00FF20ECH   LINE      CODE     ---       #421
+      00FF20EEH   LINE      CODE     ---       #422
+      00FF20FFH   LINE      CODE     ---       #423
+      00FF2103H   LINE      CODE     ---       #424
+      00FF2105H   LINE      CODE     ---       #425
+      00FF210EH   LINE      CODE     ---       #426
+      00FF210EH   LINE      CODE     ---       #428
+      00FF2116H   LINE      CODE     ---       #489
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF3531H   BLOCK     CODE     ---       LVL=0
-      00FF3531H   LINE      CODE     ---       #491
-      00FF3531H   LINE      CODE     ---       #496
-      00FF353CH   LINE      CODE     ---       #538
-      00FF3542H   LINE      CODE     ---       #539
-      00FF3542H   LINE      CODE     ---       #540
+      00FF3531H   LINE      CODE     ---       #495
+      00FF3531H   LINE      CODE     ---       #500
+      00FF353CH   LINE      CODE     ---       #542
+      00FF3542H   LINE      CODE     ---       #543
       00FF3542H   LINE      CODE     ---       #544
-      00FF354CH   LINE      CODE     ---       #545
-      00FF3552H   LINE      CODE     ---       #546
-      00FF3556H   LINE      CODE     ---       #547
-      00FF355BH   LINE      CODE     ---       #548
-      00FF355BH   LINE      CODE     ---       #550
-      00FF3564H   LINE      CODE     ---       #551
-      00FF356BH   LINE      CODE     ---       #552
-      00FF3571H   LINE      CODE     ---       #553
-      00FF3579H   LINE      CODE     ---       #554
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 73
+      00FF3542H   LINE      CODE     ---       #548
+      00FF354CH   LINE      CODE     ---       #549
+      00FF3552H   LINE      CODE     ---       #550
+      00FF3556H   LINE      CODE     ---       #551
+      00FF355BH   LINE      CODE     ---       #552
+      00FF355BH   LINE      CODE     ---       #554
+      00FF3564H   LINE      CODE     ---       #555
+      00FF356BH   LINE      CODE     ---       #556
+      00FF3571H   LINE      CODE     ---       #557
+      00FF3579H   LINE      CODE     ---       #558
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 73
 
 
-      00FF3579H   LINE      CODE     ---       #557
-      00FF3583H   LINE      CODE     ---       #558
-      00FF3589H   LINE      CODE     ---       #559
-      00FF3589H   LINE      CODE     ---       #560
-      00FF3599H   LINE      CODE     ---       #561
-      00FF359CH   LINE      CODE     ---       #562
+      00FF3579H   LINE      CODE     ---       #561
+      00FF3583H   LINE      CODE     ---       #562
+      00FF3589H   LINE      CODE     ---       #563
+      00FF3589H   LINE      CODE     ---       #564
+      00FF3599H   LINE      CODE     ---       #565
       00FF359CH   LINE      CODE     ---       #566
-      00FF35A2H   LINE      CODE     ---       #567
-      00FF35A8H   LINE      CODE     ---       #568
+      00FF359CH   LINE      CODE     ---       #570
+      00FF35A2H   LINE      CODE     ---       #571
+      00FF35A8H   LINE      CODE     ---       #572
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF2A4AH   BLOCK     CODE     ---       LVL=0
@@ -4919,76 +4919,76 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       FFFFFFE9H   STKSYM    ---      ---       tel
       ---         BLOCKEND  ---      ---       LVL=2
       ---         BLOCKEND  ---      ---       LVL=1
-      00FF2A4AH   LINE      CODE     ---       #573
-      00FF2A50H   LINE      CODE     ---       #574
-      00FF2A50H   LINE      CODE     ---       #584
-      00FF2A59H   LINE      CODE     ---       #585
-      00FF2A59H   LINE      CODE     ---       #586
-      00FF2A59H   LINE      CODE     ---       #587
-      00FF2A63H   LINE      CODE     ---       #588
-      00FF2A68H   LINE      CODE     ---       #589
-      00FF2A72H   LINE      CODE     ---       #593
-      00FF2A79H   LINE      CODE     ---       #595
-      00FF2A7CH   LINE      CODE     ---       #596
-      00FF2A7CH   LINE      CODE     ---       #597
-      00FF2A7FH   LINE      CODE     ---       #598
-      00FF2A8DH   LINE      CODE     ---       #599
-      00FF2A8DH   LINE      CODE     ---       #600
-      00FF2A8DH   LINE      CODE     ---       #611
-      00FF2AB0H   LINE      CODE     ---       #615
-      00FF2AB7H   LINE      CODE     ---       #616
-      00FF2ABAH   LINE      CODE     ---       #617
-      00FF2AC3H   LINE      CODE     ---       #618
-      00FF2ACDH   LINE      CODE     ---       #622
-      00FF2AE3H   LINE      CODE     ---       #623
-      00FF2AE3H   LINE      CODE     ---       #625
-      00FF2AECH   LINE      CODE     ---       #626
-      00FF2B0AH   LINE      CODE     ---       #628
-      00FF2B15H   LINE      CODE     ---       #629
-      00FF2B15H   LINE      CODE     ---       #632
-      00FF2B15H   LINE      CODE     ---       #634
-      00FF2B1CH   LINE      CODE     ---       #635
+      00FF2A4AH   LINE      CODE     ---       #577
+      00FF2A50H   LINE      CODE     ---       #578
+      00FF2A50H   LINE      CODE     ---       #588
+      00FF2A59H   LINE      CODE     ---       #589
+      00FF2A59H   LINE      CODE     ---       #590
+      00FF2A59H   LINE      CODE     ---       #591
+      00FF2A63H   LINE      CODE     ---       #592
+      00FF2A68H   LINE      CODE     ---       #593
+      00FF2A72H   LINE      CODE     ---       #597
+      00FF2A79H   LINE      CODE     ---       #599
+      00FF2A7CH   LINE      CODE     ---       #600
+      00FF2A7CH   LINE      CODE     ---       #601
+      00FF2A7FH   LINE      CODE     ---       #602
+      00FF2A8DH   LINE      CODE     ---       #603
+      00FF2A8DH   LINE      CODE     ---       #604
+      00FF2A8DH   LINE      CODE     ---       #615
+      00FF2AB0H   LINE      CODE     ---       #619
+      00FF2AB7H   LINE      CODE     ---       #620
+      00FF2ABAH   LINE      CODE     ---       #621
+      00FF2AC3H   LINE      CODE     ---       #622
+      00FF2ACDH   LINE      CODE     ---       #626
+      00FF2AE3H   LINE      CODE     ---       #627
+      00FF2AE3H   LINE      CODE     ---       #629
+      00FF2AECH   LINE      CODE     ---       #630
+      00FF2B0AH   LINE      CODE     ---       #632
+      00FF2B15H   LINE      CODE     ---       #633
+      00FF2B15H   LINE      CODE     ---       #636
+      00FF2B15H   LINE      CODE     ---       #638
+      00FF2B1CH   LINE      CODE     ---       #639
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF4BA7H   BLOCK     CODE     ---       LVL=0
-      00FF4BA7H   LINE      CODE     ---       #641
-      00FF4BA7H   LINE      CODE     ---       #642
-      00FF4BA9H   LINE      CODE     ---       #643
+      00FF4BA7H   LINE      CODE     ---       #645
+      00FF4BA7H   LINE      CODE     ---       #646
+      00FF4BA9H   LINE      CODE     ---       #647
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF00A6H   BLOCK     CODE     ---       LVL=0
-      00FF00A6H   LINE      CODE     ---       #645
-      00FF00A6H   LINE      CODE     ---       #647
-      00FF00AAH   LINE      CODE     ---       #648
+      00FF00A6H   LINE      CODE     ---       #649
+      00FF00A6H   LINE      CODE     ---       #651
+      00FF00AAH   LINE      CODE     ---       #652
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF4B2AH   BLOCK     CODE     ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 74
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 74
 
 
-      00FF4B2AH   LINE      CODE     ---       #650
-      00FF4B2AH   LINE      CODE     ---       #655
-      00FF4B2EH   LINE      CODE     ---       #657
+      00FF4B2AH   LINE      CODE     ---       #654
+      00FF4B2AH   LINE      CODE     ---       #659
+      00FF4B2EH   LINE      CODE     ---       #661
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF4B2FH   BLOCK     CODE     ---       LVL=0
-      00FF4B2FH   LINE      CODE     ---       #659
-      00FF4B2FH   LINE      CODE     ---       #664
-      00FF4B33H   LINE      CODE     ---       #666
+      00FF4B2FH   LINE      CODE     ---       #663
+      00FF4B2FH   LINE      CODE     ---       #668
+      00FF4B33H   LINE      CODE     ---       #670
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF4B34H   BLOCK     CODE     ---       LVL=0
-      00FF4B34H   LINE      CODE     ---       #668
-      00FF4B34H   LINE      CODE     ---       #676
-      00FF4B38H   LINE      CODE     ---       #678
+      00FF4B34H   LINE      CODE     ---       #672
+      00FF4B34H   LINE      CODE     ---       #680
+      00FF4B38H   LINE      CODE     ---       #682
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF4B39H   BLOCK     CODE     ---       LVL=0
-      00FF4B39H   LINE      CODE     ---       #679
+      00FF4B39H   LINE      CODE     ---       #683
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF4B3EH   BLOCK     CODE     ---       LVL=0
-      00FF4B3EH   LINE      CODE     ---       #680
+      00FF4B3EH   LINE      CODE     ---       #684
       ---         BLOCKEND  ---      ---       LVL=0
 
       ---         MODULE    ---      ---       escbus_tx
@@ -5031,7 +5031,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000000B0H   SFRSYM    DATA     BYTE      P3
       000000AFH   SFRSYM    DATA     BYTE      IE2
       000000ACH   SFRSYM    DATA     BYTE      S3CON
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 75
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 75
 
 
       000000ABH   SFRSYM    DATA     BYTE      WKTCH
@@ -5099,7 +5099,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4037H   LINE      CODE     ---       #72
       00FF403EH   LINE      CODE     ---       #73
       00FF4043H   LINE      CODE     ---       #74
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 76
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 76
 
 
       00FF4047H   LINE      CODE     ---       #75
@@ -5167,7 +5167,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF35C6H   LINE      CODE     ---       #152
       00FF35C6H   LINE      CODE     ---       #153
       00FF35CEH   LINE      CODE     ---       #154
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 77
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 77
 
 
       00FF35D3H   LINE      CODE     ---       #155
@@ -5235,7 +5235,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF3129H   LINE      CODE     ---       #236
       00FF312CH   LINE      CODE     ---       #237
       00FF312CH   LINE      CODE     ---       #241
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 78
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 78
 
 
       00FF3135H   LINE      CODE     ---       #242
@@ -5303,7 +5303,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00000087H   SFRSYM    DATA     BYTE      PCON
       00000080H   SFRSYM    DATA     BYTE      P0
 
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 79
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 79
 
 
       00FF00A2H   BLOCK     CODE     ---       LVL=0
@@ -5371,7 +5371,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000000EEH   SFRSYM    DATA     BYTE      IP3H
       000000E8H   SFRSYM    DATA     BYTE      P6
       000000E7H   SFRSYM    DATA     BYTE      CMPCR2
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 80
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 80
 
 
       000000E6H   SFRSYM    DATA     BYTE      CMPCR1
@@ -5439,7 +5439,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00000282H   PUBLIC    EDATA    INT       servo_low_threshold
       00000284H   PUBLIC    EDATA    INT       servo_high_threshold
       00000286H   PUBLIC    EDATA    INT       servo_neutral
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 81
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 81
 
 
       00000288H   PUBLIC    EDATA    BYTE      servo_dead_band
@@ -5507,7 +5507,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF000EH   BLOCK     CODE     ---       LVL=0
       WR6         REGSYM    ---      WORD      timeout
       00FF000EH   LINE      CODE     ---       #66
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 82
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 82
 
 
       00FF000EH   LINE      CODE     ---       #67
@@ -5575,7 +5575,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF2743H   LINE      CODE     ---       #137
       00FF2744H   LINE      CODE     ---       #138
       00FF2745H   LINE      CODE     ---       #140
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 83
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 83
 
 
       00FF274AH   LINE      CODE     ---       #141
@@ -5643,7 +5643,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF14FAH   LINE      CODE     ---       #223
       00FF14FCH   LINE      CODE     ---       #224
       00FF1501H   LINE      CODE     ---       #225
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 84
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 84
 
 
       00FF1501H   LINE      CODE     ---       #227
@@ -5711,7 +5711,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF1680H   LINE      CODE     ---       #330
       00FF1682H   LINE      CODE     ---       #331
       00FF1684H   LINE      CODE     ---       #332
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 85
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 85
 
 
       00FF1684H   LINE      CODE     ---       #333
@@ -5779,7 +5779,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00000321H   PUBLIC    EDATA    WORD      average_signal_pulse
       00000323H   PUBLIC    EDATA    WORD      zero_input_count
       00000325H   PUBLIC    EDATA    INT       newinput
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 86
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 86
 
 
       00000327H   PUBLIC    EDATA    INT       adjusted_input
@@ -5847,7 +5847,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF2F94H   BLOCK     CODE     ---       LVL=0
       00FF2F94H   LINE      CODE     ---       #44
       00FF2F94H   LINE      CODE     ---       #46
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 87
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 87
 
 
       00FF2F97H   LINE      CODE     ---       #47
@@ -5915,7 +5915,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF287BH   LINE      CODE     ---       #112
       00FF2881H   LINE      CODE     ---       #113
       00FF2884H   LINE      CODE     ---       #114
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 88
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 88
 
 
       00FF2887H   LINE      CODE     ---       #115
@@ -5983,7 +5983,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF02B3H   LINE      CODE     ---       #182
       00FF02B5H   LINE      CODE     ---       #183
       00FF02B7H   LINE      CODE     ---       #184
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 89
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 89
 
 
       00FF02BFH   LINE      CODE     ---       #185
@@ -6051,7 +6051,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF04D5H   LINE      CODE     ---       #264
       00FF04DEH   LINE      CODE     ---       #265
       00FF052CH   LINE      CODE     ---       #268
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 90
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 90
 
 
       00FF0536H   LINE      CODE     ---       #269
@@ -6119,7 +6119,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF068DH   LINE      CODE     ---       #350
       00FF0693H   LINE      CODE     ---       #351
       00FF0699H   LINE      CODE     ---       #352
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 91
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 91
 
 
       00FF069BH   LINE      CODE     ---       #353
@@ -6187,7 +6187,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF0819H   LINE      CODE     ---       #429
       00FF0819H   LINE      CODE     ---       #432
       00FF082CH   LINE      CODE     ---       #433
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 92
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 92
 
 
       00FF084EH   LINE      CODE     ---       #434
@@ -6255,7 +6255,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000000E6H.1 SFRSYM    DATA     BIT       CMPOE
       000000E6H.4 SFRSYM    DATA     BIT       NIE
       000000E6H.5 SFRSYM    DATA     BIT       PIE
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 93
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 93
 
 
       000000E6H.7 SFRSYM    DATA     BIT       CMPEN
@@ -6323,7 +6323,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00000088H.4 SFRSYM    DATA     BIT       TR0
       00000088H.5 SFRSYM    DATA     BIT       TF0
       00000088H.6 SFRSYM    DATA     BIT       TR1
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 94
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 94
 
 
       00000088H.7 SFRSYM    DATA     BIT       TF1
@@ -6391,7 +6391,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF309FH   LINE      CODE     ---       #136
       00FF30ADH   LINE      CODE     ---       #137
       00FF30BBH   LINE      CODE     ---       #138
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 95
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 95
 
 
       00FF30C9H   LINE      CODE     ---       #139
@@ -6459,7 +6459,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF2A20H   LINE      CODE     ---       #251
       00FF2A24H   LINE      CODE     ---       #252
       00FF2A28H   LINE      CODE     ---       #257
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 96
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 96
 
 
       00FF2A2EH   LINE      CODE     ---       #258
@@ -6527,7 +6527,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF49FDH   LINE      CODE     ---       #301
       00FF49FFH   LINE      CODE     ---       #302
       00FF49FFH   LINE      CODE     ---       #303
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 97
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 97
 
 
       00FF4A03H   LINE      CODE     ---       #304
@@ -6595,7 +6595,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4863H   LINE      CODE     ---       #361
       00FF4866H   LINE      CODE     ---       #362
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 98
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 98
 
 
 
@@ -6663,7 +6663,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000000C7H   SFRSYM    DATA     BYTE      IAP_CONTR
       000000C1H   SFRSYM    DATA     BYTE      WDT_CONTR
       000000C0H   SFRSYM    DATA     BYTE      P4
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 99
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 99
 
 
       000000BFH   SFRSYM    DATA     BYTE      P_SW4
@@ -6731,7 +6731,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF434CH   LINE      CODE     ---       #51
       00FF4352H   LINE      CODE     ---       #52
       00FF435EH   LINE      CODE     ---       #53
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 100
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 100
 
 
       ---         BLOCKEND  ---      ---       LVL=0
@@ -6799,7 +6799,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4270H   LINE      CODE     ---       #115
       00FF427DH   LINE      CODE     ---       #116
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 101
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 101
 
 
 
@@ -6867,7 +6867,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4707H   LINE      CODE     ---       #176
       00FF470DH   LINE      CODE     ---       #177
       ---         BLOCKEND  ---      ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 102
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 102
 
 
 
@@ -6935,7 +6935,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00000080H   SFRSYM    DATA     BYTE      P0
 
       00FF4466H   BLOCK     CODE     ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 103
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 103
 
 
       00FF4466H   LINE      CODE     ---       #34
@@ -7003,7 +7003,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       000000BAH   SFRSYM    DATA     BYTE      P_SW2
       000000B8H   SFRSYM    DATA     BYTE      IP
       000000B7H   SFRSYM    DATA     BYTE      IPH
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 104
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 104
 
 
       000000B6H   SFRSYM    DATA     BYTE      IP2H
@@ -7071,7 +7071,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       WR8         REGSYM    ---      WORD      time
       00FF49AEH   LINE      CODE     ---       #37
       00FF49B0H   LINE      CODE     ---       #38
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 105
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 105
 
 
       00FF49B6H   LINE      CODE     ---       #39
@@ -7139,7 +7139,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       0000009AH   SFRSYM    DATA     BYTE      S2CON
       00000098H   SFRSYM    DATA     BYTE      SCON
       00000097H   SFRSYM    DATA     BYTE      AUXR2
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 106
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 106
 
 
       00000094H   SFRSYM    DATA     BYTE      P0M0
@@ -7207,7 +7207,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00FF4BAEH   PUBLIC    CODE     ---       putchar
       00FF3FF0H   PUBLIC    CODE     ---       UART1_Init?_
       00FF4880H   PUBLIC    CODE     ---       escbusUartRxStart?_
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 107
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 107
 
 
       00FF470EH   PUBLIC    CODE     ---       escbusUartRxOverflow?_
@@ -7275,7 +7275,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00010188H   SYMBOL    XDATA    ---       escbusUartRing
 
       00FF4A96H   BLOCK     CODE     ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 108
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 108
 
 
       REG=0       REGSYM    ---      ---       ring
@@ -7343,7 +7343,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF4A89H   BLOCK     CODE     ---       LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 109
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 109
 
 
       REG=0       REGSYM    ---      ---       byte
@@ -7411,7 +7411,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
 
       00FF4AEEH   BLOCK     CODE     NEAR LAB  LVL=0
       00FF4AEEH   LINE      CODE     ---       #30
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 110
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 110
 
 
       00FF4AF0H   LINE      CODE     ---       #31
@@ -7479,7 +7479,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       00000025H   SYMBOL    NUMBER   ---       DMA_FPLST
       0000001EH   SYMBOL    NUMBER   ---       DMA_FPMUL
       0000002DH   SYMBOL    NUMBER   ---       DMA_FPSIN
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 111
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 111
 
 
       00000020H   SYMBOL    NUMBER   ---       DMA_FPSQRT
@@ -7547,7 +7547,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF4B6DH   BLOCK     CODE     NEAR LAB  LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 112
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 112
 
 
       00FF4B6DH   LINE      CODE     ---       #174
@@ -7615,7 +7615,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
       ---         BLOCKEND  ---      ---       LVL=0
 
       00FF4B1EH   BLOCK     CODE     NEAR LAB  LVL=0
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 113
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 113
 
 
       00FF4B1EH   LINE      CODE     ---       #312
@@ -7683,7 +7683,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    makeTelemPackage?_/kiss_telemetry
 
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 114
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 114
 
 
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
@@ -7751,7 +7751,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
 
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    phaseCB?_/phaseouts
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 115
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 115
 
 
 
@@ -7819,7 +7819,7 @@ SYMBOL TABLE OF MODULE:  .\Objects\BenchRun\AI8051U_BenchRun (main)
     NAME:    FCASTC/AI8051U_32_TFPU
 
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
-L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:04:30  PAGE 116
+L251 LINKER/LOCATER V4.66.93.0                                                        12/06/2026  17:42:03  PAGE 116
 
 
     NAME:    FCLEX/AI8051U_32_TFPU
