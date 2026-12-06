@@ -461,36 +461,26 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
     }
 #elif ESC_BUS_TEL_RAW_ADC
     /*
-     * Whole-converter dump: eight channels per frame, two frames, one byte each
-     * (value >> 4). Enough resolution to find a 2.5 V divider against a 0 V pin.
+     * Context comparison: the value the main-loop sampler derived, next to a
+     * fresh conversion taken here in the telemetry builder. If the two disagree
+     * for the same pin, the sampling context is the fault, not the pin.
      *
-     *   status  = frame index (0 = CH0..7, 1 = CH8..15)
-     *   state   = channel 15 (1.19 V reference) >> 4   -> AVcc
-     *   erpm    = sampling callback runs
-     *   current = CH[0+8f] | CH[1+8f] << 8
-     *   voltage = CH[2+8f] | CH[3+8f] << 8
-     *   consumed= CH[4+8f] | CH[5+8f] << 8
-     *   temp    = CH[6+8f]      duty = CH[7+8f]
+     *   status  = ADC_raw_volts        (production sampler)
+     *   state   = ADC_timeouts
+     *   erpm    = ADC_readChannel(VBUS) now
+     *   current = adc_callback_runs
+     *   voltage = battery_voltage      (main.c derivation)
+     *   temp    = ADC_CONTR | duty = PROCESS_ADC_FLAG
+     *   consumed= ADC_readChannel(CURRENT) now
      */
-    {
-        static uint8_t sweep_frame;
-        uint8_t values[8];
-        uint8_t index;
-        const uint8_t base = (sweep_frame & 1u) ? 8u : 0u;
-
-        for (index = 0u; index < 8u; index++) {
-            values[index] = (uint8_t)(ADC_readChannel((uint8_t)(base + index)) >> 4);
-        }
-        tel->status = base;
-        tel->state = (uint8_t)(ADC_readChannel(15u) >> 4);
-        tel->erpm = adc_callback_runs;
-        tel->current = (uint16_t)((uint16_t)values[0] | ((uint16_t)values[1] << 8));
-        tel->voltage = (uint16_t)((uint16_t)values[2] | ((uint16_t)values[3] << 8));
-        tel->consumed = (uint16_t)((uint16_t)values[4] | ((uint16_t)values[5] << 8));
-        tel->temp = (int8_t)values[6];
-        tel->duty = values[7];
-        sweep_frame++;
-    }
+    tel->status = ADC_raw_volts;
+    tel->state = ADC_timeouts;
+    tel->erpm = ADC_readChannel(ADC_VBUS_CHANNEL_NUM);
+    tel->current = adc_callback_runs;
+    tel->voltage = battery_voltage;
+    tel->temp = (int8_t)ADC_CONTR;
+    tel->duty = PROCESS_ADC_FLAG;
+    tel->consumed = ADC_readChannel(ADC_CURRENT_CHANNEL_NUM);
 #endif
 }
 #endif
