@@ -581,23 +581,19 @@ def check_adc() -> None:
           n is not None and stride == n + 2 and channels == 2,
           "ADC_TRANS_NUM=%s ADC_STRIDE_WORDS=%s ADC_CHANNEL_NUM=%s" % (n, stride, channels))
 
-    cfg2 = re.search(r"DMA_ADC_CFG2\s*=\s*(0x[0-9a-fA-F]+|\d+)\s*;", c_code)
-    cfg2_value = int(cfg2.group(1), 0) if cfg2 else None
-    check("AC-06", "DMA_ADC_CFG2 conversion count matches ADC_TRANS_NUM",
-          cfg2_value is not None and n is not None and CVTIMESEL[cfg2_value & 0x0F] == n,
-          "CFG2=%s -> %s conversions, ADC_TRANS_NUM=%s"
-          % (hex(cfg2_value) if cfg2_value is not None else "?",
-             CVTIMESEL[cfg2_value & 0x0F] if cfg2_value is not None else "?", n))
-
-    check("AC-06", "CHSW registers use the target channel macros",
-          re.search(r"DMA_ADC_CHSW0\s*=\s*[^;]*VOLTAGE_ADC_CHANNEL", c_code) is not None
-          and re.search(r"DMA_ADC_CHSW1\s*=\s*[^;]*CURRENT_ADC_CHANNEL", c_code) is not None)
-
-    check("AC-06", "averaged value read from the last word of the slot",
-          "ADC_CH_AVG_WORD" in c_code and "Average of the conversions" in h_text
-          or "ADC_CH_AVG_WORD" in c_code)
-    check("AC-06", "buffer sized ADC_CHANNEL_NUM * ADC_STRIDE_WORDS",
-          re.search(r"adc_dma_buffer\[\s*ADC_CHANNEL_NUM\s*\*\s*ADC_STRIDE_WORDS\s*\]", c_code) is not None)
+    # The DMA path is no longer used for sensing: single conversions replaced it
+    # after the averaging layout could not be matched against the bench readout.
+    check("AC-06", "sensing does not start the ADC DMA",
+          "DMA_ADC_CR" not in c_code,
+          "the averaging layout could not be decoded from the bench dump; a start "
+          "here would revive a path nothing reads")
+    check("AC-06", "each channel is converted explicitly",
+          re.search(r"ADC_readChannel\(ADC_VBUS_CHANNEL_NUM\)", c_code) is not None
+          and re.search(r"ADC_readChannel\(ADC_CURRENT_CHANNEL_NUM\)", c_code) is not None,
+          "channel numbers must come from targets.h, not from buffer offsets")
+    check("AC-06", "the conversion spin is bounded",
+          re.search(r"guard\s*<\s*\d+u", c_code) is not None,
+          "an unbounded wait for ADC_FLAG would stall the 1 kHz path")
 
     targets_text = read(TARGETS)
     v_idx = macro_int(targets_text, "VOLTAGE_ADC_INDEX") or 0
@@ -606,8 +602,11 @@ def check_adc() -> None:
     check("AC-06", "read indices stay inside the buffer",
           n is not None and channels is not None and (highest + 1) * (n + 2) <= channels * (n + 2))
 
-    check("AC-06", "runtime slot self check present",
-          "adc_layout_ok" in c_code and "ADC_CH_NUM" in c_code
+    # With single conversions there is no slot order to self-check; what matters
+    # is that a value wider than the converter is rejected instead of being fed
+    # to the voltage cut-off and the current limit.
+    check("AC-06", "a sample outside the 12 bit range is rejected",
+          "adc_layout_ok" in c_code and "4095" in c_code
           and "ADC_VBUS_CHANNEL_NUM" in c_code and "ADC_CURRENT_CHANNEL_NUM" in c_code)
     check("AC-06", "Direct App safe idle does not consume unverified ADC values",
           "ADC_raw_volts" not in code_of(read(DIRECT_C))
@@ -1995,18 +1994,9 @@ def check_dma() -> None:
 
     adc_text = read(ADC_C)
     adc_code = code_of(adc_text)
-    check("AC-06", "ADC DMA start is gated by DIRECT_APP_ADC_ENABLE",
-          re.search(r"#if\s+DIRECT_APP_ADC_ENABLE", adc_code) is not None
-          and "DMA_ADC_CR" in adc_code,
-          "a start that is not gated runs in every image")
-    check("AC-06", "ADC averages are read in the DMA's byte order",
-          "adcAverageOf" in adc_code and "((raw & 0x00FFu) << 8)" in adc_code,
-          "manual 33.4.10 stores each average high byte first; a plain uint16_t "
-          "read swaps it and a stopped motor then reports hundreds of amps")
-    check("AC-06", "ADC DMA scans continuously instead of relying on a re-trigger",
-          re.search(r"DMA_ADC_AMTH\s*=\s*0xFF", adc_code) is not None
-          and re.search(r"DMA_ADC_AMT\s*=\s*0xFF", adc_code) is not None,
-          "Activate_ADC_DMA() has no caller, so a finite scan count freezes the buffer")
+    check("AC-06", "ADC sensing is gated by DIRECT_APP_ADC_ENABLE",
+          re.search(r"#if\s+DIRECT_APP_ADC_ENABLE", periph_code) is not None,
+          "sensing a sensor nobody calibrated must not be the default")
 
     ushot_text = read(USHOT_C)
     ushot_code = code_of(ushot_text)

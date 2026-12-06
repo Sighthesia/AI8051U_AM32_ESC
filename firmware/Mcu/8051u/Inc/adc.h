@@ -46,6 +46,5 @@ extern uint8_t adc_layout_ok;
 
 extern void ADC_Init(void);
 extern void ADC_DMA_Callback(void);
-extern void Activate_ADC_DMA(void);
 
 #endif // !ADC_H
