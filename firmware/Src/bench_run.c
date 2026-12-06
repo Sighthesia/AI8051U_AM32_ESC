@@ -192,6 +192,12 @@ static int32_t benchStartThrottle(void)
 #define DIRECT_APP_BENCH_ALLOW_OVER_10PCT 0
 #endif
 
+/* Full-travel opt-in: ceiling up to 2000 (100 %) and throttle up to 2047.
+ * Only meaningful together with DIRECT_APP_BENCH_ALLOW_OVER_10PCT. */
+#ifndef DIRECT_APP_BENCH_ALLOW_HIGH_SPEED
+#define DIRECT_APP_BENCH_ALLOW_HIGH_SPEED 0
+#endif
+
 #if !DIRECT_APP_BENCH_ALLOW_OVER_10PCT
 #if DIRECT_APP_BENCH_THROTTLE < 47 || DIRECT_APP_BENCH_THROTTLE > 247
 #error "DIRECT_APP_BENCH_THROTTLE must stay within 47..247 (0..10 % travel) unless DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1"
@@ -203,11 +209,25 @@ static int32_t benchStartThrottle(void)
 /* 20 % travel is 423: map(423, 47, 2047, 30, 2000) = 400/2000.  The hard stop
  * is 20 %, not "whatever": the bench supply is the only protection on this
  * board and the prop-less 12N14P motor already draws ~0.4 A at 10 %. */
+#if !DIRECT_APP_BENCH_ALLOW_HIGH_SPEED
 #if DIRECT_APP_BENCH_THROTTLE < 47 || DIRECT_APP_BENCH_THROTTLE > 430
-#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..430 (0..20 % travel)"
+#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..430 (0..20 % travel); full travel needs DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1"
 #endif
 #if BENCH_DUTY_CEILING > 400
-#error "BENCH_DUTY_CEILING must stay <= 400 (20 %)"
+#error "BENCH_DUTY_CEILING must stay <= 400 (20 %); full travel needs DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1"
+#endif
+#else
+/* Third and last opt-in: the whole 0..100 % travel, for measuring the motor at
+ * full throttle.  Nothing else changes - the stall, desync and low-voltage
+ * protections stay off in a bench build, so the supply's current limit is the
+ * only thing standing between a mistake and a burnt winding.  A bench image
+ * with this enabled is never a flight image. */
+#if DIRECT_APP_BENCH_THROTTLE < 47 || DIRECT_APP_BENCH_THROTTLE > 2047
+#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..2047 (0..100 % travel)"
+#endif
+#if BENCH_DUTY_CEILING > 2000
+#error "BENCH_DUTY_CEILING must stay <= 2000 (100 %)"
+#endif
 #endif
 #endif
 

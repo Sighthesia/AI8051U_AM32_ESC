@@ -72,6 +72,14 @@
   "description": "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node 3 -> motor 3, arm F, CW; TEL sent by UR1T_DMA (484 us, answered only when polled); 10% cap"
  },
  {
+  "variant": "escbus_p16_node3_tel_dma_high",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_tel_dma_high.hex",
+  "code": "19373",
+  "bytes": 62243,
+  "sha256": "bb0514b7426bdcf0d597e8fe438c88c0629e45876b0adfdcc9fc877b33cc5eb2",
+  "description": "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node 3 -> motor 3, arm F, CW; TEL by UR1T_DMA; bench duty ceiling 100% for full-throttle measurement, no stall/desync/low-voltage protection"
+ },
+ {
   "variant": "escbus_p16_node4_compact",
   "hex": "AI8051U_BenchRun_escbus_p16_node4_compact.hex",
   "code": "18670",

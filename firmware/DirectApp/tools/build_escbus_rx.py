@@ -119,6 +119,27 @@ def node_tel_dma_route(node):
             "polled); 10%% cap" % (node, node, arm, spin))
 
 
+def node_tel_dma_high_route(node):
+    """(name, defines, description) for one node image with full throttle travel.
+
+    Same wire contract and DMA sender as node_tel_dma_route, but the bench duty
+    ceiling is opened to 100 % so the motor can be measured at full throttle
+    instead of only at the commutation floor.  A bench build keeps its stall,
+    desync and low-voltage protections off, so the current-limited supply is the
+    only thing between a mistake and a burnt winding: this image never flies.
+    """
+    if node not in NODE_ROUTES:
+        raise ValueError("node must be in 1..6")
+    arm, spin = NODE_ROUTES[node]
+    return ("escbus_p16_node%d_tel_dma_high" % node,
+            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,"
+            "DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,"
+            "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000" % node,
+            "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node %d -> motor %d, "
+            "arm %s, %s; TEL by UR1T_DMA; bench duty ceiling 100%% for full-throttle "
+            "measurement, no stall/desync/low-voltage protection" % (node, node, arm, spin))
+
+
 def main(argv):
     force = None
     route = "pin16"
@@ -127,14 +148,23 @@ def main(argv):
     node_options = {"--node%d" % address: address for address in NODE_ROUTES}
     tel_options = {"--node%d-tel" % address: address for address in NODE_ROUTES}
     tel_dma_options = {"--node%d-tel-dma" % address: address for address in NODE_ROUTES}
+    tel_dma_high_options = {"--node%d-tel-dma-high" % address: address for address in NODE_ROUTES}
     tel = False
     tel_dma = False
+    tel_dma_high = False
     for arg in argv:
         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
             if selected:
                 print("select exactly one route")
                 return 2
             route = arg[2:]
+            selected = True
+        elif arg in tel_dma_high_options:
+            if selected:
+                print("select exactly one route")
+                return 2
+            node = tel_dma_high_options[arg]
+            tel_dma_high = True
             selected = True
         elif arg in tel_dma_options:
             if selected:
@@ -164,13 +194,15 @@ def main(argv):
         else:
             print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|"
                   "--pin16-v3-compact|--node1..--node6|--node1-tel..--node6-tel|"
-                  "--node1-tel-dma..--node6-tel-dma] [--force-archive=<variant>]")
+                  "--node1-tel-dma..--node6-tel-dma|--node1-tel-dma-high.."
+                  "--node6-tel-dma-high] [--force-archive=<variant>]")
             return 2
 
     if node is not None:
         try:
             name, define, description = (
-                node_tel_dma_route(node) if tel_dma
+                node_tel_dma_high_route(node) if tel_dma_high
+                else node_tel_dma_route(node) if tel_dma
                 else node_tel_route(node) if tel
                 else node_route(node))
         except ValueError as exc:

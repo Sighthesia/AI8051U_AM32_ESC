@@ -1,0 +1,120 @@
+diff --git a/firmware/DirectApp/tools/build_escbus_rx.py b/firmware/DirectApp/tools/build_escbus_rx.py
+index b4187f3..25fec62 100644
+--- a/firmware/DirectApp/tools/build_escbus_rx.py
++++ b/firmware/DirectApp/tools/build_escbus_rx.py
+@@ -119,6 +119,27 @@ def node_tel_dma_route(node):
+             "polled); 10%% cap" % (node, node, arm, spin))
+ 
+ 
++def node_tel_dma_high_route(node):
++    """(name, defines, description) for one node image with full throttle travel.
++
++    Same wire contract and DMA sender as node_tel_dma_route, but the bench duty
++    ceiling is opened to 100 % so the motor can be measured at full throttle
++    instead of only at the commutation floor.  A bench build keeps its stall,
++    desync and low-voltage protections off, so the current-limited supply is the
++    only thing between a mistake and a burnt winding: this image never flies.
++    """
++    if node not in NODE_ROUTES:
++        raise ValueError("node must be in 1..6")
++    arm, spin = NODE_ROUTES[node]
++    return ("escbus_p16_node%d_tel_dma_high" % node,
++            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,"
++            "DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,"
++            "DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000" % node,
++            "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node %d -> motor %d, "
++            "arm %s, %s; TEL by UR1T_DMA; bench duty ceiling 100%% for full-throttle "
++            "measurement, no stall/desync/low-voltage protection" % (node, node, arm, spin))
++
++
+ def main(argv):
+     force = None
+     route = "pin16"
+@@ -127,8 +148,10 @@ def main(argv):
+     node_options = {"--node%d" % address: address for address in NODE_ROUTES}
+     tel_options = {"--node%d-tel" % address: address for address in NODE_ROUTES}
+     tel_dma_options = {"--node%d-tel-dma" % address: address for address in NODE_ROUTES}
++    tel_dma_high_options = {"--node%d-tel-dma-high" % address: address for address in NODE_ROUTES}
+     tel = False
+     tel_dma = False
++    tel_dma_high = False
+     for arg in argv:
+         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
+             if selected:
+@@ -136,6 +159,13 @@ def main(argv):
+                 return 2
+             route = arg[2:]
+             selected = True
++        elif arg in tel_dma_high_options:
++            if selected:
++                print("select exactly one route")
++                return 2
++            node = tel_dma_high_options[arg]
++            tel_dma_high = True
++            selected = True
+         elif arg in tel_dma_options:
+             if selected:
+                 print("select exactly one route")
+@@ -164,13 +194,15 @@ def main(argv):
+         else:
+             print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|"
+                   "--pin16-v3-compact|--node1..--node6|--node1-tel..--node6-tel|"
+-                  "--node1-tel-dma..--node6-tel-dma] [--force-archive=<variant>]")
++                  "--node1-tel-dma..--node6-tel-dma|--node1-tel-dma-high.."
++                  "--node6-tel-dma-high] [--force-archive=<variant>]")
+             return 2
+ 
+     if node is not None:
+         try:
+             name, define, description = (
+-                node_tel_dma_route(node) if tel_dma
++                node_tel_dma_high_route(node) if tel_dma_high
++                else node_tel_dma_route(node) if tel_dma
+                 else node_tel_route(node) if tel
+                 else node_route(node))
+         except ValueError as exc:
+diff --git a/firmware/Src/bench_run.c b/firmware/Src/bench_run.c
+index 8807ba2..567d6c7 100644
+--- a/firmware/Src/bench_run.c
++++ b/firmware/Src/bench_run.c
+@@ -192,6 +192,12 @@ static int32_t benchStartThrottle(void)
+ #define DIRECT_APP_BENCH_ALLOW_OVER_10PCT 0
+ #endif
+ 
++/* Full-travel opt-in: ceiling up to 2000 (100 %) and throttle up to 2047.
++ * Only meaningful together with DIRECT_APP_BENCH_ALLOW_OVER_10PCT. */
++#ifndef DIRECT_APP_BENCH_ALLOW_HIGH_SPEED
++#define DIRECT_APP_BENCH_ALLOW_HIGH_SPEED 0
++#endif
++
+ #if !DIRECT_APP_BENCH_ALLOW_OVER_10PCT
+ #if DIRECT_APP_BENCH_THROTTLE < 47 || DIRECT_APP_BENCH_THROTTLE > 247
+ #error "DIRECT_APP_BENCH_THROTTLE must stay within 47..247 (0..10 % travel) unless DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1"
+@@ -203,11 +209,25 @@ static int32_t benchStartThrottle(void)
+ /* 20 % travel is 423: map(423, 47, 2047, 30, 2000) = 400/2000.  The hard stop
+  * is 20 %, not "whatever": the bench supply is the only protection on this
+  * board and the prop-less 12N14P motor already draws ~0.4 A at 10 %. */
++#if !DIRECT_APP_BENCH_ALLOW_HIGH_SPEED
+ #if DIRECT_APP_BENCH_THROTTLE < 47 || DIRECT_APP_BENCH_THROTTLE > 430
+-#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..430 (0..20 % travel)"
++#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..430 (0..20 % travel); full travel needs DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1"
+ #endif
+ #if BENCH_DUTY_CEILING > 400
+-#error "BENCH_DUTY_CEILING must stay <= 400 (20 %)"
++#error "BENCH_DUTY_CEILING must stay <= 400 (20 %); full travel needs DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1"
++#endif
++#else
++/* Third and last opt-in: the whole 0..100 % travel, for measuring the motor at
++ * full throttle.  Nothing else changes - the stall, desync and low-voltage
++ * protections stay off in a bench build, so the supply's current limit is the
++ * only thing standing between a mistake and a burnt winding.  A bench image
++ * with this enabled is never a flight image. */
++#if DIRECT_APP_BENCH_THROTTLE < 47 || DIRECT_APP_BENCH_THROTTLE > 2047
++#error "DIRECT_APP_BENCH_THROTTLE must stay within 47..2047 (0..100 % travel)"
++#endif
++#if BENCH_DUTY_CEILING > 2000
++#error "BENCH_DUTY_CEILING must stay <= 2000 (100 %)"
++#endif
+ #endif
+ #endif
+ 
