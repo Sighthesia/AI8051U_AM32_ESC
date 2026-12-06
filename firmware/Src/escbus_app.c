@@ -38,6 +38,9 @@
 #include "direct_app.h"  /* direct_app_nfault_asserted */
 #if ESC_BUS_TEL_RAW_ADC
 #include "adc.h"         /* raw samples, diagnostic builds only */
+/* Defined in main.c and not exported by main.h; the diagnostic payload reports
+ * it to tell "the sampling callback never ran" from "it ran and read zero". */
+extern uint8_t PROCESS_ADC_FLAG;
 #endif
 #if ESC_BUS_EXTERNAL_RX
 #include "escbus_tone.h"
@@ -458,23 +461,23 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
     }
 #elif ESC_BUS_TEL_RAW_ADC
     /*
-     * Diagnostic build for the ADC path: the TEL payload carries the raw
-     * numbers instead of engineering units, so one read of the flight
-     * controller's escbase_payload_by_node settles what the ESC actually
-     * sampled without a scaling question in the way.
+     * Diagnostic payload: the numbers that say WHICH STAGE of the sampling path
+     * is dead, because "0 V" is what a working converter reads on an unpowered
+     * pin and also what a converter that never runs reads.
      *
-     *   status  = ADC_raw_volts            state = adc_layout_ok
-     *   erpm    = ADC_raw_current          current = slot0 channel | remainder<<8
-     *   voltage = slice of the buffer      consumed = slot1 channel | remainder<<8
+     *   status = ADC_raw_volts        state  = adc_layout_ok
+     *   erpm   = ADC_raw_current      current= callback runs
+     *   voltage= battery_voltage      temp   = ADC_timeouts
+     *   duty   = PROCESS_ADC_FLAG     consumed = ADC_CONTR read back
      */
     tel->status = ADC_raw_volts;
     tel->state = adc_layout_ok;
     tel->erpm = ADC_raw_current;
-    tel->current = (uint16_t)(adc_dma_buffer[ADC_CH_NUM_WORD(VOLTAGE_ADC_INDEX)] & 0xFFFFu);
-    tel->voltage = (uint16_t)(adc_dma_buffer[ADC_CH_NUM_WORD(CURRENT_ADC_INDEX)] & 0xFFFFu);
-    tel->consumed = (uint16_t)(adc_dma_buffer[ADC_CH_AVG_WORD(VOLTAGE_ADC_INDEX)] & 0xFFFFu);
-    tel->temp = 0;
-    tel->duty = 0;
+    tel->current = adc_callback_runs;
+    tel->voltage = battery_voltage;
+    tel->temp = (int8_t)ADC_timeouts;
+    tel->duty = PROCESS_ADC_FLAG;
+    tel->consumed = (uint16_t)ADC_CONTR;
 #endif
 }
 #endif

@@ -1,6 +1,6 @@
 variant: escbus_p16_node3_adc_probe
 description: P1.6 RX, legacy CTRL with poll, Node 3; TEL payload carries RAW ADC numbers (status=raw volts, state=layout ok, erpm=raw current, current/voltage=slot channel words, consumed=avg word) - diagnostic only, not for data collection
 defines: DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,ESC_BUS_ENABLED=1,ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=3,DIRECT_APP_ADC_ENABLE=1,ESC_BUS_TEL_RAW_ADC=1,DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,DIRECT_APP_BENCH_ALLOW_HIGH_SPEED=1,DIRECT_APP_BENCH_THROTTLE=2047,BENCH_DUTY_CEILING=2000
-edata_stack_start: 0x000394
-Program Size: data=26.5 edata+hdata=1145 xdata=509 const=2744 code=19497
-".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 165 Warning(s).
+edata_stack_start: 0x000397
+Program Size: data=26.5 edata+hdata=1148 xdata=509 const=2755 code=19421
+".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 164 Warning(s).

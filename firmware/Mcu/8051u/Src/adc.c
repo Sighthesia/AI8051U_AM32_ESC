@@ -6,7 +6,8 @@ uint16_t xdata adc_dma_buffer[ADC_CHANNEL_NUM * ADC_STRIDE_WORDS] = {0};
 uint16_t ADC_raw_volts;
 uint16_t ADC_raw_current;
 uint8_t adc_layout_ok = 0;
-uint8_t ADC_timeouts = 0;   /* last conversion missed its completion flag */
+uint8_t ADC_timeouts = 0;   /* conversions that missed their completion flag */
+uint16_t adc_callback_runs = 0;   /* how often the sampling path ran at all */
 
 static uint16_t ADC_readChannel(uint8_t channel);
 
@@ -83,6 +84,9 @@ static uint16_t ADC_readChannel(uint8_t channel)
 
 void ADC_DMA_Callback(void)
 {
+	if (adc_callback_runs < 0xFFFFu) {
+		adc_callback_runs++;
+	}
 	ADC_raw_volts = ADC_readChannel(ADC_VBUS_CHANNEL_NUM);
 	ADC_raw_current = ADC_readChannel(ADC_CURRENT_CHANNEL_NUM);
 

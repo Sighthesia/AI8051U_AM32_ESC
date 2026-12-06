@@ -44,6 +44,7 @@ extern uint16_t ADC_raw_current;
  * mapping.  If it stays 0 the sampled values must not be trusted. */
 extern uint8_t adc_layout_ok;
 extern uint8_t ADC_timeouts;
+extern uint16_t adc_callback_runs;
 
 extern void ADC_Init(void);
 extern void ADC_DMA_Callback(void);

@@ -248,9 +248,6 @@ linking...
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    TMR11_RELOAD?_/mcu
 
-*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
-    NAME:    Activate_ADC_DMA?_/adc
-
 *** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
     NAME:    putchar/uart
 
@@ -305,7 +302,7 @@ linking...
 *** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
     NAME:    FPCRW/AI8051U_32_TFPU
 
-Program Size: data=26.5 edata+hdata=1145 xdata=509 const=2744 code=19497
+Program Size: data=26.5 edata+hdata=1148 xdata=509 const=2755 code=19421
 creating hex file from ".\Objects\BenchRun\AI8051U_BenchRun"...
-".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 165 Warning(s).
+".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 164 Warning(s).
 Build Time Elapsed:  00:00:08
