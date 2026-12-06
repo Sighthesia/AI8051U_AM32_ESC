@@ -583,6 +583,12 @@ def check_adc() -> None:
 
     # The DMA path is no longer used for sensing: single conversions replaced it
     # after the averaging layout could not be matched against the bench readout.
+    main_code = code_of(read(MAIN_C))
+    check("AC-06", "voltage and current use the measured ADC reference",
+          re.search(r"ADC_raw_volts \* AVCC_MV / 4095", main_code) is not None
+          and re.search(r"smoothed_raw_current \* AVCC_MV / 41", main_code) is not None,
+          "the internal 1.19 V bandgap measured AVcc at about 5.08 V on this "
+          "board; the upstream 3300 constant reports 1.52x low")
     check("AC-06", "sensing does not start the ADC DMA",
           "DMA_ADC_CR" not in c_code,
           "the averaging layout could not be decoded from the bench dump; a start "

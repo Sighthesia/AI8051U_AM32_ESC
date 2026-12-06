@@ -70,6 +70,11 @@
  *   divider = 10 * 8.0213 = 80.2 -> 80  (0.26% low, uncalibrated)
  */
 #define TARGET_VOLTAGE_DIVIDER		80
+/* ADC reference is the MCU supply. Measured through the internal 1.19 V bandgap
+ * on channel 15 (969 counts at first, then 60<<4): AVcc is about 5.08 V, not the
+ * 3.3 V the upstream formulas assume. Using 3300 there reports every voltage and
+ * current 1.52x low. */
+#define TARGET_AVCC_MV				5080
 /* Current sense: INA180A2 (gain 50) across the 1mOhm low side shunt R4,
  * 50mV per ampere.  Not bench calibrated yet. */
 #define MILLIVOLT_PER_AMP			50
@@ -90,6 +95,15 @@
 
 #ifndef TARGET_VOLTAGE_DIVIDER
 #define TARGET_VOLTAGE_DIVIDER 110
+#endif
+
+/* ADC reference in mV. Boards that measure it (see TARGET_AVCC_MV above) keep
+ * their own; the upstream default assumes a 3.3 V reference. */
+#ifndef TARGET_AVCC_MV
+#define TARGET_AVCC_MV 3300
+#endif
+#ifndef AVCC_MV
+#define AVCC_MV TARGET_AVCC_MV
 #endif
 
 #ifndef SINE_DIVIDER
