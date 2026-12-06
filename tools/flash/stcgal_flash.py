@@ -93,12 +93,16 @@ def images() -> dict:
     archived = PROJ / "bench-variants" / "directapp" / "AI8051U_DirectApp_directapp.hex"
     found["directapp"] = archived if archived.is_file() else (
         PROJ / "Objects" / "AI8051U_DirectApp.hex")
+    release = PROJ / "bench-variants" / "escbus_p16_node3_release"
+    release_hex = release / "AI8051U_BenchRun_escbus_p16_node3_release.hex"
+    if release_hex.is_file():
+        found["escbus_p16_node3_release"] = release_hex
     return found
 
 
-# Every bench-variants image enables the gate driver and spins the motor.
-# `directapp` is the only image here that cannot.
+# Only the fallback Direct App image cannot drive the bridge.
 SAFE_IMAGES = {"directapp"}
+RELEASE_IMAGES = {"escbus_p16_node3_release"}
 
 
 # --------------------------------------------------------------------------
@@ -308,8 +312,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="only verify the vendored tool and the image map")
     ap.add_argument("--list", action="store_true", help="list known images")
     ap.add_argument("--image",
-                    help="image to flash: any bench-variants name, or "
-                         "directapp (default: probe only).  See --list.")
+                    help="image to flash: escbus_p16_node3_release, a bench-variants name, "
+                         "or directapp.  See --list.")
     ap.add_argument("--hex", type=Path, help="explicit HEX to flash")
     ap.add_argument("--port", default="/dev/ttyUSB0",
                     help="USB-serial device (default: /dev/ttyUSB0)")
@@ -328,7 +332,8 @@ def main(argv: list[str] | None = None) -> int:
         for name in sorted(table):
             path = table[name]
             state = "present" if path.is_file() else "MISSING"
-            kind = "safe" if name in SAFE_IMAGES else "bench (spins the motor)"
+            kind = ("safe" if name in SAFE_IMAGES else
+                    "release (ESC bus)" if name in RELEASE_IMAGES else "bench (spins the motor)")
             print("%-18s %-8s %-26s %s"
                   % (name, state, kind, _rel(path)))
         return 0
@@ -364,7 +369,9 @@ def main(argv: list[str] | None = None) -> int:
     print("\nThe board has no reset pin: start the command, wait for")
     print("  'Waiting for MCU, please cycle power'")
     print("then power-cycle the board.  ISP is entered on power-on reset only.")
-    if args.image is not None and args.image not in SAFE_IMAGES:
+    if args.image in RELEASE_IMAGES:
+        print("\nRelease ESC Bus image. Keep the flight controller disarmed during flashing.")
+    elif args.image is not None and args.image not in SAFE_IMAGES:
         print("\n!! %s is a BENCH image: it enables the gate driver and spins"
               % args.image)
         print("!! the motor.  No propeller, motor free to turn, current-limited")

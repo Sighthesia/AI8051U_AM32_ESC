@@ -1439,6 +1439,27 @@ if (!stepper_sine && armed) {
 }
 #endif /* [compat] setInput 由本工程提供 */
 
+#if DIRECT_APP_RELEASE_DEFAULTS
+static void directAppReleaseArmTick(void)
+{
+    if (armed) {
+        return;
+    }
+    if (!directAppMotorEnablePermitted() || !inputSet || adjusted_input != 0 ||
+        zero_input_count == 0 || LOW_VOLTAGE_CUTOFF ||
+        battery_voltage < cell_count * low_cell_volt_cutoff) {
+        armed_timeout_count = 0;
+    } else if (armed_timeout_count < LOOP_FREQUENCY_HZ) {
+        armed_timeout_count++;
+    } else if (zero_input_count > 30 && directAppMotorEnablePermitted()) {
+        armed = 1;
+        if (eepromBuffer.eeppack.beep_volume != 0u) {
+            escbusAppArmingToneStart();
+        }
+    }
+}
+#endif
+
 void tenKhzRoutine()
 { // 20khz as of 2.00 to be renamed
     int i; /* C90 */
@@ -1457,6 +1478,9 @@ void tenKhzRoutine()
     ledcounter++;
     ramp_count++;
     one_khz_loop_counter++;
+#if DIRECT_APP_RELEASE_DEFAULTS
+    directAppReleaseArmTick();
+#else
     if (!armed) {
         if (cell_count == 0) {
             if (inputSet) {
@@ -1517,6 +1541,7 @@ void tenKhzRoutine()
             }
         }
     }
+#endif
 
 #if ESC_BUS_EXTERNAL_RX
     /* Keep UART reception and foreground parsing running during arming sound.
@@ -1565,7 +1590,11 @@ void tenKhzRoutine()
             one_khz_loop_counter = 0;
             if (use_current_limit && running) {
                 use_current_limit_adjust -= (int16_t)(doPidCalculations(&currentPid, actual_current,
+#if DIRECT_APP_RELEASE_DEFAULTS
+                                                          (int)eepromBuffer.eeppack.limits.current * 100)
+#else
                                                           eepromBuffer.eeppack.limits.current * 2 * 100)
+#endif
                     / 10000);
                 if (use_current_limit_adjust < minimum_duty_cycle) {
                     use_current_limit_adjust = minimum_duty_cycle;
@@ -1862,7 +1891,7 @@ void runBrushedLoop()
 
     if (use_current_limit) {
         use_current_limit_adjust -= (int16_t)(doPidCalculations(&currentPid, actual_current,
-                                                  eepromBuffer.eeppack.limits.current * 100)
+                                                  eepromBuffer.eeppack.limits.current * 2 * 100)
             / 10000);
         if (use_current_limit_adjust < minimum_duty_cycle) {
             use_current_limit_adjust = minimum_duty_cycle;
@@ -1921,20 +1950,18 @@ int main(void)
      * AC-03 检查的就是这一点。 */
     initCorePeripherals();
     enableCorePeripherals();
+#if DIRECT_APP_RELEASE_DEFAULTS
+    directAppLoadReleaseSettings();
+    cell_count = eepromBuffer.buffer[RELEASE_CELLS_OFFSET];
+#else
     loadEEpromSettings();
+#endif
 #endif
 
 #if DIRECT_APP_BENCH_RUN
     /* 台架模式：空白芯片否则会被下面的 blank-EEPROM 规则判为 disarmed，
      * 启动音永远到不了。先备一份最小设置再重新加载。 */
     directAppBenchEnsureSettings();
-    loadEEpromSettings();
-#endif
-
-#if DIRECT_APP_RELEASE_DEFAULTS
-    /* 发布镜像：空白芯片写入生产设置（保护全开、输入走 ESC 总线），
-     * 而不是被 blank-EEPROM 规则判成 disarmed。 */
-    directAppReleaseSettingsIfBlank();
     loadEEpromSettings();
 #endif
 
@@ -1947,11 +1974,13 @@ int main(void)
     /* [Direct App] H3：放行之后才使能过零比较器。B1 未关闭时钩子为空。 */
     directAppHookEnableZeroCross();
 
-    /* [Direct App] 20 kHz 循环中断。2.21 上游靠 TIM1 中断，本平台用 TMR0
-     * （tenKhzRoutine 就是它的 ISR）。缺这两行的现象是：有启动音、电桥完全
-     * 不驱动——tenKhzRoutine 从不运行，directAppBenchTick() 也就从不写油门。 */
+    /* Legacy images retain their original timer startup order. Release starts
+     * TMR4 after the driver gate and bus initialization below. TMR0 is armed
+     * on demand by the commutation path, not during release startup. */
+#if !DIRECT_APP_RELEASE_DEFAULTS
     ET0 = 1;
     IE2 |= 0x40;
+#endif
 
     if (VERSION_MAJOR != eepromBuffer.eeppack.version.major || VERSION_MINOR != eepromBuffer.eeppack.version.minor || EEPROM_VERSION > eepromBuffer.eeppack.eeprom_version) {
         /* [Direct App] 只改 RAM，不写 flash：IAP 时序/区域未台架确认（B2），
@@ -2042,12 +2071,20 @@ int main(void)
 #else
  #ifdef MCU_AT415
     play_tone_flag = 5;
+ #elif DIRECT_APP_RELEASE_DEFAULTS
+    if (eepromBuffer.eeppack.beep_volume != 0u) {
+        playStartupTune();
+    }
  #else
     playStartupTune();
-	#endif
+ #endif
 #endif
     zero_input_count = 0;
+#if DIRECT_APP_RELEASE_DEFAULTS
+    IWDG_Init();
+#else
     MX_IWDG_Init();
+#endif
     RELOAD_WATCHDOG_COUNTER();
 #ifdef GIMBAL_MODE
     eepromBuffer.eeppack.bi_direction = 1;
@@ -2097,6 +2134,12 @@ int main(void)
      * 必须在启动音结束之后：启动音会重写 PWM 预分频与比较寄存器，
      * 早于它开始收帧没有意义（这个窗口里飞控的 CTRL 会被丢弃）。 */
     escbusAppInit();
+#if DIRECT_APP_RELEASE_DEFAULTS
+    /* A denied driver enable clears ET4 along with ET0. Only restore TMR4:
+     * ADC scheduling, link timeout and UART TX DMA completion still run while
+     * motor arming and TMR0 remain blocked. */
+    ET4 = 1;
+#endif
 #endif
 
 #if DIRECT_APP_BENCH_RUN
@@ -2363,13 +2406,18 @@ if(zero_crosses < 5){
              * which reported 0.05 V for a 25.8 V pack. Widen before multiplying. */
             battery_voltage = ((7 * (int32_t)battery_voltage) + (((int32_t)ADC_raw_volts * AVCC_MV / 4095 * VOLTAGE_DIVIDER) / 100)) >> 3;
             smoothed_raw_current = getSmoothedCurrent();
-            actual_current = ((((int32_t)smoothed_raw_current * AVCC_MV / 41) - (CURRENT_OFFSET * 100))) / (MILLIVOLT_PER_AMP);
+            actual_current = ((((int32_t)smoothed_raw_current * AVCC_MV / 41) -
+                               (CURRENT_OFFSET * 100))) / (MILLIVOLT_PER_AMP);
 #endif
             if (actual_current < 0) {
                 actual_current = 0;
             }
             if (eepromBuffer.eeppack.low_voltage_cut_off == 1) {  
-                if (battery_voltage < (cell_count * low_cell_volt_cutoff)) {
+                if (battery_voltage < (cell_count * low_cell_volt_cutoff)
+#if DIRECT_APP_RELEASE_DEFAULTS
+                    && (armed || LOW_VOLTAGE_CUTOFF)
+#endif
+                    ) {
                   low_voltage_count++;
                 } else {
                   if(!LOW_VOLTAGE_CUTOFF){  // if set low cutoff has happened, require power cycle to reset
@@ -2387,6 +2435,12 @@ if(zero_crosses < 5){
                 }
             }
             if (low_voltage_count > (10000 - (stepper_sine * 9900))) {      // 10 second wait before cut-off for low voltage
+#if DIRECT_APP_RELEASE_DEFAULTS
+              if (!LOW_VOLTAGE_CUTOFF) {
+                  LOW_VOLTAGE_CUTOFF = 1;
+                  escbusAppInhibitOutput();
+              }
+#else
               LOW_VOLTAGE_CUTOFF = 1;
               input = 0;
               allOff();
@@ -2394,6 +2448,7 @@ if(zero_crosses < 5){
               running = 0;
               zero_input_count = 0;
               armed = 0;
+#endif
              }
            
             PROCESS_ADC_FLAG = 0;

@@ -742,13 +742,16 @@ def check_escbus() -> None:
     # 超时不得调用 NVIC_SystemReset：它在 AI8051U 上是 while(1)（targets.h）。
     # 一旦在这里“复位”，飞控看到的 TEL 会永久中断。
     _timeout = re.search(r"escbusAppEnterTimeout\(void\)\s*\{(.*?)\n\}", app_c, re.S)
+    _stop = re.search(r"escbusAppStop\(void\)\s*\{(.*?)\n\}", app_c, re.S)
     check("E-03", "link timeout never calls NVIC_SystemReset",
-          _timeout is not None and "NVIC_SystemReset" not in _timeout.group(1),
+          _timeout is not None and _stop is not None
+          and "NVIC_SystemReset" not in _timeout.group(1) + _stop.group(1),
           "targets.h defines NVIC_SystemReset() as while(1) on this part")
     check("E-03", "link timeout stops commutation and clears throttle",
-          _timeout is not None and "allOff" in _timeout.group(1)
-          and "maskPhaseInterrupts" in _timeout.group(1)
-          and "newinput = 0" in _timeout.group(1))
+          _timeout is not None and "escbusAppStop();" in _timeout.group(1)
+          and _stop is not None and "allOff" in _stop.group(1)
+          and "maskPhaseInterrupts" in _stop.group(1)
+          and "newinput = 0" in _stop.group(1))
 
     # 默认关闭，且关闭时真的不占空间（协议层整体在 #if 里）。
     targets = read(TARGETS)
@@ -1876,6 +1879,15 @@ def check_main() -> None:
     check("AC-07", "driver enable is requested only through the gate",
           "directAppHookEnableDriver();" in code
           and "directAppEnableDriver();" not in code)
+    boot = code[code.index("int main(void)"):]
+    release_tick = re.search(
+        r"escbusAppInit\(\);\s*#if DIRECT_APP_RELEASE_DEFAULTS\s*ET4\s*=\s*1;\s*#endif",
+        boot)
+    check("E-08", "release enables the ADC and TEL service tick after the driver gate",
+          release_tick is not None
+          and boot.index("directAppHookEnableDriver();") < release_tick.start()
+          and re.findall(r"ET0\s*=\s*1;", boot) == ["ET0 = 1;"]
+          and re.search(r"#if !DIRECT_APP_RELEASE_DEFAULTS\s*ET0 = 1;\s*IE2 \|= 0x40;\s*#endif", boot) is not None)
     check("AC-04", "blank EEPROM cannot start a motor (defaults leave no input type)",
           "loadEEpromSettings();" in code)
     # The disarmed forcing and the B3 lock moved into directAppHookPostSettings(),

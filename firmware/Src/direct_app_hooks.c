@@ -44,6 +44,19 @@ void directAppHookPreInit(void)
  * -------------------------------------------------------------------------- */
 uint8_t directAppHookPostSettings(void)
 {
+#if DIRECT_APP_RELEASE_DEFAULTS
+	/* A release image that still has an open hardware blocker is maintenance
+	 * only: keep bus configuration/telemetry alive, but never start motor paths. */
+	if (!directAppMotorEnablePermitted()) {
+		armed = 0;
+		inputSet = 0;
+		newinput = 0;
+		adjusted_input = 0;
+		EDT_ARMED = 0;
+		EDT_ARM_ENABLE = 0;
+		return 1;
+	}
+#endif
 	/* Blank/malformed EEPROM 或将来 main 分支的编辑都不能让 ESC 处于
 	 * armed 状态。这里与版本检查独立，是最后一道。 */
 	armed = 0;
@@ -97,13 +110,14 @@ void directAppHookEnableDriver(void)
 /* --------------------------------------------------------------------------
  * H5：H4 之后，把栅极引脚交还 PWMA
  *
- * 对应 main.c:470 的 directAppBenchReleasePwm()，仅 DIRECT_APP_BENCH_RUN 下
- * 存在。默认 Direct App 镜像留着 ENO=0、MOE=0、计数器停止，不交还 PWM 的话
- * 启动音是哑的，电机路径也永远不换相。
+ * Release 和历史台架路径各自初始化 PWMA。安全镜像保持 ENO=0、
+ * MOE=0，计数器停止。
  * -------------------------------------------------------------------------- */
 void directAppHookReleasePwm(void)
 {
-#if DIRECT_APP_BENCH_RUN
+#if DIRECT_APP_RELEASE_DEFAULTS
+	directAppReleasePwm();
+#elif DIRECT_APP_BENCH_RUN
 	directAppBenchReleasePwm();
 #endif
 }

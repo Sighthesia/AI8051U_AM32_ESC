@@ -77,6 +77,10 @@ static uint16_t     escbusIdleTicks;     /* 距离上一帧合法 CTRL 的 tick 
 static uint16_t     escbusTimeouts;      /* 超时发生次数（诊断） */
 static uint8_t      escbusLinkAlive;
 static uint8_t      escbusLastSeq;
+#if DIRECT_APP_RELEASE_DEFAULTS
+static uint8_t      escbusNodeAddress;
+static uint8_t      escbusStallLatched;
+#endif
 
 /* 哪种格式在收，就报哪种格式的坏 CRC 计数。两者不会同时活动。 */
 static uint16_t escbusAppBadCrc(void)
@@ -145,6 +149,9 @@ uint8_t escbusAppArmingToneTick(void)
  * -------------------------------------------------------------------------- */
 void escbusAppInit(void)
 {
+#if DIRECT_APP_RELEASE_DEFAULTS
+    escbusNodeAddress = eepromBuffer.buffer[RELEASE_ADDRESS_OFFSET];
+#endif
 #if ESC_BUS_STARTUP_DUTY_CAP
     {
         /* Defined in eeprom.c as int32_t; raised here because a bus-armed bench
@@ -195,15 +202,20 @@ void escbusAppInit(void)
  * 停换相、要求重新解锁。**不复位**——NVIC_SystemReset 在 AI8051U 上是
  * while(1)（targets.h），复位会永久停在原地，飞控看到的 TEL 就断了。
  * -------------------------------------------------------------------------- */
-static void escbusAppEnterTimeout(void)
+#if DIRECT_APP_RELEASE_DEFAULTS
+static void escbusAppResumeCommutationForInput(void)
+{
+    if (armed && newinput != 0 && directAppMotorEnablePermitted()) {
+        ENABLE_COM_TIMER_INT();
+    }
+}
+#endif
+
+static void escbusAppStop(void)
 {
     /* Mask the interrupt that can re-arm the commutation timer first. */
     maskPhaseInterrupts();
     DISABLE_COM_TIMER_INT();
-    escbusTimeouts++;
-    escbusLinkAlive = 0u;
-    escbusHaveCtrl = 0u;
-
     newinput = 0;
     adjusted_input = 0;
     armed = 0;
@@ -217,10 +229,35 @@ static void escbusAppEnterTimeout(void)
 
     allOff();
     running = 0;
+#if DIRECT_APP_RELEASE_DEFAULTS
+    stepper_sine = 0;
+    prop_brake_active = 0;
+    last_duty_cycle = 0;
+    use_current_limit_adjust = 2000;
+    currentPid.integral = 0;
+    currentPid.last_error = 0;
+#endif
+}
 
+static void escbusAppEnterTimeout(void)
+{
+    escbusTimeouts++;
+    escbusLinkAlive = 0u;
+    escbusHaveCtrl = 0u;
+    escbusAppStop();
     /* Bus mode excludes the legacy main-loop pseudo-reset path. */
     signaltimeout = ESC_BUS_TIMEOUT_TICKS;
 }
+
+#if DIRECT_APP_RELEASE_DEFAULTS
+void escbusAppInhibitOutput(void)
+{
+    uint8_t timer_enabled = ET4;
+    ET4 = 0;
+    escbusAppStop();
+    ET4 = timer_enabled;
+}
+#endif
 
 /* --------------------------------------------------------------------------
  * 应用一帧已经解码且已取到本节点油门的控制命令
@@ -241,24 +278,27 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
      * 握手（零油门持续 1 秒 + directAppMotorEnablePermitted）决定。
      * 这里只在 ARM=0 时强制收回，绝不主动置 armed=1——那条路径必须经过
      * direct_app.c 的安全闸门。 */
+#if DIRECT_APP_RELEASE_DEFAULTS
     if (armed_cmd == 0u) {
-#if ESC_BUS_EXTERNAL_RX
-        maskPhaseInterrupts();
-        DISABLE_COM_TIMER_INT();
+        escbusStallLatched = 0u;
+        bemf_timeout_happened = 0;
+    } else if (armed && eepromBuffer.eeppack.stuck_rotor_protection &&
+               bemf_timeout_happened > bemf_timeout) {
+        escbusStallLatched = 1u;
+    }
+    if (armed_cmd == 0u || LOW_VOLTAGE_CUTOFF || escbusStallLatched) {
+#else
+    if (armed_cmd == 0u) {
 #endif
+#if ESC_BUS_EXTERNAL_RX
+        escbusAppStop();
+#else
         armed = 0;
         inputSet = 0;
         newinput = 0;
         adjusted_input = 0;
-        signaltimeout = 0;
-#if ESC_BUS_EXTERNAL_RX
-        escbusAppArmingToneCancel();
-        input = 0;
-        duty_cycle = duty_cycle_setpoint = 0;
-        zero_input_count = armed_timeout_count = 0;
-        allOff();
-        running = 0;
 #endif
+        signaltimeout = 0;
         return;
     }
 
@@ -289,10 +329,17 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
         escbusAppArmingToneCancel();
     }
     if (!escbusTone.stage) {
+#if DIRECT_APP_RELEASE_DEFAULTS
+        escbusAppResumeCommutationForInput();
+#endif
         setInput();
     }
     if (!armed) {
+#if DIRECT_APP_RELEASE_DEFAULTS
+        if (throttle == 0u && newinput == 0) {
+#else
         if (newinput == 0) {
+#endif
             if (zero_input_count < 65535u) {
                 zero_input_count++;
             }
@@ -358,13 +405,23 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
     if (LOW_VOLTAGE_CUTOFF) {
         status |= ESCBUS_ST_LOW_VOLTAGE;
     }
+#if DIRECT_APP_RELEASE_DEFAULTS
+    if (escbusStallLatched) {
+#else
     if (bemf_timeout_happened > bemf_timeout) {
+#endif
         status |= ESCBUS_ST_STALL;
     }
     if (desync_check) {
         status |= ESCBUS_ST_DESYNC;
     }
-    if (use_current_limit && (duty_cycle_setpoint > use_current_limit_adjust)) {
+    if (use_current_limit && actual_current > (int32_t)eepromBuffer.eeppack.limits.current *
+#if DIRECT_APP_RELEASE_DEFAULTS
+        100
+#else
+        200
+#endif
+        ) {
         status |= ESCBUS_ST_OVERCURRENT;
     }
     if (direct_app_nfault_asserted) {
@@ -592,6 +649,40 @@ void escbusAppTick(void)
 }
 
 #if ESC_BUS_EXTERNAL_RX
+#if DIRECT_APP_RELEASE_DEFAULTS
+static void escbusAppHandleParam(const escbus_frame_t *frame)
+{
+    uint8_t *payload;
+    uint16_t value;
+    uint16_t crc;
+
+    if (frame->src != ESCBUS_ADDR_FC || frame->dst != escbusAppAddress() ||
+        frame->len != 5u || frame->payload[2] != 0u || escbus_tx_busy(&escbusTx)) {
+        return;
+    }
+    value = (uint16_t)((uint16_t)frame->payload[3] | ((uint16_t)frame->payload[4] << 8));
+    payload = &escbusTx.buf[ESCBUS_HEADER_LEN];
+    payload[0] = frame->payload[0];
+    payload[1] = frame->payload[1];
+    payload[2] = directAppReleaseParam(payload[0], payload[1], &value);
+    payload[3] = (uint8_t)value;
+    payload[4] = (uint8_t)(value >> 8);
+    payload[5] = 0u;
+    escbusTx.buf[0] = ESCBUS_SYNC0;
+    escbusTx.buf[1] = ESCBUS_SYNC1;
+    escbusTx.buf[2] = (uint8_t)((ESCBUS_VERSION << ESCBUS_VERSION_SHIFT) | ESCBUS_TYPE_PARAM_RSP);
+    escbusTx.buf[3] = (uint8_t)(escbusAppAddress() << 4);
+    escbusTx.buf[4] = frame->seq;
+    escbusTx.buf[5] = 6u;
+    crc = escbus_crc16(&escbusTx.buf[2], 10u);
+    escbusTx.buf[12] = (uint8_t)(crc >> 8);
+    escbusTx.buf[13] = (uint8_t)crc;
+    escbusTx.len = 14u;
+    escbusTx.active = 1u;
+    (void)escbus_tx_start(&escbusTx);
+}
+#endif
+
 /* UART ISR only enqueues bytes. Parse at most eight in foreground. */
 void escbusAppProcess(void)
 {
@@ -644,8 +735,19 @@ void escbusAppProcess(void)
             ET4 = timer_enabled;
         }
 #else
-        if (escbus_feed(&escbusRx, byte, &frame, escbusAppAddress()) == ESCBUS_OK &&
-            frame.type == ESCBUS_TYPE_CTRL) {
+        if (escbus_feed(&escbusRx, byte, &frame, escbusAppAddress()) != ESCBUS_OK) {
+            continue;
+        }
+#if DIRECT_APP_RELEASE_DEFAULTS
+        if (frame.type == ESCBUS_TYPE_PARAM_REQ) {
+            escbusAppHandleParam(&frame);
+            continue;
+        }
+        if (frame.src != ESCBUS_ADDR_FC) {
+            continue;
+        }
+#endif
+        if (frame.type == ESCBUS_TYPE_CTRL) {
             /* Exclude the 20 kHz arming/timeout task while changing its
              * shared values. UART RX interrupts remain enabled. */
             timer_enabled = ET4;
@@ -675,7 +777,11 @@ void escbusAppProcess(void)
  * 查询
  * -------------------------------------------------------------------------- */
 uint8_t escbusAppAddress(void){
+#if DIRECT_APP_RELEASE_DEFAULTS
+    return escbusNodeAddress;
+#else
     return (uint8_t)ESC_BUS_NODE_ADDRESS;
+#endif
 }
 
 uint8_t escbusAppLinkAlive(void)

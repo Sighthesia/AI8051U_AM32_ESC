@@ -43,8 +43,24 @@ struct { struct {
  int bi_direction, rc_car_reverse, dir_reversed, stuck_rotor_protection;
  int use_sine_start, sine_mode_changeover_thottle_level, stall_protection;
  int comp_pwm, brake_on_stop, auto_advance, motor_poles, drag_brake_strength;
+ int beep_volume;
 } eeppack; } eepromBuffer;
 int armed, running, old_routine, stepper_sine, forward, prop_brake_active;
+int inputSet;
+int armed_timeout_count, zero_input_count, motor_permitted, tone_calls;
+#define LOOP_FREQUENCY_HZ 20000
+int directAppMotorEnablePermitted(void) {return motor_permitted;}
+int LOW_VOLTAGE_CUTOFF, battery_voltage, cell_count=6, low_cell_volt_cutoff=330;
+#define DIRECT_APP_BLOCKERS_OPEN 0
+#define DIRECT_APP_BLOCKER_B2 0x02
+#define DIRECT_APP_BLOCKER_B3 0x04
+#define DIRECT_APP_BLOCKER_B4 0x08
+#define DIRECT_APP_BLOCKER_B5 0x10
+#define DIRECT_APP_MOTOR_ENABLE_ACK 1
+uint8_t direct_app_nfault_asserted;
+static int ET4;
+#define ENABLE_COM_TIMER_INT() (ET4=1)
+void escbusAppArmingToneStart(void) {tone_calls++;}
 int ushot, return_to_center, reverse_speed_threshold, brushed_direction_set;
 uint16_t zero_crosses;
 int bad_count, step, commutation_interval, bemf_timeout_happened, bemf_timeout;
@@ -78,11 +94,11 @@ int32_t map(int32_t x,int32_t lo,int32_t hi,int32_t a,int32_t b) {
 }
 '''
     app = ROOT / "firmware/Src/escbus_app.c"
-    timeout = app.read_text().split("static void escbusAppEnterTimeout(void)", 1)[1].split("static void escbusAppApplyCtrl", 1)[0]
-    disarm = app.read_text().split("if (armed_cmd == 0u)", 1)[1].split("return;", 1)[0]
-    for stopping in (timeout, disarm):
-        assert stopping.index("maskPhaseInterrupts();") < stopping.index("DISABLE_COM_TIMER_INT();")
-        assert stopping.index("DISABLE_COM_TIMER_INT();") < stopping.index("allOff();")
+    stopping = function(app, "escbusAppStop")
+    assert stopping.index("maskPhaseInterrupts();") < stopping.index("DISABLE_COM_TIMER_INT();")
+    assert stopping.index("DISABLE_COM_TIMER_INT();") < stopping.index("allOff();")
+    source += function(ROOT / "firmware/Src/main.c", "directAppReleaseArmTick") + "\n"
+    source += function(app, "escbusAppResumeCommutationForInput") + "\n"
     source += function(ROOT / "firmware/Src/main.c", "startMotor") + "\n"
     source += function(ROOT / "firmware/Src/main.c", "PeriodElapsedCallback") + "\n"
     input_function = function(ROOT / "firmware/Mcu/8051u/Src/input.c", "setInput")
@@ -93,6 +109,31 @@ int32_t map(int32_t x,int32_t lo,int32_t hi,int32_t a,int32_t b) {
 int main(void) {
  escbus_tone_t tone;
  unsigned cycle, i;
+ for (cycle=0; cycle<2; cycle++) {
+  inputSet=1; zero_input_count=200; battery_voltage=1979; motor_permitted=1;
+  for (i=0; i<LOOP_FREQUENCY_HZ+2; i++) directAppReleaseArmTick();
+  assert(!armed && armed_timeout_count==0);
+  battery_voltage=1980;
+  for (i=0; i<LOOP_FREQUENCY_HZ/2; i++) directAppReleaseArmTick();
+  adjusted_input=48;
+  directAppReleaseArmTick();
+  assert(!armed && armed_timeout_count==0);
+  adjusted_input=0;
+  for (i=0; i<LOOP_FREQUENCY_HZ; i++) directAppReleaseArmTick();
+  assert(!armed);
+  motor_permitted=0;
+  directAppReleaseArmTick();
+  assert(!armed);
+  motor_permitted=1;
+  for (i=0; i<LOOP_FREQUENCY_HZ+1; i++) directAppReleaseArmTick();
+  assert(armed && tone_calls==0);
+  armed=0; inputSet=0;
+  directAppReleaseArmTick();
+  assert(!armed && armed_timeout_count==0);
+ }
+ inputSet=1; armed_timeout_count=LOOP_FREQUENCY_HZ; LOW_VOLTAGE_CUTOFF=1;
+ directAppReleaseArmTick();
+ assert(!armed && armed_timeout_count==0);
  escbus_tone_cancel(&tone);
  assert(tone.stage==0);
  for(cycle=0;cycle<3;cycle++) {

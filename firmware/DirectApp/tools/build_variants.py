@@ -38,7 +38,7 @@ KEEP_IMAGES = {"ss15hold"}
 # deliberately (--force-archive) or by deleting the file.
 PROTECTED_SHA = {"ss15hold": "9a8aa233ba8118c3"}
 
-OUTROOT = os.path.join(PROJ_DIR, "bench-variants")
+OUTROOT = os.environ.get("AI8051U_OUTROOT", os.path.join(PROJ_DIR, "bench-variants"))
 MANIFEST = os.path.join(OUTROOT, "manifest.json")
 
 # Variants that are no longer needed for the current line of investigation.

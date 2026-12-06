@@ -83,7 +83,7 @@ typedef struct escbus_tel {
 } escbus_tel_t;
 
 typedef struct escbus_tx {
-    uint8_t buf[ESCBUS_TEL_FRAME_LEN];  /* DMA 源缓冲，必须留在 EDATA */
+    uint8_t buf[ESCBUS_TEL_FRAME_LEN];  /* DMA 源缓冲，必须位于 XDATA */
     uint8_t len;
     uint8_t pos;            /* 纯时序模型的进度；DMA 路径不用它 */
     uint8_t active;         /* 1 = 正在发送 */
@@ -135,8 +135,8 @@ uint8_t escbus_tx_next(escbus_tx_t *tx, uint8_t can_write, uint8_t *out_byte);
 void escbus_tx_dma_init(escbus_tx_t *tx);
 
 /*
- * 启动一帧。tx->buf 必须已由 escbus_build_tel() 填好。
- * 返回 1 = 已启动；0 = 上一帧还在发。
+ * 启动已经装好的帧，按 tx->len 配置 DMA。调用方须保证上一帧已结束。
+ * 返回 1 = 已启动；0 = 帧长无效。
  */
 uint8_t escbus_tx_start(escbus_tx_t *tx);
 

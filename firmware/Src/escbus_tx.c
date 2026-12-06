@@ -209,10 +209,13 @@ uint8_t escbus_tx_start(escbus_tx_t *tx)
      * 真正的“不覆盖在发的帧”由调用方的 escbus_tx_busy()==0 保证，而
      * build→start 之间没有别的上下文能插入。
      */
+    if (tx->len == 0u || tx->len > sizeof(tx->buf)) {
+        return 0u;
+    }
     DMA_UR1T_STA = ESCBUS_UR1T_STA_IF;          /* 清上一帧的完成标志 */
-    DMA_UR1T_AMTH = (uint8_t)((ESCBUS_TEL_FRAME_LEN - 1u) >> 8);
-    DMA_UR1T_AMT = (uint8_t)((ESCBUS_TEL_FRAME_LEN - 1u) & 0xFFu);
-    tx->pos = ESCBUS_TEL_FRAME_LEN;             /* 整帧已交给硬件 */
+    DMA_UR1T_AMTH = 0u;
+    DMA_UR1T_AMT = (uint8_t)(tx->len - 1u);
+    tx->pos = tx->len;                          /* 整帧已交给硬件 */
     tx->wait_ticks = 0u;
     tx->active = 1u;
     DMA_UR1T_CR = ESCBUS_UR1T_CR_START;

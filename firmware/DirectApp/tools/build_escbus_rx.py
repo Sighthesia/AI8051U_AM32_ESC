@@ -191,33 +191,31 @@ def node_adc_dump_route(node):
 # acknowledgement and drops the bench.
 RELEASE_BASE = ("DIRECT_APP_MOTOR_ENABLE_ACK=1,"
                 "DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,"
-                "DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1")
+                "DIRECT_APP_B5_CN3_CLOSED=1")
 
 
 def node_release_route(node):
-    """(name, defines, description) for the release image of one node.
+    """(name, defines, description) for the single release image.
 
-    No bench scaffolding at all: ESC bus input, telemetry, current/voltage
-    sensing, AM32's own protections and its own startup sequence, and production
-    settings written on a blank part. The Direct-App blockers are closed because
-    each has been verified on this board (clock, input, current sense, CN3 bus).
+    No bench scaffolding at all: ESC bus input, telemetry, voltage/current
+    acquisition, AM32 protections, and persistent settings. B4 remains open until
+    the current-sense path is independently calibrated; this is the maintenance
+    release image and cannot energize the bridge.
     """
     if node not in NODE_ROUTES:
         raise ValueError("node must be in 1..6")
     arm, spin = NODE_ROUTES[node]
     return ("escbus_p16_node%d_release" % node,
             "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=1,"
-            "ESC_BUS_FINGERPRINT=0,"
-            "DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,"
-            "DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,"
-            "DIRECT_APP_B5_CN3_CLOSED=1,DIRECT_APP_RELEASE_DEFAULTS=1" % node,
-            "release build, Node %d -> motor %d, arm %s, %s; ESC bus input and "
-            "telemetry, ADC sensing, protections on (stall 5, 3.30 V/cell, 120 C, "
-            "7 A), no bench cap" % (node, node, arm, spin))
+            "DIRECT_APP_RELEASE_DEFAULTS=1" % node,
+            "release build, default node %d -> motor %d, arm %s, %s; ESC Bus, "
+            "voltage/current monitoring, persistent settings; B4 gate open pending "
+            "current-sense calibration" % (node, node, arm, spin))
 
 
 def main(argv):
     force = None
+    output_root = None
     route = "pin16"
     selected = False
     node = None
@@ -227,7 +225,7 @@ def main(argv):
     tel_dma_high_options = {"--node%d-tel-dma-high" % address: address for address in NODE_ROUTES}
     adc_probe_options = {"--node%d-adc-probe" % address: address for address in NODE_ROUTES}
     adc_dump_options = {"--node%d-adc-dump" % address: address for address in NODE_ROUTES}
-    release_options = {"--node%d-release" % address: address for address in NODE_ROUTES}
+    release_options = {"--node3-release": 3}
     tel = False
     tel_dma = False
     tel_dma_high = False
@@ -294,11 +292,14 @@ def main(argv):
             selected = True
         elif arg.startswith("--force-archive="):
             force = arg.split("=", 1)[1]
+        elif arg.startswith("--output-root="):
+            output_root = Path(arg.split("=", 1)[1]).expanduser().resolve()
         else:
             print("usage: build_escbus_rx.py [--pin16|--pin17|--pin16-v2|"
                   "--pin16-v3-compact|--node1..--node6|--node1-tel..--node6-tel|"
                   "--node1-tel-dma..--node6-tel-dma|--node1-tel-dma-high.."
-                  "--node6-tel-dma-high] [--force-archive=<variant>]")
+                  "--node6-tel-dma-high|--node3-release] [--force-archive=<variant>] "
+                  "[--output-root=<dir>]")
             return 2
 
     if node is not None:
@@ -316,9 +317,10 @@ def main(argv):
             return 2
     else:
         name, define, description = ROUTES[route]
-    destination = Path(variants.OUTROOT) / name
+    outroot = output_root if output_root is not None else Path(variants.OUTROOT)
+    destination = outroot / name
     image = destination / ("AI8051U_BenchRun_" + name + ".hex")
-    if node is not None and destination.exists():
+    if node is not None and not release and destination.exists():
         # A node image is the identity of one physical ESC.  Once archived it is
         # never altered, not even by --force-archive and not even when the
         # directory is empty: an empty directory under this name means a build
@@ -388,7 +390,10 @@ def main(argv):
     (destination / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n")
     # Recompute the shared manifest from the images on disk.  Appending one entry
     # by hand would leave every other entry's recorded size unverified.
-    variants.write_manifest()
+    if output_root is None:
+        variants.write_manifest()
+    else:
+        print("isolated candidate output; shared bench manifest left unchanged")
     print("HEX:", image)
     print("SHA256:", digest)
     print("commit:", commit)

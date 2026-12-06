@@ -170,6 +170,7 @@ extern uint8_t servo_dead_band; // 舵机死区
 bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add);
 void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len);
 void loadEEpromSettings(void);
+void applyEEpromSettings(void);
 void saveEEpromSettings(void);
 
 #endif /* INC_EEPROM_H_ */

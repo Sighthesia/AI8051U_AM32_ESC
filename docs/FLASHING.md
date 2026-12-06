@@ -130,7 +130,7 @@ stcgal。**用 `tools/flash/stcgal_flash.py` 就不用管这个。**
 
 `firmware/Mcu/8051u/Src/eeprom.c` 的 `eeprom_range_ok()` 拒绝任何
 `< 0xFFF800` 的写入，`iap_set_address()` 把这个**绝对**地址直接送进
-`IAP_ADDRE/ADDRH/ADDRL`，`read_flash_bin()` 也从同一个绝对地址 `memcpy` 读。
+`IAP_ADDRE/ADDRH/ADDRL`，`read_flash_bin()` 也从同一个绝对地址 `memcpy` 读。Release 设置使用 `0xFFFA00` 与 `0xFFFC00` 两个扇区，均在 Keil 预留区内。设置写入会校验回读，掉电后从有效副本恢复。
 
 这条路径只有在 **EEPROM 区为 0 字节、整个 64 KB 都是程序区** 时才成立：
 此时 IAP 寻址的就是绝对代码地址。

@@ -13,8 +13,11 @@
 #include "peripherals.h"
 #if DIRECT_APP_RELEASE_DEFAULTS
 #include "eeprom.h"
+#include "escbus.h"
+#include "input.h"
 #include "targets.h"
-#include "version.h"      /* EEPROM_VERSION */
+#include "version.h"
+#include <stddef.h>
 #endif
 
 /* The six DRV8320H gate driver inputs: P0.0..P0.5 (PWMA channels 1..3). */
@@ -64,107 +67,249 @@ void directAppDisableDriver(void)
 }
 
 #if DIRECT_APP_RELEASE_DEFAULTS
-/*
- * Production settings for a release image.
- *
- * A blank part must come up as a motor controller, not as safe idle, and the
- * settings have to be the flight ones: protections on, no bench cap, and the
- * ESC bus as the input.  Nothing here is a bench helper - the bench image's
- * own defaults (stall off, current limit off, low voltage off) must never be
- * inherited by a release build.
- *
- * Values chosen for this airframe; change them here or through the parameter
- * channel once it exists:
- *   motor_poles 14        12N14P
- *   motor_kv    43        (1750 - 20) / 40, and the bench motor measures 1750
- *   startup_power 60      AM32 reference value
- *   stall_protection 5    AM32 default: 30 >> 5 zero crosses
- *   low voltage  3.30 V/cell, per-cell mode
- *   limits      120 C, 7 A (the bench supply is limited to 8 A)
- *   comp_pwm 1            complementary PWM, AM32's flight default
- */
-static void directAppWriteReleaseSettings(void)
+/* Each copy occupies its own erase sector in the linker reserve. The legacy
+ * settings at 0xFFF800 are left intact. A write interrupted by power loss leaves
+ * the previous CRC-checked copy available on boot. */
+#define RELEASE_SLOT_A 0xFFFA00UL
+#define RELEASE_SLOT_B 0xFFFC00UL
+#define RELEASE_GENERATION 188u
+#define RELEASE_CRC 190u
+#define RELEASE_LAYOUT_SIGNATURE 0xA1u
+
+static EEprom_t xdata releasePending;
+static uint32_t releaseSavedAddress;
+static uint16_t releaseGeneration;
+static uint8_t releaseDirty;
+static uint8_t releaseSettingsValid;
+
+static uint16_t releaseReadWord(const uint8_t *p)
 {
-	register uint16_t i;
-	uint8_t *p = eepromBuffer.buffer;
-
-	for (i = 0; i < sizeof(eepromBuffer.buffer); i++) {
-		p[i] = 0x00;
-	}
-	eepromBuffer.eeppack.eeprom_version = EEPROM_VERSION;
-	eepromBuffer.eeppack.version.major = VERSION_MAJOR;
-	eepromBuffer.eeppack.version.minor = VERSION_MINOR;
-	eepromBuffer.eeppack.name.firmware_name[0] = 'A';
-	eepromBuffer.eeppack.name.firmware_name[1] = 'R';
-	eepromBuffer.eeppack.name.firmware_name[2] = 'D';
-	eepromBuffer.eeppack.name.firmware_name[3] = 'U';
-	eepromBuffer.eeppack.dir_reversed = 0;
-	/* bi_direction = 0: setInput() copies newinput through, which is what the
-	 * ESC bus throttle has to become. */
-	eepromBuffer.eeppack.bi_direction = 0;
-	eepromBuffer.eeppack.use_sine_start = 0;
-	eepromBuffer.eeppack.comp_pwm = 1;
-	eepromBuffer.eeppack.variable_pwm = 0;
-	eepromBuffer.eeppack.stuck_rotor_protection = 0;
-	eepromBuffer.eeppack.advance_level = 2;
-	eepromBuffer.eeppack.auto_advance = 0;
-	eepromBuffer.eeppack.pwm_frequency = RELEASE_PWM_FREQUENCY;
-	eepromBuffer.eeppack.startup_power = 60;
-	eepromBuffer.eeppack.motor_kv = 43;
-	eepromBuffer.eeppack.motor_poles = 14;
-	eepromBuffer.eeppack.brake_on_stop = 0;
-	eepromBuffer.eeppack.stall_protection = 5;
-	eepromBuffer.eeppack.beep_volume = 0;
-	eepromBuffer.eeppack.telemetry_on_interval = 0;
-	eepromBuffer.eeppack.servo.low_threshold = 0;
-	eepromBuffer.eeppack.servo.high_threshold = 0;
-	eepromBuffer.eeppack.servo.neutral = 0;
-	eepromBuffer.eeppack.servo.dead_band = 0;
-	eepromBuffer.eeppack.low_voltage_cut_off = 1;      /* per cell */
-	eepromBuffer.eeppack.low_cell_volt_cutoff = 330;   /* 3.30 V per cell */
-	eepromBuffer.eeppack.rc_car_reverse = 0;
-	eepromBuffer.eeppack.use_hall_sensors = 0;
-	eepromBuffer.eeppack.sine_mode_changeover_thottle_level = 2;
-	eepromBuffer.eeppack.drag_brake_strength = 0;
-	eepromBuffer.eeppack.driving_brake_strength = 0;
-	eepromBuffer.eeppack.limits.temperature = 120;
-	eepromBuffer.eeppack.limits.current = 7;
-	eepromBuffer.eeppack.sine_mode_power = 5;
-	eepromBuffer.eeppack.input_type = SERIAL_IN;
-
-	for (i = 0; i < sizeof(eepromBuffer.eeppack.tune); i++) {
-		eepromBuffer.eeppack.tune[i] = 0xFF;
-	}
-	saveEEpromSettings();
+	return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
 }
 
-void directAppReleaseSettingsIfBlank(void)
+static void releaseWriteWord(uint8_t *p, uint16_t value)
 {
-	uint8_t replace = 1;
+	p[0] = (uint8_t)value;
+	p[1] = (uint8_t)(value >> 8);
+}
+
+static uint8_t releaseRecordValid(const EEprom_t *record)
+{
+	return record->eeppack.reserved_0 == RELEASE_LAYOUT_SIGNATURE &&
+	       record->eeppack.eeprom_version == EEPROM_VERSION &&
+	       record->eeppack.input_type == SERIAL_IN &&
+	       releaseReadWord(&record->buffer[RELEASE_CRC]) == escbus_crc16(record->buffer, RELEASE_CRC);
+}
+
+static void releaseDefaults(EEprom_t *settings)
+{
 	uint16_t i;
 
-	read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
-
-	/* A block written by the bench image is not a release configuration: it has
-	 * the stall protection, the current limit and the low-voltage cutoff turned
-	 * off.  Recognise it by the name it stamps and overwrite it, otherwise this
-	 * image would inherit exactly the settings a release must not have. */
-	if (eepromBuffer.eeppack.name.firmware_name[0] == 'A' &&
-	    eepromBuffer.eeppack.name.firmware_name[1] == 'R' &&
-	    eepromBuffer.eeppack.name.firmware_name[2] == 'D' &&
-	    eepromBuffer.eeppack.name.firmware_name[3] == 'U') {
-		replace = 0;      /* already ours */
+	for (i = 0; i < sizeof(settings->buffer); i++) {
+		settings->buffer[i] = 0u;
 	}
-	for (i = 0; i < sizeof(eepromBuffer.buffer) && !replace; i++) {
-		if (eepromBuffer.buffer[i] != 0xFF) {
-			break;
+	settings->eeppack.reserved_0 = RELEASE_LAYOUT_SIGNATURE;
+	settings->eeppack.eeprom_version = EEPROM_VERSION;
+	settings->eeppack.version.major = VERSION_MAJOR;
+	settings->eeppack.version.minor = VERSION_MINOR;
+	settings->eeppack.comp_pwm = 1u;
+	settings->eeppack.stuck_rotor_protection = 1u;
+	settings->eeppack.advance_level = 2u;
+	settings->eeppack.pwm_frequency = 24u;
+	settings->eeppack.startup_power = 60u;
+	settings->eeppack.motor_kv = 43u;
+	settings->eeppack.motor_poles = 14u;
+	settings->eeppack.low_voltage_cut_off = 1u;
+	settings->eeppack.low_cell_volt_cutoff = 80u; /* 250 + 80 cV per cell */
+	settings->eeppack.sine_mode_changeover_thottle_level = 5u;
+	settings->eeppack.drag_brake_strength = 10u;
+	settings->eeppack.driving_brake_strength = 10u;
+	settings->eeppack.limits.temperature = 255u; /* No temperature ADC on this port. */
+	settings->eeppack.limits.current = 7u;
+	settings->eeppack.sine_mode_power = 5u;
+	settings->eeppack.input_type = SERIAL_IN;
+	settings->buffer[RELEASE_CELLS_OFFSET] = 6u;
+	settings->buffer[RELEASE_STARTUP_DUTY_OFFSET] = 25u;
+	settings->buffer[RELEASE_ADDRESS_OFFSET] = ESC_BUS_NODE_ADDRESS;
+	for (i = 0; i < sizeof(settings->eeppack.tune); i++) {
+		settings->eeppack.tune[i] = 0xFFu;
+	}
+}
+
+void directAppLoadReleaseSettings(void)
+{
+	uint16_t candidate;
+	uint16_t difference;
+
+	releaseSavedAddress = 0;
+	releaseGeneration = 0;
+	releaseSettingsValid = 0u;
+	read_flash_bin(eepromBuffer.buffer, RELEASE_SLOT_A, sizeof(eepromBuffer.buffer));
+	if (releaseRecordValid(&eepromBuffer)) {
+		releaseSettingsValid = 1u;
+		releaseSavedAddress = RELEASE_SLOT_A;
+		releaseGeneration = releaseReadWord(&eepromBuffer.buffer[RELEASE_GENERATION]);
+	}
+	read_flash_bin(releasePending.buffer, RELEASE_SLOT_B, sizeof(releasePending.buffer));
+	if (releaseRecordValid(&releasePending)) {
+		candidate = releaseReadWord(&releasePending.buffer[RELEASE_GENERATION]);
+		difference = (uint16_t)(candidate - releaseGeneration);
+		if (releaseSavedAddress == 0 || (difference != 0u && difference < 0x8000u)) {
+			releaseSettingsValid = 1u;
+			releaseSavedAddress = RELEASE_SLOT_B;
+			releaseGeneration = candidate;
+			eepromBuffer = releasePending;
 		}
 	}
-
-	if (replace) {
-		directAppWriteReleaseSettings();
-		read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
+	if (releaseSavedAddress == 0) {
+		releaseDefaults(&eepromBuffer);
+		releasePending = eepromBuffer;
+		releaseWriteWord(&releasePending.buffer[RELEASE_GENERATION], 1u);
+		releaseWriteWord(&releasePending.buffer[RELEASE_CRC], escbus_crc16(releasePending.buffer, RELEASE_CRC));
+		if (save_flash_nolib(releasePending.buffer, sizeof(releasePending.buffer), RELEASE_SLOT_A)) {
+			releaseSavedAddress = RELEASE_SLOT_A;
+			releaseGeneration = 1u;
+			releaseSettingsValid = 1u;
+			eepromBuffer = releasePending;
+		}
 	}
+	eepromBuffer.eeppack.version.major = VERSION_MAJOR;
+	eepromBuffer.eeppack.version.minor = VERSION_MINOR;
+	releasePending = eepromBuffer;
+	applyEEpromSettings();
+	startup_max_duty_cycle = (int32_t)eepromBuffer.buffer[RELEASE_STARTUP_DUTY_OFFSET] * 20;
+}
+
+void directAppReleasePwm(void)
+{
+	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
+
+	if (!directAppMotorEnablePermitted() || !releaseSettingsValid ||
+	    eepromBuffer.eeppack.limits.current == 0u ||
+	    eepromBuffer.buffer[RELEASE_CELLS_OFFSET] == 0u ||
+	    eepromBuffer.buffer[RELEASE_ADDRESS_OFFSET] < ESCBUS_ADDR_FIRST_NODE ||
+	    eepromBuffer.buffer[RELEASE_ADDRESS_OFFSET] > ESCBUS_ADDR_LAST_NODE) {
+		return;
+	}
+	PWMA->CCER1 = 0x00;
+	PWMA->CCER2 = 0x00;
+	SET_DUTY_CYCLE_ALL(0);
+	SET_AUTO_RELOAD_PWM(PWM_MAX_ARR);
+	SET_PRESCALER_PWM(0);
+	PWMA->EGR = 0x01;
+	PWMA->CR1 = 0x81;
+	PWMA->BKR = 0x88;
+	PWMA_ENO = 0x3F;
+	/* The six commutation routines write CCER dynamically. Start with every
+	 * output disabled; the first startMotor()->commutate() picks a phase before
+	 * any PWM is permitted to reach the bridge. */
+}
+
+static uint8_t releaseValidateParam(uint8_t offset, uint16_t value)
+{
+	uint8_t min = 0u;
+	uint8_t max = 1u;
+
+	switch (offset) {
+	case offsetof(EEprom_t, eeppack.dir_reversed):
+	case offsetof(EEprom_t, eeppack.use_sine_start):
+	case offsetof(EEprom_t, eeppack.comp_pwm):
+	case offsetof(EEprom_t, eeppack.stuck_rotor_protection):
+	case offsetof(EEprom_t, eeppack.brake_on_stop):
+		break;
+	case offsetof(EEprom_t, eeppack.advance_level): max = 3u; break;
+	case offsetof(EEprom_t, eeppack.pwm_frequency): min = 8u; max = 48u; break;
+	case offsetof(EEprom_t, eeppack.startup_power): min = 50u; max = 150u; break;
+	case offsetof(EEprom_t, eeppack.motor_kv): min = 7u; max = 255u; break;
+	case offsetof(EEprom_t, eeppack.motor_poles):
+		if (value & 1u) {
+			return 4u;
+		}
+		min = 2u;
+		max = 32u;
+		break;
+	case offsetof(EEprom_t, eeppack.beep_volume): max = 11u; break;
+	case offsetof(EEprom_t, eeppack.low_cell_volt_cutoff): max = 100u; break;
+	case offsetof(EEprom_t, eeppack.limits.current): min = 1u; max = 99u; break;
+	case RELEASE_CELLS_OFFSET: min = 1u; max = 9u; break;
+	case RELEASE_STARTUP_DUTY_OFFSET: min = 10u; max = 60u; break;
+	case RELEASE_ADDRESS_OFFSET:
+		min = ESCBUS_ADDR_FIRST_NODE;
+		max = ESCBUS_ADDR_LAST_NODE;
+		break;
+	default: return 2u;
+	}
+	return (value >= min && value <= max) ? 0u : 4u;
+}
+
+static uint8_t releaseSavePending(void)
+{
+	uint32_t address;
+
+	if (releasePending.eeppack.use_sine_start && !releasePending.eeppack.comp_pwm) {
+		return 4u;
+	}
+	if (!releaseDirty) {
+		return 0u;
+	}
+	address = releaseSavedAddress == RELEASE_SLOT_A ? RELEASE_SLOT_B : RELEASE_SLOT_A;
+	releaseWriteWord(&releasePending.buffer[RELEASE_GENERATION], (uint16_t)(releaseGeneration + 1u));
+	releaseWriteWord(&releasePending.buffer[RELEASE_CRC], escbus_crc16(releasePending.buffer, RELEASE_CRC));
+	if (!save_flash_nolib(releasePending.buffer, sizeof(releasePending.buffer), address)) {
+		return 5u;
+	}
+	releaseSavedAddress = address;
+	releaseGeneration++;
+	releaseSettingsValid = 1u;
+	releaseDirty = 0u;
+	return 0u;
+}
+
+uint8_t directAppReleaseParam(uint8_t op, uint8_t offset, uint16_t *value)
+{
+	uint8_t status;
+	uint16_t requested = *value;
+
+	*value = 0;
+	if (offset >= sizeof(releasePending.buffer)) {
+		return 1u;
+	}
+	*value = releasePending.buffer[offset];
+	if (op == 0u) {
+		return 0u;
+	}
+	if (op > 3u) {
+		return 6u;
+	}
+	/* Foreground only. Reject even the zero-throttle arming interval. */
+	if (armed || running || inputSet) {
+		return 3u;
+	}
+	if (op == 2u) {
+		status = releaseSavePending();
+	} else if (op == 3u) {
+		if (releaseSavedAddress) {
+			read_flash_bin(releasePending.buffer, releaseSavedAddress, sizeof(releasePending.buffer));
+			if (!releaseRecordValid(&releasePending)) {
+				releaseDefaults(&releasePending);
+				releaseDirty = 0u;
+				*value = releasePending.buffer[offset];
+				return 5u;
+			}
+		} else {
+			releaseDefaults(&releasePending);
+		}
+		releaseDirty = 0u;
+		status = 0u;
+	} else {
+		status = releaseValidateParam(offset, requested);
+		if (status == 0u && requested != *value) {
+			releasePending.buffer[offset] = (uint8_t)requested;
+			releaseDirty = 1u;
+		}
+	}
+	*value = releasePending.buffer[offset];
+	return status;
 }
 #endif
 

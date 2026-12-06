@@ -44,6 +44,9 @@ void escbusAppProcess(void);
 void escbusAppArmingToneStart(void);
 uint8_t escbusAppArmingToneTick(void);
 void escbusAppArmingToneCancel(void);
+#if DIRECT_APP_RELEASE_DEFAULTS
+void escbusAppInhibitOutput(void);
+#endif
 #endif
 
 /* 本节点地址（1..6），来自 ESC_BUS_NODE_ADDRESS。 */

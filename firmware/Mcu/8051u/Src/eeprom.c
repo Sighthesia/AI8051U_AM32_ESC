@@ -79,10 +79,13 @@ static uint8_t iap_wait_command(void) {
  * written, everything else is application code (see targets.h and README).
  */
 static uint8_t eeprom_range_ok(uint32_t add, uint32_t length) {
-	if ((uint32_t)add < (uint32_t)EEPROM_START_ADD) {
-		return 0;
-	}
-	if ((add + length) > ((uint32_t)EEPROM_END_ADD + 1)) {
+	uint32_t last = EEPROM_END_ADD;
+#if DIRECT_APP_RELEASE_DEFAULTS
+	/* Two additional settings pages in the existing Keil linker reserve. */
+	last = EEPROM_START_ADD + 3UL * EEPROM_RESERVED_SIZE - 1UL;
+#endif
+	if (add < EEPROM_START_ADD || add > last || length == 0 ||
+	    length > last - add + 1UL || length > EEPROM_RESERVED_SIZE - (add % EEPROM_RESERVED_SIZE)) {
 		return 0;
 	}
 	return 1;
@@ -155,7 +158,10 @@ void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len) {
 
 void loadEEpromSettings(void) {
 	read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));
+	applyEEpromSettings();
+}
 
+void applyEEpromSettings(void) {
 	if (eepromBuffer.eeppack.advance_level > 3) {
         eepromBuffer.eeppack.advance_level = 2;
     }
@@ -230,11 +236,8 @@ void loadEEpromSettings(void) {
         servo_neutral = (eepromBuffer.eeppack.servo.neutral) + 1374;
         servo_dead_band = eepromBuffer.eeppack.servo.dead_band;
 
-        if (eepromBuffer.eeppack.low_voltage_cut_off == 0x01) {
-            LOW_VOLTAGE_CUTOFF = 1;
-        } else {
-            LOW_VOLTAGE_CUTOFF = 0;
-        }
+        /* This flag reports a latched trip. The EEPROM field enables monitoring. */
+        LOW_VOLTAGE_CUTOFF = 0;
 
         low_cell_volt_cutoff = eepromBuffer.eeppack.low_cell_volt_cutoff + 250; // 2.5 to 3.5 volts per cell range
 
@@ -282,9 +285,8 @@ void loadEEpromSettings(void) {
             eepromBuffer.eeppack.limits.temperature = 255;
         }
 
-        if (eepromBuffer.eeppack.limits.current > 0 && eepromBuffer.eeppack.limits.current < 100) {
-            use_current_limit = 1;
-        }
+        use_current_limit = eepromBuffer.eeppack.limits.current > 0 &&
+                            eepromBuffer.eeppack.limits.current < 100;
 
         if (eepromBuffer.eeppack.sine_mode_power == 0 || eepromBuffer.eeppack.sine_mode_power > 10) {
             eepromBuffer.eeppack.sine_mode_power = 5;
@@ -357,8 +359,10 @@ void loadEEpromSettings(void) {
         if (motor_kv < 300) {
             low_rpm_throttle_limit = 0;
         }
+        if (eepromBuffer.eeppack.motor_poles < 2 || eepromBuffer.eeppack.motor_poles > 32) {
+            eepromBuffer.eeppack.motor_poles = 14;
+        }
         low_rpm_level = motor_kv / 100 / (32 / eepromBuffer.eeppack.motor_poles);
-
         high_rpm_level = motor_kv / 12 / (32 / eepromBuffer.eeppack.motor_poles);
     }
 	reverse_speed_threshold = map(motor_kv, 300, 3000, 1000, 500);

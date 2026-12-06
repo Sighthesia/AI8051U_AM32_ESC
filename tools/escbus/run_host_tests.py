@@ -108,7 +108,11 @@ def main() -> int:
         ring_result = subprocess.run([ring_out])
         if ring_result.returncode:
             return ring_result.returncode
-    return subprocess.run([sys.executable, os.path.join(HERE, "test_motor_state.py")]).returncode
+    for name in ("test_motor_state.py", "test_release_settings.py"):
+        status = subprocess.run([sys.executable, os.path.join(HERE, name)]).returncode
+        if status:
+            return status
+    return 0
 
 
 if __name__ == "__main__":
