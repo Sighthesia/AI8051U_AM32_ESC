@@ -74,7 +74,13 @@ void directAppDisableDriver(void)
 #define RELEASE_SLOT_B 0xFFFC00UL
 #define RELEASE_GENERATION 188u
 #define RELEASE_CRC 190u
-#define RELEASE_LAYOUT_SIGNATURE 0xA1u
+/* Bumped from 0xA1 to 0xA2 when runtime voltage/current calibration offsets
+ * (181-183) and default-off uncalibrated current limit (44=0) were added, so
+ * old flash blocks re-provision cleanly instead of reading divider/gain = 0. */
+#define RELEASE_LAYOUT_SIGNATURE 0xA2u
+
+uint8_t release_mv_per_amp = MILLIVOLT_PER_AMP;
+uint8_t release_current_offset_mv = CURRENT_OFFSET;
 
 static EEprom_t xdata releasePending;
 static uint32_t releaseSavedAddress;
@@ -119,15 +125,21 @@ static void releaseDefaults(EEprom_t *settings)
 	settings->eeppack.startup_power = 60u;
 	settings->eeppack.motor_kv = 43u;
 	settings->eeppack.motor_poles = 14u;
+	settings->eeppack.beep_volume = 5u;
 	settings->eeppack.low_voltage_cut_off = 1u;
 	settings->eeppack.low_cell_volt_cutoff = 80u; /* 250 + 80 cV per cell */
 	settings->eeppack.sine_mode_changeover_thottle_level = 5u;
 	settings->eeppack.drag_brake_strength = 10u;
 	settings->eeppack.driving_brake_strength = 10u;
 	settings->eeppack.limits.temperature = 255u; /* No temperature ADC on this port. */
-	settings->eeppack.limits.current = 7u;
+	/* Software current limit starts disabled (0) until mv_per_amp and
+	 * current_offset are bench-calibrated over the bus; no reflash required. */
+	settings->eeppack.limits.current = 0u;
 	settings->eeppack.sine_mode_power = 5u;
 	settings->eeppack.input_type = SERIAL_IN;
+	settings->buffer[RELEASE_VOLTAGE_DIVIDER_OFFSET] = (uint8_t)TARGET_VOLTAGE_DIVIDER;
+	settings->buffer[RELEASE_MV_PER_AMP_OFFSET] = (uint8_t)MILLIVOLT_PER_AMP;
+	settings->buffer[RELEASE_CURRENT_OFFSET_OFFSET] = (uint8_t)CURRENT_OFFSET;
 	settings->buffer[RELEASE_CELLS_OFFSET] = 6u;
 	settings->buffer[RELEASE_STARTUP_DUTY_OFFSET] = 25u;
 	settings->buffer[RELEASE_ADDRESS_OFFSET] = ESC_BUS_NODE_ADDRESS;
@@ -178,6 +190,13 @@ void directAppLoadReleaseSettings(void)
 	releasePending = eepromBuffer;
 	applyEEpromSettings();
 	startup_max_duty_cycle = (int32_t)eepromBuffer.buffer[RELEASE_STARTUP_DUTY_OFFSET] * 20;
+	VOLTAGE_DIVIDER = eepromBuffer.buffer[RELEASE_VOLTAGE_DIVIDER_OFFSET] >= 20u
+	                      ? eepromBuffer.buffer[RELEASE_VOLTAGE_DIVIDER_OFFSET]
+	                      : (uint16_t)TARGET_VOLTAGE_DIVIDER;
+	release_mv_per_amp = eepromBuffer.buffer[RELEASE_MV_PER_AMP_OFFSET] >= 10u
+	                         ? eepromBuffer.buffer[RELEASE_MV_PER_AMP_OFFSET]
+	                         : (uint8_t)MILLIVOLT_PER_AMP;
+	release_current_offset_mv = eepromBuffer.buffer[RELEASE_CURRENT_OFFSET_OFFSET];
 }
 
 void directAppReleasePwm(void)
@@ -185,7 +204,6 @@ void directAppReleasePwm(void)
 	register PWM_TypeDef *PWMA = PWMA_ADDRESS;
 
 	if (!directAppMotorEnablePermitted() || !releaseSettingsValid ||
-	    eepromBuffer.eeppack.limits.current == 0u ||
 	    eepromBuffer.buffer[RELEASE_CELLS_OFFSET] == 0u ||
 	    eepromBuffer.buffer[RELEASE_ADDRESS_OFFSET] < ESCBUS_ADDR_FIRST_NODE ||
 	    eepromBuffer.buffer[RELEASE_ADDRESS_OFFSET] > ESCBUS_ADDR_LAST_NODE) {
@@ -214,8 +232,12 @@ static uint8_t releaseValidateParam(uint8_t offset, uint16_t value)
 	case offsetof(EEprom_t, eeppack.dir_reversed):
 	case offsetof(EEprom_t, eeppack.use_sine_start):
 	case offsetof(EEprom_t, eeppack.comp_pwm):
+	case offsetof(EEprom_t, eeppack.variable_pwm):
 	case offsetof(EEprom_t, eeppack.stuck_rotor_protection):
 	case offsetof(EEprom_t, eeppack.brake_on_stop):
+	case offsetof(EEprom_t, eeppack.stall_protection):
+	case offsetof(EEprom_t, eeppack.low_voltage_cut_off):
+	case offsetof(EEprom_t, eeppack.auto_advance):
 		break;
 	case offsetof(EEprom_t, eeppack.advance_level): max = 3u; break;
 	case offsetof(EEprom_t, eeppack.pwm_frequency): min = 8u; max = 48u; break;
@@ -230,7 +252,14 @@ static uint8_t releaseValidateParam(uint8_t offset, uint16_t value)
 		break;
 	case offsetof(EEprom_t, eeppack.beep_volume): max = 11u; break;
 	case offsetof(EEprom_t, eeppack.low_cell_volt_cutoff): max = 100u; break;
-	case offsetof(EEprom_t, eeppack.limits.current): min = 1u; max = 99u; break;
+	case offsetof(EEprom_t, eeppack.sine_mode_changeover_thottle_level): min = 5u; max = 25u; break;
+	case offsetof(EEprom_t, eeppack.drag_brake_strength): min = 1u; max = 10u; break;
+	case offsetof(EEprom_t, eeppack.driving_brake_strength): min = 1u; max = 10u; break;
+	case offsetof(EEprom_t, eeppack.limits.current): min = 0u; max = 99u; break;
+	case offsetof(EEprom_t, eeppack.sine_mode_power): min = 1u; max = 10u; break;
+	case RELEASE_VOLTAGE_DIVIDER_OFFSET: min = 20u; max = 250u; break;
+	case RELEASE_MV_PER_AMP_OFFSET: min = 10u; max = 250u; break;
+	case RELEASE_CURRENT_OFFSET_OFFSET: min = 0u; max = 250u; break;
 	case RELEASE_CELLS_OFFSET: min = 1u; max = 9u; break;
 	case RELEASE_STARTUP_DUTY_OFFSET: min = 10u; max = 60u; break;
 	case RELEASE_ADDRESS_OFFSET:
@@ -255,8 +284,13 @@ static uint8_t releaseSavePending(void)
 	address = releaseSavedAddress == RELEASE_SLOT_A ? RELEASE_SLOT_B : RELEASE_SLOT_A;
 	releaseWriteWord(&releasePending.buffer[RELEASE_GENERATION], (uint16_t)(releaseGeneration + 1u));
 	releaseWriteWord(&releasePending.buffer[RELEASE_CRC], escbus_crc16(releasePending.buffer, RELEASE_CRC));
-	if (!save_flash_nolib(releasePending.buffer, sizeof(releasePending.buffer), address)) {
-		return 5u;
+	{
+		uint8_t step = 0u;
+		if (!save_flash_detailed(releasePending.buffer, sizeof(releasePending.buffer),
+		                         address, &step)) {
+			/* 5 generic, 7 erase, 8 byte write, 9 read-back mismatch. */
+			return (uint8_t)(step + 5u);
+		}
 	}
 	releaseSavedAddress = address;
 	releaseGeneration++;
@@ -269,6 +303,7 @@ uint8_t directAppReleaseParam(uint8_t op, uint8_t offset, uint16_t *value)
 {
 	uint8_t status;
 	uint16_t requested = *value;
+	uint8_t saved_ea;
 
 	*value = 0;
 	if (offset >= sizeof(releasePending.buffer)) {
@@ -286,7 +321,20 @@ uint8_t directAppReleaseParam(uint8_t op, uint8_t offset, uint16_t *value)
 		return 3u;
 	}
 	if (op == 2u) {
+		/* A page erase takes 4-6 ms with the CPU stalled by the IAP controller.
+		 * The bench image only ever saved settings before the 20 kHz timer was
+		 * enabled, so a save with interrupts running was never exercised; the
+		 * first one through the bus bridge failed the write. Mask interrupts for
+		 * the duration: this runs disarmed only, and a lost UART byte is
+		 * recoverable by retrying the request. */
+		saved_ea = EA;
+		EA = 0;
 		status = releaseSavePending();
+		if (saved_ea != 0u) {
+			EA = 1;
+		} else {
+			EA = 0;
+		}
 	} else if (op == 3u) {
 		if (releaseSavedAddress) {
 			read_flash_bin(releasePending.buffer, releaseSavedAddress, sizeof(releasePending.buffer));

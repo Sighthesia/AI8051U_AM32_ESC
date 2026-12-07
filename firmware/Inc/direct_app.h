@@ -75,9 +75,16 @@
 #endif
 
 #if DIRECT_APP_RELEASE_DEFAULTS
+#define RELEASE_VOLTAGE_DIVIDER_OFFSET 181u
+#define RELEASE_MV_PER_AMP_OFFSET 182u
+#define RELEASE_CURRENT_OFFSET_OFFSET 183u
 #define RELEASE_CELLS_OFFSET 184u
 #define RELEASE_STARTUP_DUTY_OFFSET 185u
 #define RELEASE_ADDRESS_OFFSET 186u
+
+extern uint16_t VOLTAGE_DIVIDER;
+extern uint8_t release_mv_per_amp;
+extern uint8_t release_current_offset_mv;
 
 void directAppLoadReleaseSettings(void);
 void directAppReleasePwm(void);

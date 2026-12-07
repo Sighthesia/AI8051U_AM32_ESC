@@ -33,7 +33,8 @@ NODE_MIN, NODE_MAX = 1, 6
 OP_READ, OP_WRITE, OP_SAVE, OP_RELOAD = range(4)
 OP_NAME = ("READ", "WRITE", "SAVE", "RELOAD")
 STATUS = {0: "OK", 1: "offset out of range", 2: "read-only", 3: "node is armed",
-          4: "value out of range", 5: "flash write or validation failed", 6: "unknown op"}
+          4: "value out of range", 5: "flash write refused (range)", 6: "unknown op",
+          7: "flash erase failed", 8: "flash byte write failed", 9: "flash read-back mismatch"}
 PARAM_RSP_LEN = 6
 READ_TIMEOUT = 0.020        # protocol section 5.4: one transaction per 20 ms
 SAVE_TIMEOUT = 0.100        # 4-6 ms erase plus the missed superframes
@@ -44,13 +45,19 @@ Param = namedtuple("Param", "name offset low high even", defaults=(False,))
 # is capped at 9 to stay inside this board's pack voltage scaling.
 PARAMS = tuple(Param(*row) for row in (
     ("direction", 17, 0, 1), ("sine_start", 19, 0, 1),
-    ("complementary_pwm", 20, 0, 1), ("stuck_rotor", 22, 0, 1),
-    ("advance", 23, 0, 3), ("pwm_khz", 24, 8, 48),
-    ("startup_power", 25, 50, 150), ("motor_kv", 26, 7, 255),
-    ("motor_poles", 27, 2, 32, True), ("brake_on_stop", 28, 0, 1),
-    ("beep_volume", 30, 0, 11), ("low_cell_voltage", 37, 0, 100),
-    ("current_limit", 44, 1, 99), ("battery_cells", 184, 1, 9),
-    ("startup_duty_percent", 185, 10, 60), ("node_address", 186, 1, 6),
+    ("complementary_pwm", 20, 0, 1), ("variable_pwm", 21, 0, 1),
+    ("stuck_rotor", 22, 0, 1), ("advance", 23, 0, 3),
+    ("pwm_khz", 24, 8, 48), ("startup_power", 25, 50, 150),
+    ("motor_kv", 26, 7, 255), ("motor_poles", 27, 2, 32, True),
+    ("brake_on_stop", 28, 0, 1), ("stall_protection", 29, 0, 1),
+    ("beep_volume", 30, 0, 11), ("low_voltage_cutoff", 36, 0, 1),
+    ("low_cell_voltage", 37, 0, 100), ("sine_changeover", 40, 5, 25),
+    ("drag_brake", 41, 1, 10), ("driving_brake", 42, 1, 10),
+    ("current_limit", 44, 0, 99), ("sine_power", 45, 1, 10),
+    ("auto_advance", 47, 0, 1), ("voltage_divider", 181, 20, 250),
+    ("mv_per_amp", 182, 10, 250), ("current_offset", 183, 0, 250),
+    ("battery_cells", 184, 1, 9), ("startup_duty_percent", 185, 10, 60),
+    ("node_address", 186, 1, 6),
 ))
 BY_NAME = {param.name: param for param in PARAMS}
 BY_OFFSET = {param.offset: param for param in PARAMS}
@@ -85,6 +92,12 @@ def describe(param, value):
         return "%d (%d KV)" % (value, 40 * value + 20)
     if param.name == "low_cell_voltage":
         return "%d (%.2f V/cell)" % (value, 2.50 + value / 100.0)
+    if param.name == "current_limit":
+        return "0 (off)" if value == 0 else "%d A" % value
+    if param.name == "mv_per_amp":
+        return "%d mV/A" % value
+    if param.name == "current_offset":
+        return "%d mV" % value
     return "%d" % value
 
 def take_frame(buf, rejects):
@@ -172,14 +185,105 @@ def transact(port, node, op, offset, value, state):
                          stats["malformed"], rejects["crc"]))
 
 
-def open_port(path):
+class MavlinkSerial:
+    """ESC bus through the flight controller's SERIAL_CONTROL bridge.
+
+    The ESC's CN3 pins are not reachable with a USB UART here, so the flight
+    controller relays bytes instead: MAVLink SERIAL_CONTROL on SERIAL3 hands raw
+    bytes to the ESC and returns whatever the ESC sends back. That needs the
+    flight controller to expose SERIAL3 (SERVO_ESCB_PASS) instead of running its
+    own control loop, otherwise two writers share one wire.
+
+    Exposes the same write/reset_input_buffer/read trio as a pyserial port so the
+    transaction code above is shared, not duplicated.
+    """
+
+    DEVICE = 103          # SERIAL_CONTROL_SERIAL3
+    FLAG_RESPOND = 2
+    FLAG_REPLY = 1
+    FETCH_TIMEOUT_MS = 60
+
+    def __init__(self, path, baud, conn=None):
+        self.baud = baud
+        self._buf = bytearray()
+        if conn is None:
+            try:
+                from pymavlink import mavutil
+            except ImportError as exc:
+                raise ConfigError("the mavlink transport needs pymavlink: %s" % exc) from exc
+            try:
+                conn = mavutil.mavlink_connection(path, baud=115200, source_system=255,
+                                                  robust_parsing=True)
+            except OSError as exc:
+                raise ConfigError("cannot open %s: %s" % (path, exc)) from exc
+            heartbeat = conn.wait_heartbeat(timeout=10)
+            if heartbeat is None:
+                conn.close()
+                raise ConfigError("no flight controller heartbeat on %s" % path)
+            armed = mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED
+            if heartbeat.base_mode & armed:
+                conn.close()
+                raise ConfigError("flight controller reports armed; refusing to configure")
+            self.mavlink = mavutil.mavlink
+            self.sysid = heartbeat.get_srcSystem()
+        else:
+            self.mavlink = conn.mavlink
+            self.sysid = 1
+        self.conn = conn
+
+    def _fetch(self, payload=b""):
+        data = bytearray(70)
+        data[:len(payload)] = payload
+        # baudrate 0: never call begin(). The port is already open at 500000
+        # 8-O-1 by AP_ESCBase, and begin() would reset it to 8N1, which the ESC
+        # replies (8-O-1) would no longer frame correctly.
+        self.conn.mav.serial_control_send(
+            self.DEVICE, self.FLAG_RESPOND, self.FETCH_TIMEOUT_MS, 0,
+            len(payload), data)
+        deadline = time.monotonic() + (self.FETCH_TIMEOUT_MS + 400) / 1000.0
+        while time.monotonic() < deadline:
+            msg = self.conn.recv_match(type=["SERIAL_CONTROL", "HEARTBEAT"],
+                                       blocking=True, timeout=0.05)
+            if msg is None or msg.get_srcSystem() != self.sysid:
+                continue
+            if msg.get_type() == "HEARTBEAT":
+                if msg.base_mode & self.mavlink.MAV_MODE_FLAG_SAFETY_ARMED:
+                    raise ConfigError("flight controller armed during configuration")
+                continue
+            if not msg.flags & self.FLAG_REPLY:
+                continue
+            self._buf.extend(bytes(msg.data[:msg.count]))
+            if self._buf:
+                return
+
+    def write(self, data):
+        self._fetch(bytes(data))
+        return len(data)
+
+    def reset_input_buffer(self):
+        self._buf.clear()
+
+    def read(self, count):
+        if not self._buf:
+            self._fetch()
+        taken = bytes(self._buf[:count])
+        del self._buf[:count]
+        return taken
+
+    def close(self):
+        self.conn.close()
+
+
+def open_port(args):
+    if args.transport == "mavlink":
+        return MavlinkSerial(args.port, BAUD)
     sys.path.insert(0, os.path.join(HERE, "..", "flash", "vendor"))
     try:
         import serial
-        port = serial.Serial(path, BAUD, bytesize=8, parity=serial.PARITY_ODD,
+        port = serial.Serial(args.port, BAUD, bytesize=8, parity=serial.PARITY_ODD,
                              stopbits=1, timeout=0.002, write_timeout=1.0)
     except (ImportError, OSError) as exc:
-        raise ConfigError("cannot open %s: %s (needs pyserial)" % (path, exc)) from exc
+        raise ConfigError("cannot open %s: %s (needs pyserial)" % (args.port, exc)) from exc
     return port
 
 def checked(port, node, op, offset, value, state):
@@ -193,7 +297,8 @@ def build_plan(args):
     if not NODE_MIN <= args.node <= NODE_MAX:
         raise UsageError("--node %d is outside %d..%d" % (args.node, NODE_MIN, NODE_MAX))
     if not args.port:
-        raise UsageError("give --port /dev/ttyUSB0 (a dedicated USB UART on the ESC bus)")
+        raise UsageError("give --port /dev/ttyUSB0 (a dedicated USB UART on the ESC bus) "
+                         "or, with --transport mavlink, the flight controller's USB console")
     if args.command == "get":
         if not args.names:
             return list(PARAMS)
@@ -276,7 +381,7 @@ def execute(args):
               "WRITE stages one byte; SAVE persists it and applies after a power cycle.")
         return 0
     plan = build_plan(args)
-    port = open_port(args.port)
+    port = open_port(args)
     state = {"tx": 0}
     try:
         if args.command == "get":
@@ -296,6 +401,9 @@ def build_parser():
     parser = argparse.ArgumentParser(prog="configure.py", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", metavar="DEV", help="USB UART on the ESC bus")
+    parser.add_argument("--transport", choices=("serial", "mavlink"), default="serial",
+                        help="serial: USB UART wired to CN3; mavlink: relay through the "
+                             "flight controller's SERIAL3 bridge (default: serial)")
     parser.add_argument("--node", type=int, default=3, metavar="N",
                         help="node address 1..6 (default: 3, the release image)")
     commands = parser.add_subparsers(dest="command", metavar="command")

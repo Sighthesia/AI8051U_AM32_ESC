@@ -27,15 +27,25 @@ def main():
 #define EEPROM_VERSION 2
 #define VERSION_MAJOR 2
 #define VERSION_MINOR 21
+#define RELEASE_VOLTAGE_DIVIDER_OFFSET 181u
+#define RELEASE_MV_PER_AMP_OFFSET 182u
+#define RELEASE_CURRENT_OFFSET_OFFSET 183u
 #define RELEASE_CELLS_OFFSET 184u
 #define RELEASE_STARTUP_DUTY_OFFSET 185u
 #define RELEASE_ADDRESS_OFFSET 186u
+#define TARGET_VOLTAGE_DIVIDER 80
+#define MILLIVOLT_PER_AMP 50
+#define CURRENT_OFFSET 0
 #define ESC_BUS_NODE_ADDRESS 3
 '''
     stub += layout + r'''
 static EEprom_t eepromBuffer;
 static int32_t startup_max_duty_cycle;
+static uint16_t VOLTAGE_DIVIDER;
 static int armed, running, inputSet, fail_write, writes;
+static uint8_t EA = 1;
+static uint8_t executed_with_interrupts_off;
+static uint8_t fail_step = 3;
 static uint8_t flash[2][192];
 static void applyEEpromSettings(void) {}
 static unsigned slot(uint32_t addr) {
@@ -45,12 +55,20 @@ static unsigned slot(uint32_t addr) {
 static void read_flash_bin(uint8_t *data, uint32_t addr, size_t len) {
     memcpy(data, flash[slot(addr)], len);
 }
+static uint8_t save_flash_detailed(uint8_t *data, size_t len, uint32_t addr, uint8_t *step);
 static int save_flash_nolib(uint8_t *data, size_t len, uint32_t addr) {
+    uint8_t step;
+    return save_flash_detailed(data, len, addr, &step);
+}
+static uint8_t save_flash_detailed(uint8_t *data, size_t len, uint32_t addr, uint8_t *step) {
     uint8_t *out=flash[slot(addr)];
+    executed_with_interrupts_off = (EA == 0);
+    *step = 0u;
     writes++;
     memset(out, 0xff, len);
     memcpy(out, data, fail_write ? 48u : len);
-    return !fail_write;
+    if (fail_write) { *step = fail_step; return 0u; }
+    return 1u;
 }
 '''
     test = r'''
@@ -68,26 +86,46 @@ int main(void) {
     directAppLoadReleaseSettings();
     assert(eepromBuffer.buffer[184]==6 && eepromBuffer.buffer[37]==80);
     assert(eepromBuffer.eeppack.stuck_rotor_protection && startup_max_duty_cycle==500);
+    assert(eepromBuffer.eeppack.beep_volume==5 && eepromBuffer.buffer[44]==0);
+    assert(VOLTAGE_DIVIDER==80 && release_mv_per_amp==50 && release_current_offset_mv==0);
     param(1, 27, 33, 4, 14);
     param(1, 46, 0, 2, SERIAL_IN);
     param(1, 192, 8, 1, 0);
-    assert(eepromBuffer.buffer[44]==7);
-    param(1, 44, 0x107, 4, 7);
+    param(1, 181, 19, 4, 80);
+    param(1, 182, 9, 4, 50);
+    param(1, 44, 0x107, 4, 0);
+    param(1, 44, 7, 0, 7);
+    param(1, 44, 0, 0, 0);
     inputSet=1;
-    param(1, 44, 8, 3, 7);
+    param(1, 44, 8, 3, 0);
     param(2, 0, 0, 3, RELEASE_LAYOUT_SIGNATURE);
     inputSet=0;
     param(1, 44, 8, 0, 8);
+    param(1, 181, 78, 0, 78);
+    param(1, 182, 45, 0, 45);
+    param(1, 183, 12, 0, 12);
+    param(1, 21, 1, 0, 1);
+    param(1, 29, 1, 0, 1);
+    param(1, 36, 0, 0, 0);
+    param(1, 47, 1, 0, 1);
     param(1, 186, 4, 0, 4);
-    assert(eepromBuffer.buffer[44]==7 && eepromBuffer.buffer[186]==3);
+    assert(eepromBuffer.buffer[44]==0 && eepromBuffer.buffer[186]==3);
     param(2, 0, 0, 0, RELEASE_LAYOUT_SIGNATURE);
     param(2, 0, 0, 0, RELEASE_LAYOUT_SIGNATURE);
+    param(2, 0, 0, 0, RELEASE_LAYOUT_SIGNATURE);
+    assert(executed_with_interrupts_off);
     assert(writes==2);
     directAppLoadReleaseSettings();
     assert(eepromBuffer.buffer[44]==8 && eepromBuffer.buffer[186]==4);
+    assert(VOLTAGE_DIVIDER==78 && release_mv_per_amp==45 && release_current_offset_mv==12);
+    assert(eepromBuffer.eeppack.variable_pwm==1 && eepromBuffer.eeppack.stall_protection==1);
+    assert(eepromBuffer.eeppack.low_voltage_cut_off==0 && eepromBuffer.eeppack.auto_advance==1);
     param(1, 186, 5, 0, 5);
     fail_write=1;
-    param(2, 0, 0, 5, RELEASE_LAYOUT_SIGNATURE);
+    param(2, 0, 0, 8, RELEASE_LAYOUT_SIGNATURE);   /* byte write failed */
+    fail_step=2; param(2, 0, 0, 7, RELEASE_LAYOUT_SIGNATURE);   /* erase failed */
+    fail_step=4; param(2, 0, 0, 9, RELEASE_LAYOUT_SIGNATURE);   /* read-back mismatch */
+    fail_step=3;
     directAppLoadReleaseSettings();
     assert(eepromBuffer.buffer[186]==4);
     fail_write=0;

@@ -188,19 +188,20 @@ def node_adc_dump_route(node):
 # A release build must not inherit BASE: DIRECT_APP_BENCH_RUN pulls in
 # bench_run.c, whose settings block turns stall protection, the current limit and
 # the low-voltage cutoff off and caps the duty.  A release keeps every blocker
-# acknowledgement and drops the bench.
+# acknowledgement and drops the bench.  Software current limiting defaults to 0
+# (off) until mv_per_amp and current_offset are calibrated over the bus.
 RELEASE_BASE = ("DIRECT_APP_MOTOR_ENABLE_ACK=1,"
                 "DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,"
-                "DIRECT_APP_B5_CN3_CLOSED=1")
+                "DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1")
 
 
 def node_release_route(node):
     """(name, defines, description) for the single release image.
 
     No bench scaffolding at all: ESC bus input, telemetry, voltage/current
-    acquisition, AM32 protections, and persistent settings. B4 remains open until
-    the current-sense path is independently calibrated; this is the maintenance
-    release image and cannot energize the bridge.
+    acquisition, AM32 protections, runtime calibration, and persistent settings.
+    Software current limiting starts off (current_limit=0) until mv_per_amp and
+    current_offset are calibrated and current_limit is enabled over the bus.
     """
     if node not in NODE_ROUTES:
         raise ValueError("node must be in 1..6")
@@ -209,8 +210,9 @@ def node_release_route(node):
             "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=1,"
             "DIRECT_APP_RELEASE_DEFAULTS=1" % node,
             "release build, default node %d -> motor %d, arm %s, %s; ESC Bus, "
-            "voltage/current monitoring, persistent settings; B4 gate open pending "
-            "current-sense calibration" % (node, node, arm, spin))
+            "voltage/current monitoring, runtime calibration, persistent settings; "
+            "motor gate open, software current_limit=0 until calibrated"
+            % (node, node, arm, spin))
 
 
 def main(argv):
@@ -225,7 +227,7 @@ def main(argv):
     tel_dma_high_options = {"--node%d-tel-dma-high" % address: address for address in NODE_ROUTES}
     adc_probe_options = {"--node%d-adc-probe" % address: address for address in NODE_ROUTES}
     adc_dump_options = {"--node%d-adc-dump" % address: address for address in NODE_ROUTES}
-    release_options = {"--node3-release": 3}
+    release_options = {"--node%d-release" % address: address for address in NODE_ROUTES}
     tel = False
     tel_dma = False
     tel_dma_high = False

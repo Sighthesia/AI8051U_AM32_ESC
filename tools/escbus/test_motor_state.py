@@ -43,7 +43,7 @@ struct { struct {
  int bi_direction, rc_car_reverse, dir_reversed, stuck_rotor_protection;
  int use_sine_start, sine_mode_changeover_thottle_level, stall_protection;
  int comp_pwm, brake_on_stop, auto_advance, motor_poles, drag_brake_strength;
- int beep_volume;
+ int beep_volume, low_voltage_cut_off;
 } eeppack; } eepromBuffer;
 int armed, running, old_routine, stepper_sine, forward, prop_brake_active;
 int inputSet;
@@ -110,9 +110,15 @@ int main(void) {
  escbus_tone_t tone;
  unsigned cycle, i;
  for (cycle=0; cycle<2; cycle++) {
+  eepromBuffer.eeppack.low_voltage_cut_off = 1;
   inputSet=1; zero_input_count=200; battery_voltage=1979; motor_permitted=1;
   for (i=0; i<LOOP_FREQUENCY_HZ+2; i++) directAppReleaseArmTick();
   assert(!armed && armed_timeout_count==0);
+  eepromBuffer.eeppack.low_voltage_cut_off = 0;
+  for (i=0; i<=LOOP_FREQUENCY_HZ; i++) directAppReleaseArmTick();
+  assert(armed);
+  armed=0; armed_timeout_count=0;
+  eepromBuffer.eeppack.low_voltage_cut_off = 1;
   battery_voltage=1980;
   for (i=0; i<LOOP_FREQUENCY_HZ/2; i++) directAppReleaseArmTick();
   adjusted_input=48;

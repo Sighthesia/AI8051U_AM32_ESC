@@ -45,9 +45,10 @@ class Model:
     discard-staged-bytes path is exercised.
     """
 
-    DEFAULTS = {1: 2, 3: 2, 4: 18, 17: 0, 18: 0, 19: 0, 20: 1, 21: 0, 22: 0, 23: 2,
-                24: 24, 25: 60, 26: 43, 27: 14, 28: 0, 29: 5, 30: 0, 31: 0, 36: 1,
-                37: 80, 43: 120, 44: 7, 184: 4, 185: 15, 186: 3}
+    DEFAULTS = {1: 2, 3: 2, 4: 18, 17: 0, 18: 0, 19: 0, 20: 1, 21: 0, 22: 1, 23: 2,
+                24: 24, 25: 60, 26: 43, 27: 14, 28: 0, 29: 0, 30: 5, 31: 0, 36: 1,
+                37: 80, 40: 5, 41: 10, 42: 10, 43: 255, 44: 0, 45: 5, 47: 0,
+                181: 80, 182: 50, 183: 0, 184: 6, 185: 25, 186: 3}
 
     def __init__(self, node=3, armed=False, mute=False, refuse_write=None):
         self.node = node
@@ -427,6 +428,98 @@ class Cli(ConfigureTest):
         self.assertEqual(code, 0, err)
         self.assertTrue(all(entry[0] == wire.TYPES["PARAM_REQ"] for entry in model.received))
         self.assertNotIn("serial", sys.modules)
+
+
+class FakeReply:
+    """One SERIAL_CONTROL message as pymavlink would decode it."""
+
+    def __init__(self, mavlink, payload=b"", flags=cfg.MavlinkSerial.FLAG_REPLY, kind="SERIAL_CONTROL"):
+        self._mavlink = mavlink
+        self._kind = kind
+        self.flags = flags
+        self.data = bytes(payload) + bytes(70 - len(payload))
+        self.count = len(payload)
+        self.base_mode = 0
+
+    def get_type(self):
+        return self._kind
+
+    def get_srcSystem(self):
+        return 1
+
+
+class FakeMav:
+    def __init__(self):
+        self.sent = []
+
+    def serial_control_send(self, device, flags, timeout, baud, count, data):
+        self.sent.append({"device": device, "flags": flags, "baud": baud,
+                          "payload": bytes(data[:count])})
+
+
+class FakeConn:
+    def __init__(self, mavlink, replies=()):
+        self.mavlink = mavlink
+        self.mav = FakeMav()
+        self.replies = list(replies)
+        self.closed = False
+
+    def recv_match(self, type=None, blocking=True, timeout=0):
+        return self.replies.pop(0) if self.replies else None
+
+    def close(self):
+        self.closed = True
+
+
+class MavlinkTransportTest(unittest.TestCase):
+    """The SERIAL_CONTROL bridge is byte plumbing; no flight controller needed."""
+
+    def make(self, replies=()):
+        mavlink = type("M", (), {"MAV_MODE_FLAG_SAFETY_ARMED": 128})
+        conn = FakeConn(mavlink, replies)
+        return cfg.MavlinkSerial("/dev/null", cfg.BAUD, conn=conn), conn
+
+    def test_write_relays_to_serial3_without_reconfiguring_the_port(self):
+        port, conn = self.make()
+        frame = wire.build_frame("PARAM_REQ", cfg.FC, 3, 0x30, [0, 26, 0, 0, 0])
+        self.assertEqual(port.write(frame), len(frame))
+        port.write(b"\xB5")
+        first, second = conn.mav.sent
+        self.assertEqual(first["device"], cfg.MavlinkSerial.DEVICE)
+        self.assertEqual(first["flags"], cfg.MavlinkSerial.FLAG_RESPOND)
+        self.assertEqual(first["payload"], frame)
+        # 0 means "do not call begin()": the port must keep 500000 8-O-1.
+        self.assertEqual(first["baud"], 0)
+        self.assertEqual(second["baud"], 0)
+
+    def test_read_drains_reply_bytes(self):
+        port, conn = self.make()
+        conn.replies.append(FakeReply(conn.mavlink, b"\x01\x02"))
+        self.assertEqual(port.read(4), b"\x01\x02")
+        self.assertEqual(port.read(4), b"")       # nothing left, refetches
+        self.assertEqual(len(conn.mav.sent), 2)
+
+    def test_reset_input_buffer_discards_stale_bytes(self):
+        port, conn = self.make()
+        conn.replies.append(FakeReply(conn.mavlink, b"\xAA"))
+        self.assertEqual(port.read(1), b"\xAA")
+        conn.replies.append(FakeReply(conn.mavlink, b"\xBB"))
+        self.assertEqual(port.read(1), b"\xBB")
+        port.reset_input_buffer()
+        self.assertEqual(port.read(1), b"")
+
+    def test_armed_flight_controller_aborts(self):
+        port, conn = self.make()
+        heartbeat = FakeReply(conn.mavlink, kind="HEARTBEAT")
+        heartbeat.base_mode = 128
+        conn.replies.append(heartbeat)
+        with self.assertRaises(cfg.ConfigError):
+            port.write(b"\xB5")
+
+    def test_close_closes_the_link(self):
+        port, conn = self.make()
+        port.close()
+        self.assertTrue(conn.closed)
 
 
 if __name__ == "__main__":

@@ -91,13 +91,24 @@ static uint8_t eeprom_range_ok(uint32_t add, uint32_t length) {
 	return 1;
 }
 
-bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add) {
+uint8_t save_flash_detailed(uint8_t *dat, uint32_t length, uint32_t add,
+                            uint8_t *fail_step) {
 	static uint32_t i;
+	uint8_t saved_ea;
 
+	*fail_step = 0u;
 	if (!eeprom_range_ok(add, length)) {
+		*fail_step = 1u;
 		return 0;
 	}
 
+	/* Match SEEKFREE AI8051U IAP driver: keep EA masked around every 0x5A/0xA5
+	 * trigger sequence so 20 kHz / UART interrupts cannot abort erase or write,
+	 * refresh IAP_TPS with +1 margin, and feed the watchdog before stalling. */
+	saved_ea = EA;
+	EA = 0;
+	RELOAD_WATCHDOG_COUNTER();
+	IAP_TPS = CPU_FREQUENCY_MHZ + 1;
 	IAP_ENABLE();
 	// unlock flash
 	// erase page if address even divisable by 512
@@ -119,6 +130,8 @@ bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add) {
 
 		if (!iap_wait_command()) {
 			IAP_DISABLE();
+			EA = saved_ea ? 1 : 0;
+			*fail_step = 2u;
 			return 0;
 		}
 	}
@@ -126,6 +139,7 @@ bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add) {
 	IAP_WRITE();			//宏调用, 送字节写命令
 
 	for (i = 0; i < length; i++) {
+		RELOAD_WATCHDOG_COUNTER();
 		CMD_FAIL = 0;
 
 		IAP_ADDRE = (uint8_t) ((add + i) >> 16);
@@ -142,13 +156,26 @@ bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add) {
 
 		if (!iap_wait_command()) {
 			IAP_DISABLE();
+			EA = saved_ea ? 1 : 0;
+			*fail_step = 3u;
 			return 0;
 		}
 	}
 
 	IAP_DISABLE();                      //关闭IAP
+	RELOAD_WATCHDOG_COUNTER();
+	EA = saved_ea ? 1 : 0;
 
-	return memcmp(dat, (uint8_t volatile far*)add, length) == 0;
+	if (memcmp(dat, (uint8_t volatile far*)add, length) != 0) {
+		*fail_step = 4u;
+		return 0;
+	}
+	return 1;
+}
+
+bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add) {
+	uint8_t step;
+	return save_flash_detailed(dat, length, add, &step) != 0u;
 }
 
 void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len) {

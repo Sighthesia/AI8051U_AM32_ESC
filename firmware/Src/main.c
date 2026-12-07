@@ -1447,7 +1447,8 @@ static void directAppReleaseArmTick(void)
     }
     if (!directAppMotorEnablePermitted() || !inputSet || adjusted_input != 0 ||
         zero_input_count == 0 || LOW_VOLTAGE_CUTOFF ||
-        battery_voltage < cell_count * low_cell_volt_cutoff) {
+        (eepromBuffer.eeppack.low_voltage_cut_off &&
+         battery_voltage < cell_count * low_cell_volt_cutoff)) {
         armed_timeout_count = 0;
     } else if (armed_timeout_count < LOOP_FREQUENCY_HZ) {
         armed_timeout_count++;
@@ -2406,8 +2407,14 @@ if(zero_crosses < 5){
              * which reported 0.05 V for a 25.8 V pack. Widen before multiplying. */
             battery_voltage = ((7 * (int32_t)battery_voltage) + (((int32_t)ADC_raw_volts * AVCC_MV / 4095 * VOLTAGE_DIVIDER) / 100)) >> 3;
             smoothed_raw_current = getSmoothedCurrent();
+#if DIRECT_APP_RELEASE_DEFAULTS
+            actual_current = ((((int32_t)smoothed_raw_current * AVCC_MV / 41) -
+                               ((int32_t)release_current_offset_mv * 100))) /
+                             (release_mv_per_amp ? (int32_t)release_mv_per_amp : (int32_t)MILLIVOLT_PER_AMP);
+#else
             actual_current = ((((int32_t)smoothed_raw_current * AVCC_MV / 41) -
                                (CURRENT_OFFSET * 100))) / (MILLIVOLT_PER_AMP);
+#endif
 #endif
             if (actual_current < 0) {
                 actual_current = 0;

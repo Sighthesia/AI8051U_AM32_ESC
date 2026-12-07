@@ -66,8 +66,9 @@ void initAfterReset(void) {
 	P_SW2 = 0x80;
 
 	/* IAP and EEPROM timing.  Valid for CPU_FREQUENCY_MHZ, which must match the
-	 * real system clock (see README blocker B2). */
-	IAP_TPS = CPU_FREQUENCY_MHZ;
+	 * real system clock (see README blocker B2).  +1 matches SEEKFREE's AI8051U
+	 * driver so the wait margin never rounds short at 40 MHz. */
+	IAP_TPS = CPU_FREQUENCY_MHZ + 1;
 }
 
 /*

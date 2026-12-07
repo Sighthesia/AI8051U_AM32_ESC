@@ -168,6 +168,11 @@ extern int16_t servo_neutral; // 舵机中性
 extern uint8_t servo_dead_band; // 舵机死区
 
 bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add);
+/* Same write, but reports which step failed: 0 ok, 1 range, 2 erase, 3 write,
+ * 4 read-back mismatch. The bus SAVE path needs that split to be diagnosable
+ * at all: one status code per failure turned a hardware fault into a guess. */
+uint8_t save_flash_detailed(uint8_t *dat, uint32_t length, uint32_t add,
+                            uint8_t *fail_step);
 void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len);
 void loadEEpromSettings(void);
 void applyEEpromSettings(void);
