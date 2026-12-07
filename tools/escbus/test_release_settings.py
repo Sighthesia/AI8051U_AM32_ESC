@@ -87,9 +87,16 @@ int main(void) {
     memset(flash, 0xff, sizeof(flash));
     directAppLoadReleaseSettings();
     assert(eepromBuffer.buffer[184]==6 && eepromBuffer.buffer[37]==80);
-    assert(eepromBuffer.eeppack.stuck_rotor_protection && startup_max_duty_cycle==500);
+    assert(eepromBuffer.eeppack.comp_pwm==0);
+    assert(eepromBuffer.eeppack.stuck_rotor_protection && startup_max_duty_cycle==700);
     assert(eepromBuffer.eeppack.beep_volume==5 && eepromBuffer.buffer[44]==0);
     assert(VOLTAGE_DIVIDER==80 && release_mv_per_amp==50 && release_current_offset_mv==0);
+    param(1, 26, 0, 4, 43);
+    param(1, 26, 1, 0, 1);
+    param(1, 26, 43, 0, 43);
+    param(1, 185, 101, 4, 35);
+    param(1, 185, 100, 0, 100);
+    param(1, 185, 35, 0, 35);
     param(1, 27, 33, 4, 14);
     param(1, 46, 0, 2, SERIAL_IN);
     param(1, 192, 8, 1, 0);

@@ -58,8 +58,6 @@ int LOW_VOLTAGE_CUTOFF, battery_voltage, cell_count=6, low_cell_volt_cutoff=330;
 #define DIRECT_APP_BLOCKER_B5 0x10
 #define DIRECT_APP_MOTOR_ENABLE_ACK 1
 uint8_t direct_app_nfault_asserted;
-static int ET4;
-#define ENABLE_COM_TIMER_INT() (ET4=1)
 void escbusAppArmingToneStart(void) {tone_calls++;}
 int ushot, return_to_center, reverse_speed_threshold, brushed_direction_set;
 uint16_t zero_crosses;
@@ -94,11 +92,15 @@ int32_t map(int32_t x,int32_t lo,int32_t hi,int32_t a,int32_t b) {
 }
 '''
     app = ROOT / "firmware/Src/escbus_app.c"
+    app_no_comments = re.sub(r"/\*.*?\*/|//[^\n]*", "", app.read_text(), flags=re.S)
+    assert "ENABLE_COM_TIMER_INT" not in app_no_comments, (
+        "escbus_app.c must never re-enable COM timer IRQ directly; "
+        "only SET_AND_ENABLE_COM_INT() after a valid zero-cross may set ET0"
+    )
     stopping = function(app, "escbusAppStop")
     assert stopping.index("maskPhaseInterrupts();") < stopping.index("DISABLE_COM_TIMER_INT();")
     assert stopping.index("DISABLE_COM_TIMER_INT();") < stopping.index("allOff();")
     source += function(ROOT / "firmware/Src/main.c", "directAppReleaseArmTick") + "\n"
-    source += function(app, "escbusAppResumeCommutationForInput") + "\n"
     source += function(ROOT / "firmware/Src/main.c", "startMotor") + "\n"
     source += function(ROOT / "firmware/Src/main.c", "PeriodElapsedCallback") + "\n"
     input_function = function(ROOT / "firmware/Mcu/8051u/Src/input.c", "setInput")

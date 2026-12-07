@@ -119,7 +119,7 @@ static void releaseDefaults(EEprom_t *settings)
 	settings->eeppack.eeprom_version = EEPROM_VERSION;
 	settings->eeppack.version.major = VERSION_MAJOR;
 	settings->eeppack.version.minor = VERSION_MINOR;
-	settings->eeppack.comp_pwm = 1u;
+	settings->eeppack.comp_pwm = 0u;
 	settings->eeppack.stuck_rotor_protection = 1u;
 	settings->eeppack.advance_level = 2u;
 	settings->eeppack.pwm_frequency = 24u;
@@ -142,7 +142,7 @@ static void releaseDefaults(EEprom_t *settings)
 	settings->buffer[RELEASE_MV_PER_AMP_OFFSET] = (uint8_t)MILLIVOLT_PER_AMP;
 	settings->buffer[RELEASE_CURRENT_OFFSET_OFFSET] = (uint8_t)CURRENT_OFFSET;
 	settings->buffer[RELEASE_CELLS_OFFSET] = 6u;
-	settings->buffer[RELEASE_STARTUP_DUTY_OFFSET] = 25u;
+	settings->buffer[RELEASE_STARTUP_DUTY_OFFSET] = 35u;
 	settings->buffer[RELEASE_ADDRESS_OFFSET] = ESC_BUS_NODE_ADDRESS;
 	for (i = 0; i < sizeof(settings->eeppack.tune); i++) {
 		settings->eeppack.tune[i] = 0xFFu;
@@ -231,7 +231,7 @@ static uint8_t releaseValidateParam(uint8_t offset, uint16_t value)
 	case offsetof(EEprom_t, eeppack.advance_level): max = 3u; break;
 	case offsetof(EEprom_t, eeppack.pwm_frequency): min = 8u; max = 48u; break;
 	case offsetof(EEprom_t, eeppack.startup_power): min = 50u; max = 150u; break;
-	case offsetof(EEprom_t, eeppack.motor_kv): min = 7u; max = 255u; break;
+	case offsetof(EEprom_t, eeppack.motor_kv): min = 1u; max = 255u; break;
 	case offsetof(EEprom_t, eeppack.motor_poles):
 		if (value & 1u) {
 			return 4u;
@@ -250,7 +250,7 @@ static uint8_t releaseValidateParam(uint8_t offset, uint16_t value)
 	case RELEASE_MV_PER_AMP_OFFSET: min = 10u; max = 250u; break;
 	case RELEASE_CURRENT_OFFSET_OFFSET: min = 0u; max = 250u; break;
 	case RELEASE_CELLS_OFFSET: min = 1u; max = 9u; break;
-	case RELEASE_STARTUP_DUTY_OFFSET: min = 10u; max = 60u; break;
+	case RELEASE_STARTUP_DUTY_OFFSET: min = 10u; max = 100u; break;
 	case RELEASE_ADDRESS_OFFSET:
 		min = ESCBUS_ADDR_FIRST_NODE;
 		max = ESCBUS_ADDR_LAST_NODE;

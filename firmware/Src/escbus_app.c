@@ -201,16 +201,12 @@ void escbusAppInit(void)
  * 与既有 signaltimeout 的行为保持一致（main.c:2101 起）：超时关输出、
  * 停换相、要求重新解锁。**不复位**——NVIC_SystemReset 在 AI8051U 上是
  * while(1)（targets.h），复位会永久停在原地，飞控看到的 TEL 就断了。
+ *
+ * 注意：绝不能在 CTRL 收帧路径里直接调用 ENABLE_COM_TIMER_INT()（ET0 = 1）。
+ * AM32 的 TMR0 是单次过零延时定时器，PeriodElapsedCallback() 换相后关 ET0，
+ * 但硬件计数器仍自由溢出（TF0=1）；每 1 ms 强行置 ET0=1 会触发无过零盲换相，
+ * 导致电机全油门原地剧烈抖动。ET0 只能由 SET_AND_ENABLE_COM_INT() 开启。
  * -------------------------------------------------------------------------- */
-#if DIRECT_APP_RELEASE_DEFAULTS
-static void escbusAppResumeCommutationForInput(void)
-{
-    if (armed && newinput != 0 && directAppMotorEnablePermitted()) {
-        ENABLE_COM_TIMER_INT();
-    }
-}
-#endif
-
 static void escbusAppStop(void)
 {
     /* Mask the interrupt that can re-arm the commutation timer first. */
@@ -329,9 +325,6 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
         escbusAppArmingToneCancel();
     }
     if (!escbusTone.stage) {
-#if DIRECT_APP_RELEASE_DEFAULTS
-        escbusAppResumeCommutationForInput();
-#endif
         setInput();
     }
     if (!armed) {

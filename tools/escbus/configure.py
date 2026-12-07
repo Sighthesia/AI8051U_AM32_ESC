@@ -48,7 +48,7 @@ PARAMS = tuple(Param(*row) for row in (
     ("complementary_pwm", 20, 0, 1), ("variable_pwm", 21, 0, 1),
     ("stuck_rotor", 22, 0, 1), ("advance", 23, 0, 3),
     ("pwm_khz", 24, 8, 48), ("startup_power", 25, 50, 150),
-    ("motor_kv", 26, 7, 255), ("motor_poles", 27, 2, 32, True),
+    ("motor_kv", 26, 1, 255), ("motor_poles", 27, 2, 32, True),
     ("brake_on_stop", 28, 0, 1), ("stall_protection", 29, 0, 1),
     ("beep_volume", 30, 0, 11), ("low_voltage_cutoff", 36, 0, 1),
     ("low_cell_voltage", 37, 0, 100), ("sine_changeover", 40, 5, 25),
@@ -56,7 +56,7 @@ PARAMS = tuple(Param(*row) for row in (
     ("current_limit", 44, 0, 99), ("sine_power", 45, 1, 10),
     ("auto_advance", 47, 0, 1), ("voltage_divider", 181, 20, 250),
     ("mv_per_amp", 182, 10, 250), ("current_offset", 183, 0, 250),
-    ("battery_cells", 184, 1, 9), ("startup_duty_percent", 185, 10, 60),
+    ("battery_cells", 184, 1, 9), ("startup_duty_percent", 185, 10, 100),
     ("node_address", 186, 1, 6),
 ))
 BY_NAME = {param.name: param for param in PARAMS}
