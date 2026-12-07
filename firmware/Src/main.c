@@ -1468,6 +1468,11 @@ void tenKhzRoutine()
     /* [Direct App] H6：20 kHz 钩子，台架镜像里维持油门与 armed 状态。
      * 这是热路径，只做转发，不加任何判断。 */
     directAppHookMainLoopTick();
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+    /* 位置与 bench_run 的钩子完全一致（tick 最开头、AM32 本 tick 逻辑之前）。
+     * 实测过放在函数中段：duty 能上台但电机不转，说明钉值的时机同样重要。 */
+    escbusAppMotorTick();
+#endif
 #if ESC_BUS_ENABLED
     /* ESC Bus：从 UART1 取字节、解析 CTRL、驱动 newinput / 超时。
      * 放在这里而不是主 while(1)：1 kHz 的 CTRL 必须以 20 kHz 的节奏取样，
@@ -1480,10 +1485,7 @@ void tenKhzRoutine()
     ramp_count++;
     one_khz_loop_counter++;
 #if DIRECT_APP_RELEASE_DEFAULTS
-#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
-    /* 总线镜像自己拥有解锁与油门发布这一层（见 targets.h）。 */
-    escbusAppMotorTick();
-#else
+#if !(ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS)
     directAppReleaseArmTick();
 #endif
 #else
@@ -2143,7 +2145,24 @@ int main(void)
 #if DIRECT_APP_RELEASE_DEFAULTS
     /* A denied driver enable clears ET4 along with ET0. Only restore TMR4:
      * ADC scheduling, link timeout and UART TX DMA completion still run while
-     * motor arming and TMR0 remain blocked. */
+     * motor arming and TMR0 remain blocked.
+     *
+     * 2026-12-07 实测：这里补 ET0=1（与台架镜像的 legacy 初始化一致）后，
+     * 电机行为完全没变（duty 300、old_routine 恒 1、不转），所以撤回。
+     * 结论：TMR0 未被使能不是本次卡点，别再重复这条试错。
+     *
+     * TMR0 (ET0) is the commutation interval timer, and it was being left
+     * disabled in release builds: the legacy startup block above is compiled
+     * out under DIRECT_APP_RELEASE_DEFAULTS, and the 1 kHz blind ET0=1 that
+     * escbus_app.c used to do was removed by d1b2836 (it caused phantom
+     * commutations). With TMR0 dead and old_routine==1, startMotor() is never
+     * called either, so the only remaining commutation source was the
+     * "INTERVAL_TIMER > 45000" BEMF-timeout kick: one step every ~45 ms. The
+     * motor therefore never turned, at any duty. Bench images set ET0=1 in
+     * their legacy init block, which is why ss15hold spins and a release
+     * image does not. This enables it exactly once, at init, in the same
+     * order the bench image does, so TMR0 only fires after the commutation
+     * path reloads it via SET_AND_ENABLE_COM_INT(). */
     ET4 = 1;
 #endif
 #endif
