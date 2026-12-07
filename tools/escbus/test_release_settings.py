@@ -46,23 +46,30 @@ static int armed, running, inputSet, fail_write, writes;
 static uint8_t EA = 1;
 static uint8_t executed_with_interrupts_off;
 static uint8_t fail_step = 3;
-static uint8_t flash[2][192];
+static uint8_t flash[192];
 static void applyEEpromSettings(void) {}
-static unsigned slot(uint32_t addr) {
-    assert(addr==0x0000UL || addr==0x0200UL);
-    return addr==0x0200UL;
+static void check_slot(uint32_t addr) {
+    assert(addr == 0x0000UL);
 }
 static void release_iap_read(uint8_t *data, uint32_t addr, uint16_t len) {
-    memcpy(data, flash[slot(addr)], len);
+    check_slot(addr);
+    memcpy(data, flash, len);
 }
 static uint8_t release_iap_save(uint8_t *data, uint16_t len, uint32_t addr, uint8_t *step) {
-    uint8_t *out=flash[slot(addr)];
+    check_slot(addr);
     executed_with_interrupts_off = (EA == 0);
     *step = 0u;
     writes++;
-    memset(out, 0xff, len);
-    memcpy(out, data, fail_write ? 48u : len);
-    if (fail_write) { *step = fail_step; return 0u; }
+    if (fail_write) {
+        if (fail_step == 3 || fail_step == 4) {
+            memset(flash, 0xff, len);
+            memcpy(flash, data, 48u);
+        }
+        *step = fail_step;
+        return 0u;
+    }
+    memset(flash, 0xff, len);
+    memcpy(flash, data, len);
     return 1u;
 }
 '''
@@ -117,28 +124,31 @@ int main(void) {
     assert(eepromBuffer.eeppack.low_voltage_cut_off==0 && eepromBuffer.eeppack.auto_advance==1);
     param(1, 186, 5, 0, 5);
     fail_write=1;
-    param(2, 0, 0, 8, RELEASE_LAYOUT_SIGNATURE);   /* byte write failed */
-    fail_step=2; param(2, 0, 0, 7, RELEASE_LAYOUT_SIGNATURE);   /* erase failed */
-    fail_step=4; param(2, 0, 0, 9, RELEASE_LAYOUT_SIGNATURE);   /* read-back mismatch */
-    fail_step=3;
+    fail_step=2; param(2, 0, 0, 7, RELEASE_LAYOUT_SIGNATURE);   /* erase failed, flash intact */
     directAppLoadReleaseSettings();
     assert(eepromBuffer.buffer[186]==4);
+    param(1, 186, 5, 0, 5);
+    fail_step=3; param(2, 0, 0, 8, RELEASE_LAYOUT_SIGNATURE);   /* byte write failed */
+    fail_step=4; param(2, 0, 0, 9, RELEASE_LAYOUT_SIGNATURE);   /* read-back mismatch */
     fail_write=0;
+    /* Corrupted sector after partial write recovers cleanly to safe defaults on reboot. */
+    directAppLoadReleaseSettings();
+    assert(eepromBuffer.buffer[186]==3 && eepromBuffer.buffer[44]==0);
     param(1, 186, 5, 0, 5);
     param(2, 0, 0, 0, RELEASE_LAYOUT_SIGNATURE);
     param(1, 44, 10, 0, 10);
     param(2, 0, 0, 0, RELEASE_LAYOUT_SIGNATURE);
     param(3, 0, 0, 0, RELEASE_LAYOUT_SIGNATURE);
     param(0, 44, 0, 0, 10);
-    assert(eepromBuffer.buffer[44]==8 && eepromBuffer.buffer[186]==4);
+    assert(eepromBuffer.buffer[44]==0 && eepromBuffer.buffer[186]==3);
     directAppLoadReleaseSettings();
     assert(eepromBuffer.buffer[44]==10 && eepromBuffer.buffer[186]==5);
-    flash[1][44]^=1u;
+    flash[44]^=1u;
     param(3, 0, 0, 5, RELEASE_LAYOUT_SIGNATURE);
     assert(eepromBuffer.buffer[44]==10);
     directAppLoadReleaseSettings();
-    assert(eepromBuffer.buffer[44]==8);
-    puts("Release settings: calibration lock, validation, arming gate, journal recovery passed");
+    assert(eepromBuffer.buffer[44]==0 && eepromBuffer.buffer[186]==3);
+    puts("Release settings: calibration lock, validation, arming gate, single-sector recovery passed");
     return 0;
 }
 '''

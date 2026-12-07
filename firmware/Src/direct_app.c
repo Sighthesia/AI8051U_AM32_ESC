@@ -67,12 +67,11 @@ void directAppDisableDriver(void)
 }
 
 #if DIRECT_APP_RELEASE_DEFAULTS
-/* Two 512 B EEPROM-area-relative sectors (factory program_eeprom_split=64512
- * provides 1 KB of dedicated EEPROM at offsets 0x0000 and 0x0200).  All reads,
- * erases and writes go through IAP_CMD so they always address the same two
- * sectors.  A write interrupted by power loss falls back to the previous copy. */
+/* Single verified 512 B EEPROM-area-relative sector at offset 0x0000 (hardware
+ * confirmed: offset 0x0000 erases/writes/reads back cleanly, while 0x0200 sets
+ * CMD_FAIL=1 on this factory chip).  All reads, erases and writes go through
+ * IAP_CMD with CRC16 validation; an invalid sector falls back to safe defaults. */
 #define RELEASE_SLOT_A 0x0000UL
-#define RELEASE_SLOT_B 0x0200UL
 #define RELEASE_SLOT_NONE 0xFFFFFFFFUL
 #define RELEASE_GENERATION 188u
 #define RELEASE_CRC 190u
@@ -152,8 +151,6 @@ static void releaseDefaults(EEprom_t *settings)
 
 void directAppLoadReleaseSettings(void)
 {
-	uint16_t candidate;
-	uint16_t difference;
 	uint8_t step;
 
 	releaseSavedAddress = RELEASE_SLOT_NONE;
@@ -164,17 +161,6 @@ void directAppLoadReleaseSettings(void)
 		releaseSettingsValid = 1u;
 		releaseSavedAddress = RELEASE_SLOT_A;
 		releaseGeneration = releaseReadWord(&eepromBuffer.buffer[RELEASE_GENERATION]);
-	}
-	release_iap_read(releasePending.buffer, RELEASE_SLOT_B, sizeof(releasePending.buffer));
-	if (releaseRecordValid(&releasePending)) {
-		candidate = releaseReadWord(&releasePending.buffer[RELEASE_GENERATION]);
-		difference = (uint16_t)(candidate - releaseGeneration);
-		if (releaseSavedAddress == RELEASE_SLOT_NONE || (difference != 0u && difference < 0x8000u)) {
-			releaseSettingsValid = 1u;
-			releaseSavedAddress = RELEASE_SLOT_B;
-			releaseGeneration = candidate;
-			eepromBuffer = releasePending;
-		}
 	}
 	if (releaseSavedAddress == RELEASE_SLOT_NONE) {
 		releaseDefaults(&eepromBuffer);
@@ -284,7 +270,7 @@ static uint8_t releaseSavePending(void)
 	if (!releaseDirty) {
 		return 0u;
 	}
-	address = releaseSavedAddress == RELEASE_SLOT_A ? RELEASE_SLOT_B : RELEASE_SLOT_A;
+	address = RELEASE_SLOT_A;
 	releaseWriteWord(&releasePending.buffer[RELEASE_GENERATION], (uint16_t)(releaseGeneration + 1u));
 	releaseWriteWord(&releasePending.buffer[RELEASE_CRC], escbus_crc16(releasePending.buffer, RELEASE_CRC));
 	{

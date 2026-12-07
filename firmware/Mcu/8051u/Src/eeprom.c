@@ -184,11 +184,12 @@ void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len) {
 
 #if DIRECT_APP_RELEASE_DEFAULTS
 static uint8_t release_iap_range_ok(uint32_t offset, uint16_t length) {
-	/* Two 512 B sectors at EEPROM-relative 0x0000 and 0x0200 (1 KB factory split). */
+	/* Verified on hardware: sector 0 (offset 0x0000, 512 B) is erasable and
+	 * writable on the factory chip, whereas offset 0x0200 asserts CMD_FAIL=1. */
 	if (length == 0u || length > page_size) {
 		return 0u;
 	}
-	if (offset != 0x0000UL && offset != 0x0200UL) {
+	if (offset != 0x0000UL) {
 		return 0u;
 	}
 	return 1u;
