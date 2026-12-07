@@ -102,6 +102,7 @@ tick = 1.1 ms，每 tick 开销约 0.5 µs）。回传延迟不重要，而中�
 | **电机不转 / 低速 / 电流异常 / 抖动** | **`docs/AM32_221_PORTING_PITFALLS.md`**（先看第一节）|
 | 镜像行为与预期不符 | 本文 §排查方法论 |
 | 串口调试 | `docs/SERIAL_DEBUG.md`、`docs/SERIAL_DEBUG_RATIONALE.md` |
+| **总线镜像起不转 / 反复解锁 / 遥测静默** | **`docs/ESC_BUS_STARTUP_BRINGUP.md`**（先看 §2 与 §5） |
 | 串口总线协议两侧不一致 | `python3 tools/escbus/check_sync.py` |
 | 改 `escbus.c` 后验证 | `python3 tools/escbus/run_host_tests.py` |
 | 比较器 / B1 相关 | `firmware/DirectApp/README.md` §6 |
