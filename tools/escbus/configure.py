@@ -207,6 +207,7 @@ class MavlinkSerial:
         self.baud = baud
         self._buf = bytearray()
         if conn is None:
+            os.environ.setdefault("MAVLINK20", "1")
             try:
                 from pymavlink import mavutil
             except ImportError as exc:
