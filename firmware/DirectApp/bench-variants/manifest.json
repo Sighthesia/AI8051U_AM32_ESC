@@ -64,6 +64,14 @@
   "description": "P1.6 RX, legacy CTRL with poll, Node 3; TEL payload carries RAW ADC numbers (status=raw volts, state=layout ok, erpm=raw current, current/voltage=slot channel words, consumed=avg word) - diagnostic only, not for data collection"
  },
  {
+  "variant": "escbus_p16_node3_bench_pin",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_bench_pin.hex",
+  "code": "19636",
+  "bytes": 63012,
+  "sha256": "fb14367b00ef243204109d6c5794a6dcd193040db642d6b93528e7dc2a8d5a44",
+  "description": "ss15hold bench image + ESC Bus receive path, node 3 -> motor 3, arm F, CW; bench pins throttle/armed at 14.9%, bus only updates link and telemetry"
+ },
+ {
   "variant": "escbus_p16_node3_compact",
   "hex": "AI8051U_BenchRun_escbus_p16_node3_compact.hex",
   "code": "18670",
@@ -141,6 +149,22 @@
   "code": "23383",
   "bytes": 73581,
   "sha256": "9afbea8cd02e6cf27f82b5e059bd2765d6f3967537fa158575cbe8b3590a2525",
+  "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node3_release_sm_r20",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_release_sm_r20.hex",
+  "code": "23423",
+  "bytes": 73687,
+  "sha256": "bd2c94acdac06b8af162b6dc0fef8c72e3475ba7ea77462f17a428b563036f6c",
+  "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node3_release_sm_r21",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_release_sm_r21.hex",
+  "code": "23443",
+  "bytes": 73740,
+  "sha256": "b978d582238260aa95add63265eac82b0300e7c06d12622bce08c4b7d1c77594",
   "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
  },
  {

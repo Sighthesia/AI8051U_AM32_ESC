@@ -1,0 +1,143 @@
+diff --git a/firmware/DirectApp/tools/build_escbus_rx.py b/firmware/DirectApp/tools/build_escbus_rx.py
+index af7b90b..023f797 100644
+--- a/firmware/DirectApp/tools/build_escbus_rx.py
++++ b/firmware/DirectApp/tools/build_escbus_rx.py
+@@ -215,6 +215,34 @@ def node_release_route(node):
+             % (node, node, arm, spin))
+ 
+ 
++def node_bench_pin_route(node):
++    """(name, defines, description) for the ss15hold bench image + bus receive.
++
++    The point is to separate "the bus receive path exists" from "the bus owns
++    the throttle": the motor is driven by bench_run's pinned 14.9 % exactly as
++    in ss15hold, while the ESC Bus UART, parser and TEL run alongside it.  The
++    frame handler only updates link/telemetry state (ESC_BUS_BENCH_PIN), so the
++    two writers cannot fight.  If this spins, the receive path is harmless and
++    the fault is in the throttle ownership; if it does not, the receive path is
++    what breaks commutation.
++    """
++    if node not in NODE_ROUTES:
++        raise ValueError("node must be in 1..6")
++    arm, spin = NODE_ROUTES[node]
++    return ("escbus_p16_node%d_bench_pin" % node,
++            "ESC_BUS_ENABLED=1,DIRECT_APP_BENCH_RUN=1,"
++            "DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,"
++            "DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,"
++            "DIRECT_APP_B5_CN3_CLOSED=1,DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,"
++            "DIRECT_APP_BENCH_THROTTLE=319,BENCH_DUTY_CEILING=298,"
++            "DIRECT_APP_BENCH_SOFT_START=1,BENCH_SOFT_START_DUTY=298,"
++            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,ESC_BUS_BENCH_PIN=1"
++            % node,
++            "ss15hold bench image + ESC Bus receive path, node %d -> motor %d, "
++            "arm %s, %s; bench pins throttle/armed at 14.9%%, bus only updates "
++            "link and telemetry" % (node, node, arm, spin))
++
++
+ def node_release_diag_route(node):
+     """(name, defines, description) for the release image with a diagnostic TEL.
+ 
+@@ -273,6 +301,7 @@ def main(argv):
+     release_options = {"--node%d-release" % address: address for address in NODE_ROUTES}
+     release_diag_options = {"--node%d-release-diag" % address: address for address in NODE_ROUTES}
+     release_sm_options = {"--node%d-release-sm" % address: address for address in NODE_ROUTES}
++    bench_pin_options = {"--node%d-bench-pin" % address: address for address in NODE_ROUTES}
+     tel = False
+     tel_dma = False
+     tel_dma_high = False
+@@ -281,6 +310,7 @@ def main(argv):
+     release = False
+     release_diag = False
+     release_sm = False
++    bench_pin = False
+     for arg in argv:
+         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
+             if selected:
+@@ -288,6 +318,13 @@ def main(argv):
+                 return 2
+             route = arg[2:]
+             selected = True
++        elif arg in bench_pin_options:
++            if selected:
++                print("select exactly one route")
++                return 2
++            node = bench_pin_options[arg]
++            bench_pin = True
++            selected = True
+         elif arg in release_sm_options:
+             if selected:
+                 print("select exactly one route")
+@@ -368,7 +405,8 @@ def main(argv):
+     if node is not None:
+         try:
+             name, define, description = (
+-                node_release_sm_route(node) if release_sm
++                node_bench_pin_route(node) if bench_pin
++                else node_release_sm_route(node) if release_sm
+                 else node_release_diag_route(node) if release_diag
+                 else node_release_route(node) if release
+                 else node_adc_dump_route(node) if adc_dump
+diff --git a/firmware/Inc/targets.h b/firmware/Inc/targets.h
+index ba3eb11..50bfa8c 100644
+--- a/firmware/Inc/targets.h
++++ b/firmware/Inc/targets.h
+@@ -419,6 +419,17 @@
+ #define ESC_BUS_OWN_MOTOR_SM 0
+ #endif
+ 
++/*
++ * ESC_BUS_BENCH_PIN: 诊断用。镜像同时具备 ESC Bus 接收路径与 bench_run 的
++ * 固定油门/解锁钉值，但**总线不接管油门**：收帧只更新链路与遥测状态。
++ *
++ * 目的：把「接收路径存在」与「总线控制油门」两件事分开。ss15hold 能转、
++ * 所有总线控速的镜像都不转，用这个镜像能判定到底是哪一半导致的。
++ */
++#ifndef ESC_BUS_BENCH_PIN
++#define ESC_BUS_BENCH_PIN 0
++#endif
++
+ /*
+  * ESC_BUS_DUTY_CEILING: 输入层强行保证的起动上限（0..2000 占空比量纲）。
+  *
+diff --git a/firmware/Src/bench_run.c b/firmware/Src/bench_run.c
+index 567d6c7..b7dea1a 100644
+--- a/firmware/Src/bench_run.c
++++ b/firmware/Src/bench_run.c
+@@ -534,7 +534,7 @@ void directAppBenchInit(void)
+ 	bench_active_throttle = DIRECT_APP_BENCH_THROTTLE;
+ #endif
+ 
+-#if ESC_BUS_EXTERNAL_RX
++#if ESC_BUS_EXTERNAL_RX && !ESC_BUS_BENCH_PIN
+ 	/* External commands own throttle and arming in this opt-in image. */
+ 	newinput = adjusted_input = input = 0;
+ 	inputSet = 0;
+@@ -576,7 +576,7 @@ void directAppBenchTick(void)
+ 		return;
+ 	}
+ 
+-#if ESC_BUS_EXTERNAL_RX
++#if ESC_BUS_EXTERNAL_RX && !ESC_BUS_BENCH_PIN
+ 	/* Keep the bench power ceiling, but never inject throttle or force ARM. */
+ 	if (duty_cycle_setpoint > BENCH_DUTY_CEILING) {
+ 		duty_cycle_setpoint = BENCH_DUTY_CEILING;
+diff --git a/firmware/Src/escbus_app.c b/firmware/Src/escbus_app.c
+index de2eda1..4df5f9e 100644
+--- a/firmware/Src/escbus_app.c
++++ b/firmware/Src/escbus_app.c
+@@ -540,6 +540,15 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
+     escbusLinkAlive = 1u;
+     escbusLastSeq = seq;
+ 
++#if ESC_BUS_BENCH_PIN
++    /* 诊断镜像：链路/遥测照常，但油门与解锁由 bench_run 的固定钉值负责，
++     * 这里绝不覆盖，否则两套写入又互相抢。 */
++    (void)armed_cmd;
++    (void)brake;
++    (void)throttle;
++    return;
++#endif
++
+ #if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+     motorSmApplyCtrlRan = 1u;
+     /* 自有输入状态机：收帧路径只记录意图，不碰 armed / newinput / setInput()。

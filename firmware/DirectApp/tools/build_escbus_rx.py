@@ -215,6 +215,34 @@ def node_release_route(node):
             % (node, node, arm, spin))
 
 
+def node_bench_pin_route(node):
+    """(name, defines, description) for the ss15hold bench image + bus receive.
+
+    The point is to separate "the bus receive path exists" from "the bus owns
+    the throttle": the motor is driven by bench_run's pinned 14.9 % exactly as
+    in ss15hold, while the ESC Bus UART, parser and TEL run alongside it.  The
+    frame handler only updates link/telemetry state (ESC_BUS_BENCH_PIN), so the
+    two writers cannot fight.  If this spins, the receive path is harmless and
+    the fault is in the throttle ownership; if it does not, the receive path is
+    what breaks commutation.
+    """
+    if node not in NODE_ROUTES:
+        raise ValueError("node must be in 1..6")
+    arm, spin = NODE_ROUTES[node]
+    return ("escbus_p16_node%d_bench_pin" % node,
+            "ESC_BUS_ENABLED=1,DIRECT_APP_BENCH_RUN=1,"
+            "DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,"
+            "DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,"
+            "DIRECT_APP_B5_CN3_CLOSED=1,DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,"
+            "DIRECT_APP_BENCH_THROTTLE=319,BENCH_DUTY_CEILING=298,"
+            "DIRECT_APP_BENCH_SOFT_START=1,BENCH_SOFT_START_DUTY=298,"
+            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,ESC_BUS_BENCH_PIN=1"
+            % node,
+            "ss15hold bench image + ESC Bus receive path, node %d -> motor %d, "
+            "arm %s, %s; bench pins throttle/armed at 14.9%%, bus only updates "
+            "link and telemetry" % (node, node, arm, spin))
+
+
 def node_release_diag_route(node):
     """(name, defines, description) for the release image with a diagnostic TEL.
 
@@ -247,7 +275,7 @@ def node_release_sm_route(node):
     if node not in NODE_ROUTES:
         raise ValueError("node must be in 1..6")
     arm, spin = NODE_ROUTES[node]
-    return ("escbus_p16_node%d_release_sm_r19" % node,
+    return ("escbus_p16_node%d_release_sm_r21" % node,
             "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=0,"
             "DIRECT_APP_RELEASE_DEFAULTS=1,ESC_BUS_OWN_MOTOR_SM=1,"
             "ESC_BUS_STARTUP_DUTY_CAP=600,ESC_BUS_START_DUTY=300,ESC_BUS_TEL_DIAG=1,"
@@ -273,6 +301,7 @@ def main(argv):
     release_options = {"--node%d-release" % address: address for address in NODE_ROUTES}
     release_diag_options = {"--node%d-release-diag" % address: address for address in NODE_ROUTES}
     release_sm_options = {"--node%d-release-sm" % address: address for address in NODE_ROUTES}
+    bench_pin_options = {"--node%d-bench-pin" % address: address for address in NODE_ROUTES}
     tel = False
     tel_dma = False
     tel_dma_high = False
@@ -281,12 +310,20 @@ def main(argv):
     release = False
     release_diag = False
     release_sm = False
+    bench_pin = False
     for arg in argv:
         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
             if selected:
                 print("select exactly one route")
                 return 2
             route = arg[2:]
+            selected = True
+        elif arg in bench_pin_options:
+            if selected:
+                print("select exactly one route")
+                return 2
+            node = bench_pin_options[arg]
+            bench_pin = True
             selected = True
         elif arg in release_sm_options:
             if selected:
@@ -368,7 +405,8 @@ def main(argv):
     if node is not None:
         try:
             name, define, description = (
-                node_release_sm_route(node) if release_sm
+                node_bench_pin_route(node) if bench_pin
+                else node_release_sm_route(node) if release_sm
                 else node_release_diag_route(node) if release_diag
                 else node_release_route(node) if release
                 else node_adc_dump_route(node) if adc_dump

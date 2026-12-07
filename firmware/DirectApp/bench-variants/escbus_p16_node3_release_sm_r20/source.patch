@@ -1,0 +1,219 @@
+diff --git a/firmware/DirectApp/tools/build_escbus_rx.py b/firmware/DirectApp/tools/build_escbus_rx.py
+index af7b90b..107190a 100644
+--- a/firmware/DirectApp/tools/build_escbus_rx.py
++++ b/firmware/DirectApp/tools/build_escbus_rx.py
+@@ -215,6 +215,34 @@ def node_release_route(node):
+             % (node, node, arm, spin))
+ 
+ 
++def node_bench_pin_route(node):
++    """(name, defines, description) for the ss15hold bench image + bus receive.
++
++    The point is to separate "the bus receive path exists" from "the bus owns
++    the throttle": the motor is driven by bench_run's pinned 14.9 % exactly as
++    in ss15hold, while the ESC Bus UART, parser and TEL run alongside it.  The
++    frame handler only updates link/telemetry state (ESC_BUS_BENCH_PIN), so the
++    two writers cannot fight.  If this spins, the receive path is harmless and
++    the fault is in the throttle ownership; if it does not, the receive path is
++    what breaks commutation.
++    """
++    if node not in NODE_ROUTES:
++        raise ValueError("node must be in 1..6")
++    arm, spin = NODE_ROUTES[node]
++    return ("escbus_p16_node%d_bench_pin" % node,
++            "ESC_BUS_ENABLED=1,DIRECT_APP_BENCH_RUN=1,"
++            "DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,"
++            "DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,"
++            "DIRECT_APP_B5_CN3_CLOSED=1,DIRECT_APP_BENCH_ALLOW_OVER_10PCT=1,"
++            "DIRECT_APP_BENCH_THROTTLE=319,BENCH_DUTY_CEILING=298,"
++            "DIRECT_APP_BENCH_SOFT_START=1,BENCH_SOFT_START_DUTY=298,"
++            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,ESC_BUS_BENCH_PIN=1"
++            % node,
++            "ss15hold bench image + ESC Bus receive path, node %d -> motor %d, "
++            "arm %s, %s; bench pins throttle/armed at 14.9%%, bus only updates "
++            "link and telemetry" % (node, node, arm, spin))
++
++
+ def node_release_diag_route(node):
+     """(name, defines, description) for the release image with a diagnostic TEL.
+ 
+@@ -247,7 +275,7 @@ def node_release_sm_route(node):
+     if node not in NODE_ROUTES:
+         raise ValueError("node must be in 1..6")
+     arm, spin = NODE_ROUTES[node]
+-    return ("escbus_p16_node%d_release_sm_r19" % node,
++    return ("escbus_p16_node%d_release_sm_r20" % node,
+             "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=0,"
+             "DIRECT_APP_RELEASE_DEFAULTS=1,ESC_BUS_OWN_MOTOR_SM=1,"
+             "ESC_BUS_STARTUP_DUTY_CAP=600,ESC_BUS_START_DUTY=300,ESC_BUS_TEL_DIAG=1,"
+@@ -273,6 +301,7 @@ def main(argv):
+     release_options = {"--node%d-release" % address: address for address in NODE_ROUTES}
+     release_diag_options = {"--node%d-release-diag" % address: address for address in NODE_ROUTES}
+     release_sm_options = {"--node%d-release-sm" % address: address for address in NODE_ROUTES}
++    bench_pin_options = {"--node%d-bench-pin" % address: address for address in NODE_ROUTES}
+     tel = False
+     tel_dma = False
+     tel_dma_high = False
+@@ -281,6 +310,7 @@ def main(argv):
+     release = False
+     release_diag = False
+     release_sm = False
++    bench_pin = False
+     for arg in argv:
+         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
+             if selected:
+@@ -288,6 +318,13 @@ def main(argv):
+                 return 2
+             route = arg[2:]
+             selected = True
++        elif arg in bench_pin_options:
++            if selected:
++                print("select exactly one route")
++                return 2
++            node = bench_pin_options[arg]
++            bench_pin = True
++            selected = True
+         elif arg in release_sm_options:
+             if selected:
+                 print("select exactly one route")
+@@ -368,7 +405,8 @@ def main(argv):
+     if node is not None:
+         try:
+             name, define, description = (
+-                node_release_sm_route(node) if release_sm
++                node_bench_pin_route(node) if bench_pin
++                else node_release_sm_route(node) if release_sm
+                 else node_release_diag_route(node) if release_diag
+                 else node_release_route(node) if release
+                 else node_adc_dump_route(node) if adc_dump
+diff --git a/firmware/Inc/targets.h b/firmware/Inc/targets.h
+index ba3eb11..237537a 100644
+--- a/firmware/Inc/targets.h
++++ b/firmware/Inc/targets.h
+@@ -419,6 +419,17 @@
+ #define ESC_BUS_OWN_MOTOR_SM 0
+ #endif
+ 
++/*
++ * ESC_BUS_BENCH_PIN: 诊断用。镜像同时具备 ESC Bus 接收路径与 bench_run 的
++ * 固定油门/解锁钉值，但**总线不接管油门**：收帧只更新链路与遥测状态。
++ *
++ * 目的：把「接收路径存在」与「总线控制油门」两件事分开。ss15hold 能转、
++ * 所有总线控速的镜像都不转，用这个镜像能判定到底是哪一半导致的。
++ */
++#ifndef ESC_BUS_BENCH_PIN
++#define ESC_BUS_BENCH_PIN 0
++#endif
++
+ /*
+  * ESC_BUS_DUTY_CEILING: 输入层强行保证的起动上限（0..2000 占空比量纲）。
+  *
+@@ -499,6 +510,21 @@
+ #ifndef ESC_BUS_TEL
+ #define ESC_BUS_TEL 1
+ #endif
++
++/*
++ * ESC_BUS_TEL_GATE_COUNTS: 只有 zero_crosses 超过这个数才允许回 TEL，
++ * 0 = 不设门（始终回）。
++ *
++ * 实测（2026-12-07，节点 3，台架固定 14.9% 起转）：
++ *   飞控不发帧        -> 平滑
++ *   发 1 kHz CTRL、不轮询 -> 平滑
++ *   发 1 kHz CTRL + 轮询 -> 抖动
++ * 也就是说 TEL 那一帧 22 字节 / 484 us 的 UART1 TX DMA，每 6 ms 一次就能把
++ * 换相时序打乱。起转阶段本来也不需要 20 Hz 遥测，所以闭环建立前不回 TEL。
++ */
++#ifndef ESC_BUS_TEL_GATE_COUNTS
++#define ESC_BUS_TEL_GATE_COUNTS 200
++#endif
+ #if ESC_BUS_ENABLED
+ #if ESC_BUS_NODE_ADDRESS < 1 || ESC_BUS_NODE_ADDRESS > 6
+ #error "ESC_BUS_NODE_ADDRESS must be 1..6 (see docs/ESC_BUS_PROTOCOL.md section 3.3)"
+diff --git a/firmware/Src/bench_run.c b/firmware/Src/bench_run.c
+index 567d6c7..b7dea1a 100644
+--- a/firmware/Src/bench_run.c
++++ b/firmware/Src/bench_run.c
+@@ -534,7 +534,7 @@ void directAppBenchInit(void)
+ 	bench_active_throttle = DIRECT_APP_BENCH_THROTTLE;
+ #endif
+ 
+-#if ESC_BUS_EXTERNAL_RX
++#if ESC_BUS_EXTERNAL_RX && !ESC_BUS_BENCH_PIN
+ 	/* External commands own throttle and arming in this opt-in image. */
+ 	newinput = adjusted_input = input = 0;
+ 	inputSet = 0;
+@@ -576,7 +576,7 @@ void directAppBenchTick(void)
+ 		return;
+ 	}
+ 
+-#if ESC_BUS_EXTERNAL_RX
++#if ESC_BUS_EXTERNAL_RX && !ESC_BUS_BENCH_PIN
+ 	/* Keep the bench power ceiling, but never inject throttle or force ARM. */
+ 	if (duty_cycle_setpoint > BENCH_DUTY_CEILING) {
+ 		duty_cycle_setpoint = BENCH_DUTY_CEILING;
+diff --git a/firmware/Src/escbus_app.c b/firmware/Src/escbus_app.c
+index de2eda1..3b7001c 100644
+--- a/firmware/Src/escbus_app.c
++++ b/firmware/Src/escbus_app.c
+@@ -100,6 +100,26 @@ static uint16_t motorSmDuty;
+ static uint8_t  motorSmApplyCtrlRan;
+ #endif
+ 
++/*
++ * 遥测发送门：起转阶段（还在轮询路径里、过零计数不足）一律不回 TEL。
++ * 见 targets.h 的 ESC_BUS_TEL_GATE_COUNTS：实测 TEL 的 UART1 TX DMA
++ * 会把换相时序打乱到抖动。
++ */
++static uint8_t escbusAppTelAllowed(void)
++{
++#if ESC_BUS_TEL_GATE_COUNTS > 0
++    if (!running) {
++        return 1u;
++    }
++    if (old_routine) {
++        return 0u;
++    }
++    return (uint8_t)(zero_crosses >= (uint16_t)ESC_BUS_TEL_GATE_COUNTS);
++#else
++    return 1u;
++#endif
++}
++
+ /* 哪种格式在收，就报哪种格式的坏 CRC 计数。两者不会同时活动。 */
+ static uint16_t escbusAppBadCrc(void)
+ {
+@@ -540,6 +560,15 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
+     escbusLinkAlive = 1u;
+     escbusLastSeq = seq;
+ 
++#if ESC_BUS_BENCH_PIN
++    /* 诊断镜像：链路/遥测照常，但油门与解锁由 bench_run 的固定钉值负责，
++     * 这里绝不覆盖，否则两套写入又互相抢。 */
++    (void)armed_cmd;
++    (void)brake;
++    (void)throttle;
++    return;
++#endif
++
+ #if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+     motorSmApplyCtrlRan = 1u;
+     /* 自有输入状态机：收帧路径只记录意图，不碰 armed / newinput / setInput()。
+@@ -950,7 +979,7 @@ void escbusAppTick(void)
+                  * 6 ms 短得多，所以正常情况下不会错过。
+                  */
+                 if (escbusCtrl.poll == escbusAppAddress() &&
+-                    escbus_tx_busy(&escbusTx) == 0u) {
++                    escbus_tx_busy(&escbusTx) == 0u && escbusAppTelAllowed()) {
+                     escbusAppBuildTel(&tel);
+                     if (escbus_build_tel(&escbusTx, &tel, escbusAppAddress(),
+                                          escbusLastSeq) != 0u) {
+@@ -1094,7 +1123,7 @@ void escbusAppProcess(void)
+             /* 被 poll 选中且上一帧 TEL 已发完才回：与内部接收路径同一条件。
+              * 帧装好后立即交给 DMA，一帧 484 us。 */
+             if (escbusCtrl.poll == escbusAppAddress() &&
+-                escbus_tx_busy(&escbusTx) == 0u) {
++                escbus_tx_busy(&escbusTx) == 0u && escbusAppTelAllowed()) {
+                 escbus_tel_t tel;
+                 escbusAppBuildTel(&tel);
+                 if (escbus_build_tel(&escbusTx, &tel, escbusAppAddress(),

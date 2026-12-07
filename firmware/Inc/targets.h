@@ -420,6 +420,17 @@
 #endif
 
 /*
+ * ESC_BUS_BENCH_PIN: 诊断用。镜像同时具备 ESC Bus 接收路径与 bench_run 的
+ * 固定油门/解锁钉值，但**总线不接管油门**：收帧只更新链路与遥测状态。
+ *
+ * 目的：把「接收路径存在」与「总线控制油门」两件事分开。ss15hold 能转、
+ * 所有总线控速的镜像都不转，用这个镜像能判定到底是哪一半导致的。
+ */
+#ifndef ESC_BUS_BENCH_PIN
+#define ESC_BUS_BENCH_PIN 0
+#endif
+
+/*
  * ESC_BUS_DUTY_CEILING: 输入层强行保证的起动上限（0..2000 占空比量纲）。
  *
  * 实测：总线直灌输入时 AM32 的三道钳位没有一条路径被抬起来 ——
@@ -498,6 +509,21 @@
  */
 #ifndef ESC_BUS_TEL
 #define ESC_BUS_TEL 1
+#endif
+
+/*
+ * ESC_BUS_TEL_GATE_COUNTS: 只有 zero_crosses 超过这个数才允许回 TEL，
+ * 0 = 不设门（始终回）。
+ *
+ * 实测（2026-12-07，节点 3，台架固定 14.9% 起转）：
+ *   飞控不发帧        -> 平滑
+ *   发 1 kHz CTRL、不轮询 -> 平滑
+ *   发 1 kHz CTRL + 轮询 -> 抖动
+ * 也就是说 TEL 那一帧 22 字节 / 484 us 的 UART1 TX DMA，每 6 ms 一次就能把
+ * 换相时序打乱。起转阶段本来也不需要 20 Hz 遥测，所以闭环建立前不回 TEL。
+ */
+#ifndef ESC_BUS_TEL_GATE_COUNTS
+#define ESC_BUS_TEL_GATE_COUNTS 200
 #endif
 #if ESC_BUS_ENABLED
 #if ESC_BUS_NODE_ADDRESS < 1 || ESC_BUS_NODE_ADDRESS > 6

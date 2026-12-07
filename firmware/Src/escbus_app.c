@@ -100,6 +100,26 @@ static uint16_t motorSmDuty;
 static uint8_t  motorSmApplyCtrlRan;
 #endif
 
+/*
+ * 遥测发送门：起转阶段（还在轮询路径里、过零计数不足）一律不回 TEL。
+ * 见 targets.h 的 ESC_BUS_TEL_GATE_COUNTS：实测 TEL 的 UART1 TX DMA
+ * 会把换相时序打乱到抖动。
+ */
+static uint8_t escbusAppTelAllowed(void)
+{
+#if ESC_BUS_TEL_GATE_COUNTS > 0
+    if (!running) {
+        return 1u;
+    }
+    if (old_routine) {
+        return 0u;
+    }
+    return (uint8_t)(zero_crosses >= (uint16_t)ESC_BUS_TEL_GATE_COUNTS);
+#else
+    return 1u;
+#endif
+}
+
 /* 哪种格式在收，就报哪种格式的坏 CRC 计数。两者不会同时活动。 */
 static uint16_t escbusAppBadCrc(void)
 {
@@ -325,9 +345,11 @@ static uint16_t motorSmThrottleToDuty(int16_t throttle)
 
 static void motorSmPublish(int16_t value)
 {
-    const uint16_t want = (motorSmState == MOTORSM_RUN)
-                          ? motorSmThrottleToDuty(value)
-                          : (uint16_t)ESC_BUS_START_DUTY;
+    const uint16_t want = (value < 47)
+                          ? 0u
+                          : ((motorSmState == MOTORSM_RUN)
+                             ? motorSmThrottleToDuty(value)
+                             : (uint16_t)ESC_BUS_START_DUTY);
 
     /* 自己的斜率限制：每 tick 最多变 ESC_BUS_DUTY_SLEW，降档同理。 */
     if (want > motorSmDuty) {
@@ -502,6 +524,10 @@ void escbusAppMotorTick(void)
 
     /* 4. 发布：起转段用实测能起转的占空比，闭环稳定后再给目标。 */
     if (motorSmTarget < 47) {
+        /* 油门收回：回到 ARMED，占空比随之降到 0。以前这里只发 0 油门、
+         * 却仍让占空比滑向起转值，等于「零油门带 30% 占空比」。 */
+        motorSmState = MOTORSM_ARMED;
+        motorSmSettleTicks = 0u;
         motorSmPublish(0);
         return;
     }
@@ -539,6 +565,15 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
     escbusIdleTicks = 0u;
     escbusLinkAlive = 1u;
     escbusLastSeq = seq;
+
+#if ESC_BUS_BENCH_PIN
+    /* 诊断镜像：链路/遥测照常，但油门与解锁由 bench_run 的固定钉值负责，
+     * 这里绝不覆盖，否则两套写入又互相抢。 */
+    (void)armed_cmd;
+    (void)brake;
+    (void)throttle;
+    return;
+#endif
 
 #if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
     motorSmApplyCtrlRan = 1u;
@@ -950,7 +985,7 @@ void escbusAppTick(void)
                  * 6 ms 短得多，所以正常情况下不会错过。
                  */
                 if (escbusCtrl.poll == escbusAppAddress() &&
-                    escbus_tx_busy(&escbusTx) == 0u) {
+                    escbus_tx_busy(&escbusTx) == 0u && escbusAppTelAllowed()) {
                     escbusAppBuildTel(&tel);
                     if (escbus_build_tel(&escbusTx, &tel, escbusAppAddress(),
                                          escbusLastSeq) != 0u) {
@@ -1094,7 +1129,7 @@ void escbusAppProcess(void)
             /* 被 poll 选中且上一帧 TEL 已发完才回：与内部接收路径同一条件。
              * 帧装好后立即交给 DMA，一帧 484 us。 */
             if (escbusCtrl.poll == escbusAppAddress() &&
-                escbus_tx_busy(&escbusTx) == 0u) {
+                escbus_tx_busy(&escbusTx) == 0u && escbusAppTelAllowed()) {
                 escbus_tel_t tel;
                 escbusAppBuildTel(&tel);
                 if (escbus_build_tel(&escbusTx, &tel, escbusAppAddress(),

@@ -534,7 +534,7 @@ void directAppBenchInit(void)
 	bench_active_throttle = DIRECT_APP_BENCH_THROTTLE;
 #endif
 
-#if ESC_BUS_EXTERNAL_RX
+#if ESC_BUS_EXTERNAL_RX && !ESC_BUS_BENCH_PIN
 	/* External commands own throttle and arming in this opt-in image. */
 	newinput = adjusted_input = input = 0;
 	inputSet = 0;
@@ -576,7 +576,7 @@ void directAppBenchTick(void)
 		return;
 	}
 
-#if ESC_BUS_EXTERNAL_RX
+#if ESC_BUS_EXTERNAL_RX && !ESC_BUS_BENCH_PIN
 	/* Keep the bench power ceiling, but never inject throttle or force ARM. */
 	if (duty_cycle_setpoint > BENCH_DUTY_CEILING) {
 		duty_cycle_setpoint = BENCH_DUTY_CEILING;

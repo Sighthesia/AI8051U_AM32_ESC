@@ -1,0 +1,164 @@
+t,thr,V,I,rpm,slot,temp_raw,cons_raw,flags,desc
+6160.992,0,25.17,0.00,0,2,64,64150,arm=0 run=0 old=0 dchk=0 stl=0,duty_max=2000 start_max=1200
+6161.011,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6161.061,0,25.17,0.00,0,0,0,0,arm=0 run=0 old=0 dchk=0 stl=0,newinput=0 setpt=0
+6161.111,0,25.17,0.00,0,0,0,0,arm=0 run=0 old=0 dchk=0 stl=0,newinput=0 setpt=0
+6161.160,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6161.211,0,25.17,0.00,0,2,64,64150,arm=0 run=0 old=0 dchk=0 stl=0,duty_max=2000 start_max=1200
+6161.260,0,25.17,0.00,0,2,64,64150,arm=0 run=0 old=0 dchk=0 stl=0,duty_max=2000 start_max=1200
+6161.311,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6161.360,0,25.17,0.00,0,0,0,0,arm=0 run=0 old=0 dchk=0 stl=0,newinput=0 setpt=0
+6161.411,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6161.461,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6161.510,0,25.17,0.00,0,2,64,64150,arm=0 run=0 old=0 dchk=0 stl=0,duty_max=2000 start_max=1200
+6161.561,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6161.611,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6161.661,0,25.17,0.00,0,0,0,0,arm=0 run=0 old=0 dchk=0 stl=0,newinput=0 setpt=0
+6161.710,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6161.761,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6161.811,0,25.17,0.00,0,2,64,64150,arm=0 run=0 old=0 dchk=0 stl=0,duty_max=2000 start_max=1200
+6161.861,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6161.911,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6161.961,0,25.17,0.00,0,0,0,0,arm=0 run=0 old=0 dchk=0 stl=0,newinput=0 setpt=0
+6162.011,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6162.061,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6162.111,0,25.17,0.00,0,2,64,64150,arm=0 run=0 old=0 dchk=0 stl=0,duty_max=2000 start_max=1200
+6162.161,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6162.211,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6162.260,0,25.17,0.00,0,0,0,0,arm=0 run=0 old=0 dchk=0 stl=0,newinput=0 setpt=0
+6162.311,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6162.361,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6162.410,0,25.17,0.00,0,2,64,64150,arm=0 run=0 old=0 dchk=0 stl=0,duty_max=2000 start_max=1200
+6162.461,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6162.510,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6162.559,0,25.17,0.00,0,0,0,0,arm=0 run=0 old=0 dchk=0 stl=0,newinput=0 setpt=0
+6162.611,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6162.661,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6162.711,0,25.17,0.00,0,2,64,64150,arm=0 run=0 old=0 dchk=0 stl=0,duty_max=2000 start_max=1200
+6162.761,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6162.810,0,25.17,0.00,0,3,96,0,arm=0 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6162.861,0,25.17,0.00,0,0,0,0,arm=0 run=0 old=0 dchk=0 stl=0,newinput=0 setpt=0
+6162.911,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6162.961,0,25.17,0.00,0,1,32,0,arm=0 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6163.011,0,25.17,0.00,0,2,64,64150,arm=0 run=0 old=0 dchk=0 stl=0,duty_max=2000 start_max=1200
+6163.061,0,25.17,0.00,0,3,112,0,arm=1 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6163.111,0,25.17,0.00,0,3,112,0,arm=1 run=0 old=0 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6163.161,0,25.17,0.00,0,0,16,0,arm=1 run=0 old=0 dchk=0 stl=0,newinput=0 setpt=0
+6163.211,0,25.17,0.00,0,1,48,0,arm=1 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6163.261,0,25.17,0.00,0,1,48,0,arm=1 run=0 old=0 dchk=0 stl=0,duty=0 adj_duty=0
+6163.311,0,25.17,0.00,0,2,80,64150,arm=1 run=0 old=0 dchk=0 stl=0,duty_max=2000 start_max=1200
+6163.361,0,25.17,0.00,0,3,116,0,arm=1 run=0 old=1 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6163.411,0,25.17,0.00,0,3,116,0,arm=1 run=0 old=1 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6163.461,0,25.17,0.00,0,0,20,0,arm=1 run=0 old=1 dchk=0 stl=0,newinput=0 setpt=0
+6163.510,0,25.17,0.00,0,1,52,0,arm=1 run=0 old=1 dchk=0 stl=0,duty=0 adj_duty=0
+6163.561,0,25.17,0.00,0,1,52,0,arm=1 run=0 old=1 dchk=0 stl=0,duty=0 adj_duty=0
+6163.611,0,25.17,0.00,0,2,84,64150,arm=1 run=0 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6163.661,0,25.17,0.00,0,3,116,0,arm=1 run=0 old=1 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6163.711,0,25.17,0.00,0,3,116,0,arm=1 run=0 old=1 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6163.761,0,25.17,0.00,0,0,20,0,arm=1 run=0 old=1 dchk=0 stl=0,newinput=0 setpt=0
+6163.810,0,25.17,0.00,0,1,52,0,arm=1 run=0 old=1 dchk=0 stl=0,duty=0 adj_duty=0
+6163.860,0,25.17,0.00,0,1,52,0,arm=1 run=0 old=1 dchk=0 stl=0,duty=0 adj_duty=0
+6163.911,0,25.17,0.00,0,2,84,64150,arm=1 run=0 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6163.961,0,25.17,0.00,0,3,116,0,arm=1 run=0 old=1 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6164.011,0,25.17,0.00,0,3,116,0,arm=1 run=0 old=1 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6164.060,0,25.17,0.00,0,0,20,0,arm=1 run=0 old=1 dchk=0 stl=0,newinput=0 setpt=0
+6164.160,15,24.84,4.21,25,1,62,11557,arm=1 run=1 old=1 dchk=1 stl=0,duty=360 adj_duty=296
+6164.211,15,24.82,4.13,117,2,94,64150,arm=1 run=1 old=1 dchk=1 stl=0,duty_max=2000 start_max=1200
+6164.260,15,24.85,4.65,194,3,124,3904,arm=1 run=1 old=1 dchk=0 stl=0,zc=15 desync=4 bemf_to=0
+6164.311,15,24.85,5.35,82,3,124,208,arm=1 run=1 old=1 dchk=0 stl=0,zc=0 desync=13 bemf_to=0
+6164.360,15,24.84,5.50,300,0,28,11053,arm=1 run=1 old=1 dchk=0 stl=0,newinput=344 setpt=360
+6164.411,15,24.85,4.36,240,1,62,11557,arm=1 run=1 old=1 dchk=1 stl=0,duty=360 adj_duty=296
+6164.461,15,24.84,4.48,299,1,60,11557,arm=1 run=1 old=1 dchk=0 stl=0,duty=360 adj_duty=296
+6164.511,15,24.87,2.55,241,2,94,64150,arm=1 run=1 old=1 dchk=1 stl=0,duty_max=2000 start_max=1200
+6164.560,15,24.85,4.17,0,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6164.611,15,24.88,2.99,357,3,124,3840,arm=1 run=1 old=1 dchk=0 stl=0,zc=15 desync=0 bemf_to=0
+6164.660,15,24.88,2.05,55,0,28,11053,arm=1 run=1 old=1 dchk=0 stl=0,newinput=344 setpt=360
+6164.711,15,24.89,3.09,233,0,28,11053,arm=1 run=1 old=1 dchk=0 stl=0,newinput=344 setpt=360
+6164.760,15,24.89,3.74,58,1,62,11557,arm=1 run=1 old=1 dchk=1 stl=0,duty=360 adj_duty=296
+6164.810,15,24.89,5.82,263,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6164.860,15,24.88,3.59,63,2,94,64150,arm=1 run=1 old=1 dchk=1 stl=0,duty_max=2000 start_max=1200
+6164.911,15,24.90,2.09,100,3,124,864,arm=1 run=1 old=1 dchk=0 stl=0,zc=3 desync=6 bemf_to=0
+6164.960,15,24.89,4.13,209,0,28,11053,arm=1 run=1 old=1 dchk=0 stl=0,newinput=344 setpt=360
+6165.011,15,24.88,4.60,139,0,28,11053,arm=1 run=1 old=1 dchk=0 stl=0,newinput=344 setpt=360
+6165.060,15,24.90,2.39,0,1,60,9503,arm=1 run=1 old=1 dchk=0 stl=0,duty=296 adj_duty=248
+6165.111,15,24.90,3.54,198,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6165.160,15,24.88,2.77,53,2,94,64150,arm=1 run=1 old=1 dchk=1 stl=0,duty_max=2000 start_max=1200
+6165.209,15,24.88,3.59,98,3,124,448,arm=1 run=1 old=1 dchk=0 stl=0,zc=1 desync=12 bemf_to=0
+6165.259,15,24.88,3.51,57,3,124,1040,arm=1 run=1 old=1 dchk=0 stl=0,zc=4 desync=1 bemf_to=0
+6165.311,15,24.92,2.60,19,0,30,11053,arm=1 run=1 old=1 dchk=1 stl=0,newinput=344 setpt=360
+6165.361,15,24.90,2.34,0,1,60,9503,arm=1 run=1 old=1 dchk=0 stl=0,duty=296 adj_duty=248
+6165.460,25,24.85,5.82,45,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6165.509,25,24.85,2.57,57,3,124,1248,arm=1 run=1 old=1 dchk=0 stl=0,zc=4 desync=14 bemf_to=0
+6165.560,25,24.88,3.68,55,3,124,96,arm=1 run=1 old=1 dchk=0 stl=0,zc=0 desync=6 bemf_to=0
+6165.609,25,24.88,3.37,2,0,30,17477,arm=1 run=1 old=1 dchk=1 stl=0,newinput=544 setpt=552
+6165.659,25,24.85,5.27,80,0,28,17477,arm=1 run=1 old=1 dchk=0 stl=0,newinput=544 setpt=552
+6165.709,25,24.85,6.87,7,1,62,12585,arm=1 run=1 old=1 dchk=1 stl=0,duty=392 adj_duty=328
+6165.760,25,24.84,5.25,57,1,60,17722,arm=1 run=1 old=1 dchk=0 stl=0,duty=552 adj_duty=464
+6165.809,25,24.88,2.45,173,1,60,16951,arm=1 run=1 old=1 dchk=0 stl=0,duty=528 adj_duty=440
+6165.860,25,24.88,5.74,0,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6165.910,25,24.84,4.67,124,3,126,1936,arm=1 run=1 old=1 dchk=1 stl=0,zc=7 desync=9 bemf_to=0
+6165.960,25,24.85,2.03,82,3,126,2528,arm=1 run=1 old=1 dchk=1 stl=0,zc=9 desync=14 bemf_to=0
+6166.010,25,24.89,2.25,142,0,30,17477,arm=1 run=1 old=1 dchk=1 stl=0,newinput=544 setpt=552
+6166.059,25,24.91,4.21,58,0,28,17477,arm=1 run=1 old=1 dchk=0 stl=0,newinput=544 setpt=552
+6166.110,25,24.88,4.52,428,1,60,12071,arm=1 run=1 old=1 dchk=0 stl=0,duty=376 adj_duty=312
+6166.160,25,24.89,5.00,61,2,94,64150,arm=1 run=1 old=1 dchk=1 stl=0,duty_max=2000 start_max=1200
+6166.209,25,24.89,5.08,142,2,94,64150,arm=1 run=1 old=1 dchk=1 stl=0,duty_max=2000 start_max=1200
+6166.259,25,24.85,5.79,76,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6166.310,25,24.89,4.00,111,3,124,3472,arm=1 run=1 old=1 dchk=0 stl=0,zc=13 desync=9 bemf_to=0
+6166.360,25,24.88,4.79,171,0,30,17477,arm=1 run=1 old=1 dchk=1 stl=0,newinput=544 setpt=552
+6166.411,25,24.89,4.79,229,1,62,12071,arm=1 run=1 old=1 dchk=1 stl=0,duty=376 adj_duty=312
+6166.460,25,24.87,2.34,39,1,60,6934,arm=1 run=1 old=1 dchk=0 stl=0,duty=216 adj_duty=176
+6166.509,25,24.88,1.66,0,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6166.560,25,24.85,2.99,0,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6166.609,25,24.88,3.29,44,3,124,208,arm=1 run=1 old=1 dchk=0 stl=0,zc=0 desync=13 bemf_to=0
+6166.659,25,24.88,2.62,57,3,124,1264,arm=1 run=1 old=1 dchk=0 stl=0,zc=4 desync=15 bemf_to=0
+6166.760,35,24.89,2.82,28,0,28,23901,arm=1 run=1 old=1 dchk=0 stl=0,newinput=744 setpt=744
+6166.810,35,24.88,2.70,71,1,60,14640,arm=1 run=1 old=1 dchk=0 stl=0,duty=456 adj_duty=384
+6166.860,35,24.89,5.32,82,2,94,64150,arm=1 run=1 old=1 dchk=1 stl=0,duty_max=2000 start_max=1200
+6166.910,35,24.88,4.54,0,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6166.959,35,24.87,5.74,83,3,126,1056,arm=1 run=1 old=1 dchk=1 stl=0,zc=4 desync=2 bemf_to=0
+6167.011,35,24.85,3.16,71,3,126,2448,arm=1 run=1 old=1 dchk=1 stl=0,zc=9 desync=9 bemf_to=0
+6167.060,35,24.89,3.79,0,0,28,23901,arm=1 run=1 old=1 dchk=0 stl=0,newinput=744 setpt=744
+6167.110,35,24.90,4.90,158,0,28,23901,arm=1 run=1 old=1 dchk=0 stl=0,newinput=744 setpt=744
+6167.160,35,24.88,3.64,52,1,60,13355,arm=1 run=1 old=1 dchk=0 stl=0,duty=416 adj_duty=344
+6167.211,35,24.88,2.99,159,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6167.260,35,24.88,4.67,457,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6167.309,35,24.90,3.49,114,3,124,464,arm=1 run=1 old=1 dchk=0 stl=0,zc=1 desync=13 bemf_to=0
+6167.360,35,24.85,4.50,186,0,28,23901,arm=1 run=1 old=1 dchk=0 stl=0,newinput=744 setpt=744
+6167.409,35,24.87,4.65,57,0,28,23901,arm=1 run=1 old=1 dchk=0 stl=0,newinput=744 setpt=744
+6167.461,35,24.88,4.60,48,1,60,13355,arm=1 run=1 old=1 dchk=0 stl=0,duty=416 adj_duty=344
+6167.509,35,24.85,4.27,229,1,62,21060,arm=1 run=1 old=1 dchk=1 stl=0,duty=656 adj_duty=544
+6167.559,35,24.85,4.85,0,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6167.609,35,24.88,1.80,108,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6167.660,35,24.88,5.32,120,3,124,3904,arm=1 run=1 old=1 dchk=0 stl=0,zc=15 desync=4 bemf_to=0
+6167.709,35,24.87,6.60,56,0,30,23901,arm=1 run=1 old=1 dchk=1 stl=0,newinput=744 setpt=744
+6167.760,35,24.85,4.08,105,0,28,23901,arm=1 run=1 old=1 dchk=0 stl=0,newinput=744 setpt=744
+6167.810,35,24.88,4.58,65,1,60,14640,arm=1 run=1 old=1 dchk=0 stl=0,duty=456 adj_duty=384
+6167.860,35,24.87,3.32,0,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6167.910,35,24.87,3.27,116,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6167.961,35,24.88,3.12,14,3,126,1392,arm=1 run=1 old=1 dchk=1 stl=0,zc=5 desync=7 bemf_to=0
+6168.060,45,24.88,2.97,0,0,28,30325,arm=1 run=1 old=1 dchk=0 stl=0,newinput=944 setpt=936
+6168.110,45,24.85,4.16,139,1,60,9503,arm=1 run=1 old=1 dchk=0 stl=0,duty=296 adj_duty=248
+6168.160,45,24.88,5.30,151,1,60,6421,arm=1 run=1 old=1 dchk=0 stl=0,duty=200 adj_duty=168
+6168.210,45,24.85,10.80,30,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6168.259,45,24.85,6.31,328,3,124,3952,arm=1 run=1 old=1 dchk=0 stl=0,zc=15 desync=7 bemf_to=0
+6168.310,45,24.85,5.32,61,3,124,976,arm=1 run=1 old=1 dchk=0 stl=0,zc=3 desync=13 bemf_to=0
+6168.360,45,24.88,3.09,61,0,30,30325,arm=1 run=1 old=1 dchk=1 stl=0,newinput=944 setpt=936
+6168.410,45,24.85,4.92,118,1,62,20803,arm=1 run=1 old=1 dchk=1 stl=0,duty=648 adj_duty=536
+6168.460,45,24.85,5.72,152,1,60,9503,arm=1 run=1 old=1 dchk=0 stl=0,duty=296 adj_duty=248
+6168.509,45,24.85,3.29,199,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6168.559,45,24.89,4.00,126,2,94,64150,arm=1 run=1 old=1 dchk=1 stl=0,duty_max=2000 start_max=1200
+6168.610,45,24.83,5.02,125,3,124,0,arm=1 run=1 old=1 dchk=0 stl=0,zc=0 desync=0 bemf_to=0
+6168.659,45,24.85,5.60,110,3,124,4160,arm=1 run=1 old=1 dchk=0 stl=0,zc=16 desync=4 bemf_to=0
+6168.710,45,24.85,6.04,74,0,28,30325,arm=1 run=1 old=1 dchk=0 stl=0,newinput=944 setpt=936
+6168.760,45,24.87,5.97,200,0,28,30325,arm=1 run=1 old=1 dchk=0 stl=0,newinput=944 setpt=936
+6168.809,45,24.89,2.47,11,1,60,9503,arm=1 run=1 old=1 dchk=0 stl=0,duty=296 adj_duty=248
+6168.859,45,24.89,1.48,68,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6168.910,45,24.87,1.78,200,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6168.959,45,24.81,3.64,305,3,124,96,arm=1 run=1 old=1 dchk=0 stl=0,zc=0 desync=6 bemf_to=0
+6169.010,45,24.84,5.10,111,0,28,30325,arm=1 run=1 old=1 dchk=0 stl=0,newinput=944 setpt=936
+6169.060,45,24.85,1.41,83,0,28,30325,arm=1 run=1 old=1 dchk=0 stl=0,newinput=944 setpt=936
+6169.109,45,24.85,1.41,100,1,62,17721,arm=1 run=1 old=1 dchk=1 stl=0,duty=552 adj_duty=456
+6169.160,45,24.85,5.08,57,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6169.210,45,24.87,4.33,186,2,92,64150,arm=1 run=1 old=1 dchk=0 stl=0,duty_max=2000 start_max=1200
+6169.260,45,24.85,6.19,57,3,124,128,arm=1 run=1 old=1 dchk=0 stl=0,zc=0 desync=8 bemf_to=0
