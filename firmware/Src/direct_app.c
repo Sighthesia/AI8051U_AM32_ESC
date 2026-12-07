@@ -67,11 +67,13 @@ void directAppDisableDriver(void)
 }
 
 #if DIRECT_APP_RELEASE_DEFAULTS
-/* Each copy occupies its own erase sector in the linker reserve. The legacy
- * settings at 0xFFF800 are left intact. A write interrupted by power loss leaves
- * the previous CRC-checked copy available on boot. */
-#define RELEASE_SLOT_A 0xFFFA00UL
-#define RELEASE_SLOT_B 0xFFFC00UL
+/* Two 512 B EEPROM-area-relative sectors (factory program_eeprom_split=64512
+ * provides 1 KB of dedicated EEPROM at offsets 0x0000 and 0x0200).  All reads,
+ * erases and writes go through IAP_CMD so they always address the same two
+ * sectors.  A write interrupted by power loss falls back to the previous copy. */
+#define RELEASE_SLOT_A 0x0000UL
+#define RELEASE_SLOT_B 0x0200UL
+#define RELEASE_SLOT_NONE 0xFFFFFFFFUL
 #define RELEASE_GENERATION 188u
 #define RELEASE_CRC 190u
 /* Bumped from 0xA1 to 0xA2 when runtime voltage/current calibration offsets
@@ -152,33 +154,34 @@ void directAppLoadReleaseSettings(void)
 {
 	uint16_t candidate;
 	uint16_t difference;
+	uint8_t step;
 
-	releaseSavedAddress = 0;
+	releaseSavedAddress = RELEASE_SLOT_NONE;
 	releaseGeneration = 0;
 	releaseSettingsValid = 0u;
-	read_flash_bin(eepromBuffer.buffer, RELEASE_SLOT_A, sizeof(eepromBuffer.buffer));
+	release_iap_read(eepromBuffer.buffer, RELEASE_SLOT_A, sizeof(eepromBuffer.buffer));
 	if (releaseRecordValid(&eepromBuffer)) {
 		releaseSettingsValid = 1u;
 		releaseSavedAddress = RELEASE_SLOT_A;
 		releaseGeneration = releaseReadWord(&eepromBuffer.buffer[RELEASE_GENERATION]);
 	}
-	read_flash_bin(releasePending.buffer, RELEASE_SLOT_B, sizeof(releasePending.buffer));
+	release_iap_read(releasePending.buffer, RELEASE_SLOT_B, sizeof(releasePending.buffer));
 	if (releaseRecordValid(&releasePending)) {
 		candidate = releaseReadWord(&releasePending.buffer[RELEASE_GENERATION]);
 		difference = (uint16_t)(candidate - releaseGeneration);
-		if (releaseSavedAddress == 0 || (difference != 0u && difference < 0x8000u)) {
+		if (releaseSavedAddress == RELEASE_SLOT_NONE || (difference != 0u && difference < 0x8000u)) {
 			releaseSettingsValid = 1u;
 			releaseSavedAddress = RELEASE_SLOT_B;
 			releaseGeneration = candidate;
 			eepromBuffer = releasePending;
 		}
 	}
-	if (releaseSavedAddress == 0) {
+	if (releaseSavedAddress == RELEASE_SLOT_NONE) {
 		releaseDefaults(&eepromBuffer);
 		releasePending = eepromBuffer;
 		releaseWriteWord(&releasePending.buffer[RELEASE_GENERATION], 1u);
 		releaseWriteWord(&releasePending.buffer[RELEASE_CRC], escbus_crc16(releasePending.buffer, RELEASE_CRC));
-		if (save_flash_nolib(releasePending.buffer, sizeof(releasePending.buffer), RELEASE_SLOT_A)) {
+		if (release_iap_save(releasePending.buffer, sizeof(releasePending.buffer), RELEASE_SLOT_A, &step)) {
 			releaseSavedAddress = RELEASE_SLOT_A;
 			releaseGeneration = 1u;
 			releaseSettingsValid = 1u;
@@ -286,9 +289,9 @@ static uint8_t releaseSavePending(void)
 	releaseWriteWord(&releasePending.buffer[RELEASE_CRC], escbus_crc16(releasePending.buffer, RELEASE_CRC));
 	{
 		uint8_t step = 0u;
-		if (!save_flash_detailed(releasePending.buffer, sizeof(releasePending.buffer),
-		                         address, &step)) {
-			/* 5 generic, 7 erase, 8 byte write, 9 read-back mismatch. */
+		if (!release_iap_save(releasePending.buffer, sizeof(releasePending.buffer),
+		                      address, &step)) {
+			/* 5 generic, 6 range, 7 erase, 8 byte write, 9 read-back mismatch. */
 			return (uint8_t)(step + 5u);
 		}
 	}
@@ -336,8 +339,8 @@ uint8_t directAppReleaseParam(uint8_t op, uint8_t offset, uint16_t *value)
 			EA = 0;
 		}
 	} else if (op == 3u) {
-		if (releaseSavedAddress) {
-			read_flash_bin(releasePending.buffer, releaseSavedAddress, sizeof(releasePending.buffer));
+		if (releaseSavedAddress != RELEASE_SLOT_NONE) {
+			release_iap_read(releasePending.buffer, releaseSavedAddress, sizeof(releasePending.buffer));
 			if (!releaseRecordValid(&releasePending)) {
 				releaseDefaults(&releasePending);
 				releaseDirty = 0u;

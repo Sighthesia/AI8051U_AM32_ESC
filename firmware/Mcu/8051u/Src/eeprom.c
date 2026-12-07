@@ -182,6 +182,137 @@ void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len) {
 	memcpy(dat, (uint8_t volatile far*)add, out_buff_len);
 }
 
+#if DIRECT_APP_RELEASE_DEFAULTS
+static uint8_t release_iap_range_ok(uint32_t offset, uint16_t length) {
+	/* Two 512 B sectors at EEPROM-relative 0x0000 and 0x0200 (1 KB factory split). */
+	if (length == 0u || length > page_size) {
+		return 0u;
+	}
+	if (offset != 0x0000UL && offset != 0x0200UL) {
+		return 0u;
+	}
+	return 1u;
+}
+
+void release_iap_read(uint8_t *dat, uint32_t offset, uint16_t length) {
+	uint16_t i;
+	uint8_t saved_ea;
+
+	saved_ea = EA;
+	EA = 0;
+	RELOAD_WATCHDOG_COUNTER();
+	IAP_TPS = CPU_FREQUENCY_MHZ + 1;
+	IAP_ENABLE();
+	IAP_READ();
+
+	for (i = 0; i < length; i++) {
+		uint32_t addr = offset + (uint32_t)i;
+		CMD_FAIL = 0;
+		IAP_ADDRE = (uint8_t)(addr >> 16);
+		IAP_ADDRH = (uint8_t)(addr >> 8);
+		IAP_ADDRL = (uint8_t)addr;
+		IAP_TRIG = 0x5A;
+		IAP_TRIG = 0xA5;
+		_nop_();
+		_nop_();
+		_nop_();
+		_nop_();
+		dat[i] = IAP_DATA;
+	}
+
+	IAP_DISABLE();
+	RELOAD_WATCHDOG_COUNTER();
+	EA = saved_ea ? 1 : 0;
+}
+
+uint8_t release_iap_save(uint8_t *dat, uint16_t length, uint32_t offset,
+                         uint8_t *fail_step) {
+	uint16_t i;
+	uint8_t saved_ea;
+
+	*fail_step = 0u;
+	if (!release_iap_range_ok(offset, length)) {
+		*fail_step = 1u;
+		return 0u;
+	}
+
+	saved_ea = EA;
+	EA = 0;
+	RELOAD_WATCHDOG_COUNTER();
+	IAP_TPS = CPU_FREQUENCY_MHZ + 1;
+	IAP_ENABLE();
+
+	CMD_FAIL = 0;
+	IAP_ERASE();
+	IAP_ADDRE = (uint8_t)(offset >> 16);
+	IAP_ADDRH = (uint8_t)(offset >> 8);
+	IAP_ADDRL = (uint8_t)offset;
+	IAP_TRIG = 0x5A;
+	IAP_TRIG = 0xA5;
+	_nop_();
+	_nop_();
+	_nop_();
+	_nop_();
+
+	if (!iap_wait_command()) {
+		IAP_DISABLE();
+		EA = saved_ea ? 1 : 0;
+		*fail_step = 2u;
+		return 0u;
+	}
+
+	IAP_WRITE();
+	for (i = 0; i < length; i++) {
+		uint32_t addr = offset + (uint32_t)i;
+		RELOAD_WATCHDOG_COUNTER();
+		CMD_FAIL = 0;
+		IAP_ADDRE = (uint8_t)(addr >> 16);
+		IAP_ADDRH = (uint8_t)(addr >> 8);
+		IAP_ADDRL = (uint8_t)addr;
+		IAP_DATA = dat[i];
+		IAP_TRIG = 0x5A;
+		IAP_TRIG = 0xA5;
+		_nop_();
+		_nop_();
+		_nop_();
+		_nop_();
+		if (!iap_wait_command()) {
+			IAP_DISABLE();
+			EA = saved_ea ? 1 : 0;
+			*fail_step = 3u;
+			return 0u;
+		}
+	}
+
+	/* Verify through IAP_READ on the exact same relative offset. */
+	IAP_READ();
+	for (i = 0; i < length; i++) {
+		uint32_t addr = offset + (uint32_t)i;
+		CMD_FAIL = 0;
+		IAP_ADDRE = (uint8_t)(addr >> 16);
+		IAP_ADDRH = (uint8_t)(addr >> 8);
+		IAP_ADDRL = (uint8_t)addr;
+		IAP_TRIG = 0x5A;
+		IAP_TRIG = 0xA5;
+		_nop_();
+		_nop_();
+		_nop_();
+		_nop_();
+		if (IAP_DATA != dat[i]) {
+			IAP_DISABLE();
+			EA = saved_ea ? 1 : 0;
+			*fail_step = 4u;
+			return 0u;
+		}
+	}
+
+	IAP_DISABLE();
+	RELOAD_WATCHDOG_COUNTER();
+	EA = saved_ea ? 1 : 0;
+	return 1u;
+}
+#endif
+
 
 void loadEEpromSettings(void) {
 	read_flash_bin(eepromBuffer.buffer, eeprom_address, sizeof(eepromBuffer.buffer));

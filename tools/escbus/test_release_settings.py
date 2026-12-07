@@ -49,18 +49,13 @@ static uint8_t fail_step = 3;
 static uint8_t flash[2][192];
 static void applyEEpromSettings(void) {}
 static unsigned slot(uint32_t addr) {
-    assert(addr==0xFFFA00UL || addr==0xFFFC00UL);
-    return addr==0xFFFC00UL;
+    assert(addr==0x0000UL || addr==0x0200UL);
+    return addr==0x0200UL;
 }
-static void read_flash_bin(uint8_t *data, uint32_t addr, size_t len) {
+static void release_iap_read(uint8_t *data, uint32_t addr, uint16_t len) {
     memcpy(data, flash[slot(addr)], len);
 }
-static uint8_t save_flash_detailed(uint8_t *data, size_t len, uint32_t addr, uint8_t *step);
-static int save_flash_nolib(uint8_t *data, size_t len, uint32_t addr) {
-    uint8_t step;
-    return save_flash_detailed(data, len, addr, &step);
-}
-static uint8_t save_flash_detailed(uint8_t *data, size_t len, uint32_t addr, uint8_t *step) {
+static uint8_t release_iap_save(uint8_t *data, uint16_t len, uint32_t addr, uint8_t *step) {
     uint8_t *out=flash[slot(addr)];
     executed_with_interrupts_off = (EA == 0);
     *step = 0u;

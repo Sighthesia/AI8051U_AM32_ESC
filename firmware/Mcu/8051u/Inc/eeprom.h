@@ -174,6 +174,15 @@ bool save_flash_nolib(uint8_t *dat, uint32_t length, uint32_t add);
 uint8_t save_flash_detailed(uint8_t *dat, uint32_t length, uint32_t add,
                             uint8_t *fail_step);
 void read_flash_bin(uint8_t *dat, uint32_t add, uint32_t out_buff_len);
+#if DIRECT_APP_RELEASE_DEFAULTS
+/* EEPROM-area-relative IAP transport (offsets 0x0000 / 0x0200 inside the
+ * factory 1 KB EEPROM split program_eeprom_split=64512).  All three ops
+ * (read/write/erase) go through IAP_CMD so they always address the exact same
+ * physical sectors regardless of split size, matching SEEKFREE's AI8051U driver. */
+void release_iap_read(uint8_t *dat, uint32_t offset, uint16_t length);
+uint8_t release_iap_save(uint8_t *dat, uint16_t length, uint32_t offset,
+                         uint8_t *fail_step);
+#endif
 void loadEEpromSettings(void);
 void applyEEpromSettings(void);
 void saveEEpromSettings(void);
