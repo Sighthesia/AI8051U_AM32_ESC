@@ -81,6 +81,24 @@ static uint8_t      escbusLastSeq;
 static uint8_t      escbusNodeAddress;
 static uint8_t      escbusStallLatched;
 #endif
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+/* 自有输入状态机的状态（语义见 targets.h 的 ESC_BUS_OWN_MOTOR_SM）。 */
+#define MOTORSM_IDLE   0u
+#define MOTORSM_ARMED  1u
+#define MOTORSM_START  2u
+#define MOTORSM_RUN    3u
+#define MOTORSM_FAULT  4u
+static uint8_t  motorSmState;
+static uint8_t  motorSmHalted;
+static uint8_t  motorSmArmCmd;
+static uint8_t  motorSmDivider;
+static uint16_t motorSmZeroTicks;
+static uint16_t motorSmSettleTicks;
+static int16_t  motorSmTarget;
+static int16_t  motorSmPublished;
+static uint16_t motorSmDuty;
+static uint8_t  motorSmApplyCtrlRan;
+#endif
 
 /* 哪种格式在收，就报哪种格式的坏 CRC 计数。两者不会同时活动。 */
 static uint16_t escbusAppBadCrc(void)
@@ -150,13 +168,22 @@ uint8_t escbusAppArmingToneTick(void)
 void escbusAppInit(void)
 {
 #if DIRECT_APP_RELEASE_DEFAULTS
+#if ESC_BUS_FORCE_NODE_ADDRESS
+    escbusNodeAddress = ESC_BUS_FORCE_NODE_ADDRESS;
+#else
     escbusNodeAddress = eepromBuffer.buffer[RELEASE_ADDRESS_OFFSET];
+#endif
 #endif
 #if ESC_BUS_STARTUP_DUTY_CAP
     {
         /* Defined in eeprom.c as int32_t; raised here because a bus-armed bench
          * never reaches directAppBenchArm(), which is where the bench build
-         * normally lifts it. */
+         * normally lifts it.
+         *
+         * 这段以前写在 escbusAppProcess() 的「接收环形缓冲溢出」分支里，于是
+         * 只有链路出问题时才生效，健康链路上永远抬不起来：实测 10% 油门时
+         * duty_setpoint 被钉在 startup_max_duty_cycle=200（10%），起转段正好
+         * 落在会抖的区间，old_routine 永远是 1。 */
         extern int32_t startup_max_duty_cycle;
 
         if (startup_max_duty_cycle < ESC_BUS_STARTUP_DUTY_CAP) {
@@ -255,6 +282,249 @@ void escbusAppInhibitOutput(void)
 }
 #endif
 
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+/*
+ * 自有输入状态机（见 targets.h 的 ESC_BUS_OWN_MOTOR_SM）。
+ *
+ * 输入：motorSmArmCmd / motorSmTarget，由收帧路径每帧记下。
+ * 输出：每 20 kHz tick 把 newinput/adjusted_input/input/armed/inputSet 钉成
+ *       状态机判决的值，并按 5 kHz 调一次 setInput() 跑 AM32 的斜坡与
+ *       duty_setpoint 计算。换相内核不参与。
+ */
+static int32_t motorSmStartThrottle(void)
+{
+    /* 反解 setInput() 里的 map(input, 47, 2047, minimum_duty_cycle, 2000)，
+     * 把「占空比」量纲的 ESC_BUS_START_DUTY 换成 AM32 的 input 量纲。 */
+    int32_t low = (int32_t)minimum_duty_cycle;
+
+    if (ESC_BUS_START_DUTY <= low) {
+        return 47;
+    }
+    if (ESC_BUS_START_DUTY >= 2000) {
+        return 2047;
+    }
+    return 47 + ((int32_t)(ESC_BUS_START_DUTY - low) * 2000) / (2000 - low);
+}
+
+/*
+ * 油门请求 -> 占空比。这段以前由 AM32 的 map(input, 47, 2047, minimum_duty_cycle,
+ * 2000) 负责，总线直灌输入时它算出来的值不可靠（实测 request 223 只在少数帧
+ * 得到 299，其余被按在 200）。本模块既然拥有输入层，就把这条换算也拿过来，
+ * 只把「斜坡」和「保护」留给 AM32。
+ */
+static uint16_t motorSmThrottleToDuty(int16_t throttle)
+{
+    if (throttle < 47) {
+        return 0u;
+    }
+    if (throttle > 2047) {
+        throttle = 2047;
+    }
+    return (uint16_t)(200L + ((int32_t)(throttle - 47) * 1800L) / 2000L);
+}
+
+static void motorSmPublish(int16_t value)
+{
+    const uint16_t want = (motorSmState == MOTORSM_RUN)
+                          ? motorSmThrottleToDuty(value)
+                          : (uint16_t)ESC_BUS_START_DUTY;
+
+    /* 自己的斜率限制：每 tick 最多变 ESC_BUS_DUTY_SLEW，降档同理。 */
+    if (want > motorSmDuty) {
+        motorSmDuty = (uint16_t)(((want - motorSmDuty) > ESC_BUS_DUTY_SLEW)
+                                 ? (motorSmDuty + ESC_BUS_DUTY_SLEW) : want);
+    } else if (want < motorSmDuty) {
+        motorSmDuty = (uint16_t)(((motorSmDuty - want) > ESC_BUS_DUTY_SLEW)
+                                 ? (motorSmDuty - ESC_BUS_DUTY_SLEW) : want);
+    }
+
+    motorSmPublished = value;
+    newinput = value;
+    adjusted_input = value;
+    input = value;
+    inputSet = 1;
+    signaltimeout = 0;
+    armed = 1;
+    /* 只写 setpoint，斜坡仍由 AM32 负责。r9 试过连 duty_cycle/last_duty_cycle
+     * 一起持有，结果和 AM32 的失步分支互抢，实测 duty 在 2 与 300 之间跳、
+     * 电机完全不转，退回这一版。 */
+    duty_cycle_setpoint = (int32_t)motorSmDuty;
+    /* last_duty_cycle 是 AM32 斜坡的基准；只给 setpoint 时它会从失步分支
+     * 留下的 200 起算，每 tick 只允许 +2，duty 永远爬不上去。 */
+    last_duty_cycle = motorSmDuty;
+    motorSmHalted = 0u;
+}
+
+static void motorSmHalt(void)
+{
+    /* escbusAppStop() 会重写 PWM 寄存器，每 tick 重复调没必要。 */
+    if (motorSmHalted) {
+        return;
+    }
+    escbusAppStop();
+    motorSmDuty = 0u;
+    motorSmHalted = 1u;
+}
+
+/*
+ * tick 末尾的二次确认：AM32 的失步分支（tenKhzRoutine 后半段的 1 kHz 块）
+ * 会在每次失步时把 running 清零、把 last_duty_cycle 打回 min_startup_duty，
+ * 于是 input.c 的启动分支每 tick 重新把 duty 钉在 min_startup_duty(200)，
+ * 实测 setpoint 759 时 duty 仍是 200，电机永远停在「10% 必抖」区间。
+ *
+ * 这一段在失步判断之后执行，把本模块算出的占空比重新写回去。只写值，
+ * 不碰 running/armed/换相，AM32 的保护判断仍然照原样跑。
+ */
+void escbusAppMotorPostTick(void)
+{
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+    if (motorSmHalted || motorSmState < MOTORSM_START) {
+        return;
+    }
+    if (duty_cycle_setpoint < (int32_t)motorSmDuty) {
+        return;                       /* AM32 主动降档，尊重它 */
+    }
+    duty_cycle = (int32_t)motorSmDuty;
+    last_duty_cycle = motorSmDuty;
+#endif
+}
+
+void escbusAppMotorTick(void)
+{
+    const uint16_t arm_ticks =
+        (uint16_t)(((uint32_t)ESC_BUS_ARM_ZERO_MS * (uint32_t)LOOP_FREQUENCY_HZ) / 1000u);
+    const uint16_t settle_ticks =
+        (uint16_t)(((uint32_t)ESC_BUS_START_SETTLE_MS * (uint32_t)LOOP_FREQUENCY_HZ) / 1000u);
+    int16_t publish;
+
+    /*
+     * 0. 钳位接管：AM32 在总线直灌输入的路径下没有任何一处会抬这三道限幅
+     * （实测 startup_max_duty_cycle=376、duty_cycle_maximum=1000、
+     * minimum_duty_cycle=135），起转段于是被按在 10%。输入层是本工程里唯一
+     * 确定每 tick 都会执行的路径，由它保证上限；低速限幅按上游对 KV<300 的
+     * 同一判据直接关掉（直灌输入没有 PWM 捕获帧来驱动那套渐变）。
+     */
+    low_rpm_throttle_limit = 0;
+    if (startup_max_duty_cycle < (int32_t)ESC_BUS_DUTY_CEILING) {
+        startup_max_duty_cycle = (int32_t)ESC_BUS_DUTY_CEILING;
+    }
+
+    /* 1. 硬停：失联或低压。堵转另走锁存，需要 ARM=0 才能清。 */
+    if (escbusLinkAlive == 0u || LOW_VOLTAGE_CUTOFF) {
+        motorSmState = MOTORSM_IDLE;
+        motorSmZeroTicks = 0u;
+        motorSmSettleTicks = 0u;
+        motorSmHalt();
+        return;
+    }
+    if (escbusStallLatched) {
+        motorSmState = MOTORSM_FAULT;
+        motorSmSettleTicks = 0u;
+    }
+
+    /* 2. 没有解锁意图：回到 IDLE，故障锁存同时清掉。 */
+    if (motorSmArmCmd == 0u) {
+        escbusStallLatched = 0u;
+        motorSmState = MOTORSM_IDLE;
+        motorSmZeroTicks = 0u;
+        motorSmSettleTicks = 0u;
+        motorSmHalt();
+        return;
+    }
+
+    if (motorSmState == MOTORSM_FAULT) {
+        motorSmHalt();
+        return;
+    }
+
+    /* 3. 状态推进 */
+    switch (motorSmState) {
+    case MOTORSM_IDLE:
+        /* 先停：escbusAppStop() 会取消解锁音，不能盖掉刚起的音。 */
+        motorSmHalt();
+        if (motorSmTarget == 0 && directAppMotorEnablePermitted()) {
+            if (motorSmZeroTicks < 0xFFFFu) {
+                motorSmZeroTicks++;
+            }
+        } else {
+            motorSmZeroTicks = 0u;
+        }
+        if (motorSmZeroTicks >= arm_ticks) {
+            motorSmState = MOTORSM_ARMED;
+            motorSmSettleTicks = 0u;
+            if (eepromBuffer.eeppack.beep_volume != 0u) {
+                escbusAppArmingToneStart();
+            }
+        }
+        return;
+    case MOTORSM_ARMED:
+        if (motorSmTarget < 47) {
+            /* 解锁后零油门：保持 armed，油门发 0，让解锁音跑完。 */
+            newinput = 0;
+            adjusted_input = 0;
+            input = 0;
+            inputSet = 1;
+            signaltimeout = 0;
+            armed = 1;
+            duty_cycle_setpoint = 0;
+            motorSmHalted = 0u;
+            return;
+        }
+        escbusAppArmingToneCancel();
+        motorSmState = MOTORSM_START;
+        motorSmSettleTicks = 0u;
+        break;
+    case MOTORSM_START:
+        /* 闭环判据与 bench_run 一致：离开轮询路径且过零计数已过 30。 */
+        if (running && !old_routine && zero_crosses > 30u) {
+            if (motorSmSettleTicks < 0xFFFFu) {
+                motorSmSettleTicks++;
+            }
+        } else {
+            motorSmSettleTicks = 0u;
+        }
+        if (motorSmSettleTicks >= settle_ticks) {
+            motorSmState = MOTORSM_RUN;
+        }
+        break;
+    case MOTORSM_RUN:
+        /* 退回轮询路径（失步重试）就回到起转段，避免大占空比压在堵转上。 */
+        if (!running || old_routine) {
+            motorSmState = MOTORSM_START;
+            motorSmSettleTicks = 0u;
+        }
+        break;
+    default:
+        motorSmState = MOTORSM_IDLE;
+        motorSmHalt();
+        return;
+    }
+
+    /* 4. 发布：起转段用实测能起转的占空比，闭环稳定后再给目标。 */
+    if (motorSmTarget < 47) {
+        motorSmPublish(0);
+        return;
+    }
+    publish = (motorSmState == MOTORSM_RUN) ? motorSmTarget : (int16_t)motorSmStartThrottle();
+    motorSmPublish(publish);
+
+    /* 5. 跑 AM32 的入口（斜坡与 duty_setpoint 计算）。
+     *
+     * 2 kHz，不是每 tick：setInput() 是上游 807 行的大函数，bench_run 里
+     * 明确写着「不能放进 20 kHz 环的 50 us 预算」。第一版按 5 kHz 调它，
+     * 结果 tick 超预算把主循环饿死，UART 环形缓冲溢出 → 帧丢失 → 链路超时
+     * 反复触发，表现为「反复解锁、解锁音被打断、遥测与参数通道一起静默」。 */
+    motorSmDivider++;
+    if (motorSmDivider >= 10u) {
+        motorSmDivider = 0u;
+        setInput();
+        /* setInput() 会把 adjusted_input 按它自己的逻辑重算；本模块拥有这几个
+         * 变量，所以发布值必须在它之后重新钉一次。 */
+        motorSmPublish(publish);
+    }
+}
+#endif /* ESC_BUS_OWN_MOTOR_SM */
+
 /* --------------------------------------------------------------------------
  * 应用一帧已经解码且已取到本节点油门的控制命令
  *
@@ -269,6 +539,24 @@ static void escbusAppApplyCtrl(uint8_t armed_cmd, uint8_t brake, uint8_t throttl
     escbusIdleTicks = 0u;
     escbusLinkAlive = 1u;
     escbusLastSeq = seq;
+
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+    motorSmApplyCtrlRan = 1u;
+    /* 自有输入状态机：收帧路径只记录意图，不碰 armed / newinput / setInput()。
+     * 安全语义全部集中在 escbusAppMotorTick() 一处，避免两条路径互相拔河。 */
+    motorSmArmCmd = (armed_cmd != 0u && brake == 0u) ? 1u : 0u;
+    if (brake != 0u) {
+        motorSmTarget = 0;
+    } else {
+        motorSmTarget = throttle == 0u ? 0 :
+            (int16_t)(47u + ((uint32_t)throttle * 2000u) / 255u);
+    }
+    if (armed_cmd == 0u) {
+        escbusStallLatched = 0u;
+        bemf_timeout_happened = 0;
+    }
+    return;
+#endif
 
     /* 解锁意图。注意：ARM=1 只表示“允许解锁”，真正的 armed 仍由既有的
      * 握手（零油门持续 1 秒 + directAppMotorEnablePermitted）决定。
@@ -493,6 +781,74 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
 
     tel->last_seq = escbusLastSeq;
 
+#if ESC_BUS_TEL_DIAG
+    /*
+     * 诊断镜像：把 AM32 的内部状态塞进载荷（字段含义见 targets.h 的
+     * ESC_BUS_TEL_DIAG）。这些值不是工程单位：飞控会把 input 当电流、
+     * setpoint 当电压显示，读数据的人必须知道自己在读什么。
+     *
+     * 位图放进 temp 字段是因为 MAVLink 的 ESC_TELEMETRY 会把它原样带回来
+     * （temperature_cdeg = 值 * 100），而 status 在本工程里根本传不到飞控。
+     */
+    tel->temp = (int8_t)(uint8_t)((armed ? 0x01u : 0u) |
+                                  (running ? 0x02u : 0u) |
+                                  (old_routine ? 0x04u : 0u) |
+                                  (desync_check ? 0x08u : 0u) |
+                                  (low_rpm_throttle_limit ? 0x20u : 0u) |
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+                                  (motorSmApplyCtrlRan ? 0x40u : 0u) |
+                                  (motorSmHalted ? 0x80u : 0u));
+#else
+                                  0u);
+#endif
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+    /* current = 状态机状态 + 发布值，voltage = setpoint，rpm = duty 与 zc 交替。
+     * 这一组是「谁在写 newinput」这个问题的直接答案。 */
+    tel->current = (uint16_t)((uint16_t)motorSmState * 1000u +
+                              (uint16_t)(motorSmPublished < 0 ? 0 : motorSmPublished));
+#else
+    tel->current = (uint16_t)(input < 0 ? 0 : input);
+#endif
+    tel->voltage = (uint16_t)(duty_cycle_setpoint < 0 ? 0 :
+                              (duty_cycle_setpoint > 2000 ? 2000 : duty_cycle_setpoint));
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+    /*
+     * 无歧义映射（每个字段只有一个含义）：
+     *   state    : 状态机
+     *   erpm     : 真实 erpm/100
+     *   current  : 状态机状态 × 1000 + 发布的油门
+     *   voltage  : duty_cycle（实际输出的占空比，0..2000）
+     *   temp     : 位图 armed|running<<1|old_routine<<2|desync<<3|applyCtrl<<6|halted<<7
+     *   duty     : duty_cycle 压缩到 0..255
+     *   consumed : zero_crosses
+     */
+    tel->erpm = (uint16_t)(e_rpm / 10u);
+    tel->current = (uint16_t)((uint16_t)motorSmState * 1000u +
+                              (uint16_t)(motorSmPublished < 0 ? 0 : motorSmPublished));
+    tel->voltage = (uint16_t)(duty_cycle < 0 ? 0 :
+                              (duty_cycle > 2000 ? 2000 : duty_cycle));
+    {
+        /* 四帧一轮，确认「桥臂到底有没有被使能」：
+         *   zc / PWMA_ENO / PWMA->BKR(MOE) / CMPCR1(比较器使能)
+         * PWM 释放门在 directAppReleasePwm()，没过则 ENO/MOE 全是 0，
+         * 那种情况下 duty 再怎么变电机都不会转。 */
+        static uint8_t diagPhase;
+        extern int32_t startup_max_duty_cycle;
+        extern int32_t minimum_duty_cycle;
+        extern int32_t min_startup_duty;
+
+        switch (diagPhase) {
+        case 0u: tel->consumed = (uint16_t)(startup_max_duty_cycle & 0xFFFFL); break;
+        case 1u: tel->consumed = (uint16_t)(duty_cycle_maximum & 0xFFFFL); break;
+        case 2u: tel->consumed = (uint16_t)(minimum_duty_cycle & 0xFFFFL); break;
+        default: tel->consumed = (uint16_t)(min_startup_duty & 0xFFFFL); break;
+        }
+        diagPhase = (uint8_t)((diagPhase + 1u) & 3u);
+    }
+#endif
+    return;
+#endif
+
 #if ESC_BUS_TEL_RAW_ADC >= 2
     /*
      * Buffer dump mode: the payload carries a sliding window of the ADC DMA
@@ -697,19 +1053,6 @@ void escbusAppProcess(void)
 #if ESC_BUS_COMPACT_CTRL
         escbus_compact_rx_reset(&escbusCompactRx);
 #else
-    #if ESC_BUS_STARTUP_DUTY_CAP
-    {
-        /* Defined in eeprom.c as int32_t; raised here because a bus-armed bench
-         * never reaches directAppBenchArm(), which is where the bench build
-         * normally lifts it. */
-        extern int32_t startup_max_duty_cycle;
-
-        if (startup_max_duty_cycle < ESC_BUS_STARTUP_DUTY_CAP) {
-            startup_max_duty_cycle = ESC_BUS_STARTUP_DUTY_CAP;
-        }
-    }
-#endif
-
     escbus_rx_reset(&escbusRx);
 #endif
         return;

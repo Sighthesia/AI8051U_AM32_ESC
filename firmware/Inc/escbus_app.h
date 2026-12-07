@@ -47,6 +47,12 @@ void escbusAppArmingToneCancel(void);
 #if DIRECT_APP_RELEASE_DEFAULTS
 void escbusAppInhibitOutput(void);
 #endif
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+/* 自有输入状态机：由 20 kHz tick 调用，参数见 targets.h。 */
+void escbusAppMotorTick(void);
+/* tick 末尾的二次确认：抵消 AM32 失步分支对占空比的重置。 */
+void escbusAppMotorPostTick(void);
+#endif
 #endif
 
 /* 本节点地址（1..6），来自 ESC_BUS_NODE_ADDRESS。 */

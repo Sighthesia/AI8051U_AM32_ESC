@@ -366,6 +366,88 @@
 #endif
 
 /*
+ * ESC_BUS_TEL_DIAG: 诊断用，把 AM32 内部状态塞进 TEL 载荷，用来回答
+ * “电机为什么不起转”。协议字段本身不变，只是换了含义：
+ *
+ *   status   : 位图 armed|running<<1|old_routine<<2|desync_check<<3|
+ *              stepper_sine<<4|prop_brake_active<<5
+ *   state    : 真实状态机快照
+ *   erpm     : 真实 erpm/100
+ *   current  : input（0..2047，油门进入 AM32 之后的值）
+ *   voltage  : duty_cycle_setpoint（0..2000）
+ *   temp     : zero_crosses，封顶 127（127 表示“>=127”）
+ *   duty     : 真实 duty_cycle（0..255 量纲）
+ *   consumed : duty_cycle_maximum（0..2000）
+ *
+ * 与 ESC_BUS_TEL_RAW_ADC 同性质：只用于定位，不能用来采数据。
+ */
+#ifndef ESC_BUS_TEL_DIAG
+#define ESC_BUS_TEL_DIAG 0
+#endif
+
+/*
+ * ESC_BUS_ARM_ZERO_MS / ESC_BUS_START_DUTY / ESC_BUS_START_SETTLE_MS: 自有
+ * 输入状态机的时序与起转占空比（详见 targets.h 的 ESC_BUS_OWN_MOTOR_SM）。
+ */
+#ifndef ESC_BUS_ARM_ZERO_MS
+#define ESC_BUS_ARM_ZERO_MS 800
+#endif
+#ifndef ESC_BUS_START_DUTY
+#define ESC_BUS_START_DUTY 300
+#endif
+#ifndef ESC_BUS_START_SETTLE_MS
+#define ESC_BUS_START_SETTLE_MS 120
+#endif
+
+/*
+ * ESC_BUS_OWN_MOTOR_SM: 总线镜像自己拥有「解锁 / 油门发布」这一层。
+ *
+ * 为什么：AM32 的解锁、斜坡、起动限幅是围绕 PWM/DShot 捕获的节奏写的，把
+ * 油门从 UART 灌进 newinput 以后，它的隐式假设（每帧调一次 setInput、
+ * signaltimeout 由捕获中断清零、arming 计数由 inputSet 驱动）全部不成立，
+ * 台架现象是「反复解锁、解锁音被打断、duty 不进、低速不起转」。
+ *
+ * 这一模式按 bench_run.c 已验证的做法工作：
+ *   - 20 kHz tick 里把 newinput/adjusted_input/input 钉成状态机算出的值，
+ *     inputSet=1、signaltimeout=0、armed 由状态机决定；
+ *   - setInput() 由本模块按 5 kHz 调用，不再由收帧路径调用；
+ *   - 两段式起转：先用实测能起转的占空比起转（ESC_BUS_START_DUTY），
+ *     闭环稳定 ESC_BUS_START_SETTLE_MS 后再给目标油门。
+ * 换相内核（commutate / zcfoundroutine / 比较器）完全不动。
+ */
+#ifndef ESC_BUS_OWN_MOTOR_SM
+#define ESC_BUS_OWN_MOTOR_SM 0
+#endif
+
+/*
+ * ESC_BUS_DUTY_CEILING: 输入层强行保证的起动上限（0..2000 占空比量纲）。
+ *
+ * 实测：总线直灌输入时 AM32 的三道钳位没有一条路径被抬起来 ——
+ * minimum_duty_cycle=135、duty_cycle_maximum=1000、startup_max_duty_cycle=376，
+ * 于是起转段被按在 10%，落在「必抖」的区间，old_routine 永远回不到 0。
+ * 输入层现在是唯一确定会被执行的路径，所以由它来保证上限。
+ *
+ * 2000 = 不额外限幅；低速 400 的保护用 ESC_BUS_DUTY_CEILING 单独表达，
+ * 真正的电流保护靠 current_limit（标定后再开）。
+ */
+#ifndef ESC_BUS_DUTY_CEILING
+#define ESC_BUS_DUTY_CEILING 2000
+#endif
+
+/*
+ * ESC_BUS_DUTY_SLEW: 输入层自己的占空比斜率，单位是「每 20 kHz tick 的
+ * 占空比增量」。2 = 每秒 40000 单位（0..2000 满量程 50 ms 走完）。
+ *
+ * 为什么要有：AM32 的斜坡靠 last_duty_cycle 推进，而 last_duty_cycle 会被
+ * 它自己的失步/堵转分支反复重置，实测把实际 duty 锁在个位数（setpoint 300
+ * 时 duty_cycle=2），电机因此完全没有力矩。输入层接管 duty 后斜率必须自己
+ * 给，否则一个 tick 内的跳变会直接冲击桥臂。
+ */
+#ifndef ESC_BUS_DUTY_SLEW
+#define ESC_BUS_DUTY_SLEW 2
+#endif
+
+/*
  * ESC_BUS_FINGERPRINT: 把本镜像的关键常量写进 TEL 的保留位，用它回答
  * “烧进去的到底是哪一版”。台架镜像反复出现“以为烧了全行程版、实际还是
  * 10% 版”的情况，而电调没有调试口，只能靠遥测自报。
@@ -373,6 +455,20 @@
  * 编码：status 的 bit9..15 = 数值 / 100（例如上限 2000 -> 20）。
  * 这些位在协议里保留、当前无定义，飞控也不会解读。
  */
+/*
+ * ESC_BUS_FORCE_NODE_ADDRESS: 0 = 用 EEPROM 里的 node_address（发布行为）;
+ * 1..6 = 忽略 EEPROM，直接用该地址。
+ *
+ * 存在意义：release 镜像的地址来自 EEPROM 记录（RELEASE_ADDRESS_OFFSET），
+ * 一旦那条记录没被正确写入，电调会用一个非法地址出现在总线上 —— 表现是
+ * 「收得到 CTRL、会解锁，但永远不回 TEL、也不回 PARAM_RSP」，因为
+ * escbus_build_tel() 对 1..6 之外的地址直接拒绝。诊断镜像用它把地址固定下来，
+ * 再通过参数通道读回 EEPROM 里真正存了什么。
+ */
+#ifndef ESC_BUS_FORCE_NODE_ADDRESS
+#define ESC_BUS_FORCE_NODE_ADDRESS 0
+#endif
+
 #ifndef ESC_BUS_FINGERPRINT
 #define ESC_BUS_FINGERPRINT 0
 #endif

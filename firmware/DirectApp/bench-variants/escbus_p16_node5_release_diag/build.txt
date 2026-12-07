@@ -1,0 +1,6 @@
+variant: escbus_p16_node5_release_diag
+description: release build, node 5 -> motor 5, arm A, CCW; TEL payload carries AM32 internals (armed/running/old_routine/desync, input, duty_cycle_setpoint, duty_cycle_maximum, zero_crosses) - diagnostic only, not for data collection
+defines: DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,ESC_BUS_ENABLED=1,ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=5,DIRECT_APP_ADC_ENABLE=1,DIRECT_APP_RELEASE_DEFAULTS=1,ESC_BUS_TEL_DIAG=1
+edata_stack_start: 0x0003A3
+Program Size: data=26.5 edata+hdata=1160 xdata=701 const=2765 code=22757
+".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 167 Warning(s).

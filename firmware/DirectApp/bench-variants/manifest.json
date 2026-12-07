@@ -80,6 +80,46 @@
   "description": "release build, Node 3 -> motor 3, arm F, CW; ESC bus input and telemetry, ADC sensing, protections on (stall 5, 3.30 V/cell, 120 C, 7 A), no bench cap"
  },
  {
+  "variant": "escbus_p16_node3_release_sm_r10",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_release_sm_r10.hex",
+  "code": "23283",
+  "bytes": 73290,
+  "sha256": "17cd93ff902b66d7c22020f9a8cc7e1ac1d7e86c5d423dfcb8ebf0bc457ba9a0",
+  "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node3_release_sm_r13",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_release_sm_r13.hex",
+  "code": "23335",
+  "bytes": 73446,
+  "sha256": "30fec5a01a767d20487ad899c0295dc36b4903fe3250f9da7477ccbb8091aba4",
+  "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node3_release_sm_r14",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_release_sm_r14.hex",
+  "code": "23335",
+  "bytes": 73446,
+  "sha256": "6c8ba2453666dd8dd01352fc664336edc8c790a2996b20d363aeb36525112293",
+  "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node3_release_sm_r15",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_release_sm_r15.hex",
+  "code": "23339",
+  "bytes": 73454,
+  "sha256": "5c5a75eee1a4b3066280036a923bcf3ab6c7fd0e5864544616170f733e27177b",
+  "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node3_release_sm_r16",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_release_sm_r16.hex",
+  "code": "23384",
+  "bytes": 73583,
+  "sha256": "977595ac3e3eef3828001afb2eaf17ab0f73a4e253f995de613177446c52713c",
+  "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
   "variant": "escbus_p16_node3_tel",
   "hex": "AI8051U_BenchRun_escbus_p16_node3_tel.hex",
   "code": "19189",
@@ -118,6 +158,110 @@
   "bytes": 60265,
   "sha256": "bb0c8ec672f3345acf7f8f6395dafcc7cf22638846f1f486eb6aa2bdc1c22e3e",
   "description": "P1.6 RX only, 12-byte compact CTRL only, fixed Node 5 -> motor 5, arm A, CCW; 10% cap, no TEL"
+ },
+ {
+  "variant": "escbus_p16_node5_release",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release.hex",
+  "code": "21564",
+  "bytes": 68355,
+  "sha256": "ba5cd5b85eb313af985185c9b3693326b8c1c2c12c1197365b7e319202a37dce",
+  "description": "release build, default node 5 -> motor 5, arm A, CCW; ESC Bus, voltage/current monitoring, runtime calibration, persistent settings; motor gate open, software current_limit=0 until calibrated"
+ },
+ {
+  "variant": "escbus_p16_node5_release_diag",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release_diag.hex",
+  "code": "22757",
+  "bytes": 71822,
+  "sha256": "bc38928ef99cc57dc517a03e274c6e620a6844c27d04c27cc54547a35295245e",
+  "description": "release build, node 5 -> motor 5, arm A, CCW; TEL payload carries AM32 internals (armed/running/old_routine/desync, input, duty_cycle_setpoint, duty_cycle_maximum, zero_crosses) - diagnostic only, not for data collection"
+ },
+ {
+  "variant": "escbus_p16_node5_release_sm",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release_sm.hex",
+  "code": "23031",
+  "bytes": 72591,
+  "sha256": "83f484f7797238b42b7cc37846496c4f795216b81a05ac9863a19b815c8b8b1a",
+  "description": "release build + own input state machine, node 5 -> motor 5, arm A, CCW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node5_release_sm_r10",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release_sm_r10.hex",
+  "code": "23283",
+  "bytes": 73290,
+  "sha256": "bd41f5254915f0f7f01585ad021f2c8ee6feeba0c398d12e8f107bde130edb2d",
+  "description": "release build + own input state machine, node 5 -> motor 5, arm A, CCW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node5_release_sm_r2",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release_sm_r2.hex",
+  "code": "23031",
+  "bytes": 72591,
+  "sha256": "ca1bba8d9a960b25c882e39cd832cbf2abe1f73d7f0cd598f9f233a19e75cd1a",
+  "description": "release build + own input state machine, node 5 -> motor 5, arm A, CCW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node5_release_sm_r3",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release_sm_r3.hex",
+  "code": "23029",
+  "bytes": 72587,
+  "sha256": "a8b8c8f443a0662ec224720541740a5ae316d93fec25f327b3a874ca6ab53d62",
+  "description": "release build + own input state machine, node 5 -> motor 5, arm A, CCW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node5_release_sm_r4",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release_sm_r4.hex",
+  "code": "23011",
+  "bytes": 72525,
+  "sha256": "730c7b130112918bac0d93c773c25a0a90b9d59afd1e48c32b47295fac19626a",
+  "description": "release build + own input state machine, node 5 -> motor 5, arm A, CCW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node5_release_sm_r5",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release_sm_r5.hex",
+  "code": "23036",
+  "bytes": 72601,
+  "sha256": "dedcd11f1a279a0b244445bc78dc655082a16a9a0e5fbdcb03e7e8de6135bf01",
+  "description": "release build + own input state machine, node 5 -> motor 5, arm A, CCW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node5_release_sm_r6",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release_sm_r6.hex",
+  "code": "23110",
+  "bytes": 72814,
+  "sha256": "a2a98d13e1615cf12bcd8eb6079bb8ea9f7a1606a836d7ea5b8782c40860b935",
+  "description": "release build + own input state machine, node 5 -> motor 5, arm A, CCW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node5_release_sm_r7",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release_sm_r7.hex",
+  "code": "23130",
+  "bytes": 72867,
+  "sha256": "996415f85bdb9e8e5dffb656fe6f4b281d5ccdeaa0e429c2fb3b103ddccc985c",
+  "description": "release build + own input state machine, node 5 -> motor 5, arm A, CCW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node5_release_sm_r8",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release_sm_r8.hex",
+  "code": "23185",
+  "bytes": 73016,
+  "sha256": "94159c4257d67872f509d84024f1ed3ad5bedb821f100bc2c625780774e8cbd4",
+  "description": "release build + own input state machine, node 5 -> motor 5, arm A, CCW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node5_release_sm_r9",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_release_sm_r9.hex",
+  "code": "23269",
+  "bytes": 73262,
+  "sha256": "839adb0350e2cc2e805a4b7d2896424524ce31e2d494cf9ad9fea42b86414268",
+  "description": "release build + own input state machine, node 5 -> motor 5, arm A, CCW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node5_tel_dma_high",
+  "hex": "AI8051U_BenchRun_escbus_p16_node5_tel_dma_high.hex",
+  "code": "19585",
+  "bytes": 62871,
+  "sha256": "2c2a2d05dcb7235dfee89cd7d027c04e7d6f3359a8cee21eaeb24289079ab61e",
+  "description": "P1.6 RX, legacy 16-byte CTRL with poll, fixed Node 5 -> motor 5, arm A, CCW; TEL by UR1T_DMA; ADC_DMA cyclic scan on for voltage/current; bench duty ceiling 100%, no stall/desync/low-voltage protection"
  },
  {
   "variant": "escbus_p16_node6_compact",

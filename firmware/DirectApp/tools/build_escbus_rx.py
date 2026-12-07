@@ -215,6 +215,49 @@ def node_release_route(node):
             % (node, node, arm, spin))
 
 
+def node_release_diag_route(node):
+    """(name, defines, description) for the release image with a diagnostic TEL.
+
+    Same behaviour as node_release_route, byte for byte in the motor path; only
+    the TEL payload changes, so a run says which internal condition keeps the
+    motor from turning instead of only "it did not turn".  The numbers in the
+    payload are not engineering units: see ESC_BUS_TEL_DIAG in targets.h.
+    """
+    if node not in NODE_ROUTES:
+        raise ValueError("node must be in 1..6")
+    arm, spin = NODE_ROUTES[node]
+    return ("escbus_p16_node%d_release_diag" % node,
+            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=1,"
+            "DIRECT_APP_RELEASE_DEFAULTS=1,ESC_BUS_TEL_DIAG=1" % node,
+            "release build, node %d -> motor %d, arm %s, %s; TEL payload carries "
+            "AM32 internals (armed/running/old_routine/desync, input, "
+            "duty_cycle_setpoint, duty_cycle_maximum, zero_crosses) - diagnostic "
+            "only, not for data collection" % (node, node, arm, spin))
+
+
+def node_release_sm_route(node):
+    """(name, defines, description) for the release image with its own input SM.
+
+    Same motor kernel, but arming and throttle publishing are owned by
+    escbus_app.c instead of AM32's PWM/DShot-shaped state machine (targets.h,
+    ESC_BUS_OWN_MOTOR_SM).  The startup duty cap is lifted so the measured
+    clean-start window (11-15 %) is reachable, and the TEL payload carries the
+    internals so a run says which state the machine is in.
+    """
+    if node not in NODE_ROUTES:
+        raise ValueError("node must be in 1..6")
+    arm, spin = NODE_ROUTES[node]
+    return ("escbus_p16_node%d_release_sm_r16" % node,
+            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=1,"
+            "DIRECT_APP_RELEASE_DEFAULTS=1,ESC_BUS_OWN_MOTOR_SM=1,"
+            "ESC_BUS_STARTUP_DUTY_CAP=600,ESC_BUS_START_DUTY=800,ESC_BUS_TEL_DIAG=1,"
+            "ESC_BUS_FORCE_NODE_ADDRESS=%d" % (node, node),
+            "release build + own input state machine, node %d -> motor %d, arm %s, "
+            "%s; two-stage start at duty %d, startup cap 600; TEL carries "
+            "AM32/state-machine internals (diagnostic payload)"
+            % (node, node, arm, spin, 300))
+
+
 def main(argv):
     force = None
     output_root = None
@@ -228,18 +271,36 @@ def main(argv):
     adc_probe_options = {"--node%d-adc-probe" % address: address for address in NODE_ROUTES}
     adc_dump_options = {"--node%d-adc-dump" % address: address for address in NODE_ROUTES}
     release_options = {"--node%d-release" % address: address for address in NODE_ROUTES}
+    release_diag_options = {"--node%d-release-diag" % address: address for address in NODE_ROUTES}
+    release_sm_options = {"--node%d-release-sm" % address: address for address in NODE_ROUTES}
     tel = False
     tel_dma = False
     tel_dma_high = False
     adc_probe = False
     adc_dump = False
     release = False
+    release_diag = False
+    release_sm = False
     for arg in argv:
         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
             if selected:
                 print("select exactly one route")
                 return 2
             route = arg[2:]
+            selected = True
+        elif arg in release_sm_options:
+            if selected:
+                print("select exactly one route")
+                return 2
+            node = release_sm_options[arg]
+            release_sm = True
+            selected = True
+        elif arg in release_diag_options:
+            if selected:
+                print("select exactly one route")
+                return 2
+            node = release_diag_options[arg]
+            release_diag = True
             selected = True
         elif arg in release_options:
             if selected:
@@ -307,7 +368,9 @@ def main(argv):
     if node is not None:
         try:
             name, define, description = (
-                node_release_route(node) if release
+                node_release_sm_route(node) if release_sm
+                else node_release_diag_route(node) if release_diag
+                else node_release_route(node) if release
                 else node_adc_dump_route(node) if adc_dump
                 else node_adc_probe_route(node) if adc_probe
                 else node_tel_dma_high_route(node) if tel_dma_high

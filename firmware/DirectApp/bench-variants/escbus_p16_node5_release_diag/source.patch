@@ -1,0 +1,141 @@
+diff --git a/firmware/DirectApp/tools/build_escbus_rx.py b/firmware/DirectApp/tools/build_escbus_rx.py
+index fde8c62..d59f0ac 100644
+--- a/firmware/DirectApp/tools/build_escbus_rx.py
++++ b/firmware/DirectApp/tools/build_escbus_rx.py
+@@ -215,6 +215,26 @@ def node_release_route(node):
+             % (node, node, arm, spin))
+ 
+ 
++def node_release_diag_route(node):
++    """(name, defines, description) for the release image with a diagnostic TEL.
++
++    Same behaviour as node_release_route, byte for byte in the motor path; only
++    the TEL payload changes, so a run says which internal condition keeps the
++    motor from turning instead of only "it did not turn".  The numbers in the
++    payload are not engineering units: see ESC_BUS_TEL_DIAG in targets.h.
++    """
++    if node not in NODE_ROUTES:
++        raise ValueError("node must be in 1..6")
++    arm, spin = NODE_ROUTES[node]
++    return ("escbus_p16_node%d_release_diag" % node,
++            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=1,"
++            "DIRECT_APP_RELEASE_DEFAULTS=1,ESC_BUS_TEL_DIAG=1" % node,
++            "release build, node %d -> motor %d, arm %s, %s; TEL payload carries "
++            "AM32 internals (armed/running/old_routine/desync, input, "
++            "duty_cycle_setpoint, duty_cycle_maximum, zero_crosses) - diagnostic "
++            "only, not for data collection" % (node, node, arm, spin))
++
++
+ def main(argv):
+     force = None
+     output_root = None
+@@ -228,12 +248,14 @@ def main(argv):
+     adc_probe_options = {"--node%d-adc-probe" % address: address for address in NODE_ROUTES}
+     adc_dump_options = {"--node%d-adc-dump" % address: address for address in NODE_ROUTES}
+     release_options = {"--node%d-release" % address: address for address in NODE_ROUTES}
++    release_diag_options = {"--node%d-release-diag" % address: address for address in NODE_ROUTES}
+     tel = False
+     tel_dma = False
+     tel_dma_high = False
+     adc_probe = False
+     adc_dump = False
+     release = False
++    release_diag = False
+     for arg in argv:
+         if arg in ("--pin16", "--pin17", "--pin16-v2", "--pin16-v3-compact"):
+             if selected:
+@@ -241,6 +263,13 @@ def main(argv):
+                 return 2
+             route = arg[2:]
+             selected = True
++        elif arg in release_diag_options:
++            if selected:
++                print("select exactly one route")
++                return 2
++            node = release_diag_options[arg]
++            release_diag = True
++            selected = True
+         elif arg in release_options:
+             if selected:
+                 print("select exactly one route")
+@@ -307,7 +336,8 @@ def main(argv):
+     if node is not None:
+         try:
+             name, define, description = (
+-                node_release_route(node) if release
++                node_release_diag_route(node) if release_diag
++                else node_release_route(node) if release
+                 else node_adc_dump_route(node) if adc_dump
+                 else node_adc_probe_route(node) if adc_probe
+                 else node_tel_dma_high_route(node) if tel_dma_high
+diff --git a/firmware/Inc/targets.h b/firmware/Inc/targets.h
+index cce0cfb..6d3d7a3 100644
+--- a/firmware/Inc/targets.h
++++ b/firmware/Inc/targets.h
+@@ -365,6 +365,26 @@
+ #define ESC_BUS_TEL_RAW_ADC 0
+ #endif
+ 
++/*
++ * ESC_BUS_TEL_DIAG: 诊断用，把 AM32 内部状态塞进 TEL 载荷，用来回答
++ * “电机为什么不起转”。协议字段本身不变，只是换了含义：
++ *
++ *   status   : 位图 armed|running<<1|old_routine<<2|desync_check<<3|
++ *              stepper_sine<<4|prop_brake_active<<5
++ *   state    : 真实状态机快照
++ *   erpm     : 真实 erpm/100
++ *   current  : input（0..2047，油门进入 AM32 之后的值）
++ *   voltage  : duty_cycle_setpoint（0..2000）
++ *   temp     : zero_crosses，封顶 127（127 表示“>=127”）
++ *   duty     : 真实 duty_cycle（0..255 量纲）
++ *   consumed : duty_cycle_maximum（0..2000）
++ *
++ * 与 ESC_BUS_TEL_RAW_ADC 同性质：只用于定位，不能用来采数据。
++ */
++#ifndef ESC_BUS_TEL_DIAG
++#define ESC_BUS_TEL_DIAG 0
++#endif
++
+ /*
+  * ESC_BUS_FINGERPRINT: 把本镜像的关键常量写进 TEL 的保留位，用它回答
+  * “烧进去的到底是哪一版”。台架镜像反复出现“以为烧了全行程版、实际还是
+diff --git a/firmware/Src/escbus_app.c b/firmware/Src/escbus_app.c
+index e2e581b..d3441ad 100644
+--- a/firmware/Src/escbus_app.c
++++ b/firmware/Src/escbus_app.c
+@@ -493,6 +493,35 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
+ 
+     tel->last_seq = escbusLastSeq;
+ 
++#if ESC_BUS_TEL_DIAG
++    /*
++     * 诊断镜像：把 AM32 的内部状态塞进载荷（字段含义见 targets.h 的
++     * ESC_BUS_TEL_DIAG）。这些值不是工程单位：飞控会把 input 当电流、
++     * setpoint 当电压显示，读数据的人必须知道自己在读什么。
++     *
++     * 位图放进 temp 字段是因为 MAVLink 的 ESC_TELEMETRY 会把它原样带回来
++     * （temperature_cdeg = 值 * 100），而 status 在本工程里根本传不到飞控。
++     */
++    tel->temp = (int8_t)(uint8_t)((armed ? 0x01u : 0u) |
++                                  (running ? 0x02u : 0u) |
++                                  (old_routine ? 0x04u : 0u) |
++                                  (desync_check ? 0x08u : 0u) |
++                                  (stepper_sine ? 0x10u : 0u) |
++                                  (prop_brake_active ? 0x20u : 0u));
++    tel->current = (uint16_t)(input < 0 ? 0 : input);
++    tel->voltage = (uint16_t)(duty_cycle_setpoint < 0 ? 0 :
++                              (duty_cycle_setpoint > 2000 ? 2000 : duty_cycle_setpoint));
++    /* 交替发两个量：偶帧 duty_cycle_maximum，奇帧 zero_crosses。
++     * 一帧装不下，而 20 Hz 的遥测下交替的代价可以忽略。 */
++    if ((tel->erpm & 1u) == 0u) {
++        tel->consumed = (uint16_t)(duty_cycle_maximum < 0 ? 0 :
++                                   (duty_cycle_maximum > 2000 ? 2000 : duty_cycle_maximum));
++    } else {
++        tel->consumed = zero_crosses;
++    }
++    return;
++#endif
++
+ #if ESC_BUS_TEL_RAW_ADC >= 2
+     /*
+      * Buffer dump mode: the payload carries a sliding window of the ADC DMA

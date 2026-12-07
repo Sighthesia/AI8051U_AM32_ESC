@@ -1439,7 +1439,7 @@ if (!stepper_sine && armed) {
 }
 #endif /* [compat] setInput 由本工程提供 */
 
-#if DIRECT_APP_RELEASE_DEFAULTS
+#if DIRECT_APP_RELEASE_DEFAULTS && !ESC_BUS_OWN_MOTOR_SM
 static void directAppReleaseArmTick(void)
 {
     if (armed) {
@@ -1480,7 +1480,12 @@ void tenKhzRoutine()
     ramp_count++;
     one_khz_loop_counter++;
 #if DIRECT_APP_RELEASE_DEFAULTS
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+    /* 总线镜像自己拥有解锁与油门发布这一层（见 targets.h）。 */
+    escbusAppMotorTick();
+#else
     directAppReleaseArmTick();
+#endif
 #else
     if (!armed) {
         if (cell_count == 0) {
@@ -2654,6 +2659,12 @@ if(zero_crosses < 5){
 #endif
 #if DRONECAN_SUPPORT
 	DroneCAN_update();
+#endif
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+        /* 放在 1 kHz 块之后：AM32 的失步分支会把 last_duty_cycle 打回
+         * min_startup_duty，本模块的占空比要在它之后重新落定，否则下一 tick
+         * 的斜坡会从 200 起算，duty 永远上不去。 */
+        escbusAppMotorPostTick();
 #endif
     }
 }
