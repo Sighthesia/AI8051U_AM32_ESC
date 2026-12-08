@@ -101,6 +101,31 @@ escbase_last_tx        = 00 00 40 00 00 00 01 06
 - 实测拿到 `ARM=1 / throttle=64` 后：状态机进入 START、`duty` 到 300（15 %）、
   `running=1 / old_routine=1`，但 `rpm` 始终 0 —— 桥臂有占空比、电机完全静止。
 
+## 5.3 电调侧最后一次实测（r25，遥测门全开）
+
+拿到 `ARM=1 / throttle=64` 之后的行为：
+
+```
+duty      = 300  恒定（15 %，不再被压回 0）
+target    = 549   （输入层换算正确）
+lastSeq   滚动     （帧持续在进）
+flags     0x4B/0x4F 交替   （desync 位反复置位）
+rpm       = 28   恒定（电机完全不转）
+```
+
+对照：同一块节点 3 烧 `ss15hold`（台架钉值、占空比 **298**）可以平滑起转。
+所以剩余差异已经缩小到「输入层钉值与 `bench_run` 的差异」这一点，
+不再是链路、窗口、ARM、油门或占空比的问题。
+
+### 与 bench_run 的已知差异清单（下次逐项二分）
+
+1. `bench_run` 在 arm 时写 `eepromBuffer.eeppack.stuck_rotor_protection = 0`、
+   `stall_protection = 0`、`brake_on_stop = 0`、`bi_direction = 0`；
+   本工程只在线改了 `stuck_rotor`，其余靠 EEPROM 默认值。
+2. `bench_run` 还置 `zero_input_count = 0`、`armed_timeout_count = 0`（本模块未清）。
+3. `bench_run` 的占空比是 298，本模块起转段是 300。
+4. `bench_run` 从不调用 `escbusAppStop()`；本模块在状态切换时会调。
+
 ## 6. 下一步
 
 1. **先确认飞控的 bench 窗口真的开了**：订阅 STATUSTEXT 看是否打印
