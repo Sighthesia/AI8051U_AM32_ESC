@@ -275,10 +275,11 @@ def node_release_sm_route(node):
     if node not in NODE_ROUTES:
         raise ValueError("node must be in 1..6")
     arm, spin = NODE_ROUTES[node]
-    return ("escbus_p16_node%d_release_sm_r29" % node,
-            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=0,"
+    return ("escbus_p16_node%d_release_sm_r35" % node,
+            "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=1,"
             "DIRECT_APP_RELEASE_DEFAULTS=1,ESC_BUS_OWN_MOTOR_SM=1,"
-            "ESC_BUS_STARTUP_DUTY_CAP=298,ESC_BUS_DUTY_CEILING=298,ESC_BUS_TEL_DIAG=1,"
+            "ESC_BUS_STARTUP_DUTY_CAP=298,ESC_BUS_DUTY_CEILING=298,ESC_BUS_START_DUTY=298,"
+            "ESC_BUS_TEL_DIAG=1,"
             "ESC_BUS_TEL_GATE_COUNTS=0,"
             "ESC_BUS_FORCE_NODE_ADDRESS=%d" % (node, node),
             "release build + own input state machine, node %d -> motor %d, arm %s, "
@@ -443,8 +444,15 @@ def main(argv):
     extra = "ESC_BUS_ENABLED=1," + define
     original = variants.read_defines()
     try:
+        # Release-family routes must not inherit BASE: it carries
+        # DIRECT_APP_BENCH_RUN=1, which routes the PWM release through
+        # directAppBenchReleasePwm() and that is gated on bench_ready -- which is
+        # 0 for every bus image, so PWMA->CR1/BKR stayed 0 and the bridge never
+        # drove.  Only `release` was opting out; release_diag and release_sm
+        # were still getting the bench base.
+        release_family = release or release_diag or release_sm
         if not variants.build(name, extra, description,
-                              base=RELEASE_BASE if release else None):
+                              base=RELEASE_BASE if release_family else None):
             return 1
     finally:
         variants.set_defines(original)

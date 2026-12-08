@@ -164,6 +164,12 @@ void directAppLoadReleaseSettings(void)
 	}
 	if (releaseSavedAddress == RELEASE_SLOT_NONE) {
 		releaseDefaults(&eepromBuffer);
+		/* RAM 里的默认值已经是合法设置，PWM 释放门只应关心这一点。
+		 * 以前 releaseSettingsValid 只在 IAP 写盘成功时才置位，而每次
+		 * stcgal 烧录都会擦掉 EEPROM：首启保存一失败，directAppReleasePwm()
+		 * 就直接 return，六个栅极引脚永远不交给 PWMA —— 实测 PWMA->CR1=0、
+		 * BKR=0，桥臂根本不驱动，占空比算得再对电机也不动。 */
+		releaseSettingsValid = 1u;
 		releasePending = eepromBuffer;
 		releaseWriteWord(&releasePending.buffer[RELEASE_GENERATION], 1u);
 		releaseWriteWord(&releasePending.buffer[RELEASE_CRC], escbus_crc16(releasePending.buffer, RELEASE_CRC));

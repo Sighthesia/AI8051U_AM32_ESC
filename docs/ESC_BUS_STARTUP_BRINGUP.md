@@ -162,6 +162,40 @@ r29 把「占空比与斜坡」还给 AM32（只钉输入变量 + 硬上限 298�
    `min_startup_duty` 自己爬；本模块此前一直自己写，掩盖了「斜坡被压回
    原点」这件事。
 
+## 5.6 起转成功的两个真正根因（r33–r35）
+
+前五节记录的所有"占空比给了也不转"的结论，都建立在**输出级根本没开**的
+前提上。真正让电机转起来的是这两处，缺一不可：
+
+### 根因 A：镜像从来不是真 release，桥臂从未使能
+
+`build_variants.BASE` 里带 `DIRECT_APP_BENCH_RUN=1`，于是
+`directAppHookReleasePwm()` 走台架分支 `directAppBenchReleasePwm()`，而它要求
+`bench_ready=1` —— 总线镜像里 `directAppBenchArm()` 是提前 return 的，
+`bench_ready` 永远 0。结果：
+
+```
+PWMA->CR1 = 0    (计数器未启动)
+PWMA->BKR = 0    (MOE 未置位 -> 六路栅极无输出)
+```
+
+所有换相、占空比、过零计算都在"桥臂关着"的前提下进行，电机当然一动不动。
+修复：`build_escbus_rx.py` 里 `release_family = release or release_diag or
+release_sm`，三者都用 `RELEASE_BASE`（不含 `DIRECT_APP_BENCH_RUN`）。
+
+**判据**：诊断遥测里 `CR1=129 (0x81)`、`BKR=136 (0x88)`。
+
+### 根因 B：tick 末尾的二次落定把 duty 写回 0
+
+`escbusAppMotorPostTick()` 在 1 kHz 块之后重新落定 `duty_cycle` /
+`last_duty_cycle`，但它用的是 `motorSmDuty`；r29 删掉 `motorSmDuty` 的计算后
+该值恒为 0，于是**每 tick 都被写回 0**，斜坡永远爬不起来（实测 duty 卡在 2–4）。
+
+修复：恢复 `motorSmDuty` 的斜坡计算（起转段 `ESC_BUS_START_DUTY`、闭环后按
+油门线性映射），hook 写的一定是正确值。
+
+**判据**：`duty` 稳定在 298，电机起转（本项目 2026-12-08 首次观察到持续旋转）。
+
 ## 6. 下一步
 
 1. **先确认飞控的 bench 窗口真的开了**：订阅 STATUSTEXT 看是否打印

@@ -1,0 +1,63 @@
+diff --git a/firmware/DirectApp/tools/build_escbus_rx.py b/firmware/DirectApp/tools/build_escbus_rx.py
+index 2ce4d38..4365962 100644
+--- a/firmware/DirectApp/tools/build_escbus_rx.py
++++ b/firmware/DirectApp/tools/build_escbus_rx.py
+@@ -275,7 +275,7 @@ def node_release_sm_route(node):
+     if node not in NODE_ROUTES:
+         raise ValueError("node must be in 1..6")
+     arm, spin = NODE_ROUTES[node]
+-    return ("escbus_p16_node%d_release_sm_r29" % node,
++    return ("escbus_p16_node%d_release_sm_r31" % node,
+             "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=0,"
+             "DIRECT_APP_RELEASE_DEFAULTS=1,ESC_BUS_OWN_MOTOR_SM=1,"
+             "ESC_BUS_STARTUP_DUTY_CAP=298,ESC_BUS_DUTY_CEILING=298,ESC_BUS_TEL_DIAG=1,"
+diff --git a/firmware/Src/escbus_app.c b/firmware/Src/escbus_app.c
+index 023b24d..a42a751 100644
+--- a/firmware/Src/escbus_app.c
++++ b/firmware/Src/escbus_app.c
+@@ -523,6 +523,10 @@ void escbusAppMotorTick(void)
+         escbusAppArmingToneCancel();
+         motorSmState = MOTORSM_START;
+         motorSmSettleTicks = 0u;
++        /* 照 input.c 启动分支的做法给斜坡一个起点，否则 duty_cycle 会停在
++         * 上一次停机留下的 0 附近，每 tick 只被斜坡推 +2。 */
++        last_duty_cycle = min_startup_duty;
++        duty_cycle = min_startup_duty;
+         break;
+     case MOTORSM_START:
+         /* 闭环判据与 bench_run 一致：离开轮询路径且过零计数已过 30。 */
+@@ -559,7 +563,9 @@ void escbusAppMotorTick(void)
+         motorSmPublish(0);
+         return;
+     }
+-    publish = (motorSmState == MOTORSM_RUN) ? motorSmTarget : (int16_t)motorSmStartThrottle();
++    /* bench_run 在起转段直接发布目标值；以前这里发 startThrottle()（223），
++     * 经 AM32 的 map() 只得到 duty 203，比台架镜像低 95 个单位。 */
++    publish = motorSmTarget;
+     motorSmPublish(publish);
+ 
+     /* 5. 跑 AM32 的入口（斜坡与 duty_setpoint 计算）。
+@@ -905,13 +911,17 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
+          *   commutation_interval  换相间隔（0.5 us 单位；很大 = 还在开环踢）
+          *   bemfcounter           20 kHz 采样下连续同极性的计数
+          *   min_bemf_counts_up    判定过零所需的阈值 */
+-        switch (diagPhase) {
+-        case 0u: tel->consumed = zero_crosses; break;
+-        case 1u: tel->consumed = (uint16_t)bemfcounter; break;
+-        case 2u: tel->consumed = (uint16_t)min_bemf_counts_up; break;
+-        default: tel->consumed = (uint16_t)filter_level; break;
++        {
++            register PWM_TypeDef *pwm = PWMA_ADDRESS;
++
++            switch (diagPhase) {
++            case 0u: tel->consumed = (uint16_t)pwm->CR1; break;
++            case 1u: tel->consumed = (uint16_t)pwm->BKR; break;
++            case 2u: tel->consumed = zero_crosses; break;
++            default: tel->consumed = (uint16_t)bemfcounter; break;
++            }
++            diagPhase = (uint8_t)((diagPhase + 1u) & 3u);
+         }
+-        diagPhase = (uint8_t)((diagPhase + 1u) & 3u);
+     }
+ #endif
+     return;
