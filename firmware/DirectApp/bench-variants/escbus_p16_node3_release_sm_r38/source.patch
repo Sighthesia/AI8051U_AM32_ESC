@@ -1,0 +1,123 @@
+diff --git a/firmware/DirectApp/tools/build_escbus_rx.py b/firmware/DirectApp/tools/build_escbus_rx.py
+index ef7edac..f4a86ec 100644
+--- a/firmware/DirectApp/tools/build_escbus_rx.py
++++ b/firmware/DirectApp/tools/build_escbus_rx.py
+@@ -275,12 +275,12 @@ def node_release_sm_route(node):
+     if node not in NODE_ROUTES:
+         raise ValueError("node must be in 1..6")
+     arm, spin = NODE_ROUTES[node]
+-    return ("escbus_p16_node%d_release_sm_r35" % node,
++    return ("escbus_p16_node%d_release_sm_r38" % node,
+             "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=1,"
+             "DIRECT_APP_RELEASE_DEFAULTS=1,ESC_BUS_OWN_MOTOR_SM=1,"
+             "ESC_BUS_STARTUP_DUTY_CAP=298,ESC_BUS_DUTY_CEILING=298,ESC_BUS_START_DUTY=298,"
+             "ESC_BUS_TEL_DIAG=1,"
+-            "ESC_BUS_TEL_GATE_COUNTS=0,"
++            "ESC_BUS_TEL_GATE_COUNTS=65535,ESC_BUS_TEL_GATE_SLOW_TICKS=2000,"
+             "ESC_BUS_FORCE_NODE_ADDRESS=%d" % (node, node),
+             "release build + own input state machine, node %d -> motor %d, arm %s, "
+             "%s; two-stage start at duty %d, startup cap 600; TEL carries "
+diff --git a/firmware/Inc/escbus_app.h b/firmware/Inc/escbus_app.h
+index deda883..95892eb 100644
+--- a/firmware/Inc/escbus_app.h
++++ b/firmware/Inc/escbus_app.h
+@@ -50,8 +50,6 @@ void escbusAppInhibitOutput(void);
+ #if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+ /* 自有输入状态机：由 20 kHz tick 调用，参数见 targets.h。 */
+ void escbusAppMotorTick(void);
+-/* tick 末尾的二次确认：抵消 AM32 失步分支对占空比的重置。 */
+-void escbusAppMotorPostTick(void);
+ #endif
+ #endif
+ 
+diff --git a/firmware/Mcu/8051u/Src/input.c b/firmware/Mcu/8051u/Src/input.c
+index 26924bc..5f053f3 100644
+--- a/firmware/Mcu/8051u/Src/input.c
++++ b/firmware/Mcu/8051u/Src/input.c
+@@ -301,9 +301,18 @@ void setInput(void)	{
+ 			if (running == 0) {
+ 				allOff();
+ #if ESC_BUS_EXTERNAL_RX
+-                /* Polling mode is selected by zero throttle; it must not
+-                 * suppress the first driven commutation on the next start. */
+-                startMotor();
++                /*
++                 * 与上游一致：只有不在轮询模式时才踢这一步。以前这里无条件
++                 * 调用，每次失步重启都会盲换相一次并把 commutation_interval
++                 * 重置成 10000，之后轮询模式的 waitTime 偏长、换相拖后，转子
++                 * 被反向制动 —— 实测失步后转速塌到约 600 rpm、电流冲到 4.6 A，
++                 * 并烧毁过一片 DRV8320H。冷启动仍会被踢一次：那时 old_routine
++                 * 初值为 1，但只要过零计数不到 5，zcfoundroutine 会立即换相
++                 * （main.c 的 zero_crosses < 5 分支），不需要 startMotor 的盲踢。
++                 */
++                if (!old_routine) {
++                    startMotor();
++                }
+ #else
+ 				if (!old_routine) {
+ 					startMotor();
+diff --git a/firmware/Src/escbus_app.c b/firmware/Src/escbus_app.c
+index b111f10..94bb5a9 100644
+--- a/firmware/Src/escbus_app.c
++++ b/firmware/Src/escbus_app.c
+@@ -409,8 +409,6 @@ static void motorSmPublish(int16_t value)
+      * 正好落在「必抖」的 11 % 边缘；bench_run 的 newinput=319 才给出 298）。
+      * 这里只保留一个硬上限，避免本模块算错时把占空比放大。
+      */
+-    duty_cycle_setpoint = (int32_t)motorSmDuty;
+-    last_duty_cycle = motorSmDuty;
+     if (duty_cycle_setpoint > (int32_t)ESC_BUS_DUTY_CEILING) {
+         duty_cycle_setpoint = (int32_t)ESC_BUS_DUTY_CEILING;
+     }
+@@ -440,19 +438,6 @@ static void motorSmHalt(void)
+  * 这一段在失步判断之后执行，把本模块算出的占空比重新写回去。只写值，
+  * 不碰 running/armed/换相，AM32 的保护判断仍然照原样跑。
+  */
+-void escbusAppMotorPostTick(void)
+-{
+-#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+-    if (motorSmHalted || motorSmState < MOTORSM_START) {
+-        return;
+-    }
+-    if (duty_cycle_setpoint < (int32_t)motorSmDuty) {
+-        return;                       /* AM32 主动降档，尊重它 */
+-    }
+-    duty_cycle = (int32_t)motorSmDuty;
+-    last_duty_cycle = motorSmDuty;
+-#endif
+-}
+ 
+ void escbusAppMotorTick(void)
+ {
+@@ -545,10 +530,10 @@ void escbusAppMotorTick(void)
+         escbusAppArmingToneCancel();
+         motorSmState = MOTORSM_START;
+         motorSmSettleTicks = 0u;
+-        /* 照 input.c 启动分支的做法给斜坡一个起点，否则 duty_cycle 会停在
+-         * 上一次停机留下的 0 附近，每 tick 只被斜坡推 +2。 */
+-        last_duty_cycle = min_startup_duty;
+-        duty_cycle = min_startup_duty;
++        /* 不写 last_duty_cycle / duty_cycle：AM32 的失步分支会把占空比降到
++         * min_startup_duty/2，重启时再从 min_startup_duty 爬坡，这两步必须
++         * 保留。以前在这里（以及每 tick 的 publish 里）钉住这两个变量，等于
++         * 让失步窗口内一直保持 15% 占空比压在旧相上，是烧栅驱的放大器。 */
+         break;
+     case MOTORSM_START:
+         /* 闭环判据与 bench_run 一致：离开轮询路径且过零计数已过 30。 */
+diff --git a/firmware/Src/main.c b/firmware/Src/main.c
+index 69535fc..1247931 100644
+--- a/firmware/Src/main.c
++++ b/firmware/Src/main.c
+@@ -2678,12 +2678,6 @@ if(zero_crosses < 5){
+ #endif
+ #if DRONECAN_SUPPORT
+ 	DroneCAN_update();
+-#endif
+-#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+-        /* 放在 1 kHz 块之后：AM32 的失步分支会把 last_duty_cycle 打回
+-         * min_startup_duty，本模块的占空比要在它之后重新落定，否则下一 tick
+-         * 的斜坡会从 200 起算，duty 永远上不去。 */
+-        escbusAppMotorPostTick();
+ #endif
+     }
+ }

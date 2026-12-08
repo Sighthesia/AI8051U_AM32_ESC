@@ -50,8 +50,6 @@ void escbusAppInhibitOutput(void);
 #if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
 /* 自有输入状态机：由 20 kHz tick 调用，参数见 targets.h。 */
 void escbusAppMotorTick(void);
-/* tick 末尾的二次确认：抵消 AM32 失步分支对占空比的重置。 */
-void escbusAppMotorPostTick(void);
 #endif
 #endif
 

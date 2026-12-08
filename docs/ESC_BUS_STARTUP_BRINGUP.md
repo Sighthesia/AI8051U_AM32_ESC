@@ -229,6 +229,45 @@ release_sm`，三者都用 `RELEASE_BASE`（不含 `DIRECT_APP_BENCH_RUN`）。
 3. 出现抖动先停，先取得测量证据（相电压 / 比较器 / 超前角），再改代码；
 4. 栅驱损坏后不要只换 DRV8320H 就继续试——MOSFET 可能已击穿，需一起验。
 
+## 5.9 独立分析（Opus 5.5）给出的三条根因与修复
+
+独立只读分析（未修改仓库）复核了 §5.8 的抖动，结论按可信度排序：
+
+### H1（高）遥测门在闭环后全速放开，形成「闭环 → TEL → 失步 → 门关」循环
+
+`escbusAppTelAllowed()` 的放行条件是 `!old_routine && zero_crosses >= 200`，
+而本机切入中断模式的门限是 `commutation_interval < 500 us`（约 2860 rpm，
+14 极）。实测 600–5714 rpm 的跳动正好跨在这条门限两侧：一旦进闭环，
+约 60 ms 后 TEL 恢复每 6 ms 一帧 → 换相被打乱 → 失步 → `old_routine=1`、
+`zero_crosses=0` → 门重新关闭 → 再加速。
+
+**修复**：`ESC_BUS_TEL_GATE_COUNTS=65535`（`zero_crosses` 是 uint16 且在
+`main.c` 里封顶 10000，运行中永不放开），保留 `SLOW_TICKS` 每约 12 s 一帧
+供观测。
+
+### H2（中高）输入层钉住 `last_duty_cycle`，废掉了 AM32 的失步降档与重启爬坡
+
+AM32 失步时把占空比降到 `min_startup_duty/2`，重启再从 `min_startup_duty`
+爬坡；本模块每 tick 把 `last_duty_cycle` 钉成 `motorSmDuty`，两步都被抹掉，
+失步窗口内 15% 占空比一直压在旧相上。`bench_run` 从不写这两个变量。
+
+**修复**：删掉 `publish` 里对 `duty_cycle_setpoint`/`last_duty_cycle` 的写入
+（只保留上限钳位）、删掉 START 入口的写入、删掉前台 `escbusAppMotorPostTick()`。
+
+### H3（中高）失步重启无条件 `startMotor()`
+
+`input.c` 的 `ESC_BUS_EXTERNAL_RX` 分支无条件调用 `startMotor()`，而上游只在
+`!old_routine` 时调用。它会盲换相一次并把 `commutation_interval` 重置为
+10000，随后轮询模式的 `waitTime` 偏长、换相拖后、反向制动。
+
+**修复**：与上游对齐，只在 `!old_routine` 时调用。
+
+### 分析同时否决的做法
+
+- TEL 心跳/分段发送**无效**（线上活动相同）；
+- 提高起转占空比、调 `filter_level`/bemf 阈值**不能**压抖动，只会放大失步电流；
+- 再加"tick 末尾二次落定"只会多一个与 AM32 抢写的写者。
+
 ## 6. 下一步
 
 1. **先确认飞控的 bench 窗口真的开了**：订阅 STATUSTEXT 看是否打印

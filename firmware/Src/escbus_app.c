@@ -409,8 +409,6 @@ static void motorSmPublish(int16_t value)
      * 正好落在「必抖」的 11 % 边缘；bench_run 的 newinput=319 才给出 298）。
      * 这里只保留一个硬上限，避免本模块算错时把占空比放大。
      */
-    duty_cycle_setpoint = (int32_t)motorSmDuty;
-    last_duty_cycle = motorSmDuty;
     if (duty_cycle_setpoint > (int32_t)ESC_BUS_DUTY_CEILING) {
         duty_cycle_setpoint = (int32_t)ESC_BUS_DUTY_CEILING;
     }
@@ -440,19 +438,6 @@ static void motorSmHalt(void)
  * 这一段在失步判断之后执行，把本模块算出的占空比重新写回去。只写值，
  * 不碰 running/armed/换相，AM32 的保护判断仍然照原样跑。
  */
-void escbusAppMotorPostTick(void)
-{
-#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
-    if (motorSmHalted || motorSmState < MOTORSM_START) {
-        return;
-    }
-    if (duty_cycle_setpoint < (int32_t)motorSmDuty) {
-        return;                       /* AM32 主动降档，尊重它 */
-    }
-    duty_cycle = (int32_t)motorSmDuty;
-    last_duty_cycle = motorSmDuty;
-#endif
-}
 
 void escbusAppMotorTick(void)
 {
@@ -545,10 +530,10 @@ void escbusAppMotorTick(void)
         escbusAppArmingToneCancel();
         motorSmState = MOTORSM_START;
         motorSmSettleTicks = 0u;
-        /* 照 input.c 启动分支的做法给斜坡一个起点，否则 duty_cycle 会停在
-         * 上一次停机留下的 0 附近，每 tick 只被斜坡推 +2。 */
-        last_duty_cycle = min_startup_duty;
-        duty_cycle = min_startup_duty;
+        /* 不写 last_duty_cycle / duty_cycle：AM32 的失步分支会把占空比降到
+         * min_startup_duty/2，重启时再从 min_startup_duty 爬坡，这两步必须
+         * 保留。以前在这里（以及每 tick 的 publish 里）钉住这两个变量，等于
+         * 让失步窗口内一直保持 15% 占空比压在旧相上，是烧栅驱的放大器。 */
         break;
     case MOTORSM_START:
         /* 闭环判据与 bench_run 一致：离开轮询路径且过零计数已过 30。 */

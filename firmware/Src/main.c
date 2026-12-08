@@ -2679,12 +2679,6 @@ if(zero_crosses < 5){
 #if DRONECAN_SUPPORT
 	DroneCAN_update();
 #endif
-#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
-        /* 放在 1 kHz 块之后：AM32 的失步分支会把 last_duty_cycle 打回
-         * min_startup_duty，本模块的占空比要在它之后重新落定，否则下一 tick
-         * 的斜坡会从 200 起算，duty 永远上不去。 */
-        escbusAppMotorPostTick();
-#endif
     }
 }
 

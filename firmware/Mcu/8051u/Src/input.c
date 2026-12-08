@@ -301,9 +301,18 @@ void setInput(void)	{
 			if (running == 0) {
 				allOff();
 #if ESC_BUS_EXTERNAL_RX
-                /* Polling mode is selected by zero throttle; it must not
-                 * suppress the first driven commutation on the next start. */
-                startMotor();
+                /*
+                 * 与上游一致：只有不在轮询模式时才踢这一步。以前这里无条件
+                 * 调用，每次失步重启都会盲换相一次并把 commutation_interval
+                 * 重置成 10000，之后轮询模式的 waitTime 偏长、换相拖后，转子
+                 * 被反向制动 —— 实测失步后转速塌到约 600 rpm、电流冲到 4.6 A，
+                 * 并烧毁过一片 DRV8320H。冷启动仍会被踢一次：那时 old_routine
+                 * 初值为 1，但只要过零计数不到 5，zcfoundroutine 会立即换相
+                 * （main.c 的 zero_crosses < 5 分支），不需要 startMotor 的盲踢。
+                 */
+                if (!old_routine) {
+                    startMotor();
+                }
 #else
 				if (!old_routine) {
 					startMotor();

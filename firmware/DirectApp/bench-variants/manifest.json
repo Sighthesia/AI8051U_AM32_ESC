@@ -280,6 +280,30 @@
   "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
  },
  {
+  "variant": "escbus_p16_node3_release_sm_r36",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_release_sm_r36.hex",
+  "code": "22171",
+  "bytes": 70050,
+  "sha256": "b0eb2b22c45f1fb8c51ba7df16fe0620f662d5f62f3374283fb9e0f7447819b8",
+  "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node3_release_sm_r37",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_release_sm_r37.hex",
+  "code": "22531",
+  "bytes": 71069,
+  "sha256": "7fafc8a583eec9852eb20c12af5a0d9ce068b7b678566f2c88947b5576d04fc0",
+  "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
+  "variant": "escbus_p16_node3_release_sm_r38",
+  "hex": "AI8051U_BenchRun_escbus_p16_node3_release_sm_r38.hex",
+  "code": "22459",
+  "bytes": 70860,
+  "sha256": "1535aa6977a3db4dfe43d31673cf845e07b749c04f89db6b1bcb0376618bd04b",
+  "description": "release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)"
+ },
+ {
   "variant": "escbus_p16_node3_tel",
   "hex": "AI8051U_BenchRun_escbus_p16_node3_tel.hex",
   "code": "19189",
