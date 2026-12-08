@@ -126,6 +126,27 @@ rpm       = 28   恒定（电机完全不转）
 3. `bench_run` 的占空比是 298，本模块起转段是 300。
 4. `bench_run` 从不调用 `escbusAppStop()`；本模块在状态切换时会调。
 
+## 5.4 过零链路实测（r27/r28）
+
+诊断载荷轮转上报 `zero_crosses / bemfcounter / min_bemf_counts_up / filter_level`，
+在“ARM=1、25 % 油门、duty=300、old_routine=1”的失败态下读到：
+
+| 量 | 实测 |
+|---|---|
+| `zero_crosses` | 0–3，几乎不涨 |
+| `bemfcounter` | **0–4** |
+| `min_bemf_counts_up` | 2–4（`TARGET_MIN_BEMF_COUNTS` 的正常取值） |
+| `filter_level` | **12（最高档）** |
+| `commutation_interval` | 6 500–16 000（0.5 µs 单位 → 3–8 ms 的开环踢） |
+
+**结论：阈值不是瓶颈，`bemfcounter` 才是** —— 20 kHz 采样下连续同极性
+最多只有 4 次，过零自然几乎判不出来。`filter_level` 停在 12 说明 AM32 认为
+`zero_crosses < 100 && commutation_interval > 500`，也就是它自己也知道“还没
+进入正常换相”。
+
+注意：早期一次读数把 75/76 当成 `min_bemf_counts_up`，那是 100 Hz 采样下的
+混帧误读，**不要**据此去调阈值。
+
 ## 6. 下一步
 
 1. **先确认飞控的 bench 窗口真的开了**：订阅 STATUSTEXT 看是否打印

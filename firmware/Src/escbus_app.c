@@ -209,6 +209,18 @@ void escbusAppInit(void)
     escbusNodeAddress = eepromBuffer.buffer[RELEASE_ADDRESS_OFFSET];
 #endif
 #endif
+#if ESC_BUS_OWN_MOTOR_SM && DIRECT_APP_RELEASE_DEFAULTS
+    /*
+     * 与 bench_run 对齐：台架镜像在 arm 时把这几项强制写进 RAM（不落盘），
+     * 而 release 镜像靠 EEPROM 默认值。实测同占空比下 ss15hold 能转、本模块
+     * 不转，这是两侧已知差异之一，先按台架值统一。
+     */
+    eepromBuffer.eeppack.stuck_rotor_protection = 0;
+    eepromBuffer.eeppack.stall_protection = 0;
+    eepromBuffer.eeppack.brake_on_stop = 0;
+    eepromBuffer.eeppack.bi_direction = 0;
+#endif
+
 #if ESC_BUS_STARTUP_DUTY_CAP
     {
         /* Defined in eeprom.c as int32_t; raised here because a bus-armed bench
@@ -389,6 +401,9 @@ static void motorSmPublish(int16_t value)
     /* last_duty_cycle 是 AM32 斜坡的基准；只给 setpoint 时它会从失步分支
      * 留下的 200 起算，每 tick 只允许 +2，duty 永远爬不上去。 */
     last_duty_cycle = motorSmDuty;
+    /* bench_run 同样清零这两个计数，避免 AM32 的解锁计数残留。 */
+    zero_input_count = 0;
+    armed_timeout_count = 0;
     motorSmHalted = 0u;
 }
 
@@ -894,14 +909,16 @@ static void escbusAppBuildTel(escbus_tel_t *tel)
          * PWM 释放门在 directAppReleasePwm()，没过则 ENO/MOE 全是 0，
          * 那种情况下 duty 再怎么变电机都不会转。 */
         static uint8_t diagPhase;
+        /* 过零检测链路的四个内部量轮转上报：
+         *   zero_crosses          累计过零次数（不涨 = 一次都没检出）
+         *   commutation_interval  换相间隔（0.5 us 单位；很大 = 还在开环踢）
+         *   bemfcounter           20 kHz 采样下连续同极性的计数
+         *   min_bemf_counts_up    判定过零所需的阈值 */
         switch (diagPhase) {
-        case 0u:
-            tel->consumed = (uint16_t)(((uint16_t)motorSmArmCmdSeen << 8) |
-                                       (uint16_t)motorSmThrottleByte);
-            break;
-        case 1u: tel->consumed = (uint16_t)(motorSmTarget < 0 ? 0 : motorSmTarget); break;
-        case 2u: tel->consumed = (uint16_t)escbusLastSeq; break;
-        default: tel->consumed = zero_crosses; break;
+        case 0u: tel->consumed = zero_crosses; break;
+        case 1u: tel->consumed = (uint16_t)bemfcounter; break;
+        case 2u: tel->consumed = (uint16_t)min_bemf_counts_up; break;
+        default: tel->consumed = (uint16_t)filter_level; break;
         }
         diagPhase = (uint8_t)((diagPhase + 1u) & 3u);
     }

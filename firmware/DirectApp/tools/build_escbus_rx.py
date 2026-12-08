@@ -275,7 +275,7 @@ def node_release_sm_route(node):
     if node not in NODE_ROUTES:
         raise ValueError("node must be in 1..6")
     arm, spin = NODE_ROUTES[node]
-    return ("escbus_p16_node%d_release_sm_r25" % node,
+    return ("escbus_p16_node%d_release_sm_r28" % node,
             "ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=%d,DIRECT_APP_ADC_ENABLE=0,"
             "DIRECT_APP_RELEASE_DEFAULTS=1,ESC_BUS_OWN_MOTOR_SM=1,"
             "ESC_BUS_STARTUP_DUTY_CAP=600,ESC_BUS_START_DUTY=300,ESC_BUS_TEL_DIAG=1,"

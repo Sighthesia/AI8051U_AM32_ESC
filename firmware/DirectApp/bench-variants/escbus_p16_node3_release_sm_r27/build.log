@@ -1,0 +1,351 @@
+Rebuild target 'BenchRun'
+compiling main.c...
+..\Src\main.c(245): warning C322: 'DRONECAN_SUPPORT': unknown identifier
+..\Src\main.c(355): warning C322: 'DRONECAN_SUPPORT': unknown identifier
+..\Src\main.c(1057): warning C209: 'constant': integral size mismatch
+..\Src\main.c(1618): warning C114: '*': integral constant overflow
+..\Src\main.c(1619): warning C114: '*': integral constant overflow
+..\Src\main.c(1626): warning C188: 'parameter 2': value truncated
+..\Src\main.c(1626): warning C188: 'parameter 3': value truncated
+..\Src\main.c(1626): warning C188: 'parameter 2': value truncated
+..\Src\main.c(1626): warning C188: 'parameter 3': value truncated
+..\Src\main.c(1676): warning C138: expression with possibly no effect
+..\Src\main.c(1717): warning C188: 'parameter 1': value truncated
+..\Src\main.c(1466): warning C47: 'i': unreferenced local variable
+..\Src\main.c(1738): warning C140: 'computeDshotDMA' undefined; assuming 'extern int computeDshotDMA()'
+..\Src\main.c(1743): warning C140: 'make_dshot_package' undefined; assuming 'extern int make_dshot_package()'
+..\Src\main.c(1743): warning C95: 'make_dshot_package': too many actual parameters
+..\Src\main.c(1745): warning C95: 'make_dshot_package': too many actual parameters
+..\Src\main.c(1806): warning C188: 'parameter 1': value truncated
+..\Src\main.c(1808): warning C188: 'parameter 1': value truncated
+..\Src\main.c(1810): warning C188: 'parameter 1': value truncated
+..\Src\main.c(2108): warning C140: 'receiveDshotDma' undefined; assuming 'extern int receiveDshotDma()'
+..\Src\main.c(2280): warning C208: '<<': shift factor out of range, truncated
+..\Src\main.c(2563): warning C138: expression with possibly no effect
+..\Src\main.c(2633): warning C209: 'constant': integral size mismatch
+..\Src\main.c(2657): warning C188: 'parameter 1': value truncated
+..\Src\main.c(2679): warning C322: 'DRONECAN_SUPPORT': unknown identifier
+..\Src\main.c(1941): warning C47: 'i': unreferenced local variable
+..\Src\main.c(2745): warning C138: expression with possibly no effect
+compiling direct_app.c...
+..\Src\direct_app.c(193): warning C46: storage class 'register' ignored
+..\Src\direct_app.c(389): warning C46: storage class 'register' ignored
+..\Src\direct_app.c(273): warning C183: dead assignment eliminated
+..\Src\direct_app.c(443): warning C177: unreachable code
+..\Src\direct_app.c(446): warning C177: unreachable code
+compiling direct_app_hooks.c...
+compiling bench_run.c...
+..\Src\bench_run.c(485): warning C46: storage class 'register' ignored
+..\Src\bench_run.c(186): warning C174: 'benchStartThrottle': unreferenced 'static' function
+..\Src\bench_run.c(550): warning C177: unreachable code
+..\Src\bench_run.c(565): warning C177: unreachable code
+..\Src\bench_run.c(566): warning C177: unreachable code
+..\Src\bench_run.c(629): warning C177: unreachable code
+..\Src\bench_run.c(644): warning C177: unreachable code
+..\Src\bench_run.c(650): warning C177: unreachable code
+..\Src\bench_run.c(657): warning C177: unreachable code
+..\Src\bench_run.c(658): warning C177: unreachable code
+..\Src\bench_run.c(663): warning C177: unreachable code
+..\Src\bench_run.c(666): warning C177: unreachable code
+..\Src\bench_run.c(666): warning C177: unreachable code
+..\Src\bench_run.c(666): warning C177: unreachable code
+..\Src\bench_run.c(666): warning C177: unreachable code
+..\Src\bench_run.c(657): warning C177: unreachable code
+..\Src\bench_run.c(666): warning C177: unreachable code
+compiling functions.c...
+..\Src\functions.c(57): warning C174: 'get_timer_us16': unreferenced 'static' function
+..\Src\functions.c(59): warning C135: 'get_timer_us16': no return value
+..\Src\functions.c(59): warning C135: 'get_timer_us16': no return value
+compiling servo.c...
+..\Src\servo.c(21): warning C46: storage class 'register' ignored
+..\Src\servo.c(61): warning C46: storage class 'register' ignored
+..\Src\servo.c(106): warning C173: '<=': signed/unsigned type mismatch
+..\Src\servo.c(40): warning C177: unreachable code
+compiling sounds.c...
+..\Src\sounds.c(39): warning C188: 'parameter 1': value truncated
+..\Src\sounds.c(33): warning C183: dead assignment eliminated
+compiling kiss_telemetry.c...
+..\Src\kiss_telemetry.c(38): warning C46: storage class 'register' ignored
+..\Src\kiss_telemetry.c(35): warning C47: 'temp': unreferenced parameter
+compiling ushot.c...
+..\Src\ushot.c(49): warning C46: storage class 'register' ignored
+..\Src\ushot.c(187): warning C46: storage class 'register' ignored
+compiling escbus.c...
+compiling escbus_app.c...
+..\Src\escbus_app.c(509): warning C138: expression with possibly no effect
+..\Src\escbus_app.c(351): warning C177: unreachable code
+..\Src\escbus_app.c(447): warning C183: dead assignment eliminated
+..\Src\escbus_app.c(449): warning C183: dead assignment eliminated
+..\Src\escbus_app.c(642): warning C177: unreachable code
+..\Src\escbus_app.c(644): warning C177: unreachable code
+..\Src\escbus_app.c(645): warning C177: unreachable code
+..\Src\escbus_app.c(645): warning C177: unreachable code
+..\Src\escbus_app.c(645): warning C177: unreachable code
+..\Src\escbus_app.c(647): warning C177: unreachable code
+..\Src\escbus_app.c(649): warning C177: unreachable code
+..\Src\escbus_app.c(649): warning C177: unreachable code
+..\Src\escbus_app.c(649): warning C177: unreachable code
+..\Src\escbus_app.c(654): warning C177: unreachable code
+..\Src\escbus_app.c(667): warning C177: unreachable code
+..\Src\escbus_app.c(669): warning C177: unreachable code
+..\Src\escbus_app.c(672): warning C177: unreachable code
+..\Src\escbus_app.c(672): warning C177: unreachable code
+..\Src\escbus_app.c(672): warning C177: unreachable code
+..\Src\escbus_app.c(672): warning C177: unreachable code
+..\Src\escbus_app.c(683): warning C177: unreachable code
+..\Src\escbus_app.c(689): warning C177: unreachable code
+..\Src\escbus_app.c(691): warning C177: unreachable code
+..\Src\escbus_app.c(692): warning C177: unreachable code
+..\Src\escbus_app.c(694): warning C177: unreachable code
+..\Src\escbus_app.c(696): warning C177: unreachable code
+..\Src\escbus_app.c(696): warning C177: unreachable code
+..\Src\escbus_app.c(700): warning C177: unreachable code
+..\Src\escbus_app.c(702): warning C177: unreachable code
+..\Src\escbus_app.c(704): warning C177: unreachable code
+..\Src\escbus_app.c(645): warning C177: unreachable code
+..\Src\escbus_app.c(677): warning C177: unreachable code
+..\Src\escbus_app.c(704): warning C177: unreachable code
+compiling escbus_tx.c...
+..\Src\escbus_tx.c(47): warning C183: dead assignment eliminated
+..\Src\escbus_tx.c(116): warning C183: dead assignment eliminated
+compiling am32_221_contract.c...
+..\Mcu\8051u\Src\am32_221_contract.c(207): warning C138: expression with possibly no effect
+..\Mcu\8051u\Src\am32_221_contract.c(208): warning C138: expression with possibly no effect
+..\Mcu\8051u\Src\am32_221_contract.c(209): warning C138: expression with possibly no effect
+compiling commutate.c...
+compiling eeprom.c...
+..\Mcu\8051u\Src\eeprom.c(169): warning C188: 'parameter 3': value truncated
+..\Mcu\8051u\Src\eeprom.c(169): warning C188: 'parameter 3': value truncated
+..\Mcu\8051u\Src\eeprom.c(182): warning C188: 'parameter 3': value truncated
+..\Mcu\8051u\Src\eeprom.c(85): warning C183: dead assignment eliminated
+compiling input.c...
+..\Mcu\8051u\Src\input.c(122): warning C173: '>': signed/unsigned type mismatch
+..\Mcu\8051u\Src\input.c(138): warning C173: '<': signed/unsigned type mismatch
+..\Mcu\8051u\Src\input.c(153): warning C173: '<=': signed/unsigned type mismatch
+..\Mcu\8051u\Src\input.c(153): warning C173: '>=': signed/unsigned type mismatch
+..\Mcu\8051u\Src\input.c(161): warning C173: '>': signed/unsigned type mismatch
+..\Mcu\8051u\Src\input.c(175): warning C173: '<': signed/unsigned type mismatch
+..\Mcu\8051u\Src\input.c(190): warning C173: '<=': signed/unsigned type mismatch
+..\Mcu\8051u\Src\input.c(190): warning C173: '>=': signed/unsigned type mismatch
+..\Mcu\8051u\Src\input.c(441): warning C46: storage class 'register' ignored
+compiling peripherals.c...
+..\Mcu\8051u\Src\peripherals.c(210): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(230): warning C209: 'constant': integral size mismatch
+..\Mcu\8051u\Src\peripherals.c(276): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(283): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(290): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(297): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(304): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(311): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\peripherals.c(318): warning C46: storage class 'register' ignored
+compiling phaseouts.c...
+..\Mcu\8051u\Src\phaseouts.c(29): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\phaseouts.c(44): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\phaseouts.c(60): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\phaseouts.c(75): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\phaseouts.c(91): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\phaseouts.c(107): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\phaseouts.c(122): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\phaseouts.c(132): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\phaseouts.c(141): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\phaseouts.c(155): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\phaseouts.c(168): warning C46: storage class 'register' ignored
+..\Mcu\8051u\Src\phaseouts.c(185): warning C46: storage class 'register' ignored
+compiling stc8051u_it.c...
+compiling mcu.c...
+..\Mcu\8051u\Src\mcu.c(14): warning C188: 'constant': value truncated
+..\Mcu\8051u\Src\mcu.c(20): warning C188: 'constant': value truncated
+..\Mcu\8051u\Src\mcu.c(26): warning C188: 'constant': value truncated
+..\Mcu\8051u\Src\mcu.c(32): warning C188: 'constant': value truncated
+..\Mcu\8051u\Src\mcu.c(38): warning C188: 'constant': value truncated
+..\Mcu\8051u\Src\mcu.c(44): warning C188: 'constant': value truncated
+compiling adc.c...
+compiling uart.c...
+linking...
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    processDshot?_/main
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    MX_IWDG_Init?_/main
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    directAppBenchReleasePwm?_/bench_run
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    benchStartThrottle/bench_run
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    get_crc8?_/functions
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    get_timer_us16/functions
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    playInputTune?_/sounds
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    playBrushedStartupTune?_/sounds
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    playDuskingTune?_/sounds
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    pause?_/sounds
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    makeTelemPackage?_/kiss_telemetry
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    send_telem_DMA?_/kiss_telemetry
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    telem_UART_Init?_/kiss_telemetry
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    UN_UART_Init?_/ushot
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbus_poll?_/escbus
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbus_throttle_to_us?_/escbus
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbus_compact_rx_reset?_/escbus
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbus_compact_feed?_/escbus
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbus_compact_for_node?_/escbus
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbusAppLinkAlive?_/escbus_app
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbusAppFramesOk?_/escbus_app
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbusAppFramesBadCrc?_/escbus_app
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbusAppFramesSelf?_/escbus_app
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbusAppTimeoutCount?_/escbus_app
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbusAppLastSeq?_/escbus_app
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    escbus_tx_next?_/escbus_tx
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    setIndividualRGBLed?_/am32_221_contract
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    transfercomplete?_/input
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    resetInputCaptureTimer?_/input
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    setInputPolarityRising?_/input
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    enableHalfTransferInt?_/input
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    phaseAB?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    phaseCB?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    phaseCA?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    phaseBA?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    phaseBC?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    phaseAC?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    twoChannelForward?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    twoChannelReverse?_/phaseouts
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    TMR1_RELOAD?_/mcu
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    TMR2_RELOAD?_/mcu
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    TMR11_RELOAD?_/mcu
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    ADC_Init?_/adc
+
+*** WARNING L57: UNCALLED FUNCTION, IGNORED FOR OVERLAY PROCESS
+    NAME:    putchar/uart
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FPSUB/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FPMUL/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    SQRT/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FXAM/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FCHS/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FABS/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    SIN/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    COS/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    TAN/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    ATAN/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FCASTC/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FCLEX/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FINIT/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FPSRR/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FPSRW/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FPCRR/AI8051U_32_TFPU
+
+*** WARNING L16: UNCALLED SEGMENT, IGNORED FOR OVERLAY PROCESS
+    NAME:    FPCRW/AI8051U_32_TFPU
+
+Program Size: data=26.5 edata+hdata=1178 xdata=701 const=2765 code=23454
+creating hex file from ".\Objects\BenchRun\AI8051U_BenchRun"...
+".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 201 Warning(s).
+Build Time Elapsed:  00:00:09
