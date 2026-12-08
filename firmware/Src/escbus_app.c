@@ -372,21 +372,6 @@ static uint16_t motorSmThrottleToDuty(int16_t throttle)
 
 static void motorSmPublish(int16_t value)
 {
-    const uint16_t want = (value < 47)
-                          ? 0u
-                          : ((motorSmState == MOTORSM_RUN)
-                             ? motorSmThrottleToDuty(value)
-                             : (uint16_t)ESC_BUS_START_DUTY);
-
-    /* 自己的斜率限制：每 tick 最多变 ESC_BUS_DUTY_SLEW，降档同理。 */
-    if (want > motorSmDuty) {
-        motorSmDuty = (uint16_t)(((want - motorSmDuty) > ESC_BUS_DUTY_SLEW)
-                                 ? (motorSmDuty + ESC_BUS_DUTY_SLEW) : want);
-    } else if (want < motorSmDuty) {
-        motorSmDuty = (uint16_t)(((motorSmDuty - want) > ESC_BUS_DUTY_SLEW)
-                                 ? (motorSmDuty - ESC_BUS_DUTY_SLEW) : want);
-    }
-
     motorSmPublished = value;
     newinput = value;
     adjusted_input = value;
@@ -397,10 +382,16 @@ static void motorSmPublish(int16_t value)
     /* 只写 setpoint，斜坡仍由 AM32 负责。r9 试过连 duty_cycle/last_duty_cycle
      * 一起持有，结果和 AM32 的失步分支互抢，实测 duty 在 2 与 300 之间跳、
      * 电机完全不转，退回这一版。 */
-    duty_cycle_setpoint = (int32_t)motorSmDuty;
-    /* last_duty_cycle 是 AM32 斜坡的基准；只给 setpoint 时它会从失步分支
-     * 留下的 200 起算，每 tick 只允许 +2，duty 永远爬不上去。 */
-    last_duty_cycle = motorSmDuty;
+    /*
+     * 到这里为止与 bench_run 的做法完全一致：只钉输入变量，占空比与斜坡交给
+     * AM32 的 setInput()。之前本模块自己持有 duty_cycle/last_duty_cycle，
+     * 走的是另一条路径（而且总线 25 % 只映射到 newinput=243 -> duty 223，
+     * 正好落在「必抖」的 11 % 边缘；bench_run 的 newinput=319 才给出 298）。
+     * 这里只保留一个硬上限，避免本模块算错时把占空比放大。
+     */
+    if (duty_cycle_setpoint > (int32_t)ESC_BUS_DUTY_CEILING) {
+        duty_cycle_setpoint = (int32_t)ESC_BUS_DUTY_CEILING;
+    }
     /* bench_run 同样清零这两个计数，避免 AM32 的解锁计数残留。 */
     zero_input_count = 0;
     armed_timeout_count = 0;

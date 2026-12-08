@@ -147,6 +147,21 @@ rpm       = 28   恒定（电机完全不转）
 注意：早期一次读数把 75/76 当成 `min_bemf_counts_up`，那是 100 Hz 采样下的
 混帧误读，**不要**据此去调阈值。
 
+## 5.5 输入层与 bench_run 的最后两处差异（r29）
+
+r29 把「占空比与斜坡」还给 AM32（只钉输入变量 + 硬上限 298，与 `bench_run`
+同路径）后，`duty_cycle` 掉到 **2–4** 并不再上升。这说明斜坡基准每 tick 被
+压回原点，同时暴露出两处尚未对齐的差异：
+
+1. **START 阶段发布的值**：`bench_run` 直接发布目标油门（`newinput=319`
+   → `map()` 后 duty 298）；本模块在 START 仍发布 `motorSmStartThrottle()`
+   （`newinput=223` → duty 203），并且总线 25 % 只映射到 `newinput=243`
+   → duty 223，正好落在「必抖」的 11 % 边缘。**测试时 `--throttle 14`
+   才等价于 `ss15hold` 的 298**。
+2. **斜坡基准**：`bench_run` 不写 `last_duty_cycle`，让 AM32 从
+   `min_startup_duty` 自己爬；本模块此前一直自己写，掩盖了「斜坡被压回
+   原点」这件事。
+
 ## 6. 下一步
 
 1. **先确认飞控的 bench 窗口真的开了**：订阅 STATUSTEXT 看是否打印
