@@ -525,6 +525,15 @@
 #ifndef ESC_BUS_TEL_GATE_COUNTS
 #define ESC_BUS_TEL_GATE_COUNTS 200
 #endif
+
+/*
+ * ESC_BUS_TEL_GATE_SLOW_TICKS: 被遥测门挡住时，每多少个 TEL 尝试放行一帧。
+ * 默认 160 ≈ 每秒一帧（每节点约 166 次/秒的轮询机会），够看清内部状态，
+ * 又不至于像 6 ms 一帧那样打乱换相。
+ */
+#ifndef ESC_BUS_TEL_GATE_SLOW_TICKS
+#define ESC_BUS_TEL_GATE_SLOW_TICKS 160
+#endif
 #if ESC_BUS_ENABLED
 #if ESC_BUS_NODE_ADDRESS < 1 || ESC_BUS_NODE_ADDRESS > 6
 #error "ESC_BUS_NODE_ADDRESS must be 1..6 (see docs/ESC_BUS_PROTOCOL.md section 3.3)"

@@ -1,0 +1,6 @@
+variant: escbus_p16_node3_release_sm_r24
+description: release build + own input state machine, node 3 -> motor 3, arm F, CW; two-stage start at duty 300, startup cap 600; TEL carries AM32/state-machine internals (diagnostic payload)
+defines: DIRECT_APP_BENCH_RUN=1,DIRECT_APP_MOTOR_ENABLE_ACK=1,DIRECT_APP_B2_CLOCK_CLOSED=1,DIRECT_APP_B3_INPUT_CLOSED=1,DIRECT_APP_B4_CURRENT_CLOSED=1,DIRECT_APP_B5_CN3_CLOSED=1,ESC_BUS_ENABLED=1,ESC_BUS_P16_RX=1,ESC_BUS_NODE_ADDRESS=3,DIRECT_APP_ADC_ENABLE=0,DIRECT_APP_RELEASE_DEFAULTS=1,ESC_BUS_OWN_MOTOR_SM=1,ESC_BUS_STARTUP_DUTY_CAP=600,ESC_BUS_START_DUTY=300,ESC_BUS_TEL_DIAG=1,ESC_BUS_FORCE_NODE_ADDRESS=3
+edata_stack_start: 0x0003B7
+Program Size: data=26.5 edata+hdata=1180 xdata=701 const=2765 code=23497
+".\Objects\BenchRun\AI8051U_BenchRun" - 0 Error(s), 201 Warning(s).

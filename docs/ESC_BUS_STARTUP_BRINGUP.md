@@ -63,6 +63,44 @@
 - 把状态机钩子放到 `tenKhzRoutine` 开头（与 `bench_run` 同位置）无改善；
 - 在 release 初始化里补 `ET0=1` 无改善（且它是 `d1b2836` 特意去掉的隐患，已撤回）。
 
+## 5.1 飞控侧（2026-12-08 追加）
+
+给飞控驱动加了两处**只读调试手段**（不改控制逻辑）：
+
+| 改动 | 作用 |
+|---|---|
+| `escbase_last_tx[8]`（`thread()` 在组帧后拷贝） | 用 SWD 直接读"这一帧到底发了什么"，把「飞控算对了」与「线上发出去了」分开 |
+| `SERVO_ESCB_FORCE`（参数 11） | 台架专用：置 1 且未 armed 时每环刷新窗口，绕开一次性握手（实测单次 `SERVO_ESCB_TEST` 写入经常被丢，只有连写上百合才生效） |
+
+SWD 实测（8 MHz，`-t cyt4bb7cee`）：
+
+```
+escbase_bench_node     = 3          <- 参数到位
+escbase_bench_throttle = 64         <- 25 % 换算正确
+escbase_bench_until_us = 非零       <- 窗口真的开着
+escbase_last_tx        = 00 00 40 00 00 00 01 06
+                                  │        └ ARM=1
+                                  └ thr[2]=0x40=64 -> 节点 3 收到 25 %
+```
+
+**结论：飞控 → 电调的控制帧是正确的。** 剩余问题全部在电调侧（收到
+`ARM=1` + 25 % 后电机仍然完全静止）。
+
+### 烧写飞控的注意事项
+
+- 用 `pyocd load build/UluluDriveDayun/bin/arducopter.hex -u 134244834153 -t cyt4bb7cee -f 8m`；
+- **烧完必须给飞控断电再上电**，否则表现为"启动即崩"（PC/SP 都落到
+  `0x28000ffc`、无 MAVLink）。这条已两次复现，不是固件问题；
+- 构建用 repo 的 venv：`.venv/bin/python ./waf copter`（系统 python 缺 `empy`）；
+- 链接后可用 `nm build/UluluDriveDayun/bin/arducopter | grep escbase_` 取调试全局地址。
+
+## 5.2 电调侧当前状态
+
+- `release_sm_r24`：起转期间每秒放行 **1 帧** TEL（`ESC_BUS_TEL_GATE_SLOW_TICKS`），
+  原来完全静默导致什么都看不到；
+- 实测拿到 `ARM=1 / throttle=64` 后：状态机进入 START、`duty` 到 300（15 %）、
+  `running=1 / old_routine=1`，但 `rpm` 始终 0 —— 桥臂有占空比、电机完全静止。
+
 ## 6. 下一步
 
 1. **先确认飞控的 bench 窗口真的开了**：订阅 STATUSTEXT 看是否打印
